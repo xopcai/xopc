@@ -538,6 +538,15 @@
     <string name="voice_approval_tap_required">Tap a button below to confirm this action</string>
     <string name="voice_approval_voice_allowed">Say approve or tap a button below</string>
     <string name="voice_approval_target">Target: %1$s</string>
+    <string name="voice_chat_tab">Chat</string>
+    <string name="voice_hangup_short">End</string>
+    <string name="voice_stop_reply_short">Stop reply</string>
+    <string name="voice_listening_hint">Speak anytime — interrupt naturally</string>
+    <string name="voice_speaking_hint">Speak anytime to interrupt</string>
+    <string name="voice_view_in_chat">View in chat</string>
+    <string name="voice_captions_toggle">Toggle live captions</string>
+    <string name="voice_mini_return_hint">Tap to return to voice</string>
+    <string name="voice_muted_short">Muted</string>
     <string name="voice_approval_impact">Impact: %1$s</string>
     <string name="voice_error_voice_confirm_not_allowed">This action requires tapping Allow on screen.</string>
     <string name="voice_error_approval_failed">Could not submit approval decision. Try again.</string>

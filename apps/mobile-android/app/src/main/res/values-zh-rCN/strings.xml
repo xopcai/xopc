@@ -538,6 +538,15 @@
     <string name="voice_approval_target">目标：%1$s</string>
     <string name="voice_approval_impact">影响：%1$s</string>
     <string name="voice_error_voice_confirm_not_allowed">此操作需要在屏幕上点击确认。</string>
+    <string name="voice_chat_tab">对话</string>
+    <string name="voice_hangup_short">挂断</string>
+    <string name="voice_stop_reply_short">停止回复</string>
+    <string name="voice_listening_hint">直接开口说话，随时可以打断</string>
+    <string name="voice_speaking_hint">直接开口即可打断</string>
+    <string name="voice_view_in_chat">在对话流中查看</string>
+    <string name="voice_captions_toggle">切换实时字幕</string>
+    <string name="voice_mini_return_hint">点击返回声场</string>
+    <string name="voice_muted_short">已静音</string>
     <string name="voice_error_approval_failed">审批提交失败，请重试。</string>
     <string name="voice_error_multimodal_unavailable">当前无法发送图片。</string>
     <string name="voice_quality_good">流畅</string>

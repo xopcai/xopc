@@ -6,11 +6,9 @@ import { XopcClarificationCommand } from '../model/clarification';
 import {
   XopcVoiceArtifact,
   XopcVoicePendingApproval,
-  XopcVoiceSentAttachment,
-  XopcVoiceTranscriptEntry,
 } from '../model/voice';
 import { attachmentMime } from '../common/attachments';
-import { xopcSheetOptions, xopcToast } from '../common/dialogActions';
+import { xopcToast } from '../common/dialogActions';
 import { xopcClickEffect, xopcFadeTransition, xopcMotionDuration } from '../common/motionTokens';
 import { appThemeColors, xopcRoundedClip, XopcThemeColors } from '../common/themePalette';
 import { optimizeImageForUpload } from '../service/imageUploadOptimizer';
@@ -18,17 +16,18 @@ import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcVoiceCall } from '../service/voiceCall';
 import { userErrorMessage } from '../common/userError';
 import { XopcFloatingAudioCard, XopcFloatingAudioPosition } from './FloatingAudioCard';
-import { XopcSheetHeader } from './MobileComponents';
 
 const XOPC_VOICE_IMAGE_MAX_RAW_BYTES: number = 92 * 1024;
 const XOPC_VOICE_IMAGE_TARGET_BYTES: number = 80 * 1024;
 
-interface XopcVoiceCallControl {
+interface XopcVoiceDockControl {
   label: Resource;
   symbol: Resource;
   controlId: string;
-  active: boolean;
+  inverted: boolean;
   available: boolean;
+  badgeCount?: number;
+  badgeUrgent?: boolean;
   action: () => void;
 }
 
@@ -41,8 +40,8 @@ export struct XopcVoiceCallView {
   @Param viewportHeight: number = 0;
   @Local miniPosition: XopcFloatingAudioPosition = new XopcFloatingAudioPosition();
   @Local now: number = Date.now();
-  @Local orbPulse: boolean = false;
-  @Local drawerOpen: boolean = false;
+  @Local orbPhase: number = 0;
+  @Local pureVoice: boolean = false;
   @Local pickingImage: boolean = false;
   private timer: number = -1;
   private pulseTimer: number = -1;
@@ -64,9 +63,6 @@ export struct XopcVoiceCallView {
   @Monitor('layout.reduceMotion', 'layout.foreground', 'call.phase', 'call.expanded', 'call.muted', 'call.held')
   onPulseEligibilityChange(): void {
     this.syncPulseTimer();
-    if (this.call.phase === 'idle' || !this.call.expanded) {
-      this.drawerOpen = false;
-    }
   }
 
   @Monitor('call.userText', 'call.assistantText')
@@ -74,6 +70,7 @@ export struct XopcVoiceCallView {
     if (
       this.call.phase === 'idle' ||
       !this.call.expanded ||
+      this.pureVoice ||
       this.call.clarification ||
       this.call.pendingApprovals.length > 0 ||
       (!this.call.assistantText && !this.call.userText)
@@ -87,6 +84,7 @@ export struct XopcVoiceCallView {
       if (
         this.call.phase !== 'idle' &&
         this.call.expanded &&
+        !this.pureVoice &&
         !this.call.clarification &&
         this.call.pendingApprovals.length === 0 &&
         (this.call.assistantText || this.call.userText)
@@ -118,15 +116,15 @@ export struct XopcVoiceCallView {
   private syncPulseTimer(): void {
     if (!this.shouldPulseOrb()) {
       this.stopPulseTimer();
-      this.orbPulse = false;
+      this.orbPhase = 0;
       return;
     }
     if (this.pulseTimer === -1) {
       this.pulseTimer = setInterval((): void => {
         if (this.shouldPulseOrb()) {
-          this.orbPulse = !this.orbPulse;
+          this.orbPhase = (this.orbPhase + 1) % 4;
         }
-      }, 1100);
+      }, 900);
     }
   }
 
@@ -146,19 +144,57 @@ export struct XopcVoiceCallView {
     );
   }
 
-  private orbOuterScale(): number {
-    if (this.layout.reduceMotion || this.call.phase === 'paused' || this.call.muted || this.call.held) return 1;
-    return this.orbPulse ? (this.isOrbEnergetic() ? 1.16 : 1.07) : 0.96;
+  private isOrbInactive(): boolean {
+    return this.call.phase === 'paused' || this.call.muted || this.call.held;
   }
 
-  private orbInnerScale(): number {
-    if (this.layout.reduceMotion || this.call.phase === 'paused' || this.call.muted || this.call.held) return 1;
-    return this.orbPulse ? (this.isOrbEnergetic() ? 1.10 : 1.04) : 0.98;
+  private orbHaloScale(): number {
+    if (this.layout.reduceMotion || this.isOrbInactive()) return 1;
+    const expanded = this.orbPhase === 1 || this.orbPhase === 2;
+    return expanded ? (this.isOrbEnergetic() ? 1.15 : 1.07) : 0.96;
+  }
+
+  private orbMidScale(): number {
+    if (this.layout.reduceMotion || this.isOrbInactive()) return 1;
+    const expanded = this.orbPhase === 2 || this.orbPhase === 3;
+    return expanded ? (this.isOrbEnergetic() ? 1.09 : 1.04) : 0.97;
+  }
+
+  private orbCoreScale(): number {
+    if (this.layout.reduceMotion || this.isOrbInactive()) return 1;
+    return this.orbPhase % 2 === 1 ? (this.isOrbEnergetic() ? 1.05 : 1.02) : 0.98;
+  }
+
+  private orbDriftX(): number {
+    if (this.layout.reduceMotion || this.isOrbInactive()) return 0;
+    const offsets: number[] = [-6, 5, 7, -4];
+    return offsets[this.orbPhase] ?? 0;
+  }
+
+  private orbDriftY(): number {
+    if (this.layout.reduceMotion || this.isOrbInactive()) return 0;
+    const offsets: number[] = [-5, -7, 6, 4];
+    return offsets[this.orbPhase] ?? 0;
+  }
+
+  private hasHighPriorityOverlay(): boolean {
+    return !!(
+      this.call.clarification ||
+      this.call.pendingApprovals.length > 0 ||
+      this.call.artifacts.length > 0
+    );
+  }
+
+  private latestArtifact(): XopcVoiceArtifact | undefined {
+    const count = this.call.artifacts.length;
+    return count > 0 ? this.call.artifacts[count - 1] : undefined;
   }
 
   private elapsed(): string {
     const seconds = Math.max(0, Math.floor(this.call.activeDurationMs(this.now) / 1000));
-    return Math.floor(seconds / 60).toString() + ':' + (seconds % 60 < 10 ? '0' : '') + (seconds % 60).toString();
+    const mins = Math.floor(seconds / 60).toString().padStart(2, '0');
+    const secs = (seconds % 60).toString().padStart(2, '0');
+    return `${mins}:${secs}`;
   }
 
   private status(): Resource {
@@ -172,6 +208,17 @@ export struct XopcVoiceCallView {
     if (this.call.activity) return $r('app.string.voice_call_working');
     if (this.call.responseId) return $r('app.string.voice_call_thinking');
     return $r('app.string.voice_call_listening');
+  }
+
+  private statusHint(): Resource | undefined {
+    if (this.call.phase === 'connected' && this.call.held) return $r('app.string.voice_call_held_hint');
+    if (this.call.phase === 'connected' && this.call.muted) return $r('app.string.voice_call_muted_hint');
+    if (this.call.phase === 'paused') return $r('app.string.voice_call_paused_hint');
+    if (this.call.phase === 'connected' && this.call.responseStage === 'speaking') {
+      return $r('app.string.voice_call_speaking_hint');
+    }
+    if (this.call.phase === 'connected') return $r('app.string.voice_call_listening_hint');
+    return undefined;
   }
 
   private routeLabel(): Resource {
@@ -207,7 +254,7 @@ export struct XopcVoiceCallView {
     return userErrorMessage(code, 'generic');
   }
 
-  private workspaceBadgeCount(): number {
+  private chatBadgeCount(): number {
     return this.call.pendingApprovals.length + this.call.artifacts.length;
   }
 
@@ -287,37 +334,140 @@ export struct XopcVoiceCallView {
     }
   }
 
+  private orbRotateA(): number {
+    if (this.layout.reduceMotion || this.isOrbInactive()) return 0;
+    const angles: number[] = [0, 35, 85, 140];
+    return angles[this.orbPhase] ?? 0;
+  }
+
+  private orbRotateB(): number {
+    if (this.layout.reduceMotion || this.isOrbInactive()) return 0;
+    const angles: number[] = [20, -30, -90, -145];
+    return angles[this.orbPhase] ?? 0;
+  }
+
   @Builder
-  control($$: XopcVoiceCallControl) {
-    Column({ space: 7 }) {
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($$.symbol).fontSize(22).fontColor([$$.active ? this.colors.onAccent : this.colors.foreground])
-      }.id($$.controlId).width(52).height(52).padding(0)
-        .backgroundColor($$.active ? this.colors.accent : this.colors.input)
-        .enabled($$.available).accessibilityText($$.label).accessibilitySelected($$.active)
+  fluidOrb(diameter: number) {
+    Stack() {
+      // Soft atmospheric mist halo
+      Circle()
+        .width(diameter)
+        .height(diameter)
+        .fill(this.isOrbInactive() ? this.colors.input : this.colors.accentSoft)
+        .opacity(this.isOrbEnergetic() ? 0.84 : 0.56)
+        .scale({ x: this.orbHaloScale(), y: this.orbHaloScale() })
+        .animation({ duration: xopcMotionDuration(900, this.layout.reduceMotion), curve: Curve.EaseInOut })
+
+      // Organic counter-rotating fluid lobe A
+      Ellipse()
+        .width(diameter * 0.78)
+        .height(diameter * 0.68)
+        .fill(this.isOrbInactive() ? this.colors.secondary : this.colors.accent)
+        .opacity(this.isOrbInactive() ? 0.16 : (this.isOrbEnergetic() ? 0.34 : 0.20))
+        .translate({ x: this.orbDriftX() * (diameter / 200), y: this.orbDriftY() * (diameter / 200) })
+        .rotate({ angle: this.orbRotateA() })
+        .scale({ x: this.orbMidScale(), y: this.orbMidScale() })
+        .animation({ duration: xopcMotionDuration(900, this.layout.reduceMotion), curve: Curve.EaseInOut })
+
+      // Organic counter-rotating fluid lobe B
+      Ellipse()
+        .width(diameter * 0.68)
+        .height(diameter * 0.76)
+        .fill(this.isOrbInactive() ? this.colors.input : this.colors.accent)
+        .opacity(this.isOrbInactive() ? 0.86 : (this.isOrbEnergetic() ? 0.88 : 0.76))
+        .rotate({ angle: this.orbRotateB() })
+        .scale({ x: this.orbCoreScale(), y: this.orbCoreScale() })
+        .animation({ duration: xopcMotionDuration(850, this.layout.reduceMotion), curve: Curve.EaseInOut })
+
+      // Sculpted luminous core
+      Circle()
+        .width(diameter * 0.58)
+        .height(diameter * 0.58)
+        .fill(this.isOrbInactive() ? this.colors.input : this.colors.accent)
+        .opacity(this.isOrbInactive() ? 0.90 : 0.82)
+        .scale({ x: this.orbCoreScale(), y: this.orbCoreScale() })
+        .animation({ duration: xopcMotionDuration(850, this.layout.reduceMotion), curve: Curve.EaseInOut })
+
+      // Calibrated specular highlight (stays luminous in both Light and Dark mode)
+      Circle()
+        .width(diameter * 0.34)
+        .height(diameter * 0.34)
+        .fill(Color.White)
+        .opacity(this.isOrbInactive() ? 0.18 : 0.36)
+        .translate({ x: -diameter * 0.09, y: -diameter * 0.10 })
+
+      // Crisp state glyph only when muted or held
+      if (this.call.held || this.call.muted) {
+        SymbolGlyph(this.call.held ? $r('sys.symbol.pause_fill') : $r('sys.symbol.mic_slash_fill'))
+          .fontSize(Math.max(16, Math.round(diameter * 0.21)))
+          .fontColor([this.colors.secondary])
+      }
+    }
+    .width(diameter)
+    .height(diameter)
+  }
+
+  @Builder
+  dockButton($$: XopcVoiceDockControl) {
+    Column({ space: 6 }) {
+      Stack({ alignContent: Alignment.TopEnd }) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($$.symbol)
+            .fontSize(21)
+            .fontColor([$$.inverted ? this.colors.panel : this.colors.foreground])
+        }
+        .id($$.controlId)
+        .width(54)
+        .height(54)
+        .padding(0)
+        .backgroundColor($$.inverted ? this.colors.foreground : this.colors.input)
+        .enabled($$.available)
+        .opacity($$.available ? 1 : 0.42)
+        .clickEffect(xopcClickEffect())
+        .accessibilityText($$.label)
+        .accessibilitySelected($$.inverted)
         .onClick((): void => { $$.action(); })
-      Text($$.label).fontSize(11).fontColor($$.active ? this.colors.accent : this.colors.secondary)
-        .fontWeight($$.active ? FontWeight.Medium : FontWeight.Regular)
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-    }.width(64)
+
+        if (($$.badgeCount ?? 0) > 0) {
+          Text(Math.min($$.badgeCount ?? 0, 99).toString())
+            .fontSize(10)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($$.badgeUrgent ? Color.White : this.colors.onAccent)
+            .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+            .backgroundColor($$.badgeUrgent ? this.colors.danger : this.colors.accent)
+            .borderRadius(999)
+            .offset({ x: 3, y: -2 })
+        }
+      }
+      Text($$.label)
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.colors.secondary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .layoutWeight(1)
+    .alignItems(HorizontalAlign.Center)
   }
 
   @Builder
   approvalCard(approval: XopcVoicePendingApproval) {
     Column({ space: 10 }) {
       Row({ space: 8 }) {
-        Text($r('app.string.voice_call_approval'))
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.colors.attentionForeground)
-          .layoutWeight(1)
         Text(this.riskLabel(approval.riskLevel))
           .fontSize(11)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.riskForeground(approval.riskLevel))
-          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+          .padding({ left: 9, right: 9, top: 3, bottom: 3 })
           .backgroundColor(this.riskBackground(approval.riskLevel))
-          .borderRadius(this.colors.corner(10))
+          .borderRadius(999)
+        Text(approval.operation)
+          .fontSize(11)
+          .fontColor(this.colors.tertiary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+          .textAlign(TextAlign.End)
       }.width('100%')
 
       Text(approval.title || approval.operation)
@@ -331,26 +481,33 @@ export struct XopcVoiceCallView {
           .fontSize(13)
           .fontColor(this.colors.secondary)
           .width('100%')
-          .maxLines(4)
+          .maxLines(3)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
 
-      if (approval.target) {
-        Text(approval.target)
-          .fontSize(12)
-          .fontColor(this.colors.tertiary)
-          .width('100%')
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-
-      if (approval.impact) {
-        Text(approval.impact)
-          .fontSize(12)
-          .fontColor(this.colors.warningForeground)
-          .width('100%')
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      if (approval.target || approval.impact) {
+        Column({ space: 4 }) {
+          if (approval.target) {
+            Text(approval.target)
+              .fontSize(12)
+              .fontColor(this.colors.foreground)
+              .width('100%')
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          if (approval.impact) {
+            Text(approval.impact)
+              .fontSize(12)
+              .fontColor(this.colors.warningForeground)
+              .width('100%')
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }
+        .width('100%')
+        .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+        .backgroundColor(this.colors.input)
+        .borderRadius(this.colors.corner(12))
       }
 
       Text(
@@ -360,445 +517,569 @@ export struct XopcVoiceCallView {
       )
         .fontSize(11)
         .fontColor(this.call.requiresButtonApproval(approval) ? this.colors.danger : this.colors.secondary)
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .backgroundColor(this.call.requiresButtonApproval(approval) ? this.colors.dangerSoft : this.colors.input)
+        .borderRadius(this.colors.corner(10))
         .width('100%')
 
-      Row({ space: 8 }) {
-        Button($r('app.string.voice_call_approve'))
-          .id('voice-approval-approve-' + approval.requestId)
-          .layoutWeight(1)
-          .height(38)
-          .backgroundColor(approval.riskLevel === 'high' ? this.colors.danger : this.colors.accent)
-          .fontColor(approval.riskLevel === 'high' ? Color.White : this.colors.onAccent)
-          .onClick((): void => {
-            this.call.submitApprovalDecision(approval.requestId, 'approve', 'tap');
-          })
+      Row({ space: 10 }) {
         Button($r('app.string.voice_call_deny'))
           .id('voice-approval-deny-' + approval.requestId)
           .layoutWeight(1)
-          .height(38)
+          .height(40)
           .backgroundColor(this.colors.input)
           .fontColor(this.colors.foreground)
+          .borderRadius(this.colors.corner(12))
           .onClick((): void => {
             this.call.submitApprovalDecision(approval.requestId, 'reject', 'tap');
           })
+        Button($r('app.string.voice_call_approve'))
+          .id('voice-approval-approve-' + approval.requestId)
+          .layoutWeight(1.25)
+          .height(40)
+          .backgroundColor(approval.riskLevel === 'high' ? this.colors.danger : this.colors.accent)
+          .fontColor(approval.riskLevel === 'high' ? Color.White : this.colors.onAccent)
+          .borderRadius(this.colors.corner(12))
+          .onClick((): void => {
+            this.call.submitApprovalDecision(approval.requestId, 'approve', 'tap');
+          })
       }.width('100%')
     }
-      .width('100%')
-      .padding(14)
-      .backgroundColor(this.colors.attentionFill)
-      .borderRadius(this.colors.corner(18))
+    .width('100%')
+    .padding(16)
+    .backgroundColor(this.colors.panel)
+    .borderRadius(this.colors.corner(20))
   }
 
   @Builder
-  artifactCard(artifact: XopcVoiceArtifact) {
-    Column({ space: 6 }) {
+  floatingArtifactCard(artifact: XopcVoiceArtifact) {
+    Column({ space: 8 }) {
       Row({ space: 8 }) {
-        Text(artifact.title || artifact.kind)
-          .fontSize(14)
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.doc_plaintext')).fontSize(12).fontColor([this.colors.accent])
+          Text(artifact.kind)
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.accent)
+        }
+        .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+        .backgroundColor(this.colors.accentSoft)
+        .borderRadius(999)
+        Blank()
+        Text($r('app.string.voice_call_view_in_chat'))
+          .fontSize(12)
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.colors.foreground)
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(artifact.kind)
-          .fontSize(11)
           .fontColor(this.colors.accent)
-          .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-          .backgroundColor(this.colors.accentSoft)
-          .borderRadius(this.colors.corner(8))
       }.width('100%')
+
+      Text(artifact.title || artifact.kind)
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.colors.foreground)
+        .width('100%')
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+
       if (artifact.preview) {
         Text(artifact.preview)
           .fontSize(13)
+          .lineHeight(19)
           .fontColor(this.colors.secondary)
           .width('100%')
-          .maxLines(5)
+          .maxLines(4)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      if (artifact.openUri || artifact.url) {
-        Text(artifact.openUri || artifact.url || '')
-          .fontSize(11)
-          .fontColor(this.colors.tertiary)
-          .width('100%')
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .padding({ left: 11, right: 11, top: 9, bottom: 9 })
+          .backgroundColor(this.colors.surface)
+          .borderRadius(this.colors.corner(12))
       }
     }
-      .width('100%')
-      .padding(12)
-      .backgroundColor(this.colors.input)
-      .borderRadius(this.colors.corner(14))
+    .width('100%')
+    .padding(14)
+    .backgroundColor(this.colors.panel)
+    .borderRadius(this.colors.corner(18))
+    .clickEffect(xopcClickEffect())
+    .onClick((): void => {
+      this.call.expanded = false;
+    })
   }
 
   @Builder
-  workspaceDrawer() {
-    Column() {
-      XopcSheetHeader({
-        heading: $r('app.string.voice_call_workspace_title'),
-        onClose: (): void => { this.drawerOpen = false; },
-      })
-      Scroll() {
-        Column({ space: 14 }) {
-          if (
-            this.call.pendingApprovals.length === 0 &&
-            this.call.artifacts.length === 0 &&
-            this.call.sentAttachments.length === 0 &&
-            this.call.transcriptHistory.length === 0
-          ) {
-            Text($r('app.string.voice_call_workspace_empty'))
-              .fontSize(14)
-              .fontColor(this.colors.secondary)
-              .textAlign(TextAlign.Center)
-              .width('100%')
-              .padding({ top: 36, bottom: 36, left: 16, right: 16 })
-          }
-
-          if (this.call.pendingApprovals.length > 0) {
-            Column({ space: 8 }) {
-              Text($r('app.string.voice_call_workspace_approvals'))
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.colors.secondary)
-                .width('100%')
-              ForEach(
-                this.call.pendingApprovals,
-                (item: XopcVoicePendingApproval): void => {
-                  this.approvalCard(item);
-                },
-                (item: XopcVoicePendingApproval): string => item.requestId,
-              )
-            }.width('100%')
-          }
-
-          if (this.call.artifacts.length > 0) {
-            Column({ space: 8 }) {
-              Text($r('app.string.voice_call_workspace_artifacts'))
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.colors.secondary)
-                .width('100%')
-              ForEach(
-                this.call.artifacts,
-                (item: XopcVoiceArtifact): void => {
-                  this.artifactCard(item);
-                },
-                (item: XopcVoiceArtifact): string => item.artifactId,
-              )
-            }.width('100%')
-          }
-
-          if (this.call.sentAttachments.length > 0) {
-            Column({ space: 6 }) {
-              Text($r('app.string.voice_call_attachments_sent'))
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.colors.secondary)
-                .width('100%')
-              ForEach(
-                this.call.sentAttachments,
-                (item: XopcVoiceSentAttachment): void => {
-                  Row({ space: 8 }) {
-                    SymbolGlyph($r('sys.symbol.picture')).fontSize(14).fontColor([this.colors.accent])
-                    Text(item.caption || item.mimeType)
-                      .fontSize(13)
-                      .fontColor(this.colors.foreground)
-                      .layoutWeight(1)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
-                    .width('100%')
-                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                    .backgroundColor(this.colors.input)
-                    .borderRadius(this.colors.corner(12))
-                },
-                (item: XopcVoiceSentAttachment): string => item.attachmentId,
-              )
-            }.width('100%')
-          }
-
-          if (this.call.transcriptHistory.length > 0) {
-            Column({ space: 8 }) {
-              Text($r('app.string.voice_call_workspace_transcripts'))
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.colors.secondary)
-                .width('100%')
-              ForEach(
-                this.call.transcriptHistory,
-                (entry: XopcVoiceTranscriptEntry): void => {
-                  Column({ space: 2 }) {
-                    Text(entry.role === 'user' ? $r('app.string.voice_call_you') : (this.call.name || $r('app.string.voice_call_title')))
-                      .fontSize(11)
-                      .fontColor(entry.role === 'user' ? this.colors.tertiary : this.colors.accent)
-                      .width('100%')
-                    Text(entry.text)
-                      .fontSize(14)
-                      .fontColor(entry.role === 'user' ? this.colors.secondary : this.colors.foreground)
-                      .width('100%')
-                  }
-                    .width('100%')
-                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                    .backgroundColor(entry.role === 'user' ? this.colors.input : this.colors.grouped)
-                    .borderRadius(this.colors.corner(14))
-                },
-                (entry: XopcVoiceTranscriptEntry): string => entry.id,
-              )
-            }.width('100%')
-          }
-        }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 28 })
-      }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring)
-    }.width('100%').height('100%').backgroundColor(this.colors.panel)
-  }
-
-  @Builder
-  intervention() {
-    if (this.call.clarification) {
-      XopcClarificationCard({
-        prompt: this.call.clarification,
-        submitting: this.call.clarificationBusy,
-        errorMessage: this.call.error,
-        onRespond: (command: XopcClarificationCommand): void => { this.call.submitClarification(command); },
-      })
-    } else if (this.call.pendingApprovals.length > 0) {
-      this.approvalCard(this.call.pendingApprovals[0])
-    }
-  }
-
-  @Builder miniControls() {
+  miniControls() {
     Button({ type: ButtonType.Normal }) {
-      Row({ space: 8 }) {
+      Row({ space: 10 }) {
         Stack() {
-          SymbolGlyph($r('sys.symbol.phone')).fontSize(16).fontColor([this.colors.accent])
-        }.width(32).height(32).borderRadius(16).backgroundColor(this.colors.accentSoft).accessibilityLevel('no')
+          Circle().width(34).height(34)
+            .fill(this.isOrbInactive() ? this.colors.input : this.colors.accentSoft)
+          Circle().width(22).height(22)
+            .fill(this.isOrbInactive() ? this.colors.secondary : this.colors.accent)
+            .opacity(this.isOrbInactive() ? 0.55 : 0.92)
+          Circle().width(10).height(10)
+            .fill(Color.White)
+            .opacity(this.isOrbInactive() ? 0.16 : 0.36)
+            .translate({ x: -3, y: -3 })
+        }.width(34).height(34).accessibilityLevel('no')
+
         Column({ space: 2 }) {
-          Text(this.call.name || $r('app.string.voice_call_title')).fontSize(13).fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
           Row({ space: 6 }) {
-            Text(this.status()).fontSize(11).fontColor(this.colors.secondary).maxLines(1).flexShrink(1)
+            Text(this.call.name || $r('app.string.voice_call_title'))
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.foreground)
+              .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(this.elapsed()).fontSize(11).fontColor(this.colors.secondary).maxLines(1).flexShrink(0)
+              .layoutWeight(1)
+            Text(this.elapsed())
+              .fontSize(11)
+              .fontColor(this.colors.tertiary)
+              .maxLines(1)
+              .flexShrink(0)
           }.width('100%')
+          Text(this.status())
+            .fontSize(11)
+            .fontColor(this.colors.secondary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%')
-    }.id('voice-call-mini-open').layoutWeight(1).height(44).padding({ left: 4, right: 4 }).backgroundColor(Color.Transparent)
-      .borderRadius(22).clipShape(xopcRoundedClip(22))
-      .accessibilityDescription($r('app.string.voice_call_return')).onClick((): void => { this.call.expanded = true; })
+    }
+    .id('voice-call-mini-open')
+    .layoutWeight(1)
+    .height(44)
+    .padding({ left: 4, right: 4 })
+    .backgroundColor(Color.Transparent)
+    .borderRadius(22)
+    .clipShape(xopcRoundedClip(22))
+    .accessibilityDescription($r('app.string.voice_call_return'))
+    .onClick((): void => { this.call.expanded = true; })
+
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph(this.call.muted ? $r('sys.symbol.mic_slash_fill') : $r('sys.symbol.mic'))
-        .fontSize(16).fontColor([this.call.muted ? this.colors.onAccent : this.colors.foreground])
-    }.id('voice-call-mini-mute').width(32).height(32).padding(0)
-      .backgroundColor(this.call.muted ? this.colors.accent : this.colors.input)
-      .enabled(this.call.phase === 'connected')
-      .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-      .accessibilityText($r('app.string.voice_call_mute')).accessibilitySelected(this.call.muted)
-      .onClick((): void => { this.call.setMuted(!this.call.muted); })
+        .fontSize(16)
+        .fontColor([this.call.muted ? this.colors.panel : this.colors.foreground])
+    }
+    .id('voice-call-mini-mute')
+    .width(34)
+    .height(34)
+    .padding(0)
+    .backgroundColor(this.call.muted ? this.colors.foreground : this.colors.input)
+    .enabled(this.call.phase === 'connected')
+    .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
+    .accessibilityText($r('app.string.voice_call_mute'))
+    .accessibilitySelected(this.call.muted)
+    .onClick((): void => { this.call.setMuted(!this.call.muted); })
+
     Button({ type: ButtonType.Circle }) {
-      SymbolGlyph($r('sys.symbol.phone')).fontSize(17).fontColor([Color.White]).rotate({ angle: 135 })
-    }.id('voice-call-mini-end').width(32).height(32).padding(0).backgroundColor(this.colors.danger)
-      .margin({ right: 6 }).responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-      .accessibilityText($r('app.string.voice_call_end')).onClick((): void => { this.call.end(); })
+      SymbolGlyph($r('sys.symbol.phone'))
+        .fontSize(16)
+        .fontColor([Color.White])
+        .rotate({ angle: 135 })
+    }
+    .id('voice-call-mini-end')
+    .width(34)
+    .height(34)
+    .padding(0)
+    .backgroundColor(this.colors.danger)
+    .margin({ right: 6 })
+    .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
+    .accessibilityText($r('app.string.voice_call_end'))
+    .onClick((): void => { this.call.end(); })
   }
 
   build() {
     if (this.call.phase !== 'idle') {
       if (this.call.expanded) {
         Column() {
+          // Floating transparent top bar: symmetric 88vp left/right slots for true optical centering
           Row() {
-            Button() { SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(22).fontColor([this.colors.foreground]) }
-              .width(42).height(42).padding(0).backgroundColor(this.colors.input).borderRadius(21)
+            Row() {
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph($r('sys.symbol.chevron_down'))
+                  .fontSize(20)
+                  .fontColor([this.colors.foreground])
+              }
+              .id('voice-call-minimize')
+              .width(40)
+              .height(40)
+              .padding(0)
+              .backgroundColor(this.colors.panel)
               .clickEffect(xopcClickEffect())
+              .accessibilityText($r('app.string.voice_call_chat'))
               .onClick((): void => { this.call.expanded = false; })
-            Blank()
-            Row({ space: 6 }) {
-              Row({ space: 4 }) {
-                SymbolGlyph(this.call.route === 'speaker' ? $r('sys.symbol.speaker_wave_2') : $r('sys.symbol.waveform'))
-                  .fontSize(12).fontColor([this.colors.secondary])
-                Text(this.routeLabel()).fontSize(12).fontColor(this.colors.secondary)
-              }.id('voice-call-route-indicator')
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
-              Button({ type: ButtonType.Normal }) {
-                Row({ space: 5 }) {
-                  SymbolGlyph($r('sys.symbol.square_grid_2x2')).fontSize(12).fontColor([this.colors.accent])
-                  Text($r('app.string.voice_call_workspace')).fontSize(12).fontColor(this.colors.foreground)
-                  if (this.workspaceBadgeCount() > 0) {
-                    Text(this.workspaceBadgeCount().toString())
-                      .fontSize(10)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(this.colors.onAccent)
-                      .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-                      .backgroundColor(this.colors.accent)
-                      .borderRadius(8)
-                  }
-                }
-              }.id('voice-call-workspace-pill')
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .backgroundColor(this.colors.input)
-                .borderRadius(this.colors.corner(14))
-                .onClick((): void => { this.drawerOpen = true; })
             }
-          }.width('100%')
+            .width(88)
+            .justifyContent(FlexAlign.Start)
+
+            Column({ space: 2 }) {
+              Row({ space: 6 }) {
+                Circle()
+                  .width(6)
+                  .height(6)
+                  .fill(this.call.error ? this.colors.danger : (this.isOrbInactive() ? this.colors.tertiary : this.colors.accent))
+                Text(this.call.name || $r('app.string.voice_call_title'))
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.colors.foreground)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              Row({ space: 5 }) {
+                Text(this.elapsed())
+                  .fontSize(12)
+                  .fontColor(this.colors.tertiary)
+                Text('·')
+                  .fontSize(12)
+                  .fontColor(this.colors.tertiary)
+                Text(this.routeLabel())
+                  .fontSize(12)
+                  .fontColor(this.colors.tertiary)
+              }
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Center)
+            .padding({ left: 6, right: 6 })
+
+            Row({ space: 8 }) {
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph($r('sys.symbol.ellipsis_bubble'))
+                  .fontSize(18)
+                  .fontColor([this.pureVoice ? this.colors.secondary : this.colors.accent])
+              }
+              .id('voice-call-caption-toggle')
+              .width(40)
+              .height(40)
+              .padding(0)
+              .backgroundColor(this.pureVoice ? this.colors.panel : this.colors.accentSoft)
+              .clickEffect(xopcClickEffect())
+              .accessibilityText($r('app.string.voice_call_captions_toggle'))
+              .onClick((): void => { this.pureVoice = !this.pureVoice; })
+
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph(this.call.speaker ? $r('sys.symbol.speaker_wave_2_fill') : $r('sys.symbol.speaker_wave_2'))
+                  .fontSize(18)
+                  .fontColor([this.call.speaker ? this.colors.accent : this.colors.foreground])
+              }
+              .id('voice-call-route-indicator')
+              .width(40)
+              .height(40)
+              .padding(0)
+              .backgroundColor(this.call.speaker ? this.colors.accentSoft : this.colors.panel)
+              .enabled(this.call.phase === 'connected')
+              .opacity(this.call.phase === 'connected' ? 1 : 0.42)
+              .clickEffect(xopcClickEffect())
+              .accessibilityText($r('app.string.voice_call_speaker'))
+              .onClick((): void => { this.call.setSpeaker(!this.call.speaker); })
+            }
+            .width(88)
+            .justifyContent(FlexAlign.End)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
           if (this.call.phase === 'connected' && this.call.networkQuality !== 'good') {
             Row({ space: 6 }) {
-              SymbolGlyph($r('sys.symbol.exclamationmark_triangle')).fontSize(13)
+              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                .fontSize(13)
                 .fontColor([this.call.networkQuality === 'critical' ? this.colors.danger : this.colors.warningForeground])
               Text(this.call.networkQuality === 'critical'
                 ? $r('app.string.voice_call_network_critical')
                 : $r('app.string.voice_call_network_degraded'))
                 .fontSize(12)
                 .fontColor(this.call.networkQuality === 'critical' ? this.colors.danger : this.colors.warningForeground)
-                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-            }.id('voice-call-network-banner')
-              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-              .backgroundColor(this.call.networkQuality === 'critical' ? this.colors.dangerSoft : this.colors.warningFill)
-              .borderRadius(this.colors.corner(14))
-              .margin({ top: 10 })
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .id('voice-call-network-banner')
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .backgroundColor(this.call.networkQuality === 'critical' ? this.colors.dangerSoft : this.colors.warningFill)
+            .borderRadius(999)
+            .margin({ top: 10 })
           }
-          Blank()
-          Stack() {
-            Circle().width(184).height(184)
-              .fill(this.call.muted || this.call.held || this.call.phase === 'paused' ? this.colors.input : this.colors.accentSoft)
-              .opacity(this.isOrbEnergetic() ? 0.65 : 0.42)
-              .scale({ x: this.orbOuterScale(), y: this.orbOuterScale() })
-              .animation({ duration: xopcMotionDuration(950, this.layout.reduceMotion), curve: Curve.EaseInOut })
-            Circle().width(146).height(146)
-              .fill(this.call.muted || this.call.held || this.call.phase === 'paused' ? this.colors.secondary : this.colors.accent)
-              .opacity(this.isOrbEnergetic() ? 0.22 : 0.13)
-              .scale({ x: this.orbInnerScale(), y: this.orbInnerScale() })
-              .animation({ duration: xopcMotionDuration(950, this.layout.reduceMotion), curve: Curve.EaseInOut })
-            Circle().width(114).height(114).fill(this.call.held ? this.colors.input : this.colors.accentSoft)
-            SymbolGlyph(this.call.held
-              ? $r('sys.symbol.pause_fill')
-              : (this.call.muted ? $r('sys.symbol.mic_slash_fill') : $r('sys.symbol.waveform')))
-              .fontSize(54)
-              .fontColor([this.call.muted || this.call.held || this.call.phase === 'paused' ? this.colors.secondary : this.colors.accent])
-          }.width(204).height(204)
-          Text(this.call.name || $r('app.string.voice_call_title')).fontSize(25).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).margin({ top: 18 })
-          Text(this.status()).fontSize(15).fontColor(this.call.phase === 'paused' && this.call.error ? this.colors.danger : this.colors.secondary).margin({ top: 8 })
-          if (this.call.activity) {
-            Row({ space: 6 }) {
-              SymbolGlyph($r('sys.symbol.bolt')).fontSize(12).fontColor([this.colors.accent])
-              Text(this.call.activity).fontSize(12).fontColor(this.colors.foreground)
-                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            }.id('voice-call-activity')
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(12))
-              .margin({ top: 8 })
-          }
-          if (this.call.phase === 'connected' && this.call.held) {
-            Text($r('app.string.voice_call_held_hint')).fontSize(12).fontColor(this.colors.secondary).textAlign(TextAlign.Center).width('84%').margin({ top: 4 })
-          } else if (this.call.phase === 'connected' && this.call.muted) {
-            Text($r('app.string.voice_call_muted_hint')).fontSize(12).fontColor(this.colors.secondary).margin({ top: 4 })
-          } else if (this.call.phase === 'paused') {
-            Text($r('app.string.voice_call_paused_hint')).fontSize(12).fontColor(this.colors.secondary).textAlign(TextAlign.Center).width('84%').margin({ top: 4 })
-          }
-          Text(this.elapsed()).fontSize(13).fontColor(this.colors.tertiary).margin({ top: 5 })
-          if (this.call.error) {
-            Text(this.errorMessage()).fontSize(12).fontColor(this.colors.danger).textAlign(TextAlign.Center).width('86%').margin({ top: 8 })
-          }
-          if (this.call.clarification || this.call.pendingApprovals.length > 0) {
-            Column() { this.intervention() }.width('100%').padding({ left: 18, right: 18, top: 20 })
-          } else if (this.call.assistantText || this.call.userText) {
-            Scroll(this.transcriptScroller) {
-              Column({ space: 8 }) {
-                if (this.call.userText) {
-                  Column({ space: 2 }) {
-                    Text($r('app.string.voice_call_you')).fontSize(11).fontColor(this.colors.tertiary).width('100%')
-                    Text(this.call.userText).fontSize(14).fontColor(this.colors.secondary).width('100%')
-                  }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                    .backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
+
+          // Adaptive Center Stage: Compact orb when high-priority cards float; spacious orb otherwise
+          if (this.hasHighPriorityOverlay()) {
+            // Compact live orb header pill so high-priority cards own the screen
+            Row({ space: 12 }) {
+              this.fluidOrb(50)
+              Column({ space: 2 }) {
+                Text(this.status())
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.call.phase === 'paused' && this.call.error ? this.colors.danger : this.colors.foreground)
+                if (this.call.activity) {
+                  Text(this.call.activity)
+                    .fontSize(12)
+                    .fontColor(this.colors.accent)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                } else if (this.statusHint()) {
+                  Text(this.statusHint()!)
+                    .fontSize(12)
+                    .fontColor(this.colors.tertiary)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
-                if (this.call.assistantText) {
-                  Column({ space: 2 }) {
-                    Text(this.call.name || $r('app.string.voice_call_title')).fontSize(11).fontColor(this.colors.accent).width('100%')
-                    Text(this.call.assistantText).fontSize(14).fontColor(this.colors.foreground).width('100%')
-                  }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                    .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(14))
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+            }
+            .width('100%')
+            .padding({ left: 12, right: 14, top: 10, bottom: 10 })
+            .backgroundColor(this.colors.panel)
+            .borderRadius(this.colors.corner(20))
+            .margin({ top: 14 })
+
+            Scroll() {
+              Column({ space: 12 }) {
+                if (this.call.error) {
+                  Text(this.errorMessage())
+                    .fontSize(12)
+                    .fontColor(this.colors.danger)
+                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                    .backgroundColor(this.colors.dangerSoft)
+                    .borderRadius(this.colors.corner(12))
+                    .width('100%')
                 }
-              }.width('100%')
-            }.id('voice-call-transcript')
-              .width('90%').constraintSize({ maxHeight: 168 }).margin({ top: 16 })
-              .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring)
+                if (this.call.clarification) {
+                  XopcClarificationCard({
+                    prompt: this.call.clarification,
+                    submitting: this.call.clarificationBusy,
+                    errorMessage: this.call.error,
+                    onRespond: (command: XopcClarificationCommand): void => { this.call.submitClarification(command); },
+                  })
+                } else if (this.call.pendingApprovals.length > 0) {
+                  this.approvalCard(this.call.pendingApprovals[0])
+                } else if (this.latestArtifact()) {
+                  this.floatingArtifactCard(this.latestArtifact()!)
+                }
+              }
+              .width('100%')
+              .padding({ top: 12, bottom: 8 })
+            }
+            .layoutWeight(1)
+            .width('100%')
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
+          } else {
+            // Standard or Pure Acoustic Mode
+            Column() {
+              Blank().layoutWeight(this.pureVoice ? 1 : 0.7)
+
+              this.fluidOrb(this.pureVoice ? 228 : 196)
+
+              Text(this.status())
+                .fontSize(18)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.call.phase === 'paused' && this.call.error ? this.colors.danger : this.colors.foreground)
+                .margin({ top: 14 })
+
+              if (this.statusHint()) {
+                Text(this.statusHint()!)
+                  .fontSize(13)
+                  .fontColor(this.colors.tertiary)
+                  .textAlign(TextAlign.Center)
+                  .width('84%')
+                  .margin({ top: 5 })
+              }
+
+              if (this.call.activity) {
+                Row({ space: 6 }) {
+                  SymbolGlyph($r('sys.symbol.bolt')).fontSize(12).fontColor([this.colors.accent])
+                  Text(this.call.activity)
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors.accent)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .id('voice-call-activity')
+                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                .backgroundColor(this.colors.accentSoft)
+                .borderRadius(999)
+                .margin({ top: 10 })
+              }
+
+              if (this.call.error) {
+                Text(this.errorMessage())
+                  .fontSize(12)
+                  .fontColor(this.colors.danger)
+                  .textAlign(TextAlign.Center)
+                  .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+                  .backgroundColor(this.colors.dangerSoft)
+                  .borderRadius(this.colors.corner(12))
+                  .width('88%')
+                  .margin({ top: 10 })
+              }
+
+              Blank().layoutWeight(1)
+
+              // Live Captions right on main screen (tap to switch seamlessly into full chat stream)
+              if (!this.pureVoice && (this.call.userText || this.call.assistantText)) {
+                Scroll(this.transcriptScroller) {
+                  Column({ space: 10 }) {
+                    if (this.call.userText) {
+                      Column({ space: 2 }) {
+                        Text($r('app.string.voice_call_you'))
+                          .fontSize(11)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(this.colors.tertiary)
+                          .width('100%')
+                        Text(this.call.userText)
+                          .fontSize(14)
+                          .lineHeight(20)
+                          .fontColor(this.colors.secondary)
+                          .width('100%')
+                      }.width('100%')
+                    }
+                    if (this.call.assistantText) {
+                      Column({ space: 2 }) {
+                        Text(this.call.name || $r('app.string.voice_call_title'))
+                          .fontSize(11)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(this.colors.accent)
+                          .width('100%')
+                        Text(this.call.assistantText)
+                          .fontSize(15)
+                          .lineHeight(22)
+                          .fontColor(this.colors.foreground)
+                          .width('100%')
+                      }.width('100%')
+                    }
+                  }
+                  .width('100%')
+                  .padding({ left: 4, right: 4, top: 6, bottom: 6 })
+                }
+                .id('voice-call-transcript')
+                .width('100%')
+                .constraintSize({ maxHeight: 168 })
+                .margin({ bottom: 8 })
+                .scrollBar(BarState.Off)
+                .edgeEffect(EdgeEffect.Spring)
+                .onClick((): void => { this.call.expanded = false; })
+              }
+            }
+            .layoutWeight(1)
+            .width('100%')
+            .alignItems(HorizontalAlign.Center)
           }
-          Blank()
+
+          // Contextual Action Slot (only appears when needed: unhold / reconnect / interrupt / cancel task)
           if (this.call.phase === 'connected' && this.call.held) {
             Button($r('app.string.voice_call_unhold'))
               .id('voice-call-unhold')
-              .height(38).fontSize(13).fontWeight(FontWeight.Medium)
+              .height(38)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
               .padding({ left: 20, right: 20 })
-              .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
-              .borderRadius(this.colors.corner(19))
-              .margin({ bottom: 20 })
+              .backgroundColor(this.colors.accent)
+              .fontColor(this.colors.onAccent)
+              .borderRadius(999)
+              .margin({ top: 6, bottom: 12 })
               .clickEffect(xopcClickEffect())
               .onClick((): void => { this.call.setHeld(false); })
+          } else if (this.call.phase === 'paused') {
+            Button($r('app.string.voice_call_retry'))
+              .id('voice-call-retry')
+              .height(38)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .padding({ left: 20, right: 20 })
+              .backgroundColor(this.colors.accent)
+              .fontColor(this.colors.onAccent)
+              .borderRadius(999)
+              .margin({ top: 6, bottom: 12 })
+              .clickEffect(xopcClickEffect())
+              .onClick((): void => { this.call.resume(); })
           } else if (this.call.responseId || this.call.taskId) {
-            Button(this.call.taskId
-              ? (this.call.taskCancelling ? $r('app.string.voice_call_cancelling_task') : $r('app.string.voice_call_cancel_task'))
-              : $r('app.string.voice_call_stop_reply'))
-              .id('voice-call-action-button')
-              .height(38).fontSize(13).backgroundColor(this.colors.input).fontColor(this.colors.foreground).margin({ bottom: 20 })
-              .enabled(!(this.call.taskId && this.call.taskCancelling))
-              .onClick((): void => { if (this.call.taskId) this.call.cancelTask(); else this.call.stopReply(); })
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.stop_circle_fill'))
+                  .fontSize(14)
+                  .fontColor([this.colors.foreground])
+                Text(this.call.taskId
+                  ? (this.call.taskCancelling ? $r('app.string.voice_call_cancelling_task') : $r('app.string.voice_call_cancel_task'))
+                  : $r('app.string.voice_call_stop_reply_short'))
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.colors.foreground)
+              }
+            }
+            .id('voice-call-action-button')
+            .height(36)
+            .padding({ left: 16, right: 16 })
+            .backgroundColor(this.colors.panel)
+            .borderRadius(999)
+            .margin({ top: 6, bottom: 12 })
+            .enabled(!(this.call.taskId && this.call.taskCancelling))
+            .clickEffect(xopcClickEffect())
+            .onClick((): void => { if (this.call.taskId) this.call.cancelTask(); else this.call.stopReply(); })
           }
-          Row({ space: 6 }) {
-            this.control({
-              label: $r('app.string.voice_call_mute'),
-              controlId: 'voice-call-mute',
-              symbol: this.call.muted ? $r('sys.symbol.mic_slash_fill') : $r('sys.symbol.mic'),
-              active: this.call.muted,
-              available: this.call.phase === 'connected',
-              action: (): void => { this.call.setMuted(!this.call.muted); },
-            })
-            this.control({
-              label: $r('app.string.voice_call_speaker'),
-              controlId: 'voice-call-speaker',
-              symbol: $r('sys.symbol.speaker_wave_2'),
-              active: this.call.speaker,
-              available: this.call.phase === 'connected',
-              action: (): void => { this.call.setSpeaker(!this.call.speaker); },
-            })
-            this.control({
+
+          // Bottom 4-Button Floating Dock: Photo · Mute · Chat Stream · Hangup (zero duplicate speaker, zero workspace drawer)
+          Row({ space: 8 }) {
+            this.dockButton({
               label: $r('app.string.voice_call_send_image'),
               controlId: 'voice-call-send-image',
               symbol: $r('sys.symbol.picture'),
-              active: this.pickingImage,
+              inverted: false,
               available: this.call.phase === 'connected' && !this.pickingImage,
               action: (): void => { void this.pickAndSendImage(); },
             })
-            if (this.call.phase === 'paused') {
-              this.control({
-                label: $r('app.string.voice_call_retry'),
-                controlId: 'voice-call-retry',
-                symbol: $r('sys.symbol.arrow_clockwise'),
-                active: false,
-                available: true,
-                action: (): void => { this.call.resume(); },
-              })
-            } else {
-              this.control({
-                label: $r('app.string.voice_call_workspace'),
-                controlId: 'voice-call-workspace',
-                symbol: $r('sys.symbol.square_grid_2x2'),
-                active: this.drawerOpen,
-                available: this.call.phase !== 'idle',
-                action: (): void => { this.drawerOpen = !this.drawerOpen; },
-              })
+            this.dockButton({
+              label: this.call.muted ? $r('app.string.voice_call_muted') : $r('app.string.voice_call_mute'),
+              controlId: 'voice-call-mute',
+              symbol: this.call.muted ? $r('sys.symbol.mic_slash_fill') : $r('sys.symbol.mic'),
+              inverted: this.call.muted,
+              available: this.call.phase === 'connected',
+              action: (): void => { this.call.setMuted(!this.call.muted); },
+            })
+            this.dockButton({
+              label: $r('app.string.voice_call_chat'),
+              controlId: 'voice-call-chat',
+              symbol: $r('sys.symbol.message'),
+              inverted: false,
+              available: this.call.phase !== 'idle',
+              badgeCount: this.chatBadgeCount(),
+              badgeUrgent: this.call.pendingApprovals.length > 0,
+              action: (): void => { this.call.expanded = false; },
+            })
+            Column({ space: 6 }) {
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph($r('sys.symbol.phone'))
+                  .fontSize(22)
+                  .fontColor([Color.White])
+                  .rotate({ angle: 135 })
+              }
+              .id('voice-call-end')
+              .width(54)
+              .height(54)
+              .padding(0)
+              .backgroundColor(this.colors.danger)
+              .clickEffect(xopcClickEffect())
+              .accessibilityText($r('app.string.voice_call_end'))
+              .onClick((): void => { this.call.end(); })
+              Text($r('app.string.voice_call_hangup'))
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.danger)
+                .maxLines(1)
             }
-            Column({ space: 7 }) {
-              Button({ type: ButtonType.Circle }) { SymbolGlyph($r('sys.symbol.xmark')).fontSize(22).fontColor([Color.White]) }
-                .id('voice-call-end')
-                .width(52).height(52).padding(0).backgroundColor(this.colors.danger)
-                .clickEffect(xopcClickEffect())
-                .onClick((): void => { this.call.end(); })
-              Text($r('app.string.voice_call_end')).fontSize(11).fontColor(this.colors.secondary)
-            }.width(64)
-          }.width('100%').justifyContent(FlexAlign.Center).padding({ bottom: 26 })
-        }.width('100%').height('100%').padding({ top: 16, left: 16, right: 16 }).backgroundColor(this.colors.surface)
-          .transition(xopcFadeTransition(180, this.layout.reduceMotion))
-          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM]).zIndex(60)
-          .bindSheet($$this.drawerOpen, this.workspaceDrawer(), xopcSheetOptions('large', {
-            onDisappear: (): void => { this.drawerOpen = false; },
-          }))
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Center)
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+          .backgroundColor(this.colors.panel)
+          .borderRadius(32)
+          .margin({ bottom: 20 })
+        }
+        .width('100%')
+        .height('100%')
+        .padding({ top: 14, left: 16, right: 16 })
+        .backgroundColor(this.colors.surface)
+        .transition(xopcFadeTransition(180, this.layout.reduceMotion))
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .zIndex(60)
       } else {
         XopcFloatingAudioCard({
           cardId: 'voice-call-mini',

@@ -9,7 +9,7 @@ struct RealtimeVoiceCallView: View {
 
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showingWorkspaceDrawer = false
+    @State private var pureVoice = false
     @State private var selectedPhotoItem: PhotosPickerItem?
 
     private nonisolated static let errorMessageKeys: [String: String] = [
@@ -46,93 +46,120 @@ struct RealtimeVoiceCallView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Spacer(minLength: 24)
-            RealtimeVoiceOrbView(
-                tint: voiceOrbTint,
-                muted: call.muted || call.held,
-                activePulse: !reduceMotion && call.phase != .paused && !call.muted && !call.held,
-                energetic: isOrbEnergetic
-            )
-            .accessibilityHidden(true)
-            Text(call.name.isEmpty ? AppLocalization.string("语音通话", locale: locale) : call.name)
-                .font(.title2.bold())
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .padding(.top, 20)
-            Text(AppLocalization.string(status, locale: locale))
-                .font(.subheadline)
-                .foregroundStyle(call.errorCode == nil ? mobileTheme.secondary : mobileTheme.danger)
-                .padding(.top, 8)
-                .accessibilityIdentifier("voice-call-status")
-            statusSubtitles
-            if !call.activity.isEmpty {
-                Text(call.activity).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            TimelineView(.periodic(from: call.connectedAt ?? call.startedAt, by: 1)) { context in
-                Text(Self.formattedDuration(call.elapsedDuration(at: context.date)))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
-            }
-            if let errorCode = call.errorCode {
-                Text(errorMessage(for: errorCode))
-                    .font(.caption)
-                    .foregroundStyle(mobileTheme.danger)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 6)
-                    .accessibilityIdentifier("voice-call-error")
+
+            if call.phase == .connected, call.networkQuality != "good" {
+                networkBanner
+                    .padding(.top, 10)
             }
 
-            if let clarification = call.clarification {
-                clarificationCard(clarification)
-                    .padding(.top, 24)
-            } else if let approval = call.approval {
-                RealtimeVoiceApprovalCardView(
-                    approval: approval,
-                    isSubmitting: call.isResolvingApproval(approval.requestId),
-                    onDecision: { approved in
-                        Task { await call.respondToApproval(requestId: approval.requestId, approved: approved) }
-                    }
-                )
-                .padding(.top, 20)
-            } else if !call.assistantText.isEmpty || !call.userText.isEmpty {
-                transcriptView
-                    .padding(.top, 20)
-            }
+            if hasHighPriorityOverlay {
+                compactLiveHeader
+                    .padding(.top, 14)
 
-            Spacer(minLength: 24)
-            if !call.responseID.isEmpty || !call.taskID.isEmpty {
-                Button {
-                    Task {
-                        if call.taskID.isEmpty {
-                            await call.stopReply()
-                        } else {
-                            await call.cancelTask()
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 12) {
+                        if let errorCode = call.errorCode {
+                            errorBanner(errorCode)
+                        }
+                        if let clarification = call.clarification {
+                            clarificationCard(clarification)
+                        } else if let approval = call.approval {
+                            RealtimeVoiceApprovalCardView(
+                                approval: approval,
+                                isSubmitting: call.isResolvingApproval(approval.requestId),
+                                onDecision: { approved in
+                                    Task { await call.respondToApproval(requestId: approval.requestId, approved: approved) }
+                                }
+                            )
+                        } else if let artifact = call.artifacts.last {
+                            VStack(spacing: 8) {
+                                RealtimeVoiceArtifactCardView(artifact: artifact)
+                                Button {
+                                    call.minimize()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(AppLocalization.string("在对话流中查看", locale: locale))
+                                            .font(.caption.weight(.semibold))
+                                        Image(systemName: "arrow.right")
+                                            .font(.caption2.weight(.semibold))
+                                    }
+                                    .foregroundStyle(mobileTheme.action)
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                                    .padding(.horizontal, 4)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
-                } label: {
-                    Text(call.taskID.isEmpty ? LocalizedStringResource("插话打断") : LocalizedStringResource("取消任务"))
+                    .padding(.top, 12)
+                    .padding(.bottom, 8)
                 }
-                .buttonStyle(.bordered)
-                .padding(.bottom, 24)
-                .disabled(call.taskCancelling)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Spacer(minLength: pureVoice ? 24 : 14)
+
+                RealtimeVoiceOrbView(
+                    tint: voiceOrbTint,
+                    muted: call.muted || call.held,
+                    activePulse: !reduceMotion && call.phase != .paused && !call.muted && !call.held,
+                    energetic: isOrbEnergetic,
+                    diameter: pureVoice ? 232 : 196
+                )
+                .accessibilityHidden(true)
+
+                Text(AppLocalization.string(status, locale: locale))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(call.errorCode == nil ? mobileTheme.foreground : mobileTheme.danger)
+                    .padding(.top, 14)
+                    .accessibilityIdentifier("voice-call-status")
+
+                if let hint = statusHint {
+                    Text(hint)
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.tertiary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 4)
+                }
+
+                if !call.activity.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bolt.fill")
+                            .font(.caption2)
+                            .foregroundStyle(mobileTheme.action)
+                        Text(call.activity)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(mobileTheme.action)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(mobileTheme.accentSoft, in: .capsule)
+                    .padding(.top, 10)
+                }
+
+                if let errorCode = call.errorCode {
+                    errorBanner(errorCode)
+                        .padding(.top, 10)
+                }
+
+                Spacer(minLength: 16)
+
+                if !pureVoice, !call.assistantText.isEmpty || !call.userText.isEmpty {
+                    transcriptView
+                        .padding(.bottom, 10)
+                }
             }
-            controlBar
+
+            contextualActionSlot
+
+            dockControlBar
         }
         .frame(maxWidth: 520)
-        .padding(.horizontal, 18)
-        .padding(.top, 18)
-        .padding(.bottom, 30)
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 22)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(mobileTheme.canvas)
-        .sheet(isPresented: $showingWorkspaceDrawer) {
-            RealtimeVoiceWorkspaceDrawer(call: call)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .onChange(of: showingWorkspaceDrawer) { _, isOpen in
-            call.setWorkspaceDrawerOpen(isOpen)
-        }
         .onChange(of: selectedPhotoItem) { _, item in
             guard let item else { return }
             selectedPhotoItem = nil
@@ -159,138 +186,313 @@ struct RealtimeVoiceCallView: View {
 }
 
 private extension RealtimeVoiceCallView {
+    var hasHighPriorityOverlay: Bool {
+        call.clarification != nil || call.approval != nil || !call.artifacts.isEmpty
+    }
+
     var headerBar: some View {
-        HStack(spacing: 10) {
-            Button("收起浮窗", systemImage: "chevron.down") {
-                call.minimize()
-            }
-            .labelStyle(.iconOnly)
-            .frame(width: 44, height: 44)
-            .background(mobileTheme.panel, in: .circle)
-            .accessibilityIdentifier("voice-call-minimize")
-            Spacer()
-            Text(call.mode.title)
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(mobileTheme.panel, in: .capsule)
-            Button {
-                showingWorkspaceDrawer = true
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "rectangle.stack")
-                        .font(.body.weight(.medium))
+        HStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button {
+                    call.minimize()
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(mobileTheme.foreground)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 40, height: 40)
                         .background(mobileTheme.panel, in: .circle)
-                    if call.workspaceBadgeCount > 0 {
-                        Text("\(min(call.workspaceBadgeCount, 99))")
-                            .font(.system(size: 10, weight: .bold).monospacedDigit())
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(call.pendingApprovals.isEmpty ? mobileTheme.action : mobileTheme.danger, in: .capsule)
-                            .offset(x: 4, y: -2)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(AppLocalization.string("收起浮窗", locale: locale))
+                .accessibilityIdentifier("voice-call-minimize")
+                Spacer(minLength: 0)
+            }
+            .frame(width: 88)
+
+            VStack(spacing: 2) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(call.errorCode != nil ? mobileTheme.danger : (call.muted || call.held || call.phase == .paused ? mobileTheme.tertiary : mobileTheme.action))
+                        .frame(width: 6, height: 6)
+                    Text(call.name.isEmpty ? AppLocalization.string("语音通话", locale: locale) : call.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .lineLimit(1)
+                }
+                HStack(spacing: 5) {
+                    TimelineView(.periodic(from: call.connectedAt ?? call.startedAt, by: 1)) { context in
+                        Text(Self.formattedDuration(call.elapsedDuration(at: context.date)))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(mobileTheme.tertiary)
+                            .contentTransition(.numericText())
                     }
+                    Text("·")
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.tertiary)
+                    Text(routeTitle)
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.tertiary)
+                        .lineLimit(1)
                 }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(AppLocalization.string("实时工作区", locale: locale))
-            .accessibilityIdentifier("voice-call-workspace-drawer")
-            VoiceAudioRoutePicker(tintColor: UIColor(mobileTheme.foreground))
-                .frame(width: 44, height: 44)
-                .background(mobileTheme.panel, in: .circle)
-                .accessibilityLabel(AppLocalization.string("音频输出", locale: locale))
-                .accessibilityIdentifier("voice-call-route-picker")
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 6)
+
+            HStack(spacing: 8) {
+                Button {
+                    MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                        pureVoice.toggle()
+                    }
+                } label: {
+                    Image(systemName: pureVoice ? "captions.bubble" : "captions.bubble.fill")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(pureVoice ? mobileTheme.secondary : mobileTheme.action)
+                        .frame(width: 40, height: 40)
+                        .background(pureVoice ? mobileTheme.panel : mobileTheme.accentSoft, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(AppLocalization.string("切换实时字幕", locale: locale))
+                .accessibilityIdentifier("voice-call-caption-toggle")
+
+                VoiceAudioRoutePicker(tintColor: UIColor(mobileTheme.foreground))
+                    .frame(width: 40, height: 40)
+                    .background(mobileTheme.panel, in: .circle)
+                    .accessibilityLabel(AppLocalization.string("音频输出", locale: locale))
+                    .accessibilityIdentifier("voice-call-route-picker")
+            }
+            .frame(width: 88, alignment: .trailing)
         }
+    }
+
+    var compactLiveHeader: some View {
+        HStack(spacing: 12) {
+            RealtimeVoiceOrbView(
+                tint: voiceOrbTint,
+                muted: call.muted || call.held,
+                activePulse: !reduceMotion && call.phase != .paused && !call.muted && !call.held,
+                energetic: isOrbEnergetic,
+                diameter: 48,
+                showRipple: false,
+                showMuteGlyph: true
+            )
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(AppLocalization.string(status, locale: locale))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(call.errorCode == nil ? mobileTheme.foreground : mobileTheme.danger)
+                    .accessibilityIdentifier("voice-call-status")
+                if !call.activity.isEmpty {
+                    Text(call.activity)
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.action)
+                        .lineLimit(1)
+                } else if let hint = statusHint {
+                    Text(hint)
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.tertiary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(20)))
+    }
+
+    var networkBanner: some View {
+        Label(
+            call.networkQuality == "critical" ? "网络较差，正在缓冲" : "网络波动",
+            systemImage: "wifi.exclamationmark"
+        )
+        .font(.caption.weight(.medium))
+        .foregroundStyle(call.networkQuality == "critical" ? mobileTheme.danger : mobileTheme.warningForeground)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(call.networkQuality == "critical" ? mobileTheme.dangerSoft : mobileTheme.warningFill, in: .capsule)
+    }
+
+    func errorBanner(_ code: String) -> some View {
+        Text(errorMessage(for: code))
+            .font(.caption)
+            .foregroundStyle(mobileTheme.danger)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(mobileTheme.dangerSoft, in: .rect(cornerRadius: mobileTheme.corner(12)))
+            .accessibilityIdentifier("voice-call-error")
     }
 
     @ViewBuilder
-    var statusSubtitles: some View {
-        if call.phase == .connected, call.held {
-            Text(AppLocalization.string("来电处理中，通话已自动保持，结束后将自动恢复", locale: locale))
-                .font(.caption)
-                .foregroundStyle(mobileTheme.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.top, 4)
-        } else if call.phase == .connected, call.muted {
-            Text(AppLocalization.string("麦克风已静音，仍可听见回复", locale: locale))
-                .font(.caption)
-                .foregroundStyle(mobileTheme.secondary)
-                .padding(.top, 4)
-        } else if call.phase == .paused {
-            Text(AppLocalization.string("已聊内容已保留，不会自动开麦，点下方可重新连上", locale: locale))
-                .font(.caption)
-                .foregroundStyle(mobileTheme.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.top, 4)
-        }
-        if call.phase == .connected, call.networkQuality != "good" {
-            Label(call.networkQuality == "critical" ? "网络较差，正在缓冲" : "网络波动",
-                  systemImage: "wifi.exclamationmark")
-                .font(.caption)
-                .foregroundStyle(mobileTheme.warningForeground)
-                .padding(.top, 5)
-        }
-        if call.phase == .connected, call.route != "system" {
-            Text(routeTitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 4)
+    var contextualActionSlot: some View {
+        if call.phase == .paused {
+            Button {
+                Task { await call.resume() }
+            } label: {
+                Label(AppLocalization.string("重新连上", locale: locale), systemImage: "arrow.clockwise")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(mobileTheme.onAction)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+                    .background(mobileTheme.action, in: .capsule)
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 12)
+        } else if !call.responseID.isEmpty || !call.taskID.isEmpty {
+            Button {
+                Task {
+                    if call.taskID.isEmpty {
+                        await call.stopReply()
+                    } else {
+                        await call.cancelTask()
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "stop.fill")
+                        .font(.caption2)
+                    Text(call.taskID.isEmpty
+                        ? AppLocalization.string("停止回复", locale: locale)
+                        : AppLocalization.string("取消任务", locale: locale))
+                        .font(.subheadline.weight(.medium))
+                }
+                .foregroundStyle(mobileTheme.foreground)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(mobileTheme.panel, in: .capsule)
+            }
+            .buttonStyle(.plain)
+            .disabled(call.taskCancelling)
+            .padding(.bottom, 12)
         }
     }
 
-    var controlBar: some View {
-        HStack(spacing: 12) {
-            control("静音", image: call.muted ? "mic.slash.fill" : "mic", active: call.muted) {
+    var dockControlBar: some View {
+        HStack(spacing: 8) {
+            photoControl
+
+            dockControl(
+                title: AppLocalization.string(call.muted ? "已静音" : "静音", locale: locale),
+                image: call.muted ? "mic.slash.fill" : "mic",
+                inverted: call.muted,
+                enabled: call.phase == .connected
+            ) {
                 call.setMuted(!call.muted)
             }
-            .disabled(call.phase != .connected)
-            control("扬声器", image: call.speaker ? "speaker.wave.2.fill" : "speaker.wave.2", active: call.speaker) {
-                call.setSpeaker(!call.speaker)
+
+            dockControl(
+                title: AppLocalization.string("对话", locale: locale),
+                image: "bubble.left.and.text.bubble.right",
+                inverted: false,
+                enabled: call.phase != .idle,
+                badgeCount: call.workspaceBadgeCount,
+                badgeUrgent: !call.pendingApprovals.isEmpty
+            ) {
+                call.minimize()
             }
-            .disabled(call.phase != .connected)
-            photoControl
-            if call.phase == .paused {
-                control("重新连上", image: "arrow.clockwise", active: true) {
-                    Task { await call.resume() }
-                }
-            }
-            control("结束", image: "phone.down.fill", active: true, destructive: true) {
+            .accessibilityIdentifier("voice-call-chat")
+
+            Button {
                 Task { await call.end() }
+            } label: {
+                VStack(spacing: 6) {
+                    Image(systemName: "phone.down.fill")
+                        .font(.title3)
+                        .foregroundStyle(Color.white)
+                        .frame(width: 54, height: 54)
+                        .background(mobileTheme.danger, in: .circle)
+                    Text(AppLocalization.string("挂断", locale: locale))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(mobileTheme.danger)
+                }
+                .frame(maxWidth: .infinity)
+                .contentShape(.rect)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(AppLocalization.string("结束通话", locale: locale))
             .accessibilityIdentifier("voice-call-end")
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(mobileTheme.panel, in: .rect(cornerRadius: 32))
     }
 
     var photoControl: some View {
         let isSending = call.sendingAttachment
         let theme = mobileTheme
         return PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
-            VStack(spacing: 7) {
+            VStack(spacing: 6) {
                 Group {
                     if isSending {
                         ProgressView()
-                            .tint(theme.action)
+                            .tint(theme.foreground)
                     } else {
                         Image(systemName: "photo.badge.plus")
                             .font(.title3)
                     }
                 }
-                .frame(width: 56, height: 56)
-                .background(theme.panel, in: .circle)
+                .frame(width: 54, height: 54)
+                .background(theme.input, in: .circle)
                 .foregroundStyle(theme.foreground)
                 Text(LocalizedStringResource("发图"))
-                    .font(.caption)
+                    .font(.caption2.weight(.medium))
                     .foregroundStyle(theme.secondary)
             }
             .frame(maxWidth: .infinity)
+            .opacity(call.phase == .connected && !isSending ? 1 : 0.42)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .disabled(call.phase != .connected || isSending)
         .accessibilityLabel(AppLocalization.string("发送图片", locale: locale))
         .accessibilityIdentifier("voice-call-send-image")
+    }
+
+    func dockControl(
+        title: String,
+        image: String,
+        inverted: Bool,
+        enabled: Bool,
+        badgeCount: Int = 0,
+        badgeUrgent: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: image)
+                        .font(.title3)
+                        .frame(width: 54, height: 54)
+                        .background(
+                            inverted ? mobileTheme.foreground : mobileTheme.input,
+                            in: .circle
+                        )
+                        .foregroundStyle(inverted ? mobileTheme.panel : mobileTheme.foreground)
+
+                    if badgeCount > 0 {
+                        Text("\(min(badgeCount, 99))")
+                            .font(.system(size: 10, weight: .bold).monospacedDigit())
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(badgeUrgent ? mobileTheme.danger : mobileTheme.action, in: .capsule)
+                            .offset(x: 3, y: -2)
+                    }
+                }
+                Text(title)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(mobileTheme.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .opacity(enabled ? 1 : 0.42)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(inverted ? .isSelected : [])
     }
 
     var voiceOrbTint: Color {
@@ -330,6 +532,25 @@ private extension RealtimeVoiceCallView {
         return call.responseID.isEmpty ? "正在聆听" : "正在思考"
     }
 
+    var statusHint: String? {
+        if call.phase == .connected, call.held {
+            return AppLocalization.string("来电处理中，通话已自动保持，结束后将自动恢复", locale: locale)
+        }
+        if call.phase == .connected, call.muted {
+            return AppLocalization.string("麦克风已静音，仍可听见回复", locale: locale)
+        }
+        if call.phase == .paused {
+            return AppLocalization.string("已聊内容已保留，不会自动开麦，点下方可重新连上", locale: locale)
+        }
+        if call.phase == .connected, call.responseStage == "speaking" {
+            return AppLocalization.string("直接开口即可打断", locale: locale)
+        }
+        if call.phase == .connected {
+            return AppLocalization.string("直接开口说话，随时可以打断", locale: locale)
+        }
+        return nil
+    }
+
     var routeTitle: LocalizedStringResource {
         switch call.route {
         case "speaker": "扬声器"
@@ -346,39 +567,50 @@ private extension RealtimeVoiceCallView {
 
     var transcriptView: some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 10) {
                     if !call.userText.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(AppLocalization.string("你", locale: locale))
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(mobileTheme.secondary)
+                                .foregroundStyle(mobileTheme.tertiary)
                             Text(call.userText)
                                 .font(.subheadline)
-                                .foregroundStyle(mobileTheme.foreground)
+                                .foregroundStyle(mobileTheme.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                     if !call.assistantText.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(call.name.isEmpty ? AppLocalization.string("助手", locale: locale) : call.name)
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(mobileTheme.action)
                             Text(call.assistantText)
-                                .font(.subheadline)
-                                .foregroundStyle(mobileTheme.secondary)
+                                .font(.body)
+                                .foregroundStyle(mobileTheme.foreground)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                     Color.clear.frame(height: 1).id("voice-transcript-bottom")
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 8)
             }
-            .frame(maxHeight: 160)
-            .background(mobileTheme.panel, in: .rect(cornerRadius: 16))
+            .frame(maxHeight: 164)
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .black, location: 0.22),
+                        .init(color: .black, location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .contentShape(.rect)
             .onTapGesture {
-                showingWorkspaceDrawer = true
+                call.minimize()
             }
             .accessibilityIdentifier("voice-call-transcript")
             .onChange(of: call.userText) {
@@ -388,34 +620,6 @@ private extension RealtimeVoiceCallView {
                 proxy.scrollTo("voice-transcript-bottom", anchor: .bottom)
             }
         }
-    }
-
-    func control(
-        _ title: LocalizedStringResource,
-        image: String,
-        active: Bool,
-        destructive: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 7) {
-                Image(systemName: image)
-                    .font(.title3)
-                    .frame(width: 56, height: 56)
-                    .background(
-                        destructive ? mobileTheme.danger : active ? mobileTheme.action : mobileTheme.panel,
-                        in: .circle
-                    )
-                    .foregroundStyle(destructive ? Color.white : active ? mobileTheme.onAction : mobileTheme.foreground)
-                Text(title).font(.caption.weight(active && !destructive ? .semibold : .regular))
-                    .foregroundStyle(active && !destructive ? mobileTheme.action : mobileTheme.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(title))
-        .accessibilityAddTraits(active && !destructive ? .isSelected : [])
     }
 
     func clarificationCard(_ clarification: ClarificationRequest) -> some View {

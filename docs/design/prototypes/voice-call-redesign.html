@@ -1,0 +1,2278 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>xopc 实时语音通话 · 对话融合交互原型 (v2.1)</title>
+  <style>
+    :root {
+      /* Default Light — packages/design-tokens & mobile-design-system.md */
+      --canvas: #F2F4F7;
+      --canvas-glow: radial-gradient(circle at 50% 26%, rgba(47, 94, 246, 0.085) 0%, rgba(242, 244, 247, 0) 64%);
+      --panel: #FFFFFF;
+      --panel-translucent: rgba(255, 255, 255, 0.86);
+      --input: #E6E9EF;
+      --input-hover: #DCE0E8;
+      --fg: #14171C;
+      --fg-secondary: #525866;
+      --fg-tertiary: #7B8291;
+      --accent: #2F5EF6;
+      --accent-fg: #224FE0;
+      --accent-soft: #EBF0FF;
+      --on-accent: #FFFFFF;
+      --danger: #D93845;
+      --danger-text: #A12632;
+      --danger-soft: #FDECEC;
+      --warning-fill: #FFF2D2;
+      --warning-fg: #734600;
+      --success: #176141;
+      --success-soft: #E6F5EC;
+      --mute-active-bg: #14171C;
+      --mute-active-fg: #FFFFFF;
+      --rim: rgba(20, 23, 28, 0.06);
+      --shadow-dock: 0 10px 30px rgba(20, 23, 28, 0.08);
+      --shadow-card: 0 6px 20px rgba(20, 23, 28, 0.05);
+      --orb-c1: #2F5EF6;
+      --orb-c2: #6B9BFF;
+      --orb-c3: #B9D0FF;
+      --orb-core: #FFFFFF;
+      --orb-muted-1: #949BA8;
+      --orb-muted-2: #C8CDD6;
+      --orb-muted-3: #E3E6EC;
+
+      --studio-bg: #EAECEF;
+      --studio-card: #FFFFFF;
+      --studio-border: rgba(20, 23, 28, 0.08);
+      --studio-fg: #14171C;
+      --studio-sub: #525866;
+    }
+
+    [data-theme="dark"] {
+      --canvas: #14171C;
+      --canvas-glow: radial-gradient(circle at 50% 26%, rgba(111, 145, 255, 0.14) 0%, rgba(20, 23, 28, 0) 64%);
+      --panel: #1B1F26;
+      --panel-translucent: rgba(27, 31, 38, 0.88);
+      --input: #252A34;
+      --input-hover: #2E3440;
+      --fg: #F2F4F8;
+      --fg-secondary: #A0A7B5;
+      --fg-tertiary: #6F7685;
+      --accent: #6F91FF;
+      --accent-fg: #A8BCFF;
+      --accent-soft: #1E2840;
+      --on-accent: #0D1220;
+      --danger: #E5484D;
+      --danger-text: #FF8383;
+      --danger-soft: #382124;
+      --warning-fill: #352C22;
+      --warning-fg: #FFBC63;
+      --success: #66D89A;
+      --success-soft: #1A2F24;
+      --mute-active-bg: #F2F4F8;
+      --mute-active-fg: #14171C;
+      --rim: rgba(255, 255, 255, 0.08);
+      --shadow-dock: 0 12px 34px rgba(0, 0, 0, 0.38);
+      --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.28);
+      --orb-c1: #4B74FF;
+      --orb-c2: #85A6FF;
+      --orb-c3: #C9DAFF;
+      --orb-core: #EEF3FF;
+      --orb-muted-1: #4C525E;
+      --orb-muted-2: #353A45;
+      --orb-muted-3: #262A33;
+
+      --studio-bg: #0D0F13;
+      --studio-card: #161920;
+      --studio-border: rgba(255, 255, 255, 0.08);
+      --studio-fg: #F2F4F8;
+      --studio-sub: #9CA3B2;
+    }
+
+    [data-theme="porcelain"] {
+      --canvas: #F6F0E7;
+      --canvas-glow: radial-gradient(circle at 50% 26%, rgba(152, 93, 77, 0.11) 0%, rgba(246, 240, 231, 0) 64%);
+      --panel: #FFFCF7;
+      --panel-translucent: rgba(255, 252, 247, 0.88);
+      --input: #EAE1D6;
+      --input-hover: #E1D5C8;
+      --fg: #352E2A;
+      --fg-secondary: #665B54;
+      --fg-tertiary: #94867D;
+      --accent: #985D4D;
+      --accent-fg: #874F41;
+      --accent-soft: #EFE3DB;
+      --on-accent: #FFFCF7;
+      --danger: #C53B46;
+      --danger-text: #9E2731;
+      --danger-soft: #F9E6E5;
+      --warning-fill: #F8EBD0;
+      --warning-fg: #734600;
+      --success: #1F6B4B;
+      --success-soft: #E5F1EA;
+      --mute-active-bg: #352E2A;
+      --mute-active-fg: #FFFCF7;
+      --rim: rgba(53, 46, 42, 0.07);
+      --shadow-dock: 0 10px 28px rgba(53, 46, 42, 0.09);
+      --shadow-card: 0 6px 18px rgba(53, 46, 42, 0.06);
+      --orb-c1: #985D4D;
+      --orb-c2: #C89382;
+      --orb-c3: #EBD4C8;
+      --orb-core: #FFFBF6;
+      --orb-muted-1: #9D9189;
+      --orb-muted-2: #CBC1B8;
+      --orb-muted-3: #E4DCD3;
+
+      --studio-bg: #ECE5DB;
+      --studio-card: #FFFCF7;
+      --studio-border: rgba(53, 46, 42, 0.08);
+      --studio-fg: #352E2A;
+      --studio-sub: #665B54;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "HarmonyOS Sans SC", "PingFang SC", "Segoe UI", Roboto, sans-serif;
+      background: var(--studio-bg);
+      color: var(--studio-fg);
+      transition: background 240ms ease, color 240ms ease;
+    }
+
+    .studio {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 26px 24px 40px;
+      display: grid;
+      grid-template-columns: minmax(380px, 430px) minmax(320px, 1fr);
+      gap: 32px;
+      align-items: start;
+    }
+
+    @media (max-width: 920px) {
+      .studio {
+        grid-template-columns: 1fr;
+        justify-items: center;
+      }
+      .inspector {
+        width: 100%;
+        max-width: 520px;
+      }
+    }
+
+    /* ================= Phone Frame ================= */
+    .phone-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .phone {
+      position: relative;
+      width: 393px;
+      height: 836px;
+      border-radius: 50px;
+      background: var(--canvas);
+      background-image: var(--canvas-glow);
+      box-shadow:
+        0 0 0 10px #1C1F24,
+        0 0 0 11.5px rgba(255, 255, 255, 0.14),
+        0 28px 70px rgba(0, 0, 0, 0.24);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: background-color 280ms ease;
+      user-select: none;
+    }
+
+    /* Status bar */
+    .status-bar {
+      height: 50px;
+      padding: 14px 28px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--fg);
+      position: relative;
+      z-index: 40;
+      flex-shrink: 0;
+    }
+
+    .dynamic-island {
+      position: absolute;
+      top: 11px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 116px;
+      height: 32px;
+      border-radius: 20px;
+      background: #0B0D10;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      padding-right: 11px;
+    }
+
+    .island-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #F59E0B;
+      box-shadow: 0 0 6px rgba(245, 158, 11, 0.7);
+      transition: opacity 200ms ease;
+    }
+
+    .island-dot.muted {
+      opacity: 0.2;
+    }
+
+    .status-icons {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .battery {
+      width: 24px;
+      height: 12px;
+      border: 1.5px solid currentColor;
+      border-radius: 3.5px;
+      padding: 1.5px;
+      display: inline-flex;
+      align-items: center;
+      position: relative;
+      opacity: 0.85;
+    }
+    .battery::after {
+      content: "";
+      position: absolute;
+      right: -3.5px;
+      width: 2px;
+      height: 4px;
+      border-radius: 0 1px 1px 0;
+      background: currentColor;
+    }
+    .battery-fill {
+      width: 72%;
+      height: 100%;
+      border-radius: 1.5px;
+      background: currentColor;
+    }
+
+    /* ================= Shared Top Floating Chrome ================= */
+    .top-bar {
+      padding: 10px 16px 6px;
+      display: grid;
+      grid-template-columns: 88px 1fr 88px;
+      align-items: center;
+      z-index: 30;
+      flex-shrink: 0;
+    }
+
+    .top-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .top-right {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      position: relative;
+    }
+
+    .icon-pill-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      border: none;
+      background: var(--panel-translucent);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      color: var(--fg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 0 0 1px var(--rim);
+      transition: transform 140ms ease, background 180ms ease, color 180ms ease;
+      position: relative;
+    }
+
+    .icon-pill-btn:active {
+      transform: scale(0.94);
+    }
+
+    .icon-pill-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+
+    .identity-pill {
+      justify-self: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      padding: 5px 12px;
+      border-radius: 999px;
+    }
+
+    .identity-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--fg);
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      animation: breatheDot 2.2s ease-in-out infinite;
+    }
+
+    .live-dot.muted {
+      background: var(--fg-tertiary);
+      animation: none;
+    }
+
+    @keyframes breatheDot {
+      0%, 100% { opacity: 0.45; transform: scale(0.9); }
+      50% { opacity: 1; transform: scale(1.15); }
+    }
+
+    .identity-meta {
+      font-size: 12px;
+      color: var(--fg-tertiary);
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    /* Audio Route Popover */
+    .route-popover {
+      position: absolute;
+      top: 48px;
+      right: 0;
+      width: 176px;
+      padding: 6px;
+      border-radius: 18px;
+      background: var(--panel);
+      box-shadow: var(--shadow-dock), 0 0 0 1px var(--rim);
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+      z-index: 50;
+      transform-origin: top right;
+      animation: popIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .route-popover.open {
+      display: flex;
+    }
+
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.92) translateY(-4px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    .route-option {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: none;
+      background: transparent;
+      color: var(--fg);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .route-option:hover {
+      background: var(--input);
+    }
+
+    .route-option.selected {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+
+    .route-option-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* ================= Views Container ================= */
+    .surface-stack {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* ---------- Surface 1: Voice Focus Mode ---------- */
+    .voice-surface {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      transition: opacity 240ms ease, transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 20;
+    }
+
+    .voice-surface.inactive {
+      opacity: 0;
+      transform: scale(0.96) translateY(-10px);
+      pointer-events: none;
+    }
+
+    .stage {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 0 20px;
+      min-height: 0;
+    }
+
+    .orb-region {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      transition: all 340ms cubic-bezier(0.22, 1, 0.36, 1);
+      margin-top: 18px;
+      flex-shrink: 0;
+    }
+
+    .stage.pure-mode .orb-region {
+      margin-top: auto;
+      margin-bottom: auto;
+    }
+
+    .stage.compact-orb .orb-region {
+      flex-direction: row;
+      gap: 14px;
+      margin-top: 8px;
+      padding: 10px 14px;
+      width: 100%;
+      background: var(--panel);
+      border-radius: 20px;
+      box-shadow: var(--shadow-card);
+      justify-content: flex-start;
+    }
+
+    .orb-canvas-wrap {
+      position: relative;
+      width: 214px;
+      height: 214px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1), height 320ms cubic-bezier(0.22, 1, 0.36, 1);
+      cursor: pointer;
+    }
+
+    .stage.pure-mode .orb-canvas-wrap {
+      width: 256px;
+      height: 256px;
+    }
+
+    .stage.compact-orb .orb-canvas-wrap {
+      width: 52px;
+      height: 52px;
+      flex-shrink: 0;
+    }
+
+    #orbCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .orb-mute-glyph {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--fg-secondary);
+      opacity: 0;
+      transform: scale(0.85);
+      transition: opacity 220ms ease, transform 220ms ease;
+      pointer-events: none;
+    }
+
+    .orb-mute-glyph.visible {
+      opacity: 0.9;
+      transform: scale(1);
+    }
+
+    .status-stack {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      margin-top: 4px;
+      text-align: center;
+    }
+
+    .stage.compact-orb .status-stack {
+      align-items: flex-start;
+      text-align: left;
+      margin-top: 0;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .status-primary {
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--fg);
+      letter-spacing: -0.015em;
+    }
+
+    .stage.compact-orb .status-primary {
+      font-size: 15px;
+    }
+
+    .status-hint {
+      font-size: 13px;
+      color: var(--fg-tertiary);
+      min-height: 18px;
+    }
+
+    .activity-chip {
+      margin-top: 10px;
+      display: none;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 13px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      font-size: 12.5px;
+      font-weight: 500;
+      animation: fadeSlideUp 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .activity-chip.visible {
+      display: inline-flex;
+    }
+
+    .spinner-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      animation: pulseRing 1.3s ease-out infinite;
+    }
+
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(47, 94, 246, 0.45); }
+      100% { box-shadow: 0 0 0 8px rgba(47, 94, 246, 0); }
+    }
+
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* High-priority floating cards + light caption right on main screen */
+    .focus-overlay-area {
+      width: 100%;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      padding-top: 12px;
+      padding-bottom: 10px;
+      gap: 12px;
+    }
+
+    .stage.pure-mode .focus-overlay-area {
+      display: none;
+    }
+
+    /* Soft-fading 2-line live caption */
+    .live-caption-box {
+      position: relative;
+      max-height: 158px;
+      overflow: hidden;
+      padding: 16px 4px 2px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 24%, black 100%);
+      mask-image: linear-gradient(to bottom, transparent 0%, black 24%, black 100%);
+      cursor: pointer;
+    }
+
+    .caption-line {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      animation: fadeSlideUp 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .caption-speaker {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--fg-tertiary);
+    }
+
+    .caption-speaker.assistant {
+      color: var(--accent-fg);
+    }
+
+    .caption-text {
+      font-size: 15px;
+      line-height: 1.5;
+      color: var(--fg);
+    }
+
+    .caption-line.user .caption-text {
+      font-size: 14px;
+      color: var(--fg-secondary);
+    }
+
+    /* Direct floating artifact card on main screen */
+    .floating-artifact-card {
+      width: 100%;
+      padding: 14px;
+      border-radius: 18px;
+      background: var(--panel);
+      box-shadow: var(--shadow-card), 0 0 0 1px var(--rim);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      animation: fadeSlideUp 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .artifact-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .artifact-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .artifact-card-title {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--fg);
+    }
+
+    .artifact-preview {
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--fg-secondary);
+      padding: 9px 11px;
+      border-radius: 11px;
+      background: var(--canvas);
+    }
+
+    .artifact-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 2px;
+    }
+
+    .text-link-btn {
+      border: none;
+      background: transparent;
+      color: var(--accent-fg);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 4px 0;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .mini-chip-btn {
+      border: none;
+      background: var(--input);
+      color: var(--fg);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    /* High-Risk Approval Card (Shared in Focus & Chat) */
+    .approval-card {
+      width: 100%;
+      padding: 15px;
+      border-radius: 20px;
+      background: var(--panel);
+      box-shadow: var(--shadow-dock), 0 0 0 1px var(--rim);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      animation: fadeSlideUp 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .approval-card.hidden {
+      display: none;
+    }
+
+    .approval-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .risk-badge {
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--danger-soft);
+      color: var(--danger-text);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .op-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      color: var(--fg-tertiary);
+    }
+
+    .approval-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--fg);
+      line-height: 1.35;
+    }
+
+    .approval-detail {
+      padding: 9px 11px;
+      border-radius: 12px;
+      background: var(--input);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12.5px;
+    }
+
+    .approval-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .approval-label {
+      color: var(--fg-tertiary);
+      flex-shrink: 0;
+      width: 54px;
+    }
+
+    .approval-val {
+      color: var(--fg);
+      font-weight: 500;
+    }
+
+    .approval-guard {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: var(--danger-soft);
+      color: var(--danger-text);
+      font-size: 11.5px;
+      font-weight: 500;
+    }
+
+    .approval-actions {
+      display: grid;
+      grid-template-columns: 1fr 1.25fr;
+      gap: 9px;
+    }
+
+    .btn-secondary {
+      height: 40px;
+      border-radius: 12px;
+      border: none;
+      background: var(--input);
+      color: var(--fg);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-danger {
+      height: 40px;
+      border-radius: 12px;
+      border: none;
+      background: var(--danger);
+      color: #FFFFFF;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    /* Contextual Interrupt Slot */
+    .contextual-slot {
+      min-height: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 20px 8px;
+      flex-shrink: 0;
+    }
+
+    .interrupt-pill {
+      display: none;
+      align-items: center;
+      gap: 7px;
+      height: 36px;
+      padding: 0 16px;
+      border-radius: 999px;
+      border: none;
+      background: var(--panel);
+      color: var(--fg);
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: var(--shadow-card), 0 0 0 1px var(--rim);
+      cursor: pointer;
+      animation: fadeSlideUp 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .interrupt-pill.visible {
+      display: inline-flex;
+    }
+
+    .stop-sq {
+      width: 9px;
+      height: 9px;
+      border-radius: 2.5px;
+      background: var(--fg);
+    }
+
+    /* Bottom Floating Dock (Voice Focus Mode) */
+    .dock-area {
+      padding: 2px 18px 28px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      flex-shrink: 0;
+    }
+
+    .dock {
+      width: 100%;
+      padding: 10px 14px;
+      border-radius: 32px;
+      background: var(--panel-translucent);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      box-shadow: var(--shadow-dock), 0 0 0 1px var(--rim);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      align-items: center;
+    }
+
+    .dock-btn {
+      border: none;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 0;
+      cursor: pointer;
+      transition: transform 140ms ease;
+    }
+
+    .dock-btn:active {
+      transform: scale(0.93);
+    }
+
+    .dock-circle {
+      width: 54px;
+      height: 54px;
+      border-radius: 999px;
+      background: var(--input);
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      transition: background 180ms ease, color 180ms ease;
+    }
+
+    .dock-btn.is-muted .dock-circle {
+      background: var(--mute-active-bg);
+      color: var(--mute-active-fg);
+    }
+
+    .dock-btn.is-end .dock-circle {
+      background: var(--danger);
+      color: #FFFFFF;
+    }
+
+    .dock-label {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--fg-secondary);
+    }
+
+    .dock-btn.is-end .dock-label {
+      color: var(--danger-text);
+    }
+
+    .dock-badge {
+      position: absolute;
+      top: -2px;
+      right: -2px;
+      min-width: 19px;
+      height: 19px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 10.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 0 0 2px var(--panel);
+    }
+
+    .dock-badge.urgent {
+      background: var(--danger);
+      color: #FFFFFF;
+    }
+
+    /* ---------- Surface 2: In-Chat Live Voice (ChatGPT Unified Feel) ---------- */
+    .chat-surface {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--canvas);
+      transition: opacity 240ms ease, transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 10;
+    }
+
+    .chat-surface.inactive {
+      opacity: 0;
+      transform: translateY(16px);
+      pointer-events: none;
+    }
+
+    .chat-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      scrollbar-width: none;
+    }
+
+    .chat-scroll::-webkit-scrollbar {
+      display: none;
+    }
+
+    .msg-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      animation: fadeSlideUp 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .msg-row.user {
+      align-items: flex-end;
+    }
+
+    .msg-row.assistant {
+      align-items: flex-start;
+    }
+
+    .msg-meta {
+      font-size: 11px;
+      color: var(--fg-tertiary);
+      padding: 0 4px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .voice-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      color: var(--accent-fg);
+      font-weight: 500;
+    }
+
+    .msg-bubble {
+      max-width: 86%;
+      padding: 11px 14px;
+      border-radius: 18px;
+      font-size: 14.5px;
+      line-height: 1.54;
+    }
+
+    .msg-row.user .msg-bubble {
+      background: var(--accent);
+      color: var(--on-accent);
+      border-bottom-right-radius: 6px;
+    }
+
+    .msg-row.assistant .msg-bubble {
+      background: var(--panel);
+      color: var(--fg);
+      border-bottom-left-radius: 6px;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.03);
+    }
+
+    .msg-image-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 12px;
+      border-radius: 16px;
+      background: var(--panel);
+      color: var(--fg);
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 0 0 1px var(--rim);
+    }
+
+    /* Live activity inline row in chat */
+    .chat-activity-banner {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 13px;
+      border-radius: 14px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      font-size: 12.5px;
+      font-weight: 500;
+      width: fit-content;
+    }
+
+    /* In-Chat Bottom Live Voice Dock (Voice + Mixed Typing!) */
+    .chat-voice-dock-wrap {
+      padding: 8px 14px 26px;
+      background: linear-gradient(to top, var(--canvas) 78%, transparent);
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .chat-text-composer {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px 6px 14px;
+      border-radius: 24px;
+      background: var(--panel);
+      box-shadow: var(--shadow-card), 0 0 0 1px var(--rim);
+      animation: fadeSlideUp 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .chat-text-composer.open {
+      display: flex;
+    }
+
+    .chat-text-composer input {
+      flex: 1;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--fg);
+      font-size: 14px;
+      font-family: inherit;
+    }
+
+    .chat-text-composer input::placeholder {
+      color: var(--fg-tertiary);
+    }
+
+    .send-text-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      border: none;
+      background: var(--accent);
+      color: var(--on-accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .chat-live-bar {
+      height: 62px;
+      padding: 0 10px 0 8px;
+      border-radius: 31px;
+      background: var(--panel-translucent);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      box-shadow: var(--shadow-dock), 0 0 0 1px var(--rim);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .mini-orb-btn {
+      width: 46px;
+      height: 46px;
+      border-radius: 999px;
+      border: none;
+      padding: 0;
+      background: transparent;
+      cursor: pointer;
+      position: relative;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #miniOrbCanvas {
+      width: 46px;
+      height: 46px;
+      display: block;
+    }
+
+    .chat-live-meta {
+      flex: 1;
+      min-width: 0;
+      cursor: pointer;
+    }
+
+    .chat-live-status {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .chat-live-sub {
+      font-size: 11.5px;
+      color: var(--fg-tertiary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .bar-circle-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 999px;
+      border: none;
+      background: var(--input);
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 150ms ease, color 150ms ease, transform 120ms ease;
+    }
+
+    .bar-circle-btn:active {
+      transform: scale(0.92);
+    }
+
+    .bar-circle-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+
+    .bar-circle-btn.muted {
+      background: var(--mute-active-bg);
+      color: var(--mute-active-fg);
+    }
+
+    .bar-circle-btn.end {
+      background: var(--danger);
+      color: #FFFFFF;
+    }
+
+    /* Toast & Home Indicator */
+    .toast {
+      position: absolute;
+      top: 112px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: var(--fg);
+      color: var(--panel);
+      font-size: 12.5px;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease, transform 180ms ease;
+      z-index: 60;
+      white-space: nowrap;
+    }
+
+    .toast.show {
+      opacity: 0.94;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .home-indicator {
+      position: absolute;
+      bottom: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 134px;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--fg);
+      opacity: 0.18;
+      z-index: 60;
+      pointer-events: none;
+    }
+
+    /* ================= Right Inspector Panel ================= */
+    .inspector {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--studio-card);
+      border: 1px solid var(--studio-border);
+      border-radius: 20px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card-eyebrow {
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent-fg);
+    }
+
+    .card h1 {
+      margin: 0;
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .card h2 {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 600;
+    }
+
+    .card p {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.6;
+      color: var(--studio-sub);
+    }
+
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .control-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--studio-sub);
+    }
+
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .ctrl-chip {
+      border: 1px solid var(--studio-border);
+      background: transparent;
+      color: var(--studio-fg);
+      padding: 7px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 150ms ease;
+    }
+
+    .ctrl-chip:hover {
+      background: var(--input);
+    }
+
+    .ctrl-chip.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--on-accent);
+    }
+
+    .diff-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .diff-list li {
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--studio-sub);
+      padding-left: 16px;
+      position: relative;
+    }
+
+    .diff-list li::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 8px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .diff-list strong {
+      color: var(--studio-fg);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body data-theme="light">
+  <div class="studio">
+    <!-- Left: Mobile Interactive Prototype -->
+    <div class="phone-wrap">
+      <div class="phone">
+        <!-- Status Bar -->
+        <div class="status-bar">
+          <span>08:54</span>
+          <div class="dynamic-island">
+            <div class="island-dot" id="islandDot"></div>
+          </div>
+          <div class="status-icons">
+            <span>5A</span>
+            <span class="battery"><span class="battery-fill"></span></span>
+          </div>
+        </div>
+
+        <!-- Toast -->
+        <div class="toast" id="toast">已切换</div>
+
+        <!-- Shared Floating Top Bar -->
+        <div class="top-bar">
+          <div class="top-left">
+            <button class="icon-pill-btn" id="btnTopLeftMode" title="在声场与文字对话流之间切换">
+              <svg id="topLeftIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </div>
+
+          <div class="identity-pill">
+            <div class="identity-title">
+              <span class="live-dot" id="liveDot"></span>
+              <span>xopc 助手</span>
+            </div>
+            <div class="identity-meta">
+              <span id="callTimer">00:24</span>
+              <span>·</span>
+              <span id="routeBadgeText">听筒</span>
+            </div>
+          </div>
+
+          <div class="top-right">
+            <button class="icon-pill-btn active" id="btnCaptionToggle" title="极简纯声场 / 实时字幕">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h4"/><path d="M7 14h10"/><path d="M14 10h3"/></svg>
+            </button>
+            <button class="icon-pill-btn" id="btnAudioRoute" title="切换音频输出">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            </button>
+
+            <div class="route-popover" id="routePopover">
+              <button class="route-option selected" data-route="earpiece">
+                <span class="route-option-left">听筒</span>
+                <span class="check-mark">✓</span>
+              </button>
+              <button class="route-option" data-route="speaker">
+                <span class="route-option-left">扬声器</span>
+                <span class="check-mark"></span>
+              </button>
+              <button class="route-option" data-route="bluetooth">
+                <span class="route-option-left">AirPods Pro</span>
+                <span class="check-mark"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Two Unified Surfaces (Zero "工作区" Drawer!) -->
+        <div class="surface-stack">
+          <!-- SURFACE 1: Voice Focus Mode (沉浸声场 + 高优先级内容直浮主屏) -->
+          <div class="voice-surface" id="voiceSurface">
+            <div class="stage" id="stage">
+              <div class="orb-region">
+                <div class="orb-canvas-wrap" id="orbWrap" title="点击切换聆听 / 回复">
+                  <canvas id="orbCanvas" width="512" height="512"></canvas>
+                  <div class="orb-mute-glyph" id="orbMuteGlyph">
+                    <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+                  </div>
+                </div>
+                <div class="status-stack">
+                  <div class="status-primary" id="statusPrimary">正在聆听</div>
+                  <div class="status-hint" id="statusHint">直接开口说话，随时可以打断</div>
+                  <div class="activity-chip" id="activityChip">
+                    <span class="spinner-dot"></span>
+                    <span id="activityText">正在整理语音通话改版要点…</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- High-priority content floats directly on main screen -->
+              <div class="focus-overlay-area" id="focusOverlayArea">
+                <!-- 1. High-risk Approval floats directly in center when triggered -->
+                <div class="approval-card hidden" id="focusApprovalCard">
+                  <div class="approval-header">
+                    <span class="risk-badge">高风险确认</span>
+                    <span class="op-code">git.push_branch</span>
+                  </div>
+                  <div class="approval-title">推送语音通话 UI 改版分支到远程仓库</div>
+                  <div class="approval-detail">
+                    <div class="approval-row">
+                      <span class="approval-label">目标分支</span>
+                      <span class="approval-val">origin/feat/voice-call-ui-v2</span>
+                    </div>
+                    <div class="approval-row">
+                      <span class="approval-label">影响范围</span>
+                      <span class="approval-val">将触发 CI 构建并公开提交记录</span>
+                    </div>
+                  </div>
+                  <div class="approval-guard">
+                    <span>高风险操作，请点击屏幕按钮确认</span>
+                  </div>
+                  <div class="approval-actions">
+                    <button class="btn-secondary" onclick="resolveApproval(false)">拒绝</button>
+                    <button class="btn-danger" onclick="resolveApproval(true)">允许推送</button>
+                  </div>
+                </div>
+
+                <!-- 2. Latest Artifact Card floats directly on main screen (when available & no approval blocking) -->
+                <div class="floating-artifact-card" id="focusArtifactCard" style="display:none;">
+                  <div class="artifact-top">
+                    <span class="artifact-tag">刚刚生成 · 方案卡片</span>
+                    <button class="mini-chip-btn" id="btnCopyArtifact">复制</button>
+                  </div>
+                  <div class="artifact-card-title">xopc 语音通话 v2 精简架构清单</div>
+                  <div class="artifact-preview">取消「工作区」抽屉：高优先级审批与产物直浮声场主屏，点底部「对话」无缝切入文字对话流边聊边看。</div>
+                  <div class="artifact-actions">
+                    <button class="text-link-btn" id="btnArtifactToChat">
+                      <span>在文字对话流中查看完整内容</span>
+                      <span>→</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 3. Soft-fading latest 2-line live caption -->
+                <div class="live-caption-box" id="liveCaptionBox" title="点击切回完整文字对话流"></div>
+              </div>
+            </div>
+
+            <!-- Contextual Interrupt Pill (only during speaking / working) -->
+            <div class="contextual-slot">
+              <button class="interrupt-pill" id="btnInterrupt">
+                <span class="stop-sq"></span>
+                <span id="interruptLabel">停止回复</span>
+              </button>
+            </div>
+
+            <!-- 4-Button Floating Dock: Photo · Mute · Chat Stream · End -->
+            <div class="dock-area">
+              <div class="dock">
+                <button class="dock-btn" id="btnPhoto">
+                  <span class="dock-circle">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                  </span>
+                  <span class="dock-label">发图</span>
+                </button>
+
+                <button class="dock-btn" id="btnMute">
+                  <span class="dock-circle" id="muteIconWrap"></span>
+                  <span class="dock-label" id="muteLabel">静音</span>
+                </button>
+
+                <button class="dock-btn" id="btnSwitchToChat">
+                  <span class="dock-circle">
+                    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8"/><path d="M8 13h5"/></svg>
+                    <span class="dock-badge" id="chatBadge" style="display:none;">1</span>
+                  </span>
+                  <span class="dock-label">对话</span>
+                </button>
+
+                <button class="dock-btn is-end" id="btnEndCall">
+                  <span class="dock-circle">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 9c-2.6 0-5 .48-7.18 1.35-.66.26-1.08.9-1.08 1.62v2.38c0 .93.88 1.6 1.78 1.36l2.48-.66c.62-.16 1.05-.72 1.05-1.36v-1.3c1.9-.43 3.99-.43 5.9 0v1.3c0 .64.43 1.2 1.05 1.36l2.48.66c.9.24 1.78-.43 1.78-1.36v-2.38c0-.72-.42-1.36-1.08-1.62C17 9.48 14.6 9 12 9z"/></svg>
+                  </span>
+                  <span class="dock-label">挂断</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- SURFACE 2: In-Chat Live Voice Mode (边聊边在文字流看完整记录、卡片、审批、甚至打字!) -->
+          <div class="chat-surface inactive" id="chatSurface">
+            <div class="chat-scroll" id="chatScroll"></div>
+
+            <div class="chat-voice-dock-wrap">
+              <!-- Optional Mixed-Mode Text Input while call stays live -->
+              <form class="chat-text-composer" id="chatComposer">
+                <input type="text" id="chatInput" placeholder="通话中也可以直接打字补充…" autocomplete="off" />
+                <button type="submit" class="send-text-btn" aria-label="发送">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+                </button>
+              </form>
+
+              <!-- Compact Live Voice Bar pinned at bottom of chat -->
+              <div class="chat-live-bar">
+                <button class="mini-orb-btn" id="btnBackToFocus" title="展开沉浸声场">
+                  <canvas id="miniOrbCanvas" width="128" height="128"></canvas>
+                </button>
+
+                <div class="chat-live-meta" id="chatLiveMeta">
+                  <div class="chat-live-status" id="chatBarStatus">正在聆听</div>
+                  <div class="chat-live-sub" id="chatBarSub">点左侧光球展开全屏声场</div>
+                </div>
+
+                <button class="bar-circle-btn" id="btnToggleKeyboard" title="通话中打字">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 8h.001"/><path d="M10 8h.001"/><path d="M14 8h.001"/><path d="M18 8h.001"/><path d="M8 12h.001"/><path d="M12 12h.001"/><path d="M16 12h.001"/><path d="M7 16h10"/></svg>
+                </button>
+
+                <button class="bar-circle-btn" id="btnChatPhoto" title="发图">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                </button>
+
+                <button class="bar-circle-btn" id="btnChatMute" title="静音"></button>
+
+                <button class="bar-circle-btn end" id="btnChatEnd" title="挂断">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 9c-2.6 0-5 .48-7.18 1.35-.66.26-1.08.9-1.08 1.62v2.38c0 .93.88 1.6 1.78 1.36l2.48-.66c.62-.16 1.05-.72 1.05-1.36v-1.3c1.9-.43 3.99-.43 5.9 0v1.3c0 .64.43 1.2 1.05 1.36l2.48.66c.9.24 1.78-.43 1.78-1.36v-2.38c0-.72-.42-1.36-1.08-1.62C17 9.48 14.6 9 12 9z"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="home-indicator"></div>
+      </div>
+    </div>
+
+    <!-- Right: Interactive Prototype Controls -->
+    <div class="inspector">
+      <div class="card">
+        <div class="card-eyebrow">xopc Voice Redesign · v2.1 Unified Chat + Voice</div>
+        <h1>彻底砍掉「工作区」抽屉的双态融合方案</h1>
+        <p>只保留 <strong>2 个自然视图</strong>，无需理解任何新概念：<strong>① 沉浸声场</strong>（高优先级审批、产物卡片、工具进度直接浮在主屏上）与 <strong>② 文字对话流</strong>（对齐新版 ChatGPT，通话不断开，边聊边刷完整记录、复制卡片、甚至随时打字补充）。</p>
+
+        <div class="control-group">
+          <div class="control-label">当前视图（也可直接点手机里的「对话」或左侧迷你光球切换）</div>
+          <div class="chip-row" id="surfaceControls">
+            <button class="ctrl-chip active" data-surface="voice">① 沉浸声场（直浮高优内容）</button>
+            <button class="ctrl-chip" data-surface="chat">② 文字对话流（边聊边看卡片）</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <div class="control-label">主题预设（packages/design-tokens 精确色值）</div>
+          <div class="chip-row" id="themeControls">
+            <button class="ctrl-chip active" data-theme="light">浅色 Default</button>
+            <button class="ctrl-chip" data-theme="dark">深色 Dark</button>
+            <button class="ctrl-chip" data-theme="porcelain">暖瓷 Porcelain</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <div class="control-label">触发不同通话场景（观察高优内容如何直浮主屏 & 同步到对话流）</div>
+          <div class="chip-row" id="stateControls">
+            <button class="ctrl-chip active" data-state="listening">正在聆听</button>
+            <button class="ctrl-chip" data-state="speaking">正在回复</button>
+            <button class="ctrl-chip" data-state="working">执行工具</button>
+            <button class="ctrl-chip" data-state="artifact">生成产物卡</button>
+            <button class="ctrl-chip" data-state="approval">高风险审批</button>
+            <button class="ctrl-chip" data-state="muted">已静音</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>为什么砍掉「工作区」后体验顺了一大截？</h2>
+        <ul class="diff-list">
+          <li><strong>三套界面收敛为两套：</strong>以前有「全屏通话 + 悬浮小条 + 工作区抽屉」三套割裂容器；现在「收起声场」和「看完整记录/卡片」合二为一，直接回到你最熟悉的<strong>文字对话流</strong>。</li>
+          <li><strong>高优先级内容零跳转直达：</strong>在沉浸声场中，一旦出现<strong>高风险审批</strong>或<strong>刚生成的产物卡</strong>，光球自动收束到顶部轻条，卡片直接浮在屏幕正中，处理完自动恢复声场。</li>
+          <li><strong>真正的语音 + 文字混聊（ChatGPT 2025/2026 范式）：</strong>切到文字对话流后，底部是带实时动态光球的紧凑语音条，点键盘图标就能<strong>边说话边打字/发图</strong>，代码、表格、链接全部原生渲染在聊天流里。</li>
+          <li><strong>底栏干净到极致：</strong>4 颗中性色按钮（<code>发图 · 静音 · 对话 · 挂断</code>），音频路由统一收进顶栏右上角，<code>停止回复 / 取消任务</code> 仅在需要时动态浮现。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      theme: 'light',
+      surface: 'voice',   // 'voice' | 'chat'
+      phase: 'listening', // 'listening' | 'speaking' | 'working' | 'artifact' | 'approval' | 'muted'
+      pureVoice: false,
+      route: 'earpiece',
+      muted: false,
+      keyboardOpen: false,
+      elapsedSec: 24,
+      pendingApproval: false,
+      hasNewArtifact: false,
+      messages: [
+        {
+          id: 'm1',
+          role: 'user',
+          viaVoice: true,
+          time: '08:52',
+          text: '原来那个“工作区”我都没看懂啥意思，能不能高优先级内容直接浮在主屏上，想看全部就切回文字对话流？',
+        },
+        {
+          id: 'm2',
+          role: 'assistant',
+          viaVoice: true,
+          time: '08:53',
+          text: '完全可以！我已经把“工作区”抽屉彻底砍掉了。现在审批和刚生成的卡片会直接浮在声场主屏上，点底部“对话”就能无缝切回这里边聊边看完整记录。',
+        },
+      ],
+    };
+
+    const routeLabels = {
+      earpiece: '听筒',
+      speaker: '扬声器',
+      bluetooth: 'AirPods Pro',
+    };
+
+    // DOM Refs
+    const body = document.body;
+    const voiceSurface = document.getElementById('voiceSurface');
+    const chatSurface = document.getElementById('chatSurface');
+    const stage = document.getElementById('stage');
+    const liveDot = document.getElementById('liveDot');
+    const islandDot = document.getElementById('islandDot');
+    const orbMuteGlyph = document.getElementById('orbMuteGlyph');
+    const statusPrimary = document.getElementById('statusPrimary');
+    const statusHint = document.getElementById('statusHint');
+    const activityChip = document.getElementById('activityChip');
+    const activityText = document.getElementById('activityText');
+    const focusApprovalCard = document.getElementById('focusApprovalCard');
+    const focusArtifactCard = document.getElementById('focusArtifactCard');
+    const liveCaptionBox = document.getElementById('liveCaptionBox');
+    const btnInterrupt = document.getElementById('btnInterrupt');
+    const interruptLabel = document.getElementById('interruptLabel');
+    const btnMute = document.getElementById('btnMute');
+    const muteLabel = document.getElementById('muteLabel');
+    const muteIconWrap = document.getElementById('muteIconWrap');
+    const btnChatMute = document.getElementById('btnChatMute');
+    const btnCaptionToggle = document.getElementById('btnCaptionToggle');
+    const btnAudioRoute = document.getElementById('btnAudioRoute');
+    const routePopover = document.getElementById('routePopover');
+    const routeBadgeText = document.getElementById('routeBadgeText');
+    const topLeftIcon = document.getElementById('topLeftIcon');
+    const chatScroll = document.getElementById('chatScroll');
+    const chatComposer = document.getElementById('chatComposer');
+    const chatInput = document.getElementById('chatInput');
+    const btnToggleKeyboard = document.getElementById('btnToggleKeyboard');
+    const chatBarStatus = document.getElementById('chatBarStatus');
+    const chatBarSub = document.getElementById('chatBarSub');
+    const chatBadge = document.getElementById('chatBadge');
+    const toastEl = document.getElementById('toast');
+    const callTimerEl = document.getElementById('callTimer');
+
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2100);
+    }
+
+    function formatTime(sec) {
+      const m = String(Math.floor(sec / 60)).padStart(2, '0');
+      const s = String(sec % 60).padStart(2, '0');
+      return `${m}:${s}`;
+    }
+
+    setInterval(() => {
+      state.elapsedSec += 1;
+      callTimerEl.textContent = formatTime(state.elapsedSec);
+    }, 1000);
+
+    const MIC_ON_SVG = `<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>`;
+    const MIC_OFF_SVG = `<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`;
+
+    function renderMessages() {
+      // 1. Voice Focus light 2-line captions (latest 2 text entries)
+      const recent = state.messages.filter((m) => m.type !== 'artifact').slice(-2);
+      liveCaptionBox.innerHTML = recent.map((m) => `
+        <div class="caption-line ${m.role}">
+          <span class="caption-speaker ${m.role}">${m.role === 'user' ? '你' : 'xopc 助手'}</span>
+          <span class="caption-text">${m.type === 'image' ? '🖼️ ' + m.text : m.text}</span>
+        </div>
+      `).join('');
+
+      // 2. Full In-Chat stream (messages + native artifact cards + inline approval + activity)
+      const blocks = state.messages.map((m) => {
+        if (m.type === 'image') {
+          return `
+            <div class="msg-row user">
+              <div class="msg-meta">${m.time} · 通话发图</div>
+              <div class="msg-image-pill">🖼️ ${m.text}</div>
+            </div>
+          `;
+        }
+        if (m.type === 'artifact') {
+          return `
+            <div class="msg-row assistant">
+              <div class="msg-meta">${m.time} · 助手产物</div>
+              <div class="floating-artifact-card" style="box-shadow:none;border:1px solid var(--rim);">
+                <div class="artifact-top">
+                  <span class="artifact-tag">方案卡片</span>
+                  <button class="mini-chip-btn" onclick="copyArtifactText()">复制</button>
+                </div>
+                <div class="artifact-card-title">${m.title}</div>
+                <div class="artifact-preview">${m.text}</div>
+              </div>
+            </div>
+          `;
+        }
+        return `
+          <div class="msg-row ${m.role}">
+            <div class="msg-meta">
+              ${m.viaVoice ? '<span class="voice-tag">● 语音</span><span>·</span>' : ''}
+              <span>${m.time}</span>
+            </div>
+            <div class="msg-bubble">${m.text}</div>
+          </div>
+        `;
+      });
+
+      if (state.phase === 'working') {
+        blocks.push(`
+          <div class="chat-activity-banner">
+            <span class="spinner-dot"></span>
+            <span>${activityText.textContent}</span>
+          </div>
+        `);
+      }
+
+      if (state.pendingApproval) {
+        blocks.push(`
+          <div class="approval-card" style="box-shadow:none;border:1px solid var(--rim);">
+            <div class="approval-header">
+              <span class="risk-badge">高风险确认</span>
+              <span class="op-code">git.push_branch</span>
+            </div>
+            <div class="approval-title">推送语音通话 UI 改版分支到远程仓库</div>
+            <div class="approval-detail">
+              <div class="approval-row"><span class="approval-label">目标分支</span><span class="approval-val">origin/feat/voice-call-ui-v2</span></div>
+              <div class="approval-row"><span class="approval-label">影响范围</span><span class="approval-val">将触发 CI 构建并公开提交记录</span></div>
+            </div>
+            <div class="approval-guard">高风险操作，请点击屏幕按钮确认</div>
+            <div class="approval-actions">
+              <button class="btn-secondary" onclick="resolveApproval(false)">拒绝</button>
+              <button class="btn-danger" onclick="resolveApproval(true)">允许推送</button>
+            </div>
+          </div>
+        `);
+      }
+
+      chatScroll.innerHTML = blocks.join('');
+      requestAnimationFrame(() => {
+        chatScroll.scrollTop = chatScroll.scrollHeight;
+      });
+    }
+
+    window.copyArtifactText = function () {
+      showToast('已复制卡片内容');
+    };
+
+    window.resolveApproval = function (approved) {
+      state.pendingApproval = false;
+      state.phase = 'speaking';
+      state.messages.push({
+        id: 'm' + Date.now(),
+        role: 'assistant',
+        viaVoice: true,
+        time: '08:54',
+        text: approved
+          ? '已收到你的确认，正在推送分支 feat/voice-call-ui-v2。'
+          : '好的，已取消推送。需要我先改完三端代码再一起提交吗？',
+      });
+      showToast(approved ? '已允许推送分支' : '已拒绝该操作');
+      renderMessages();
+      syncUI();
+    };
+
+    function syncUI() {
+      body.setAttribute('data-theme', state.theme);
+
+      const isVoice = state.surface === 'voice';
+      voiceSurface.classList.toggle('inactive', !isVoice);
+      chatSurface.classList.toggle('inactive', isVoice);
+
+      // Top-left icon adapts: in voice -> chevron down to chat; in chat -> expand orb icon back to voice
+      topLeftIcon.innerHTML = isVoice
+        ? `<path d="m6 9 6 6 6-6"/>`
+        : `<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/>`;
+      btnCaptionToggle.style.display = isVoice ? 'inline-flex' : 'none';
+      btnCaptionToggle.classList.toggle('active', !state.pureVoice);
+
+      // Effective mute
+      const isMuted = state.muted || state.phase === 'muted';
+      liveDot.classList.toggle('muted', isMuted);
+      islandDot.classList.toggle('muted', isMuted);
+      orbMuteGlyph.classList.toggle('visible', isMuted);
+
+      btnMute.classList.toggle('is-muted', isMuted);
+      muteLabel.textContent = isMuted ? '已静音' : '静音';
+      muteIconWrap.innerHTML = isMuted ? MIC_OFF_SVG : MIC_ON_SVG;
+
+      btnChatMute.classList.toggle('muted', isMuted);
+      btnChatMute.innerHTML = isMuted ? MIC_OFF_SVG : MIC_ON_SVG;
+
+      // High-priority cards floating directly on Voice Focus screen
+      const showApproval = state.pendingApproval;
+      const showArtifact = !showApproval && state.phase === 'artifact';
+      const compactOrb = showApproval || showArtifact;
+
+      stage.classList.toggle('pure-mode', state.pureVoice && !compactOrb);
+      stage.classList.toggle('compact-orb', compactOrb);
+
+      focusApprovalCard.classList.toggle('hidden', !showApproval);
+      focusArtifactCard.style.display = showArtifact ? 'flex' : 'none';
+      liveCaptionBox.style.display = showApproval ? 'none' : 'flex';
+
+      activityChip.classList.remove('visible');
+      btnInterrupt.classList.remove('visible');
+
+      if (isMuted) {
+        statusPrimary.textContent = '麦克风已静音';
+        statusHint.textContent = '仍可正常听见助手回复';
+        chatBarStatus.textContent = '麦克风已静音';
+        chatBarSub.textContent = '仍可听见回复 · 点光球展开声场';
+      } else if (showApproval) {
+        statusPrimary.textContent = '等待你的确认';
+        statusHint.textContent = '高风险操作已浮出，确认后继续';
+        chatBarStatus.textContent = '等待你的操作确认';
+        chatBarSub.textContent = '请在上方卡片点击允许或拒绝';
+      } else if (showArtifact) {
+        statusPrimary.textContent = '已生成方案卡片';
+        statusHint.textContent = '可直接预览，或切回对话流看全文';
+        chatBarStatus.textContent = '已生成新产物卡片';
+        chatBarSub.textContent = '正在聆听 · 可继续开口追问';
+      } else if (state.phase === 'speaking') {
+        statusPrimary.textContent = '正在回复';
+        statusHint.textContent = '直接开口即可打断';
+        btnInterrupt.classList.add('visible');
+        interruptLabel.textContent = '停止回复';
+        chatBarStatus.textContent = 'xopc 助手正在回复';
+        chatBarSub.textContent = '直接开口可打断 · 点光球展开声场';
+      } else if (state.phase === 'working') {
+        statusPrimary.textContent = '正在处理任务';
+        statusHint.textContent = '工具运行中，你可以继续说话';
+        activityChip.classList.add('visible');
+        btnInterrupt.classList.add('visible');
+        interruptLabel.textContent = '取消任务';
+        chatBarStatus.textContent = '正在调用工具处理…';
+        chatBarSub.textContent = '进度同步显示在对话流中';
+      } else {
+        statusPrimary.textContent = '正在聆听';
+        statusHint.textContent = '直接开口说话，随时可以打断';
+        chatBarStatus.textContent = '正在聆听';
+        chatBarSub.textContent = '点左侧光球展开全屏声场';
+      }
+
+      // Badge on "对话" button when there are new cards/messages user might want in full chat
+      if (state.hasNewArtifact || state.pendingApproval) {
+        chatBadge.style.display = 'flex';
+        chatBadge.textContent = state.pendingApproval ? '!' : '1';
+        chatBadge.classList.toggle('urgent', state.pendingApproval);
+      } else {
+        chatBadge.style.display = 'none';
+      }
+
+      // Audio route
+      routeBadgeText.textContent = routeLabels[state.route];
+      document.querySelectorAll('.route-option').forEach((el) => {
+        const selected = el.dataset.route === state.route;
+        el.classList.toggle('selected', selected);
+        el.querySelector('.check-mark').textContent = selected ? '✓' : '';
+      });
+
+      // Mixed-mode keyboard composer
+      chatComposer.classList.toggle('open', state.keyboardOpen);
+      btnToggleKeyboard.classList.toggle('active', state.keyboardOpen);
+
+      // Sync inspector chips
+      document.querySelectorAll('#surfaceControls .ctrl-chip').forEach((b) =>
+        b.classList.toggle('active', b.dataset.surface === state.surface)
+      );
+      document.querySelectorAll('#themeControls .ctrl-chip').forEach((b) =>
+        b.classList.toggle('active', b.dataset.theme === state.theme)
+      );
+      document.querySelectorAll('#stateControls .ctrl-chip').forEach((b) =>
+        b.classList.toggle('active', b.dataset.state === state.phase)
+      );
+    }
+
+    // ============== Event Listeners ==============
+    function setSurface(next) {
+      state.surface = next;
+      if (next === 'chat') {
+        state.hasNewArtifact = false;
+        renderMessages();
+      }
+      syncUI();
+    }
+
+    document.querySelectorAll('#surfaceControls .ctrl-chip').forEach((b) =>
+      b.addEventListener('click', () => setSurface(b.dataset.surface))
+    );
+
+    document.querySelectorAll('#themeControls .ctrl-chip').forEach((b) =>
+      b.addEventListener('click', () => {
+        state.theme = b.dataset.theme;
+        syncUI();
+      })
+    );
+
+    document.querySelectorAll('#stateControls .ctrl-chip').forEach((b) =>
+      b.addEventListener('click', () => {
+        const next = b.dataset.state;
+        state.phase = next;
+        state.muted = next === 'muted';
+        state.pendingApproval = next === 'approval';
+
+        if (next === 'artifact') {
+          state.hasNewArtifact = true;
+          if (!state.messages.some((m) => m.type === 'artifact')) {
+            state.messages.push({
+              id: 'art-' + Date.now(),
+              role: 'assistant',
+              type: 'artifact',
+              time: '08:54',
+              title: 'xopc 语音通话 v2 精简架构清单',
+              text: '取消「工作区」抽屉：高优先级审批与产物直浮声场主屏，点底部「对话」无缝切入文字对话流边聊边看。',
+            });
+          }
+        }
+        if (next === 'speaking') {
+          state.messages.push({
+            id: 'sp-' + Date.now(),
+            role: 'assistant',
+            viaVoice: true,
+            time: '08:54',
+            text: '你可以试试点击底部“对话”直接切回文字流，或者点击聊天条里的键盘按钮边说边打字。',
+          });
+        }
+        renderMessages();
+        syncUI();
+      })
+    );
+
+    // Top-left switches seamlessly between Voice Focus <-> In-Chat Live Voice
+    document.getElementById('btnTopLeftMode').addEventListener('click', () => {
+      setSurface(state.surface === 'voice' ? 'chat' : 'voice');
+    });
+
+    document.getElementById('btnSwitchToChat').addEventListener('click', () => setSurface('chat'));
+    document.getElementById('btnArtifactToChat').addEventListener('click', () => setSurface('chat'));
+    liveCaptionBox.addEventListener('click', () => setSurface('chat'));
+    document.getElementById('btnBackToFocus').addEventListener('click', () => setSurface('voice'));
+    document.getElementById('chatLiveMeta').addEventListener('click', () => setSurface('voice'));
+
+    document.getElementById('btnCopyArtifact').addEventListener('click', window.copyArtifactText);
+
+    // Orb tap toggles listening <-> speaking
+    document.getElementById('orbWrap').addEventListener('click', () => {
+      if (state.muted) {
+        state.muted = false;
+        state.phase = 'listening';
+      } else {
+        state.phase = state.phase === 'speaking' ? 'listening' : 'speaking';
+      }
+      syncUI();
+    });
+
+    btnCaptionToggle.addEventListener('click', () => {
+      state.pureVoice = !state.pureVoice;
+      showToast(state.pureVoice ? '已切至极简纯声场' : '已显示实时轻字幕');
+      syncUI();
+    });
+
+    btnAudioRoute.addEventListener('click', (e) => {
+      e.stopPropagation();
+      routePopover.classList.toggle('open');
+    });
+
+    document.querySelectorAll('.route-option').forEach((opt) => {
+      opt.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.route = opt.dataset.route;
+        routePopover.classList.remove('open');
+        showToast(`音频已切换至 ${routeLabels[state.route]}`);
+        syncUI();
+      });
+    });
+
+    document.addEventListener('click', () => routePopover.classList.remove('open'));
+
+    function toggleMute() {
+      state.muted = !state.muted;
+      state.phase = state.muted ? 'muted' : 'listening';
+      syncUI();
+    }
+    btnMute.addEventListener('click', toggleMute);
+    btnChatMute.addEventListener('click', toggleMute);
+
+    function sendPhotoDemo() {
+      state.messages.push({
+        id: 'img-' + Date.now(),
+        role: 'user',
+        type: 'image',
+        time: '08:54',
+        text: 'IMG_0854_voice_screen.png',
+      });
+      state.phase = 'working';
+      activityText.textContent = '正在查看你刚发送的图片…';
+      renderMessages();
+      showToast('已发送图片到当前通话');
+      syncUI();
+    }
+    document.getElementById('btnPhoto').addEventListener('click', sendPhotoDemo);
+    document.getElementById('btnChatPhoto').addEventListener('click', sendPhotoDemo);
+
+    btnInterrupt.addEventListener('click', () => {
+      const wasWork = state.phase === 'working';
+      state.phase = 'listening';
+      showToast(wasWork ? '已取消任务' : '已打断回复，请继续说');
+      renderMessages();
+      syncUI();
+    });
+
+    btnToggleKeyboard.addEventListener('click', () => {
+      state.keyboardOpen = !state.keyboardOpen;
+      syncUI();
+      if (state.keyboardOpen) setTimeout(() => chatInput.focus(), 60);
+    });
+
+    chatComposer.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = chatInput.value.trim();
+      if (!val) return;
+      chatInput.value = '';
+      state.messages.push({
+        id: 'txt-' + Date.now(),
+        role: 'user',
+        viaVoice: false,
+        time: '08:55',
+        text: val,
+      });
+      state.phase = 'speaking';
+      renderMessages();
+      syncUI();
+      setTimeout(() => {
+        state.messages.push({
+          id: 'rep-' + Date.now(),
+          role: 'assistant',
+          viaVoice: true,
+          time: '08:55',
+          text: `收到你打字补充的「${val}」，我已经在语音里直接结合这条信息继续回复你。`,
+        });
+        renderMessages();
+      }, 650);
+    });
+
+    function endCallDemo() {
+      showToast('通话已结束（演示重置为聆听态）');
+      state.elapsedSec = 0;
+      state.muted = false;
+      state.pendingApproval = false;
+      state.phase = 'listening';
+      syncUI();
+    }
+    document.getElementById('btnEndCall').addEventListener('click', endCallDemo);
+    document.getElementById('btnChatEnd').addEventListener('click', endCallDemo);
+
+    // ============== Fluid Acoustic Orb Renderer (Main + Mini Canvas) ==============
+    const mainCanvas = document.getElementById('orbCanvas');
+    const mainCtx = mainCanvas.getContext('2d');
+    const miniCanvas = document.getElementById('miniOrbCanvas');
+    const miniCtx = miniCanvas.getContext('2d');
+    let t = 0;
+
+    function getCSS(name) {
+      return getComputedStyle(document.body).getPropertyValue(name).trim();
+    }
+
+    function drawBlob(ctx, cx, cy, baseR, amp, speed, phaseOffset, fillStyle, alpha) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = fillStyle;
+      ctx.beginPath();
+      const steps = 72;
+      for (let i = 0; i <= steps; i++) {
+        const theta = (i / steps) * Math.PI * 2;
+        const w1 = Math.sin(theta * 3 + t * speed + phaseOffset) * amp;
+        const w2 = Math.cos(theta * 2 - t * speed * 0.72 + phaseOffset * 1.4) * (amp * 0.65);
+        const r = baseR + w1 + w2;
+        const x = cx + Math.cos(theta) * r;
+        const y = cy + Math.sin(theta) * r;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function renderOrbTo(ctx, size, isMini) {
+      const cx = size / 2;
+      const cy = size / 2;
+      const scale = size / 512;
+      ctx.clearRect(0, 0, size, size);
+
+      const isMuted = state.muted || state.phase === 'muted';
+      const isSpeaking = !isMuted && state.phase === 'speaking';
+      const isWorking = !isMuted && state.phase === 'working';
+
+      const c1 = isMuted ? getCSS('--orb-muted-1') : getCSS('--orb-c1');
+      const c2 = isMuted ? getCSS('--orb-muted-2') : getCSS('--orb-c2');
+      const c3 = isMuted ? getCSS('--orb-muted-3') : getCSS('--orb-c3');
+      const core = getCSS('--orb-core');
+
+      const voicePulse = isSpeaking
+        ? (Math.sin(t * 2.6) * 0.5 + 0.5) * 14 + Math.sin(t * 5.3) * 5
+        : isWorking
+          ? Math.sin(t * 2.1) * 5
+          : isMuted
+            ? 0
+            : Math.sin(t * 1.4) * 5;
+
+      // Halo
+      const haloGrad = ctx.createRadialGradient(cx, cy, 40 * scale, cx, cy, 240 * scale);
+      haloGrad.addColorStop(0, c2);
+      haloGrad.addColorStop(0.55, c3);
+      haloGrad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.save();
+      ctx.globalAlpha = isMuted ? 0.22 : isSpeaking ? 0.42 : 0.28;
+      ctx.beginPath();
+      ctx.arc(cx, cy, (224 + voicePulse * 0.7) * scale, 0, Math.PI * 2);
+      ctx.fillStyle = haloGrad;
+      ctx.fill();
+      ctx.restore();
+
+      // Ripple (main orb only)
+      if (!isMuted && !isMini) {
+        const rippleProgress = (t * (isSpeaking ? 0.28 : 0.14)) % 1;
+        const rippleR = (128 + rippleProgress * 102) * scale;
+        ctx.save();
+        ctx.strokeStyle = c2;
+        ctx.globalAlpha = (1 - rippleProgress) * (isSpeaking ? 0.38 : 0.18);
+        ctx.lineWidth = 2.5 * scale;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rippleR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const amp = (isSpeaking ? 13 : isWorking ? 9 : isMuted ? 2.5 : 6) * scale;
+      const baseR = (isMini ? 156 : 124) * scale + voicePulse * 0.65 * scale;
+
+      const gradA = ctx.createLinearGradient(cx - 140 * scale, cy - 140 * scale, cx + 140 * scale, cy + 140 * scale);
+      gradA.addColorStop(0, c3);
+      gradA.addColorStop(0.45, c2);
+      gradA.addColorStop(1, c1);
+
+      const gradB = ctx.createRadialGradient(cx - 42 * scale, cy - 48 * scale, 12 * scale, cx, cy, 165 * scale);
+      gradB.addColorStop(0, core);
+      gradB.addColorStop(0.32, c3);
+      gradB.addColorStop(0.75, c2);
+      gradB.addColorStop(1, c1);
+
+      drawBlob(ctx, cx, cy, baseR + 10 * scale, amp * 1.15, 1.0, 0.4, gradA, isMuted ? 0.4 : 0.54);
+      drawBlob(ctx, cx, cy, baseR, amp * 0.85, -1.2, 2.1, gradB, isMuted ? 0.72 : 0.88);
+
+      const sheenX = cx + (-28 + Math.cos(t * 0.9) * 14) * scale;
+      const sheenY = cy + (-32 + Math.sin(t * 1.1) * 12) * scale;
+      const sheenGrad = ctx.createRadialGradient(sheenX, sheenY, 8 * scale, cx, cy, baseR * 0.92);
+      sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0.78)');
+      sheenGrad.addColorStop(0.38, 'rgba(255, 255, 255, 0.18)');
+      sheenGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      drawBlob(ctx, cx, cy, baseR * 0.92, amp * 0.45, 0.8, 3.6, sheenGrad, isMuted ? 0.35 : 0.9);
+    }
+
+    function animate() {
+      const isMuted = state.muted || state.phase === 'muted';
+      const isSpeaking = !isMuted && state.phase === 'speaking';
+      const isWorking = !isMuted && state.phase === 'working';
+      t += isSpeaking ? 0.042 : isWorking ? 0.03 : isMuted ? 0.005 : 0.018;
+
+      renderOrbTo(mainCtx, mainCanvas.width, false);
+      renderOrbTo(miniCtx, miniCanvas.width, true);
+      requestAnimationFrame(animate);
+    }
+
+    renderMessages();
+    syncUI();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

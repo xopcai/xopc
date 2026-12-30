@@ -470,6 +470,14 @@
 "通话已暂停 · 点击重新连上" = "Call paused · Tap to reconnect";
 "重新连上" = "Reconnect";
 "插话打断" = "Interrupt";
+"停止回复" = "Stop reply";
+"对话" = "Chat";
+"挂断" = "End";
+"直接开口说话，随时可以打断" = "Speak anytime — interrupt naturally";
+"直接开口即可打断" = "Speak anytime to interrupt";
+"在对话流中查看" = "View in chat";
+"切换实时字幕" = "Toggle live captions";
+"点击返回声场" = "Tap to return to voice";
 "需要你确认继续" = "Confirm to continue";
 "允许继续" = "Allow";
 "正在说话" = "Speaking";
