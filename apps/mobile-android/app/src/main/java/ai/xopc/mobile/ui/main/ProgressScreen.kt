@@ -508,11 +508,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
               navigation.rememberSelection("automation-filter", next)
             },
           )
-          XopcHeaderIconButton(onClick = { onArrangeAutomation(null, "") }, accent = true,
-            modifier = Modifier.testTag("automation-create")) {
-            ActionIcon(R.drawable.action_add, contentDescription = stringResource(R.string.automation_new),
-              color = MaterialTheme.colorScheme.primary, size = XopcDesignTokens.IconHeader)
-          }
         } else if (page == "projects") {
           XopcHeaderIconButton(onClick = { openProjectEditor("create") }, accent = true,
             modifier = Modifier.testTag("project-create")) {

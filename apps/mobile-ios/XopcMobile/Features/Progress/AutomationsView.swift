@@ -11,8 +11,10 @@ struct AutomationsView: View {
     var onOpenSidebar: (() -> Void)?
     var onOpenDetail: ((String) -> Void)?
     var retapToken = 0
+    var tabBarClearance: CGFloat = 0
     var dockSearchQuery: String?
     var dockSearchClearance: CGFloat = 0
+    var onSearchOpenChange: ((Bool) -> Void)?
 
     @State private var items: [AutomationRecord] = []
     @AppStorage("navigation.automation-filter") private var filter = "all"
@@ -20,6 +22,7 @@ struct AutomationsView: View {
     @State private var searchText = ""
     @State private var searchOpen = false
     @State private var examplesOpen = false
+    @State private var pendingExamplePrompt: String?
     @State private var setupPrompt: String?
     @State private var editingAutomation: AutomationRecord?
     @State private var selectedAutomationID: String?
@@ -36,37 +39,78 @@ struct AutomationsView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            automationsList(for: filter)
-                .onChange(of: retapToken) { _, _ in
-                    if reduceMotion {
-                        proxy.scrollTo("automations-top", anchor: .top)
-                    } else {
-                        withAnimation { proxy.scrollTo("automations-top", anchor: .top) }
-                    }
+        VStack(spacing: 0) {
+            if !searchOpen, dockSearchQuery == nil, !activeSearchQuery.isEmpty {
+                HStack {
+                    ActiveSearchChip(
+                        query: activeSearchQuery,
+                        chipID: "automation-active-search-chip",
+                        clearID: "automation-active-search-clear",
+                        onEdit: {
+                            MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                                searchOpen = true
+                            }
+                        },
+                        onClear: { searchText = "" }
+                    )
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                .padding(.bottom, 8)
+            }
+            ScrollViewReader { proxy in
+                automationsList(for: filter)
+                    .onChange(of: retapToken) { _, _ in
+                        if reduceMotion {
+                            proxy.scrollTo("automations-top", anchor: .top)
+                        } else {
+                            withAnimation { proxy.scrollTo("automations-top", anchor: .top) }
+                        }
+                    }
+            }
         }
         .background(mobileTheme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if dockSearchQuery == nil {
-                PageBottomSearchBar(
-                    "搜索自动化",
+                BottomActionSearchBar(
+                    title: "搜索自动化",
                     expanded: $searchOpen,
                     query: $searchText,
-                    openID: "automation-open-search",
+                    hasTabBarBelow: onOpenSidebar != nil,
+                    searchButtonID: "automation-open-search",
                     inputID: "automation-search",
-                    clearID: "automation-search-clear",
-                    closeID: "automation-open-search-close"
-                )
+                    closeButtonID: "automation-open-search-close",
+                    onSubmit: collapseSearchKeepingFilter,
+                    onCollapse: collapseSearchKeepingFilter,
+                    onClose: closeSearchAndClear
+                ) {
+                    AutomationsDockActions(
+                        disabled: setupPrompt != nil,
+                        onOpenExamples: {
+                            collapseSearchKeepingFilter()
+                            examplesOpen = true
+                        },
+                        onCreate: {
+                            collapseSearchKeepingFilter()
+                            setupPrompt = ""
+                        }
+                    )
+                }
+                .padding(.bottom, tabBarClearance)
             } else {
                 Color.clear.frame(height: dockSearchClearance)
             }
         }
+        .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
+        .onDisappear { onSearchOpenChange?(false) }
         .task { await load() }
         .mobilePlainPageTitle(Text("自动化"))
-        .mobileSearchBack(dockSearchQuery == nil && (searchOpen || !activeSearchQuery.isEmpty)) {
-            searchOpen = false
-            searchText = ""
+        .mobileSearchBack(onOpenSidebar == nil && dockSearchQuery == nil && (searchOpen || !activeSearchQuery.isEmpty)) {
+            if searchOpen {
+                closeSearchAndClear()
+            } else {
+                searchText = ""
+            }
         }
         .toolbar {
             if let onOpenSidebar {
@@ -76,20 +120,33 @@ struct AutomationsView: View {
                 }
                 .mobileTransparentToolbarItem()
             }
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 filterMenuButton
-                MobileHeaderIconButton("新建自动化", systemImage: "plus", tone: .accent) {
-                    searchOpen = false
-                    setupPrompt = ""
-                }
-                .disabled(setupPrompt != nil)
-                .accessibilityIdentifier("automation-create-in-chat")
             }
             .mobileTransparentToolbarItem()
         }
         .navigationDestination(item: $selectedAutomationID) { id in
             AutomationDetailView(configuration: configuration, automationID: id, onOpenConversation: onOpenConversation,
                                  onChanged: { Task { await load() } })
+        }
+        .sheet(isPresented: $examplesOpen, onDismiss: {
+            if let prompt = pendingExamplePrompt {
+                pendingExamplePrompt = nil
+                setupPrompt = prompt
+            }
+        }) {
+            AutomationExamplesDrawerSheet(
+                onSelectPrompt: { prompt in
+                    pendingExamplePrompt = prompt
+                    examplesOpen = false
+                },
+                onCreateCustom: {
+                    pendingExamplePrompt = ""
+                    examplesOpen = false
+                }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(item: $editingAutomation, onDismiss: { Task { await load() } }) { automation in
             AutomationEditorView(configuration: configuration, existing: automation)
@@ -200,8 +257,8 @@ private extension AutomationsView {
                     automationRow(automation)
                 }
             }
-            if !isLoading, error == nil, pageFilter == "all", activeSearchQuery.isEmpty {
-                automationExamplesRows
+            if !isLoading, error == nil, items.isEmpty, pageFilter == "all", activeSearchQuery.isEmpty {
+                automationEmptyStateRow
             }
         }
         .listStyle(.plain)
@@ -212,6 +269,9 @@ private extension AutomationsView {
     private func automationRow(_ automation: AutomationRecord) -> some View {
         ZStack(alignment: .topTrailing) {
             Button {
+                if searchOpen {
+                    collapseSearchKeepingFilter()
+                }
                 if let onOpenDetail {
                     onOpenDetail(automation.id)
                 } else {
@@ -237,28 +297,65 @@ private extension AutomationsView {
                                   trailing: MobileDesignTokens.pagePaddingX))
     }
 
-    @ViewBuilder
-    private var automationExamplesRows: some View {
-        if items.isEmpty {
-            Text("你想安排什么？")
+    private var automationEmptyStateRow: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "clock.arrow.circlepath")
+                .font(.title2)
                 .foregroundStyle(mobileTheme.secondary)
-                .frame(maxWidth: .infinity).padding(.vertical, 16)
-                .listRowBackground(Color.clear).listRowSeparator(.hidden)
-        } else {
-            Button {
-                examplesOpen.toggle()
-            } label: {
-                Label("从这里开始", systemImage: examplesOpen ? "chevron.up" : "chevron.down")
-                    .font(.subheadline).foregroundStyle(mobileTheme.secondary)
-                    .frame(minHeight: 44)
+                .frame(width: 52, height: 52)
+                .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(16)))
+            Text("还没有自动化任务")
+                .font(.headline)
+                .foregroundStyle(mobileTheme.foreground)
+            Text("可以让 Ada 定时整理简报、跟进项目或提醒重要事项。点下方「示例」快速挑一个，或直接「新建」。")
+                .font(.footnote)
+                .foregroundStyle(mobileTheme.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 260)
+            HStack(spacing: 8) {
+                Button("浏览示例") {
+                    examplesOpen = true
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(mobileTheme.foreground)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(mobileTheme.panel, in: .capsule)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("automation-empty-browse-examples")
+
+                Button("新建自动化") {
+                    setupPrompt = ""
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(mobileTheme.action)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(mobileTheme.action.opacity(0.12), in: .capsule)
+                .buttonStyle(.plain)
+                .disabled(setupPrompt != nil)
+                .accessibilityIdentifier("automation-empty-create")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("automation-ideas-toggle")
-            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+            .padding(.top, 4)
         }
-        if items.isEmpty || examplesOpen {
-            AutomationExamples(scope: .workspace) { setupPrompt = $0 }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 44)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("automation-empty-state")
+    }
+
+    private func collapseSearchKeepingFilter() {
+        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            searchText = ""
         }
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = false }
+    }
+
+    private func closeSearchAndClear() {
+        searchText = ""
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = false }
     }
 
     private var filterOptions: [SegmentOption<String>] {
@@ -801,5 +898,42 @@ private struct AutomationInstructionView: View {
     private var displayedInstruction: String {
         guard !isExpanded, instruction.count > previewLimit else { return instruction }
         return String(instruction.prefix(previewLimit)).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+    }
+}
+
+private struct AutomationsDockActions: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    let disabled: Bool
+    let onOpenExamples: () -> Void
+    let onCreate: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: onOpenExamples) {
+                Label("示例", systemImage: "sparkles")
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .frame(height: MobileDockLayout.controlHeight - 8)
+                    .contentShape(.capsule)
+            }
+            .disabled(disabled)
+            .accessibilityIdentifier("automation-ideas-toggle")
+            Button(action: onCreate) {
+                Label("新建", systemImage: "plus")
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .frame(height: MobileDockLayout.controlHeight - 8)
+                    .foregroundStyle(mobileTheme.action)
+                    .background(mobileTheme.action.opacity(0.12), in: .capsule)
+            }
+            .disabled(disabled)
+            .accessibilityIdentifier("automation-create-in-chat")
+        }
+        .buttonStyle(.plain)
+        .font(.subheadline.weight(.semibold))
+        .padding(4)
+        .frame(height: MobileDockLayout.controlHeight)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("automation-capture-actions")
     }
 }

@@ -60,15 +60,28 @@ class AutomationScreensTest {
     composeTestRule.onNodeWithTag("automation-auto-2").assertDoesNotExist()
   }
 
-  @Test fun emptySchedulesOfferEditablePromptAndHideExamplesDuringSearch() {
+  @Test fun emptySchedulesOfferExamplesSheetAndBottomDockActions() {
     var draft = ""
+    var searchOpen by mutableStateOf(false)
     composeTestRule.setContent {
-      AutomationListContent(AutomationUiState(listLoaded = true), "gateway-1", {}, {}, searchOpen = true, onSchedule = { draft = it })
+      AutomationListContent(
+        AutomationUiState(listLoaded = true),
+        "gateway-1",
+        {},
+        {},
+        searchOpen = searchOpen,
+        onSearchOpenChange = { searchOpen = it },
+        onSchedule = { draft = it },
+      )
     }
+    composeTestRule.onNodeWithTag("automation-empty-state").assertExists()
+    composeTestRule.onNodeWithTag("automation-ideas-toggle").performClick()
+    composeTestRule.onNodeWithTag("automation-examples-sheet").assertExists()
     composeTestRule.onNodeWithTag("automation-idea-morning").performClick()
     assertEquals(composeTestRule.activity.getString(ai.xopc.mobile.R.string.automation_idea_morning_prompt), draft)
+    composeTestRule.onNodeWithTag("automation-open-search").performClick()
     composeTestRule.onNodeWithTag("automation-search").performTextInput("Unmatched")
-    composeTestRule.onNodeWithTag("automation-idea-morning").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("automation-empty-state").assertDoesNotExist()
   }
 
   @Test fun automationEditRequiresChangeAndShowsManagedScheduleRestriction() {

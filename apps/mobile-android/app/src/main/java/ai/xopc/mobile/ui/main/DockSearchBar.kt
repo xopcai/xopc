@@ -133,7 +133,7 @@ internal class TabDockSearch(private val tab: MobileTab) {
 
   fun isVisible(atRoot: Boolean, keyboardVisible: Boolean, overlayVisible: Boolean): Boolean =
     atRoot && tab != MobileTab.Conversations && tab != MobileTab.Ada && tab != MobileTab.Notes &&
-      !moreEditing && !overlayVisible && (open || !keyboardVisible)
+      tab != MobileTab.Automations && !moreEditing && !overlayVisible && (open || !keyboardVisible)
 
   fun close() {
     open = false

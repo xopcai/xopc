@@ -1,0 +1,3252 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-scheme="default">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>xopc 移动端 · 自动化页面重构原型（底部悬浮栏 + 示例 Drawer + Ada 对话创建）</title>
+  <style>
+    /* =========================================================================
+       xopc Design Tokens — Synced with DESIGN.md & packages/design-tokens
+       ========================================================================= */
+    :root {
+      --canvas: #F5F5F7;
+      --rail: #FAFAFB;
+      --panel: #FFFFFF;
+      --overlay: #FFFFFF;
+      --grouped: #F7F8FA;
+      --inset: #ECEDF1;
+      --hover: #EFEFF2;
+      --active: #E6E7EC;
+
+      --fg: #141518;
+      --fg-muted: #52555E;
+      --fg-subtle: #6B707B;
+      --fg-disabled: #9A9EA8;
+
+      --edge-subtle: #EFEFF1;
+      --edge: #E5E6EA;
+      --edge-strong: #CFD2D9;
+
+      --accent: #2C5FE8;
+      --accent-hover: #2353D6;
+      --accent-soft: #E9EFFD;
+      --accent-soft-2: #F0F5FF;
+      --accent-fg: #1F4FD1;
+      --on-accent: #FFFFFF;
+
+      --indigo: #5B57FF;
+      --success: #176141;
+      --success-soft: #E6F5EC;
+      --warning: #734600;
+      --warning-soft: #FFF2D2;
+      --danger: #A12632;
+      --danger-soft: #FDECEC;
+
+      --pill-bg: #FFFFFF;
+      --pill-shadow: 0 4px 16px rgba(20, 21, 24, 0.08), 0 1px 4px rgba(20, 21, 24, 0.05);
+      --card-shadow: 0 1px 2px rgba(20, 21, 24, 0.03);
+      --menu-shadow: 0 12px 32px rgba(20, 21, 24, 0.14), 0 2px 8px rgba(20, 21, 24, 0.06);
+      --drawer-scrim: rgba(16, 18, 24, 0.36);
+      --sheet-shadow: 0 -10px 36px rgba(20, 21, 24, 0.16);
+
+      /* Studio Chrome */
+      --studio-bg: #ECEEF2;
+      --studio-panel: #FFFFFF;
+      --studio-border: #DCDFE6;
+      --phone-bezel: #1B1D22;
+      --shadow-phone: 0 24px 60px rgba(20, 21, 24, 0.16), 0 4px 14px rgba(20, 21, 24, 0.08);
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+    }
+
+    [data-theme="dark"] {
+      --canvas: #141518;
+      --rail: #101114;
+      --panel: #1C1D22;
+      --overlay: #22242A;
+      --grouped: #18191E;
+      --inset: #272930;
+      --hover: #25272D;
+      --active: #2F323A;
+
+      --fg: #F3F4F6;
+      --fg-muted: #A8ACB6;
+      --fg-subtle: #8F94A0;
+      --fg-disabled: #5E636E;
+
+      --edge-subtle: #24262B;
+      --edge: #30333C;
+      --edge-strong: #434752;
+
+      --accent: #749AFF;
+      --accent-hover: #8DACFF;
+      --accent-soft: #1E2C4D;
+      --accent-soft-2: #19233C;
+      --accent-fg: #B8CEFF;
+      --on-accent: #0D1220;
+
+      --success: #66D89A;
+      --success-soft: #1A2F24;
+      --warning: #FFBC63;
+      --warning-soft: #352C22;
+      --danger: #FF8383;
+      --danger-soft: #382124;
+
+      --pill-bg: #23252C;
+      --pill-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      --card-shadow: none;
+      --menu-shadow: 0 18px 42px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      --drawer-scrim: rgba(0, 0, 0, 0.56);
+      --sheet-shadow: 0 -12px 40px rgba(0, 0, 0, 0.6);
+
+      --studio-bg: #0D0E11;
+      --studio-panel: #17191E;
+      --studio-border: #282B33;
+      --phone-bezel: #090A0D;
+      --shadow-phone: 0 28px 70px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    [data-scheme="porcelain"][data-theme="light"] {
+      --canvas: #F6F0E7;
+      --rail: #F1EAE1;
+      --panel: #FFFCF7;
+      --overlay: #FFFCF7;
+      --grouped: #F4EDE4;
+      --inset: #EBE2D8;
+      --hover: #EFE7DD;
+      --active: #E8D9CF;
+      --fg: #352E2A;
+      --fg-muted: #665B54;
+      --fg-subtle: #786C64;
+      --edge-subtle: #EFE7DE;
+      --edge: #E4DCD3;
+      --edge-strong: #D2C7BC;
+      --accent: #985D4D;
+      --accent-soft: #F3E4DC;
+      --accent-soft-2: #F7ECE6;
+      --accent-fg: #874F41;
+      --on-accent: #FFFCF7;
+      --pill-bg: #FFFCF7;
+    }
+
+    [data-scheme="porcelain"][data-theme="dark"] {
+      --canvas: #211C19;
+      --rail: #1D1916;
+      --panel: #2B2420;
+      --overlay: #332B26;
+      --grouped: #25201D;
+      --inset: #3B322C;
+      --hover: #352D28;
+      --active: #493A32;
+      --fg: #F3EAE1;
+      --fg-muted: #C5B5A8;
+      --fg-subtle: #A7988C;
+      --edge-subtle: #3A312B;
+      --edge: #4A3E35;
+      --edge-strong: #5E4F44;
+      --accent: #D4A08C;
+      --accent-soft: #44312A;
+      --accent-soft-2: #3A2A24;
+      --accent-fg: #E6BBA9;
+      --on-accent: #211C19;
+      --pill-bg: #322A25;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--studio-bg);
+      color: var(--fg);
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    button { font-family: inherit; color: inherit; cursor: pointer; }
+    input, textarea { font-family: inherit; color: inherit; }
+
+    /* =========================================================================
+       Studio Header
+       ========================================================================= */
+    .studio-header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: color-mix(in srgb, var(--studio-panel) 90%, transparent);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--studio-border);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .studio-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .studio-badge {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .studio-title {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+
+    .studio-sub {
+      font-size: 12px;
+      color: var(--fg-muted);
+    }
+
+    .studio-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .seg {
+      display: inline-flex;
+      background: var(--canvas);
+      border: 1px solid var(--studio-border);
+      padding: 3px;
+      border-radius: 10px;
+      gap: 2px;
+    }
+
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--fg-muted);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 10px;
+      border-radius: 7px;
+      transition: background 0.16s ease, color 0.16s ease;
+    }
+
+    .seg button.active {
+      background: var(--studio-panel);
+      color: var(--fg);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    .seg button:hover:not(.active) { color: var(--fg); }
+
+    /* =========================================================================
+       Studio Layout
+       ========================================================================= */
+    .studio-main {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+    }
+
+    .scenario-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 20px;
+      background: var(--studio-panel);
+      border: 1px solid var(--studio-border);
+      border-radius: 14px;
+      padding: 10px 14px;
+    }
+
+    .scenario-pills {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .scenario-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--fg-subtle);
+      margin-right: 4px;
+    }
+
+    .pill-btn {
+      border: 1px solid var(--studio-border);
+      background: var(--canvas);
+      color: var(--fg-muted);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 11px;
+      border-radius: 999px;
+      transition: all 0.16s ease;
+    }
+
+    .pill-btn:hover {
+      border-color: var(--edge-strong);
+      color: var(--fg);
+    }
+
+    .pill-btn.active {
+      background: var(--accent-soft);
+      border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+      color: var(--accent-fg);
+    }
+
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: minmax(370px, 412px) minmax(320px, 1fr);
+      gap: 28px;
+      align-items: start;
+      justify-content: center;
+    }
+
+    @media (max-width: 920px) {
+      .workspace-grid {
+        grid-template-columns: 1fr;
+        justify-items: center;
+      }
+      .studio-main { padding: 14px 12px 40px; }
+      .studio-header { padding: 10px 14px; }
+    }
+
+    /* =========================================================================
+       Phone Device Shell
+       ========================================================================= */
+    .phone-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      position: sticky;
+      top: 76px;
+    }
+
+    @media (max-width: 920px) {
+      .phone-stage { position: static; width: 100%; }
+    }
+
+    .phone-frame {
+      width: 390px;
+      max-width: calc(100vw - 24px);
+      height: 812px;
+      background: var(--phone-bezel);
+      border-radius: 46px;
+      padding: 10px;
+      box-shadow: var(--shadow-phone);
+      position: relative;
+      transition: box-shadow 0.2s ease;
+    }
+
+    .phone-screen {
+      width: 100%;
+      height: 100%;
+      background: var(--canvas);
+      border-radius: 36px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      user-select: none;
+    }
+
+    /* Status Bar */
+    .status-bar {
+      height: 44px;
+      padding: 12px 22px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg);
+      position: relative;
+      z-index: 25;
+      flex-shrink: 0;
+    }
+
+    .status-icons {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--fg);
+    }
+
+    .status-battery {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--fg);
+      color: var(--canvas);
+      line-height: 1.25;
+    }
+
+    /* =========================================================================
+       Page Header (Floating Style — Aligned with Notes & Automations)
+       ========================================================================= */
+    .app-header {
+      padding: 8px 16px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: relative;
+      z-index: 20;
+      flex-shrink: 0;
+    }
+
+    .hdr-circle-btn {
+      width: 42px;
+      height: 42px;
+      border-radius: 999px;
+      border: none;
+      background: var(--pill-bg);
+      color: var(--fg);
+      box-shadow: var(--pill-shadow);
+      display: grid;
+      place-items: center;
+      position: relative;
+      transition: transform 0.14s ease, background 0.16s ease, color 0.16s ease;
+    }
+
+    .hdr-circle-btn:active { transform: scale(0.94); }
+
+    .hdr-circle-btn.accent-active {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+
+    .hdr-filter-dot {
+      position: absolute;
+      top: 9px;
+      right: 9px;
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--accent);
+      border: 1.5px solid var(--accent-soft);
+    }
+
+    .hdr-center {
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .hdr-title {
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--fg);
+    }
+
+    /* Filter Dropdown */
+    .filter-dropdown-wrap { position: relative; }
+
+    .filter-menu {
+      position: absolute;
+      top: 50px;
+      right: 0;
+      width: 212px;
+      background: var(--overlay);
+      border-radius: 20px;
+      box-shadow: var(--menu-shadow);
+      padding: 6px;
+      z-index: 40;
+      opacity: 0;
+      transform: translateY(-6px) scale(0.96);
+      transform-origin: top right;
+      pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    .filter-menu.open {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      pointer-events: auto;
+    }
+
+    .filter-option {
+      width: 100%;
+      border: none;
+      background: transparent;
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      text-align: left;
+      transition: background 0.12s ease;
+    }
+
+    .filter-option:hover { background: var(--hover); }
+
+    .filter-check {
+      width: 18px;
+      height: 20px;
+      display: grid;
+      place-items: center;
+      color: var(--accent-fg);
+      flex-shrink: 0;
+    }
+
+    .filter-opt-title {
+      font-size: 14.5px;
+      font-weight: 500;
+      color: var(--fg);
+      line-height: 1.3;
+    }
+
+    .filter-opt-sub {
+      font-size: 12px;
+      color: var(--fg-subtle);
+      margin-top: 1px;
+    }
+
+    /* =========================================================================
+       Main Scroll Area & Automation Cards
+       ========================================================================= */
+    .list-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 14px 156px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      scrollbar-width: none;
+    }
+
+    .list-scroll::-webkit-scrollbar { display: none; }
+
+    /* Active Search / Filter Chip Row */
+    .active-chips-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 2px;
+    }
+
+    .active-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      border: none;
+      border-radius: 999px;
+      padding: 6px 10px 6px 12px;
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+
+    .active-chip-x {
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      display: grid;
+      place-items: center;
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+    }
+
+    /* Automation Card (Faithful to User Screenshot) */
+    .auto-card {
+      background: var(--panel);
+      border-radius: 20px;
+      padding: 15px 14px 15px 15px;
+      display: flex;
+      align-items: flex-start;
+      gap: 13px;
+      box-shadow: var(--card-shadow);
+      position: relative;
+      transition: transform 0.14s ease, background 0.16s ease;
+    }
+
+    [data-theme="dark"] .auto-card {
+      border: 1px solid var(--edge-subtle);
+    }
+
+    .auto-card.newly-added {
+      animation: cardArrive 0.45s cubic-bezier(0.2, 0.85, 0.3, 1);
+      box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent);
+    }
+
+    @keyframes cardArrive {
+      0% { opacity: 0; transform: translateY(-10px) scale(0.97); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .auto-icon-box {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: var(--inset);
+      color: var(--fg-muted);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    .auto-card.newly-added .auto-icon-box {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+
+    .auto-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .auto-title {
+      font-size: 15.5px;
+      font-weight: 500;
+      color: var(--fg);
+      line-height: 1.35;
+      letter-spacing: -0.01em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .auto-schedule {
+      font-size: 13px;
+      color: var(--fg-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .auto-status {
+      font-size: 13px;
+      font-weight: 500;
+      margin-top: 1px;
+    }
+
+    .auto-status.enabled { color: var(--accent-fg); }
+    .auto-status.paused { color: var(--fg-subtle); }
+    .auto-status.attention { color: var(--danger); }
+
+    .auto-next {
+      font-size: 12.5px;
+      color: var(--fg-subtle);
+      line-height: 1.4;
+      margin-top: 1px;
+    }
+
+    .auto-more-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: var(--fg-muted);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      margin-top: 2px;
+      transition: background 0.14s ease;
+    }
+
+    .auto-more-btn:hover { background: var(--hover); }
+
+    /* Card overflow menu */
+    .card-menu {
+      position: absolute;
+      top: 44px;
+      right: 12px;
+      width: 156px;
+      background: var(--overlay);
+      border-radius: 16px;
+      box-shadow: var(--menu-shadow);
+      padding: 5px;
+      z-index: 35;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      animation: menuPop 0.15s ease;
+    }
+
+    @keyframes menuPop {
+      from { opacity: 0; transform: scale(0.94) translateY(-4px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    .card-menu button {
+      border: none;
+      background: transparent;
+      border-radius: 11px;
+      padding: 9px 11px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13.5px;
+      color: var(--fg);
+      text-align: left;
+    }
+
+    .card-menu button:hover { background: var(--hover); }
+    .card-menu button.danger { color: var(--danger); }
+
+    /* Empty State */
+    .empty-state {
+      margin-top: 52px;
+      padding: 28px 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 10px;
+    }
+
+    .empty-icon {
+      width: 52px;
+      height: 52px;
+      border-radius: 16px;
+      background: var(--panel);
+      color: var(--fg-subtle);
+      display: grid;
+      place-items: center;
+      box-shadow: var(--card-shadow);
+      margin-bottom: 4px;
+    }
+
+    .empty-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--fg);
+    }
+
+    .empty-desc {
+      font-size: 13px;
+      color: var(--fg-muted);
+      max-width: 248px;
+      line-height: 1.5;
+    }
+
+    .empty-actions {
+      margin-top: 8px;
+      display: flex;
+      gap: 8px;
+    }
+
+    .empty-btn {
+      border: 1px solid var(--edge);
+      background: var(--panel);
+      color: var(--fg);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 8px 14px;
+      border-radius: 999px;
+    }
+
+    .empty-btn.primary {
+      background: var(--accent-soft);
+      border-color: transparent;
+      color: var(--accent-fg);
+    }
+
+    /* =========================================================================
+       Bottom Floating Action Dock — Aligned 1:1 with Notes (资料) Page!
+       ========================================================================= */
+    .bottom-dock-wrap {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 72px;
+      padding: 18px 14px 8px;
+      background: linear-gradient(
+        to bottom,
+        color-mix(in srgb, var(--canvas) 0%, transparent) 0%,
+        color-mix(in srgb, var(--canvas) 78%, transparent) 42%,
+        var(--canvas) 100%
+      );
+      z-index: 22;
+      pointer-events: none;
+    }
+
+    .bottom-dock-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      pointer-events: auto;
+      transition: all 0.22s cubic-bezier(0.2, 0.85, 0.25, 1);
+    }
+
+    /* Collapsed Dock: [ 🔍 ]  [ ✨ 示例 | (+ 新建) ] */
+    .dock-search-circle {
+      width: 48px;
+      height: 48px;
+      border-radius: 999px;
+      border: none;
+      background: var(--pill-bg);
+      color: var(--fg);
+      box-shadow: var(--pill-shadow);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      transition: transform 0.14s ease, background 0.16s ease, color 0.16s ease;
+    }
+
+    .dock-search-circle:active { transform: scale(0.93); }
+
+    .dock-search-circle.has-query {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+
+    .dock-capsule {
+      height: 48px;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      box-shadow: var(--pill-shadow);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .dock-ghost-btn {
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: var(--fg);
+      font-size: 14.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: background 0.14s ease, transform 0.12s ease;
+    }
+
+    .dock-ghost-btn:hover { background: var(--hover); }
+    .dock-ghost-btn:active { transform: scale(0.96); }
+
+    .dock-primary-btn {
+      height: 40px;
+      padding: 0 15px;
+      border-radius: 999px;
+      border: none;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      font-size: 14.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: background 0.14s ease, transform 0.12s ease;
+    }
+
+    .dock-primary-btn:hover {
+      background: color-mix(in srgb, var(--accent) 18%, var(--pill-bg));
+    }
+
+    .dock-primary-btn:active { transform: scale(0.96); }
+
+    /* Expanded Search State */
+    .dock-search-expanded {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      animation: searchMorph 0.2s cubic-bezier(0.2, 0.85, 0.25, 1);
+    }
+
+    @keyframes searchMorph {
+      from { opacity: 0.4; transform: scale(0.96); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    .dock-search-field {
+      flex: 1;
+      height: 48px;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      box-shadow: var(--pill-shadow);
+      padding: 0 10px 0 15px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .dock-search-field input {
+      flex: 1;
+      border: none;
+      outline: none;
+      background: transparent;
+      font-size: 15px;
+      color: var(--fg);
+      min-width: 0;
+    }
+
+    .dock-search-field input::placeholder { color: var(--fg-subtle); }
+
+    .dock-clear-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      border: none;
+      background: var(--inset);
+      color: var(--fg-muted);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    /* =========================================================================
+       Bottom 5-Tab Bar (Matches Android Screenshot)
+       ========================================================================= */
+    .bottom-tabs {
+      height: 72px;
+      padding: 6px 14px 18px;
+      background: var(--canvas);
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      align-items: center;
+      position: relative;
+      z-index: 23;
+      flex-shrink: 0;
+    }
+
+    .tab-item {
+      height: 42px;
+      border: none;
+      background: transparent;
+      color: var(--fg-muted);
+      display: grid;
+      place-items: center;
+      border-radius: 16px;
+      position: relative;
+      transition: background 0.16s ease, color 0.16s ease;
+    }
+
+    .tab-item.active {
+      background: color-mix(in srgb, var(--accent-soft) 72%, var(--panel));
+      color: var(--accent-fg);
+    }
+
+    .home-indicator {
+      position: absolute;
+      bottom: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 118px;
+      height: 4px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--fg) 18%, transparent);
+    }
+
+    /* =========================================================================
+       Examples Bottom Drawer (示例 Drawer)
+       ========================================================================= */
+    .drawer-scrim {
+      position: absolute;
+      inset: 0;
+      background: var(--drawer-scrim);
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+      z-index: 50;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease;
+    }
+
+    .drawer-scrim.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .examples-drawer {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      max-height: 78%;
+      background: var(--overlay);
+      border-radius: 26px 26px 0 0;
+      box-shadow: var(--sheet-shadow);
+      z-index: 55;
+      display: flex;
+      flex-direction: column;
+      transform: translateY(104%);
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      overflow: hidden;
+    }
+
+    .examples-drawer.open {
+      transform: translateY(0);
+    }
+
+    .drawer-handle-bar {
+      padding: 10px 0 4px;
+      display: flex;
+      justify-content: center;
+      flex-shrink: 0;
+      cursor: grab;
+    }
+
+    .drawer-handle {
+      width: 36px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--edge-strong);
+    }
+
+    .drawer-header {
+      padding: 8px 18px 10px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .drawer-title {
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--fg);
+      letter-spacing: -0.015em;
+    }
+
+    .drawer-subtitle {
+      font-size: 12.5px;
+      color: var(--fg-muted);
+      margin-top: 2px;
+    }
+
+    .drawer-close-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: none;
+      background: var(--inset);
+      color: var(--fg-muted);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .drawer-close-btn:hover { background: var(--active); color: var(--fg); }
+
+    .drawer-cats {
+      padding: 0 18px 10px;
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+    }
+
+    .drawer-cats::-webkit-scrollbar { display: none; }
+
+    .cat-chip {
+      border: 1px solid var(--edge);
+      background: transparent;
+      color: var(--fg-muted);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 5px 12px;
+      border-radius: 999px;
+      white-space: nowrap;
+      transition: all 0.14s ease;
+    }
+
+    .cat-chip.active {
+      background: var(--accent-soft);
+      border-color: transparent;
+      color: var(--accent-fg);
+    }
+
+    .drawer-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 2px 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      scrollbar-width: none;
+    }
+
+    .drawer-list::-webkit-scrollbar { display: none; }
+
+    .idea-card {
+      width: 100%;
+      border: 1px solid var(--edge-subtle);
+      background: var(--grouped);
+      border-radius: 17px;
+      padding: 13px 13px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-align: left;
+      transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease;
+    }
+
+    .idea-card:hover {
+      background: var(--hover);
+      border-color: var(--edge);
+    }
+
+    .idea-card:active { transform: scale(0.985); }
+
+    .idea-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: var(--panel);
+      color: var(--accent-fg);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      border: 1px solid var(--edge-subtle);
+    }
+
+    .idea-content {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .idea-top-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 3px;
+    }
+
+    .idea-title {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--fg);
+    }
+
+    .idea-cadence {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--fg-subtle);
+      background: var(--inset);
+      padding: 1px 7px;
+      border-radius: 999px;
+    }
+
+    .idea-desc {
+      font-size: 12.5px;
+      color: var(--fg-muted);
+      line-height: 1.4;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .idea-cta-arrow {
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .drawer-footer {
+      padding: 10px 18px 22px;
+      border-top: 1px solid var(--edge-subtle);
+      background: var(--overlay);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .drawer-footer-hint {
+      font-size: 12px;
+      color: var(--fg-subtle);
+    }
+
+    .drawer-custom-btn {
+      border: none;
+      background: transparent;
+      color: var(--accent-fg);
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 6px;
+      border-radius: 8px;
+    }
+
+    .drawer-custom-btn:hover { background: var(--accent-soft-2); }
+
+    /* =========================================================================
+       Ada Automation Setup Chat Overlay (ADA 对话创建)
+       ========================================================================= */
+    .ada-screen {
+      position: absolute;
+      inset: 0;
+      background: var(--canvas);
+      z-index: 65;
+      display: flex;
+      flex-direction: column;
+      transform: translateX(102%);
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ada-screen.open { transform: translateX(0); }
+
+    .ada-header {
+      padding: 8px 14px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--edge-subtle);
+      background: color-mix(in srgb, var(--canvas) 92%, transparent);
+      backdrop-filter: blur(12px);
+      flex-shrink: 0;
+    }
+
+    .ada-hdr-mid {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1px;
+    }
+
+    .ada-hdr-title-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 15.5px;
+      font-weight: 600;
+      color: var(--fg);
+    }
+
+    .ada-dot-ring {
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      border: 2.2px solid var(--fg);
+      border-top-color: var(--accent);
+      display: inline-block;
+    }
+
+    .ada-hdr-sub {
+      font-size: 11px;
+      color: var(--fg-subtle);
+    }
+
+    .ada-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      scrollbar-width: none;
+    }
+
+    .ada-messages::-webkit-scrollbar { display: none; }
+
+    .ada-context-banner {
+      align-self: center;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      font-size: 11.5px;
+      color: var(--fg-muted);
+    }
+
+    .ada-welcome {
+      margin: 24px 8px 8px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .ada-welcome-badge {
+      width: 44px;
+      height: 44px;
+      border-radius: 15px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      display: grid;
+      place-items: center;
+      margin-bottom: 2px;
+    }
+
+    .ada-welcome h3 {
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--fg);
+    }
+
+    .ada-welcome p {
+      font-size: 13px;
+      color: var(--fg-muted);
+      max-width: 268px;
+      line-height: 1.5;
+    }
+
+    .ada-quick-ideas {
+      width: 100%;
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .ada-quick-idea-btn {
+      width: 100%;
+      border: 1px solid var(--edge);
+      background: var(--panel);
+      border-radius: 14px;
+      padding: 11px 13px;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--fg);
+    }
+
+    .ada-quick-idea-btn:hover { background: var(--hover); }
+
+    /* Chat Bubbles */
+    .msg-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      animation: msgFade 0.22s ease;
+    }
+
+    @keyframes msgFade {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .msg-row.user { align-items: flex-end; }
+    .msg-row.ada { align-items: flex-start; }
+
+    .msg-bubble {
+      max-width: 86%;
+      padding: 11px 14px;
+      border-radius: 18px;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .msg-row.user .msg-bubble {
+      background: var(--accent);
+      color: var(--on-accent);
+      border-bottom-right-radius: 6px;
+    }
+
+    .msg-row.ada .msg-bubble {
+      background: var(--panel);
+      color: var(--fg);
+      border: 1px solid var(--edge-subtle);
+      border-bottom-left-radius: 6px;
+    }
+
+    .msg-sender {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--fg-subtle);
+      padding: 0 4px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    /* Quick Reply Chips inside Ada Chat */
+    .quick-replies {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 2px;
+      max-width: 92%;
+    }
+
+    .quick-reply-chip {
+      border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--edge));
+      background: var(--accent-soft-2);
+      color: var(--accent-fg);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 999px;
+      transition: all 0.14s ease;
+    }
+
+    .quick-reply-chip:hover {
+      background: var(--accent-soft);
+    }
+
+    /* Automation Draft Preview Card inside Ada */
+    .draft-preview-card {
+      width: 100%;
+      max-width: 94%;
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 18px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: var(--card-shadow);
+    }
+
+    .draft-preview-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .draft-badge {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent-fg);
+      background: var(--accent-soft);
+      padding: 3px 8px;
+      border-radius: 999px;
+    }
+
+    .draft-badge.done {
+      color: var(--success);
+      background: var(--success-soft);
+    }
+
+    .draft-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--fg);
+    }
+
+    .draft-meta-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      background: var(--grouped);
+      border-radius: 12px;
+      padding: 10px 11px;
+      font-size: 12.5px;
+      color: var(--fg-muted);
+    }
+
+    .draft-meta-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    .draft-meta-row span {
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    .draft-meta-row strong {
+      color: var(--fg);
+      font-weight: 500;
+      text-align: right;
+      line-height: 1.45;
+    }
+
+    .draft-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .draft-confirm-btn {
+      flex: 1;
+      border: none;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 13.5px;
+      font-weight: 600;
+      padding: 10px 14px;
+      border-radius: 12px;
+      transition: background 0.14s ease, transform 0.12s ease;
+    }
+
+    .draft-confirm-btn:hover { background: var(--accent-hover); }
+    .draft-confirm-btn:active { transform: scale(0.98); }
+
+    .draft-secondary-btn {
+      border: 1px solid var(--edge);
+      background: transparent;
+      color: var(--fg);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 10px 12px;
+      border-radius: 12px;
+    }
+
+    /* Typing Indicator */
+    .typing-dots {
+      display: inline-flex;
+      gap: 4px;
+      padding: 4px 2px;
+    }
+
+    .typing-dots span {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--fg-subtle);
+      animation: dotPulse 1.1s infinite ease-in-out;
+    }
+
+    .typing-dots span:nth-child(2) { animation-delay: 0.18s; }
+    .typing-dots span:nth-child(3) { animation-delay: 0.36s; }
+
+    @keyframes dotPulse {
+      0%, 80%, 100% { opacity: 0.3; transform: scale(0.85); }
+      40% { opacity: 1; transform: scale(1); }
+    }
+
+    /* Ada Composer */
+    .ada-composer-wrap {
+      padding: 8px 12px 24px;
+      background: var(--canvas);
+      border-top: 1px solid var(--edge-subtle);
+      flex-shrink: 0;
+    }
+
+    .ada-prefill-hint {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--accent-fg);
+      background: var(--accent-soft-2);
+      border-radius: 10px;
+      padding: 6px 10px;
+      margin-bottom: 8px;
+    }
+
+    .ada-composer {
+      background: var(--pill-bg);
+      border-radius: 24px;
+      box-shadow: var(--pill-shadow);
+      padding: 6px 6px 6px 14px;
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+    }
+
+    .ada-composer textarea {
+      flex: 1;
+      border: none;
+      outline: none;
+      background: transparent;
+      font-size: 14.5px;
+      line-height: 1.4;
+      color: var(--fg);
+      resize: none;
+      max-height: 96px;
+      padding: 6px 0;
+    }
+
+    .ada-composer textarea::placeholder { color: var(--fg-subtle); }
+
+    .ada-send-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 999px;
+      border: none;
+      background: var(--accent);
+      color: var(--on-accent);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      transition: opacity 0.14s ease, transform 0.12s ease;
+    }
+
+    .ada-send-btn:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+
+    .ada-send-btn:not(:disabled):active { transform: scale(0.92); }
+
+    /* Toast inside phone */
+    .phone-toast {
+      position: absolute;
+      top: 100px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      background: var(--fg);
+      color: var(--canvas);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 8px 14px;
+      border-radius: 999px;
+      z-index: 80;
+      opacity: 0;
+      pointer-events: none;
+      white-space: nowrap;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    .phone-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* =========================================================================
+       Right Spec / Annotation Panel
+       ========================================================================= */
+    .spec-column {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      width: 100%;
+    }
+
+    .spec-card {
+      background: var(--studio-panel);
+      border: 1px solid var(--studio-border);
+      border-radius: 16px;
+      padding: 18px 20px;
+    }
+
+    .spec-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .spec-h2 {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .spec-tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+
+    .diff-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    .diff-table th {
+      text-align: left;
+      font-weight: 600;
+      color: var(--fg-subtle);
+      padding: 7px 8px;
+      border-bottom: 1px solid var(--studio-border);
+    }
+
+    .diff-table td {
+      padding: 9px 8px;
+      border-bottom: 1px solid var(--edge-subtle);
+      vertical-align: top;
+      color: var(--fg-muted);
+      line-height: 1.45;
+    }
+
+    .diff-table tr:last-child td { border-bottom: none; }
+    .diff-table td:first-child { color: var(--fg); font-weight: 500; white-space: nowrap; }
+
+    .inline-pill-preview {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--canvas);
+      border: 1px solid var(--edge);
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      color: var(--fg);
+      font-weight: 500;
+    }
+
+    .mode-switch-box {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--canvas);
+      border: 1px solid var(--studio-border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+
+    .mode-option {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      cursor: pointer;
+    }
+
+    .mode-option input {
+      margin-top: 3px;
+      accent-color: var(--accent);
+    }
+
+    .mode-opt-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg);
+    }
+
+    .mode-opt-desc {
+      font-size: 12px;
+      color: var(--fg-muted);
+      line-height: 1.45;
+    }
+
+    .flow-steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+
+    .flow-step {
+      background: var(--canvas);
+      border: 1px solid var(--studio-border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+
+    .flow-step-num {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent-fg);
+      margin-bottom: 4px;
+    }
+
+    .flow-step-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg);
+      margin-bottom: 3px;
+    }
+
+    .flow-step-desc {
+      font-size: 12px;
+      color: var(--fg-muted);
+      line-height: 1.45;
+    }
+
+    .notes-ref-compare {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    @media (max-width: 560px) {
+      .notes-ref-compare { grid-template-columns: 1fr; }
+    }
+
+    .mini-dock-card {
+      background: var(--canvas);
+      border: 1px solid var(--studio-border);
+      border-radius: 13px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .mini-dock-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--fg-subtle);
+      align-self: flex-start;
+    }
+
+    .mini-dock-mock {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      transform: scale(0.9);
+      pointer-events: none;
+    }
+
+    .event-log {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--fg-muted);
+      background: var(--canvas);
+      border: 1px solid var(--studio-border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      max-height: 126px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .event-line {
+      display: flex;
+      gap: 8px;
+    }
+
+    .event-time { color: var(--fg-subtle); flex-shrink: 0; }
+    .event-text { color: var(--fg); }
+
+    .phone-caption {
+      font-size: 12px;
+      color: var(--fg-subtle);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <!-- Studio Header -->
+  <header class="studio-header">
+    <div class="studio-brand">
+      <div class="studio-badge">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+          <path d="M3 3v5h5"/>
+          <path d="M12 7v5l3 2"/>
+        </svg>
+      </div>
+      <div>
+        <div class="studio-title">自动化页面重构原型 · 对齐「资料」底部悬浮栏</div>
+        <div class="studio-sub">底部搜索 + 示例 / 新建胶囊 · 示例 Bottom Drawer · Ada 对话直达创建</div>
+      </div>
+    </div>
+
+    <div class="studio-controls">
+      <div class="seg" role="group" aria-label="Theme">
+        <button id="btn-light" class="active" onclick="setTheme('light')">浅色</button>
+        <button id="btn-dark" onclick="setTheme('dark')">深色</button>
+      </div>
+      <div class="seg" role="group" aria-label="Scheme">
+        <button id="btn-default" class="active" onclick="setScheme('default')">Default</button>
+        <button id="btn-porcelain" onclick="setScheme('porcelain')">Porcelain</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="studio-main">
+    <!-- Quick Scenario Switcher -->
+    <div class="scenario-strip">
+      <div class="scenario-pills">
+        <span class="scenario-label">快速预览状态：</span>
+        <button class="pill-btn active" data-scene="list" onclick="jumpScene('list')">① 默认列表态</button>
+        <button class="pill-btn" data-scene="search" onclick="jumpScene('search')">② 底部搜索展开</button>
+        <button class="pill-btn" data-scene="drawer" onclick="jumpScene('drawer')">③ 示例 Drawer</button>
+        <button class="pill-btn" data-scene="ada-idea" onclick="jumpScene('ada-idea')">④ 点击示例 → Ada 创建</button>
+        <button class="pill-btn" data-scene="ada-blank" onclick="jumpScene('ada-blank')">⑤ 点击新建 → Ada 自由创建</button>
+        <button class="pill-btn" data-scene="empty" onclick="jumpScene('empty')">⑥ 空列表态</button>
+      </div>
+      <button class="pill-btn" onclick="resetPrototype()">重置数据</button>
+    </div>
+
+    <div class="workspace-grid">
+      <!-- Left: Interactive Mobile Phone -->
+      <section class="phone-stage">
+        <div class="phone-frame">
+          <div class="phone-screen" id="phone-screen">
+            <!-- Status Bar -->
+            <div class="status-bar">
+              <span>05:12</span>
+              <div class="status-icons">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>
+                <span class="status-battery">70</span>
+              </div>
+            </div>
+
+            <!-- Toast -->
+            <div class="phone-toast" id="phone-toast"></div>
+
+            <!-- Top Floating Header -->
+            <div class="app-header">
+              <button class="hdr-circle-btn" aria-label="打开侧边栏" onclick="showToast('打开侧边栏抽屉'); logEvent('Header: 点击侧边栏菜单')">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <line x1="4" y1="7" x2="20" y2="7"/>
+                  <line x1="4" y1="12" x2="20" y2="12"/>
+                  <line x1="4" y1="17" x2="20" y2="17"/>
+                </svg>
+              </button>
+
+              <div class="hdr-center">
+                <span class="hdr-title">自动化</span>
+              </div>
+
+              <div class="filter-dropdown-wrap">
+                <button class="hdr-circle-btn" id="filter-btn" aria-label="筛选自动化" onclick="toggleFilterMenu(event)">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <line x1="4" y1="7" x2="20" y2="7"/>
+                    <line x1="7" y1="12" x2="17" y2="12"/>
+                    <line x1="10" y1="17" x2="14" y2="17"/>
+                  </svg>
+                  <span class="hdr-filter-dot" id="filter-dot" style="display:none;"></span>
+                </button>
+                <div class="filter-menu" id="filter-menu"></div>
+              </div>
+            </div>
+
+            <!-- Main Scroll List -->
+            <div class="list-scroll" id="automation-list" onclick="closeAllMenus()"></div>
+
+            <!-- Floating Bottom Action Dock (Notes-aligned BottomActionSearchBar) -->
+            <div class="bottom-dock-wrap" id="bottom-dock-wrap">
+              <div class="bottom-dock-row" id="bottom-dock-row"></div>
+            </div>
+
+            <!-- Bottom 5-Tab Bar -->
+            <nav class="bottom-tabs" aria-label="底部导航">
+              <button class="tab-item" aria-label="对话" onclick="showToast('切换到「对话」'); logEvent('Tab: 对话')">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+                  <circle cx="9.5" cy="11.5" r="0.8" fill="currentColor"/>
+                  <circle cx="12.5" cy="11.5" r="0.8" fill="currentColor"/>
+                  <circle cx="15.5" cy="11.5" r="0.8" fill="currentColor"/>
+                </svg>
+              </button>
+              <button class="tab-item" aria-label="Ada" onclick="openAdaChat(null); logEvent('Tab: 进入 Ada')">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                  <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="2.1"/>
+                  <path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5" stroke="var(--accent)" stroke-width="2.3" stroke-linecap="round"/>
+                </svg>
+              </button>
+              <button class="tab-item" aria-label="资料" onclick="showToast('「资料」页作为本次样式参考'); logEvent('Tab: 资料')">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <polyline points="14 2 14 8 20 8"/>
+                </svg>
+              </button>
+              <button class="tab-item active" aria-label="自动化">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                  <path d="M3 3v5h5"/>
+                  <path d="M12 7v5l3 2"/>
+                </svg>
+              </button>
+              <button class="tab-item" aria-label="更多" onclick="showToast('切换到「更多」'); logEvent('Tab: 更多')">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                  <circle cx="8" cy="8" r="2.1"/>
+                  <circle cx="16" cy="8" r="2.1"/>
+                  <circle cx="8" cy="16" r="2.1"/>
+                  <circle cx="16" cy="16" r="2.1"/>
+                </svg>
+              </button>
+              <div class="home-indicator"></div>
+            </nav>
+
+            <!-- Examples Bottom Drawer -->
+            <div class="drawer-scrim" id="drawer-scrim" onclick="closeExamplesDrawer()"></div>
+            <section class="examples-drawer" id="examples-drawer" aria-label="自动化示例">
+              <div class="drawer-handle-bar" onclick="closeExamplesDrawer()">
+                <div class="drawer-handle"></div>
+              </div>
+              <div class="drawer-header">
+                <div>
+                  <div class="drawer-title">从示例开始</div>
+                  <div class="drawer-subtitle">点选模板，直接进入 Ada 对话配置时间与细节</div>
+                </div>
+                <button class="drawer-close-btn" aria-label="关闭示例抽屉" onclick="closeExamplesDrawer()">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                    <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                  </svg>
+                </button>
+              </div>
+              <div class="drawer-cats" id="drawer-cats"></div>
+              <div class="drawer-list" id="drawer-list"></div>
+              <div class="drawer-footer">
+                <span class="drawer-footer-hint">没找到合适的场景？</span>
+                <button class="drawer-custom-btn" onclick="closeExamplesDrawer(); openAdaChat(null);">
+                  直接和 Ada 描述需求
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
+              </div>
+            </section>
+
+            <!-- Ada Chat Creation Overlay -->
+            <section class="ada-screen" id="ada-screen" aria-label="Ada 创建自动化对话">
+              <div class="status-bar">
+                <span>05:12</span>
+                <div class="status-icons">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16"/></svg>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>
+                  <span class="status-battery">70</span>
+                </div>
+              </div>
+
+              <div class="ada-header">
+                <button class="hdr-circle-btn" style="width:38px;height:38px;" aria-label="返回自动化" onclick="closeAdaChat()">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>
+                  </svg>
+                </button>
+                <div class="ada-hdr-mid">
+                  <div class="ada-hdr-title-row">
+                    <span class="ada-dot-ring"></span>
+                    <span>Ada · 创建自动化</span>
+                  </div>
+                  <div class="ada-hdr-sub" id="ada-hdr-sub">对话配置定时任务</div>
+                </div>
+                <button class="hdr-circle-btn" style="width:38px;height:38px;" aria-label="打开示例库" title="切换示例" onclick="closeAdaChat(); setTimeout(openExamplesDrawer, 180);">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"/>
+                    <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/>
+                  </svg>
+                </button>
+              </div>
+
+              <div class="ada-messages" id="ada-messages"></div>
+
+              <div class="ada-composer-wrap">
+                <div class="ada-prefill-hint" id="ada-prefill-hint" style="display:none;">
+                  <span>已预填示例指令，可直接发送或修改细节</span>
+                  <button style="border:none;background:none;color:var(--accent-fg);font-weight:600;font-size:11.5px;" onclick="clearComposer()">清空</button>
+                </div>
+                <div class="ada-composer">
+                  <textarea id="ada-input" rows="1" placeholder="告诉 Ada 想定时做什么…" oninput="autoResizeInput(this); updateSendState();" onkeydown="handleComposerKey(event)"></textarea>
+                  <button class="ada-send-btn" id="ada-send-btn" disabled aria-label="发送" onclick="sendAdaMessage()">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="home-indicator"></div>
+            </section>
+          </div>
+        </div>
+        <div class="phone-caption">可直接点击操作：搜索 / 示例 Drawer / 新建 / Ada 对话完成创建并回写列表</div>
+      </section>
+
+      <!-- Right: Design Spec, Comparison & Interactive Settings -->
+      <aside class="spec-column">
+        <!-- Dock Visual Alignment Card -->
+        <div class="spec-card">
+          <div class="spec-card-header">
+            <h2 class="spec-h2">底部悬浮操作栏对齐（资料 vs 自动化）</h2>
+            <span class="spec-tag">复用 BottomActionSearchBar</span>
+          </div>
+          <div class="notes-ref-compare">
+            <div class="mini-dock-card">
+              <span class="mini-dock-label">参考：资料页（Notes）</span>
+              <div class="mini-dock-mock">
+                <div class="dock-search-circle">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                </div>
+                <div class="dock-capsule">
+                  <div class="dock-ghost-btn">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+                    录音
+                  </div>
+                  <div class="dock-primary-btn">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                    新建笔记
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="mini-dock-card" style="border-color: color-mix(in srgb, var(--accent) 35%, var(--studio-border));">
+              <span class="mini-dock-label" style="color: var(--accent-fg);">新方案：自动化页（Automations）</span>
+              <div class="mini-dock-mock">
+                <div class="dock-search-circle">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                </div>
+                <div class="dock-capsule">
+                  <div class="dock-ghost-btn">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"/></svg>
+                    示例
+                  </div>
+                  <div class="dock-primary-btn">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    新建
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Example Click Strategy Toggle -->
+        <div class="spec-card">
+          <div class="spec-card-header">
+            <h2 class="spec-h2">交互模式可切换：点击示例进入 Ada</h2>
+            <span class="spec-tag">可即时体验对比</span>
+          </div>
+          <div class="mode-switch-box">
+            <label class="mode-option">
+              <input type="radio" name="idea-mode" value="autosend" checked onchange="setIdeaLaunchMode('autosend')" />
+              <div>
+                <div class="mode-opt-title">模式 A：点击后直接发送给 Ada（推荐 · 一步到位）</div>
+                <div class="mode-opt-desc">收起 Drawer 并立即进入 Ada 对话，自动发出示例指令，Ada 马上给出时间选项快捷回复，用户点选即可确认创建。</div>
+              </div>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="idea-mode" value="prefill" onchange="setIdeaLaunchMode('prefill')" />
+              <div>
+                <div class="mode-opt-title">模式 B：填入 Ada 输入框待用户发送（与现有 iOS 一致）</div>
+                <div class="mode-opt-desc">收起 Drawer 进入 Ada 对话，示例指令预填在输入框，方便先修改关键词或时间后再点发送。</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Before vs After Table -->
+        <div class="spec-card">
+          <div class="spec-card-header">
+            <h2 class="spec-h2">改版前后结构对比</h2>
+          </div>
+          <table class="diff-table">
+            <thead>
+              <tr>
+                <th>区域</th>
+                <th>现状（Before）</th>
+                <th>优化方案（After）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>顶部导航</td>
+                <td>左侧菜单 + 居中「自动化」+ 右侧筛选与 <code>+</code> 两个按钮</td>
+                <td>保留「自动化」与右侧「筛选」单按钮，移除顶部 <code>+</code>，减少头部拥挤且把高频新建移至拇指区</td>
+              </tr>
+              <tr>
+                <td>示例入口</td>
+                <td>列表底部内联文字链「从这些示例开始 ⌄」，列表变长后被埋到底部，展开时也推挤列表</td>
+                <td>常驻底部胶囊「✨ 示例」，无论列表长短一键唤起 Bottom Drawer，带分类筛选与模板预览</td>
+              </tr>
+              <tr>
+                <td>底部搜索</td>
+                <td>全宽固定「搜索自动化」大条，占据底部所有操作位</td>
+                <td>复用 <code>BottomActionSearchBar</code>：默认态收起为圆形 🔍 + 胶囊（示例 | 新建）；点击 🔍 平滑展开为全宽搜索条 + 关闭 ×</td>
+              </tr>
+              <tr>
+                <td>创建闭环</td>
+                <td>入口分散在右上角 <code>+</code> 与列表底部折叠示例</td>
+                <td>「示例」和「新建」收拢在同一主操作胶囊内，点击后均无缝进入 Ada 自动化配置对话，确认后直接写回列表</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- End-to-End Flow Steps -->
+        <div class="spec-card">
+          <div class="spec-card-header">
+            <h2 class="spec-h2">核心交互闭环</h2>
+          </div>
+          <div class="flow-steps">
+            <div class="flow-step">
+              <div class="flow-step-num">STEP 01</div>
+              <div class="flow-step-title">点「示例」唤起 Drawer</div>
+              <div class="flow-step-desc">底部半屏抽屉滑出，按场景分类展示精选自动化模板。</div>
+            </div>
+            <div class="flow-step">
+              <div class="flow-step-num">STEP 02</div>
+              <div class="flow-step-title">点选模板直达 Ada</div>
+              <div class="flow-step-desc">自动收起抽屉并进入 Ada 创建会话，免去手动组织提示词。</div>
+            </div>
+            <div class="flow-step">
+              <div class="flow-step-num">STEP 03</div>
+              <div class="flow-step-title">Ada 确认频率与细节</div>
+              <div class="flow-step-desc">Ada 追问关键时间并提供快捷选项，一两步即可生成配置卡片。</div>
+            </div>
+            <div class="flow-step">
+              <div class="flow-step-num">STEP 04</div>
+              <div class="flow-step-title">确认启用并回写列表</div>
+              <div class="flow-step-desc">点击确认后立即创建并启用，返回自动化页即可高亮看到新任务。</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Event Log -->
+        <div class="spec-card">
+          <div class="spec-card-header">
+            <h2 class="spec-h2">实时交互日志</h2>
+            <button class="pill-btn" style="padding:3px 9px;font-size:11px;" onclick="clearLog()">清空</button>
+          </div>
+          <div class="event-log" id="event-log"></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <script>
+    /* =========================================================================
+       Data & State
+       ========================================================================= */
+    const INITIAL_AUTOMATIONS = [
+      {
+        id: 'auto-1',
+        name: 'Proactive pulse digest flush',
+        schedule: '每 4 小时',
+        status: 'enabled',
+        nextRun: '2026年12月30日 下午 7:17:03',
+        isNew: false,
+      },
+      {
+        id: 'auto-2',
+        name: '提交全部改动并发布 xopc 五端',
+        schedule: '仅执行一次 · 2026年12月23日 上午2:00',
+        status: 'paused',
+        nextRun: null,
+        isNew: false,
+      },
+      {
+        id: 'auto-3',
+        name: 'Personal AI attention checks',
+        schedule: '每 1 分钟',
+        status: 'enabled',
+        nextRun: '2026年12月30日 下午 5:12:39',
+        isNew: false,
+      },
+    ];
+
+    const IDEA_CATEGORIES = [
+      { id: 'all', label: '全部' },
+      { id: 'briefing', label: '效率简报' },
+      { id: 'project', label: '项目跟进' },
+      { id: 'reminder', label: '周期提醒' },
+    ];
+
+    const AUTOMATION_IDEAS = [
+      {
+        id: 'morning',
+        category: 'briefing',
+        title: '晨间简报',
+        cadence: '每天',
+        summary: '梳理当天到期、逾期的任务和项目进展，列出今天的重点。',
+        prompt: '每天早上帮我梳理当天到期、逾期的任务和项目进展，列出今天的重点。请先问我几点执行。',
+        icon: 'sun',
+        adaAsk: '好的，我来帮你配置「晨间简报」，每天汇总到期任务、项目进展和今日重点。你希望每天几点推送给你？',
+        quickReplies: ['每天早上 8:30', '工作日早上 9:00', '每天早上 9:30'],
+        defaultSchedule: '工作日 09:00',
+        defaultNextRun: '2026年12月31日 上午 9:00:00',
+      },
+      {
+        id: 'weekly',
+        category: 'briefing',
+        title: '每周工作回顾',
+        cadence: '每周五',
+        summary: '总结本周完成的任务与成果，整理未解决事项并规划下周重点。',
+        prompt: '每周五帮我回顾本周完成的任务和项目进展，整理未解决的问题，建议下周的重点。请先问我几点执行。',
+        icon: 'doc',
+        adaAsk: '没问题！我会在每周五自动生成「每周工作回顾」，汇总本周进展与下周建议。每周五几点发给你比较合适？',
+        quickReplies: ['每周五下午 5:00', '每周五下午 6:00', '每周日晚上 8:00'],
+        defaultSchedule: '每周五 17:00',
+        defaultNextRun: '2027年1月1日 下午 5:00:00',
+      },
+      {
+        id: 'project',
+        category: 'project',
+        title: '项目进展跟进',
+        cadence: '定期',
+        summary: '找出项目中的延期、阻塞和需要你决策的关键事项。',
+        prompt: '定期帮我检查项目进度，整理延期、阻塞和需要我决策的事项。请先问我关注哪个项目、多久检查一次，以及几点执行。',
+        icon: 'folder',
+        adaAsk: '好的，我可以定期帮你巡检项目风险与阻塞项。你希望重点关注哪个项目、多久检查一次？',
+        quickReplies: ['关注 xopc · 每周一上午 10:00', '所有活跃项目 · 每周三下午 3:00', '关注 xopc · 每天下午 6:00'],
+        defaultSchedule: '每周一 10:00',
+        defaultNextRun: '2027年1月4日 上午 10:00:00',
+      },
+      {
+        id: 'reminder',
+        category: 'reminder',
+        title: '重要事项提醒',
+        cadence: '单次 / 重复',
+        summary: '给容易忘记的事加一个精准的一次性或周期提醒。',
+        prompt: '我想安排一个重要事项提醒。请先问我需要提醒什么、什么时候提醒，以及是否重复。',
+        icon: 'bell',
+        adaAsk: '好的！请告诉我你想提醒什么事情、什么时间触发，以及需要只提醒一次还是定期重复？',
+        quickReplies: ['今晚 9 点提醒提交周报（单次）', '每月 1 号上午 10 点提醒核对账单', '明天上午 10 点提醒联系设计师'],
+        defaultSchedule: '每月 1 日 10:00',
+        defaultNextRun: '2027年1月1日 上午 10:00:00',
+      },
+      {
+        id: 'health-check',
+        category: 'project',
+        title: '自动化异常巡检',
+        cadence: '每周一',
+        summary: '检查最近失败或超时的自动化任务，汇总原因并给出处理建议。',
+        prompt: '每周一上午 10 点，检查最近失败或超时的自动化任务，汇总原因并给出处理建议。',
+        icon: 'shield',
+        adaAsk: '收到！这个任务已经很清晰了：每周一上午 10 点巡检失败或超时的自动化并给出修复建议。需要直接按这个时间创建吗？',
+        quickReplies: ['就按每周一上午 10:00 创建', '改成每天上午 9:30 巡检'],
+        defaultSchedule: '每周一 10:00',
+        defaultNextRun: '2027年1月4日 上午 10:00:00',
+      },
+      {
+        id: 'evening',
+        category: 'briefing',
+        title: '晚间复盘与明日清单',
+        cadence: '工作日',
+        summary: '盘点今日已完成任务，顺延未完成项并整理明日待办清单。',
+        prompt: '每个工作日晚上帮我回顾今天的任务完成情况，把未完成的整理到明天清单里。请先问我几点执行。',
+        icon: 'moon',
+        adaAsk: '好的，我会在工作日晚上帮你做今日复盘并整理明日清单。你通常晚上几点收尾？',
+        quickReplies: ['工作日晚上 6:30', '工作日晚上 8:00', '每天晚上 9:00'],
+        defaultSchedule: '工作日 18:30',
+        defaultNextRun: '2026年12月30日 下午 6:30:00',
+      },
+    ];
+
+    const state = {
+      automations: structuredClone(INITIAL_AUTOMATIONS),
+      filter: 'all', // all | enabled | paused | attention
+      filterMenuOpen: false,
+      openCardMenuId: null,
+      searchExpanded: false,
+      searchQuery: '',
+      drawerOpen: false,
+      drawerCategory: 'all',
+      ideaLaunchMode: 'autosend', // autosend | prefill
+      adaOpen: false,
+      adaIdea: null,
+      adaMessages: [],
+      adaTyping: false,
+      adaDraftCreated: false,
+      emptyPreview: false,
+    };
+
+    /* =========================================================================
+       SVG Icons Helper
+       ========================================================================= */
+    function iconSvg(name, size = 18) {
+      const p = `width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"`;
+      switch (name) {
+        case 'clock':
+          return `<svg ${p}><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>`;
+        case 'search':
+          return `<svg ${p}><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
+        case 'sparkles':
+          return `<svg ${p}><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"/><path d="M19 15l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7.7-2z"/></svg>`;
+        case 'plus':
+          return `<svg ${p}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
+        case 'close':
+          return `<svg ${p}><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+        case 'dots':
+          return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>`;
+        case 'check':
+          return `<svg ${p}><polyline points="20 6 9 17 4 12"/></svg>`;
+        case 'arrow-right':
+          return `<svg ${p}><line x1="5" y1="12" x2="19" y2="12"/><polyline points="13 6 19 12 13 18"/></svg>`;
+        case 'sun':
+          return `<svg ${p}><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
+        case 'doc':
+          return `<svg ${p}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>`;
+        case 'folder':
+          return `<svg ${p}><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`;
+        case 'bell':
+          return `<svg ${p}><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`;
+        case 'shield':
+          return `<svg ${p}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>`;
+        case 'moon':
+          return `<svg ${p}><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
+        case 'play':
+          return `<svg ${p}><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
+        case 'pause':
+          return `<svg ${p}><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>`;
+        case 'trash':
+          return `<svg ${p}><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>`;
+        default:
+          return `<svg ${p}><circle cx="12" cy="12" r="9"/></svg>`;
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    /* =========================================================================
+       Render: Filter Menu
+       ========================================================================= */
+    function matchesFilter(item, filter) {
+      if (filter === 'enabled') return item.status === 'enabled';
+      if (filter === 'paused') return item.status === 'paused';
+      if (filter === 'attention') return item.status === 'attention';
+      return true;
+    }
+
+    function renderFilterMenu() {
+      const btn = document.getElementById('filter-btn');
+      const dot = document.getElementById('filter-dot');
+      const menu = document.getElementById('filter-menu');
+      const active = state.filter !== 'all';
+
+      btn.classList.toggle('accent-active', active);
+      dot.style.display = active ? 'block' : 'none';
+      menu.classList.toggle('open', state.filterMenuOpen);
+
+      const items = state.emptyPreview ? [] : state.automations;
+      const options = [
+        { key: 'all', label: '全部', sub: null },
+        { key: 'enabled', label: '已启用', count: items.filter(i => i.status === 'enabled').length },
+        { key: 'paused', label: '已暂停', count: items.filter(i => i.status === 'paused').length },
+        { key: 'attention', label: '需关注', count: items.filter(i => i.status === 'attention').length },
+      ];
+
+      menu.innerHTML = options.map(opt => {
+        const selected = state.filter === opt.key;
+        const subText = opt.count === undefined ? '' : (opt.count === 0 ? '暂无任务' : `${opt.count} 项`);
+        return `
+          <button class="filter-option" onclick="selectFilter('${opt.key}')">
+            <span class="filter-check">${selected ? iconSvg('check', 16) : ''}</span>
+            <span>
+              <div class="filter-opt-title">${opt.label}</div>
+              ${subText ? `<div class="filter-opt-sub">${subText}</div>` : ''}
+            </span>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function toggleFilterMenu(e) {
+      e.stopPropagation();
+      state.openCardMenuId = null;
+      state.filterMenuOpen = !state.filterMenuOpen;
+      renderFilterMenu();
+      renderList();
+    }
+
+    function selectFilter(key) {
+      state.filter = key;
+      state.filterMenuOpen = false;
+      logEvent(`筛选切换为: ${key}`);
+      renderAll();
+    }
+
+    function closeAllMenus() {
+      if (state.filterMenuOpen || state.openCardMenuId) {
+        state.filterMenuOpen = false;
+        state.openCardMenuId = null;
+        renderFilterMenu();
+        renderList();
+      }
+    }
+
+    /* =========================================================================
+       Render: Automation List
+       ========================================================================= */
+    function renderList() {
+      const container = document.getElementById('automation-list');
+      const source = state.emptyPreview ? [] : state.automations;
+      const q = state.searchQuery.trim().toLowerCase();
+
+      const filtered = source.filter(item => {
+        const matchQuery = !q || item.name.toLowerCase().includes(q) || item.schedule.toLowerCase().includes(q);
+        return matchQuery && matchesFilter(item, state.filter);
+      });
+
+      let html = '';
+
+      // Active search/filter chips (like Notes ActiveSearchChip when search is collapsed)
+      const chips = [];
+      if (q && !state.searchExpanded) {
+        chips.push(`
+          <button class="active-chip" onclick="openSearch()">
+            ${iconSvg('search', 13)}
+            <span>${escapeHtml(state.searchQuery.trim())}</span>
+            <span class="active-chip-x" onclick="event.stopPropagation(); clearSearchQuery();">${iconSvg('close', 11)}</span>
+          </button>
+        `);
+      }
+      if (state.filter !== 'all') {
+        const labelMap = { enabled: '已启用', paused: '已暂停', attention: '需关注' };
+        chips.push(`
+          <button class="active-chip" onclick="selectFilter('all')">
+            <span>筛选：${labelMap[state.filter]}</span>
+            <span class="active-chip-x">${iconSvg('close', 11)}</span>
+          </button>
+        `);
+      }
+      if (chips.length) {
+        html += `<div class="active-chips-row">${chips.join('')}</div>`;
+      }
+
+      if (source.length === 0) {
+        html += `
+          <div class="empty-state">
+            <div class="empty-icon">${iconSvg('clock', 24)}</div>
+            <div class="empty-title">还没有自动化任务</div>
+            <div class="empty-desc">可以让 Ada 定时整理简报、跟进项目或提醒重要事项。点击下方「示例」快速挑一个，或直接「新建」。</div>
+            <div class="empty-actions">
+              <button class="empty-btn" onclick="openExamplesDrawer()">浏览示例</button>
+              <button class="empty-btn primary" onclick="openAdaChat(null)">和 Ada 新建</button>
+            </div>
+          </div>
+        `;
+      } else if (filtered.length === 0) {
+        html += `
+          <div class="empty-state">
+            <div class="empty-icon">${iconSvg('search', 22)}</div>
+            <div class="empty-title">没有匹配的自动化</div>
+            <div class="empty-desc">换个关键词试试，或清除当前的筛选条件。</div>
+            <div class="empty-actions">
+              <button class="empty-btn primary" onclick="clearFilters()">清除筛选</button>
+            </div>
+          </div>
+        `;
+      } else {
+        html += filtered.map(item => {
+          const statusLabel = item.status === 'enabled' ? '已启用' : (item.status === 'paused' ? '已暂停' : '需关注');
+          const menuOpen = state.openCardMenuId === item.id;
+          return `
+            <article class="auto-card ${item.isNew ? 'newly-added' : ''}" onclick="showToast('查看「${escapeHtml(item.name)}」详情')">
+              <div class="auto-icon-box">${iconSvg('clock', 19)}</div>
+              <div class="auto-body">
+                <div class="auto-title">${escapeHtml(item.name)}</div>
+                <div class="auto-schedule">${escapeHtml(item.schedule)}</div>
+                <div class="auto-status ${item.status}">${statusLabel}</div>
+                ${item.nextRun ? `<div class="auto-next">下次运行：${escapeHtml(item.nextRun)}</div>` : ''}
+              </div>
+              <button class="auto-more-btn" aria-label="更多操作" onclick="toggleCardMenu(event, '${item.id}')">
+                ${iconSvg('dots', 18)}
+              </button>
+              ${menuOpen ? `
+                <div class="card-menu" onclick="event.stopPropagation()">
+                  <button onclick="runNow('${item.id}')">${iconSvg('play', 15)} 立即运行</button>
+                  <button onclick="toggleItemStatus('${item.id}')">
+                    ${item.status === 'enabled' ? iconSvg('pause', 15) + ' 暂停任务' : iconSvg('play', 15) + ' 启用任务'}
+                  </button>
+                  <button class="danger" onclick="deleteItem('${item.id}')">${iconSvg('trash', 15)} 删除</button>
+                </div>
+              ` : ''}
+            </article>
+          `;
+        }).join('');
+      }
+
+      container.innerHTML = html;
+    }
+
+    function toggleCardMenu(e, id) {
+      e.stopPropagation();
+      state.filterMenuOpen = false;
+      state.openCardMenuId = state.openCardMenuId === id ? null : id;
+      renderFilterMenu();
+      renderList();
+    }
+
+    function runNow(id) {
+      const item = state.automations.find(i => i.id === id);
+      state.openCardMenuId = null;
+      renderList();
+      if (item) {
+        showToast(`已触发「${item.name}」立即运行`);
+        logEvent(`触发立即运行: ${item.name}`);
+      }
+    }
+
+    function toggleItemStatus(id) {
+      const item = state.automations.find(i => i.id === id);
+      if (!item) return;
+      item.status = item.status === 'enabled' ? 'paused' : 'enabled';
+      if (item.status === 'enabled' && !item.nextRun) {
+        item.nextRun = '2026年12月31日 上午 9:00:00';
+      } else if (item.status === 'paused') {
+        item.nextRun = null;
+      }
+      state.openCardMenuId = null;
+      showToast(item.status === 'enabled' ? '已启用该自动化' : '已暂停该自动化');
+      logEvent(`${item.status === 'enabled' ? '启用' : '暂停'}任务: ${item.name}`);
+      renderAll();
+    }
+
+    function deleteItem(id) {
+      const idx = state.automations.findIndex(i => i.id === id);
+      if (idx >= 0) {
+        const [removed] = state.automations.splice(idx, 1);
+        state.openCardMenuId = null;
+        showToast(`已删除「${removed.name}」`);
+        logEvent(`删除任务: ${removed.name}`);
+        renderAll();
+      }
+    }
+
+    /* =========================================================================
+       Render: Bottom Floating Action Dock (Notes-aligned)
+       ========================================================================= */
+    function renderBottomDock() {
+      const row = document.getElementById('bottom-dock-row');
+      if (state.searchExpanded) {
+        row.innerHTML = `
+          <div class="dock-search-expanded">
+            <div class="dock-search-field">
+              <span style="color:var(--fg);display:grid;place-items:center;">${iconSvg('search', 19)}</span>
+              <input
+                id="dock-search-input"
+                type="text"
+                placeholder="搜索自动化"
+                value="${escapeHtml(state.searchQuery)}"
+                oninput="onSearchInput(this.value)"
+                onkeydown="if(event.key==='Enter'){collapseSearchKeepingFilter();} if(event.key==='Escape'){closeSearch();}"
+              />
+              ${state.searchQuery ? `
+                <button class="dock-clear-btn" aria-label="清空" onclick="clearSearchQuery(true)">
+                  ${iconSvg('close', 13)}
+                </button>
+              ` : ''}
+            </div>
+            <button class="dock-search-circle" aria-label="关闭搜索" onclick="closeSearch()">
+              ${iconSvg('close', 19)}
+            </button>
+          </div>
+        `;
+        setTimeout(() => {
+          const input = document.getElementById('dock-search-input');
+          if (input) {
+            input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+          }
+        }, 40);
+      } else {
+        const hasQuery = state.searchQuery.trim().length > 0;
+        row.innerHTML = `
+          <button class="dock-search-circle ${hasQuery ? 'has-query' : ''}" aria-label="搜索自动化" onclick="openSearch()">
+            ${iconSvg('search', 20)}
+          </button>
+          <div class="dock-capsule">
+            <button class="dock-ghost-btn" onclick="openExamplesDrawer()">
+              ${iconSvg('sparkles', 16)}
+              <span>示例</span>
+            </button>
+            <button class="dock-primary-btn" onclick="openAdaChat(null)">
+              ${iconSvg('plus', 17)}
+              <span>新建</span>
+            </button>
+          </div>
+        `;
+      }
+    }
+
+    function openSearch() {
+      state.searchExpanded = true;
+      updateActiveScenarioPill('search');
+      logEvent('底部栏: 展开搜索自动化');
+      renderBottomDock();
+      renderList();
+    }
+
+    function onSearchInput(val) {
+      state.searchQuery = val;
+      // Keep input focused without full DOM rebuild of dock
+      renderList();
+      const field = document.querySelector('.dock-search-field');
+      const existingClear = field?.querySelector('.dock-clear-btn');
+      if (val && !existingClear && field) {
+        const btn = document.createElement('button');
+        btn.className = 'dock-clear-btn';
+        btn.setAttribute('aria-label', '清空');
+        btn.innerHTML = iconSvg('close', 13);
+        btn.onclick = () => clearSearchQuery(true);
+        field.appendChild(btn);
+      } else if (!val && existingClear) {
+        existingClear.remove();
+      }
+    }
+
+    function collapseSearchKeepingFilter() {
+      state.searchExpanded = false;
+      updateActiveScenarioPill('list');
+      renderBottomDock();
+      renderList();
+    }
+
+    function closeSearch() {
+      state.searchExpanded = false;
+      state.searchQuery = '';
+      updateActiveScenarioPill('list');
+      logEvent('底部栏: 收起搜索');
+      renderBottomDock();
+      renderList();
+    }
+
+    function clearSearchQuery(keepOpen = false) {
+      state.searchQuery = '';
+      if (!keepOpen) state.searchExpanded = false;
+      renderBottomDock();
+      renderList();
+    }
+
+    function clearFilters() {
+      state.searchQuery = '';
+      state.filter = 'all';
+      state.searchExpanded = false;
+      renderAll();
+    }
+
+    /* =========================================================================
+       Render: Examples Bottom Drawer
+       ========================================================================= */
+    function renderExamplesDrawer() {
+      const scrim = document.getElementById('drawer-scrim');
+      const drawer = document.getElementById('examples-drawer');
+      scrim.classList.toggle('open', state.drawerOpen);
+      drawer.classList.toggle('open', state.drawerOpen);
+
+      const catsEl = document.getElementById('drawer-cats');
+      catsEl.innerHTML = IDEA_CATEGORIES.map(c => `
+        <button class="cat-chip ${state.drawerCategory === c.id ? 'active' : ''}" onclick="setDrawerCategory('${c.id}')">
+          ${c.label}
+        </button>
+      `).join('');
+
+      const listEl = document.getElementById('drawer-list');
+      const filtered = AUTOMATION_IDEAS.filter(
+        idea => state.drawerCategory === 'all' || idea.category === state.drawerCategory
+      );
+
+      listEl.innerHTML = filtered.map(idea => `
+        <button class="idea-card" onclick="pickExample('${idea.id}')">
+          <div class="idea-icon">${iconSvg(idea.icon, 19)}</div>
+          <div class="idea-content">
+            <div class="idea-top-row">
+              <span class="idea-title">${escapeHtml(idea.title)}</span>
+              <span class="idea-cadence">${escapeHtml(idea.cadence)}</span>
+            </div>
+            <div class="idea-desc">${escapeHtml(idea.summary)}</div>
+          </div>
+          <div class="idea-cta-arrow" title="在 Ada 对话中创建">
+            ${iconSvg('arrow-right', 14)}
+          </div>
+        </button>
+      `).join('');
+    }
+
+    function openExamplesDrawer() {
+      closeAllMenus();
+      state.searchExpanded = false;
+      state.drawerOpen = true;
+      updateActiveScenarioPill('drawer');
+      logEvent('底部栏: 打开「示例」Bottom Drawer');
+      renderBottomDock();
+      renderExamplesDrawer();
+    }
+
+    function closeExamplesDrawer() {
+      state.drawerOpen = false;
+      if (!state.adaOpen) updateActiveScenarioPill(state.emptyPreview ? 'empty' : 'list');
+      renderExamplesDrawer();
+    }
+
+    function setDrawerCategory(catId) {
+      state.drawerCategory = catId;
+      renderExamplesDrawer();
+    }
+
+    function pickExample(ideaId) {
+      const idea = AUTOMATION_IDEAS.find(i => i.id === ideaId);
+      if (!idea) return;
+      state.drawerOpen = false;
+      renderExamplesDrawer();
+      logEvent(`Drawer 点选示例「${idea.title}」→ 进入 Ada (${state.ideaLaunchMode === 'autosend' ? '自动发送' : '预填输入框'})`);
+      setTimeout(() => openAdaChat(idea), 130);
+    }
+
+    /* =========================================================================
+       Ada Automation Setup Chat Flow
+       ========================================================================= */
+    function openAdaChat(idea) {
+      closeAllMenus();
+      state.searchExpanded = false;
+      state.drawerOpen = false;
+      state.adaOpen = true;
+      state.adaIdea = idea;
+      state.adaMessages = [];
+      state.adaTyping = false;
+      state.adaDraftCreated = false;
+
+      const screen = document.getElementById('ada-screen');
+      const sub = document.getElementById('ada-hdr-sub');
+      const input = document.getElementById('ada-input');
+      const prefillHint = document.getElementById('ada-prefill-hint');
+
+      screen.classList.add('open');
+      sub.textContent = idea ? `来自示例 · ${idea.title}` : '告诉 Ada 你想自动完成什么';
+
+      if (idea) {
+        updateActiveScenarioPill('ada-idea');
+        if (state.ideaLaunchMode === 'autosend') {
+          input.value = '';
+          prefillHint.style.display = 'none';
+          state.adaMessages.push({ role: 'user', text: idea.prompt });
+          state.adaTyping = true;
+          renderAdaMessages();
+          setTimeout(() => {
+            if (!state.adaOpen || state.adaIdea?.id !== idea.id) return;
+            state.adaTyping = false;
+            state.adaMessages.push({
+              role: 'ada',
+              text: idea.adaAsk,
+              quickReplies: idea.quickReplies,
+            });
+            renderAdaMessages();
+          }, 520);
+        } else {
+          input.value = idea.prompt;
+          prefillHint.style.display = 'flex';
+          autoResizeInput(input);
+          renderAdaMessages();
+          setTimeout(() => input.focus(), 260);
+        }
+      } else {
+        updateActiveScenarioPill('ada-blank');
+        input.value = '';
+        prefillHint.style.display = 'none';
+        renderAdaMessages();
+      }
+
+      updateSendState();
+      renderBottomDock();
+      renderExamplesDrawer();
+    }
+
+    function closeAdaChat() {
+      state.adaOpen = false;
+      document.getElementById('ada-screen').classList.remove('open');
+      updateActiveScenarioPill(state.emptyPreview ? 'empty' : 'list');
+      logEvent('退出 Ada 创建对话，返回自动化列表');
+    }
+
+    function renderAdaMessages() {
+      const container = document.getElementById('ada-messages');
+      let html = '';
+
+      if (state.adaIdea) {
+        html += `
+          <div class="ada-context-banner">
+            ${iconSvg('sparkles', 13)}
+            <span>已载入示例模板：${escapeHtml(state.adaIdea.title)}</span>
+          </div>
+        `;
+      }
+
+      if (state.adaMessages.length === 0) {
+        if (state.adaIdea) {
+          html += `
+            <div class="ada-welcome">
+              <div class="ada-welcome-badge">${iconSvg(state.adaIdea.icon, 21)}</div>
+              <h3>准备创建「${escapeHtml(state.adaIdea.title)}」</h3>
+              <p>示例指令已预填到下方输入框，你可以直接点击发送，或先补充偏好的执行时间。</p>
+            </div>
+          `;
+        } else {
+          html += `
+            <div class="ada-welcome">
+              <div class="ada-welcome-badge">${iconSvg('clock', 21)}</div>
+              <h3>用对话创建自动化</h3>
+              <p>直接描述「什么时候」想让 Ada「做什么」，也可以直接点下面快速开始。</p>
+              <div class="ada-quick-ideas">
+                ${AUTOMATION_IDEAS.slice(0, 3).map(i => `
+                  <button class="ada-quick-idea-btn" onclick="sendQuickIdeaInAda('${i.id}')">
+                    <span>${escapeHtml(i.title)} · <span style="color:var(--fg-muted);">${escapeHtml(i.cadence)}</span></span>
+                    <span style="color:var(--accent-fg);">${iconSvg('arrow-right', 14)}</span>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        }
+      } else {
+        html += state.adaMessages.map((msg, idx) => {
+          if (msg.role === 'user') {
+            return `
+              <div class="msg-row user">
+                <div class="msg-bubble">${escapeHtml(msg.text)}</div>
+              </div>
+            `;
+          }
+          const isLatest = idx === state.adaMessages.length - 1;
+          return `
+            <div class="msg-row ada">
+              <div class="msg-sender"><span class="ada-dot-ring" style="width:12px;height:12px;border-width:1.8px;"></span>Ada</div>
+              <div class="msg-bubble">${escapeHtml(msg.text)}</div>
+              ${msg.quickReplies && isLatest && !state.adaDraftCreated ? `
+                <div class="quick-replies">
+                  ${msg.quickReplies.map(qr => `
+                    <button class="quick-reply-chip" onclick="sendQuickReply('${escapeHtml(qr)}')">${escapeHtml(qr)}</button>
+                  `).join('')}
+                </div>
+              ` : ''}
+              ${msg.draft ? `
+                <div class="draft-preview-card">
+                  <div class="draft-preview-head">
+                    <span class="draft-title">${escapeHtml(msg.draft.name)}</span>
+                    <span class="draft-badge ${msg.draft.created ? 'done' : ''}">${msg.draft.created ? '已创建并启用' : '待确认'}</span>
+                  </div>
+                  <div class="draft-meta-grid">
+                    <div class="draft-meta-row"><span>执行频率</span><strong>${escapeHtml(msg.draft.schedule)}</strong></div>
+                    <div class="draft-meta-row"><span>下次运行</span><strong>${escapeHtml(msg.draft.nextRun)}</strong></div>
+                    <div class="draft-meta-row"><span>任务范围</span><strong>${escapeHtml(msg.draft.summary)}</strong></div>
+                  </div>
+                  <div class="draft-actions">
+                    ${msg.draft.created ? `
+                      <button class="draft-confirm-btn" onclick="closeAdaChat()">返回自动化列表查看</button>
+                    ` : `
+                      <button class="draft-confirm-btn" onclick="confirmCreateAutomation(${idx})">确认创建并启用</button>
+                      <button class="draft-secondary-btn" onclick="focusAdjust()">改时间</button>
+                    `}
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('');
+      }
+
+      if (state.adaTyping) {
+        html += `
+          <div class="msg-row ada">
+            <div class="msg-sender"><span class="ada-dot-ring" style="width:12px;height:12px;border-width:1.8px;"></span>Ada</div>
+            <div class="msg-bubble">
+              <span class="typing-dots"><span></span><span></span><span></span></span>
+            </div>
+          </div>
+        `;
+      }
+
+      container.innerHTML = html;
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function sendQuickIdeaInAda(ideaId) {
+      const idea = AUTOMATION_IDEAS.find(i => i.id === ideaId);
+      if (!idea) return;
+      state.adaIdea = idea;
+      document.getElementById('ada-hdr-sub').textContent = `来自示例 · ${idea.title}`;
+      state.adaMessages.push({ role: 'user', text: idea.prompt });
+      state.adaTyping = true;
+      renderAdaMessages();
+      setTimeout(() => {
+        state.adaTyping = false;
+        state.adaMessages.push({ role: 'ada', text: idea.adaAsk, quickReplies: idea.quickReplies });
+        renderAdaMessages();
+      }, 460);
+    }
+
+    function sendQuickReply(text) {
+      const input = document.getElementById('ada-input');
+      input.value = text;
+      sendAdaMessage();
+    }
+
+    function sendAdaMessage() {
+      const input = document.getElementById('ada-input');
+      const text = input.value.trim();
+      if (!text || state.adaTyping) return;
+
+      document.getElementById('ada-prefill-hint').style.display = 'none';
+      input.value = '';
+      autoResizeInput(input);
+      updateSendState();
+
+      state.adaMessages.push({ role: 'user', text });
+      state.adaTyping = true;
+      renderAdaMessages();
+      logEvent(`Ada 对话发送: "${text.slice(0, 24)}${text.length > 24 ? '…' : ''}"`);
+
+      setTimeout(() => {
+        if (!state.adaOpen) return;
+        state.adaTyping = false;
+
+        // If first message in prefill mode matches the idea prompt, ask the follow-up first
+        if (state.adaIdea && state.adaMessages.length === 1) {
+          state.adaMessages.push({
+            role: 'ada',
+            text: state.adaIdea.adaAsk,
+            quickReplies: state.adaIdea.quickReplies,
+          });
+          renderAdaMessages();
+          return;
+        }
+
+        // Otherwise build a ready-to-confirm automation card!
+        const name = state.adaIdea ? state.adaIdea.title : deriveNameFromText(text);
+        const schedule = extractScheduleFromText(text, state.adaIdea?.defaultSchedule || '每天 09:00');
+        const nextRun = extractNextRunFromText(text, state.adaIdea?.defaultNextRun || '2026年12月31日 上午 9:00:00');
+        const summary = state.adaIdea ? state.adaIdea.summary : text;
+
+        state.adaMessages.push({
+          role: 'ada',
+          text: '配置已整理好，请确认下方自动化摘要。确认后将立即启用并加入你的自动化列表：',
+          draft: {
+            name,
+            schedule,
+            nextRun,
+            summary,
+            created: false,
+          },
+        });
+        renderAdaMessages();
+      }, 520);
+    }
+
+    function deriveNameFromText(text) {
+      if (text.includes('简报') || text.includes('早报')) return '每日工作简报';
+      if (text.includes('周报') || text.includes('回顾')) return '每周进展回顾';
+      if (text.includes('项目')) return '项目进度巡检';
+      if (text.includes('提醒')) return '定制事项提醒';
+      return text.length > 16 ? text.slice(0, 16) + '…' : text;
+    }
+
+    function extractScheduleFromText(text, fallback) {
+      if (text.includes('8:30')) return '每天 08:30';
+      if (text.includes('9:30')) return '每天 09:30';
+      if (text.includes('工作日') && text.includes('9:00')) return '每个工作日 09:00';
+      if (text.includes('工作日') && text.includes('6:30')) return '每个工作日 18:30';
+      if (text.includes('工作日') && text.includes('8:00')) return '每个工作日 20:00';
+      if (text.includes('周五') && text.includes('5:00')) return '每周五 17:00';
+      if (text.includes('周五') && text.includes('6:00')) return '每周五 18:00';
+      if (text.includes('周日') && text.includes('8:00')) return '每周日 20:00';
+      if (text.includes('周一') && text.includes('10:00')) return '每周一 10:00';
+      if (text.includes('周三') && text.includes('3:00')) return '每周三 15:00';
+      if (text.includes('今晚 9 点')) return '仅执行一次 · 今晚 21:00';
+      if (text.includes('每月 1 号')) return '每月 1 日 10:00';
+      return fallback;
+    }
+
+    function extractNextRunFromText(text, fallback) {
+      if (text.includes('8:30')) return '2026年12月31日 上午 8:30:00';
+      if (text.includes('9:30')) return '2026年12月31日 上午 9:30:00';
+      if (text.includes('工作日') && text.includes('9:00')) return '2026年12月31日 上午 9:00:00';
+      if (text.includes('工作日') && text.includes('6:30')) return '2026年12月30日 下午 6:30:00';
+      if (text.includes('工作日') && text.includes('8:00')) return '2026年12月30日 晚上 8:00:00';
+      if (text.includes('周五') && text.includes('5:00')) return '2027年1月1日 下午 5:00:00';
+      if (text.includes('周五') && text.includes('6:00')) return '2027年1月1日 下午 6:00:00';
+      if (text.includes('周日') && text.includes('8:00')) return '2027年1月3日 晚上 8:00:00';
+      if (text.includes('周一') && text.includes('10:00')) return '2027年1月4日 上午 10:00:00';
+      if (text.includes('周三') && text.includes('3:00')) return '2026年12月30日 下午 3:00:00';
+      if (text.includes('今晚 9 点')) return '2026年12月30日 晚上 9:00:00';
+      if (text.includes('每月 1 号')) return '2027年1月1日 上午 10:00:00';
+      return fallback;
+    }
+
+    function confirmCreateAutomation(msgIdx) {
+      const msg = state.adaMessages[msgIdx];
+      if (!msg?.draft || msg.draft.created) return;
+      msg.draft.created = true;
+      state.adaDraftCreated = true;
+      state.emptyPreview = false;
+
+      // Clear previous new highlight and prepend the new automation
+      state.automations.forEach(a => (a.isNew = false));
+      state.automations.unshift({
+        id: 'auto-' + Date.now(),
+        name: msg.draft.name,
+        schedule: msg.draft.schedule,
+        status: 'enabled',
+        nextRun: msg.draft.nextRun,
+        isNew: true,
+      });
+
+      renderAdaMessages();
+      renderAll();
+      showToast(`已创建自动化「${msg.draft.name}」`);
+      logEvent(`Ada 确认创建并启用: 「${msg.draft.name}」(${msg.draft.schedule})`);
+    }
+
+    function focusAdjust() {
+      const input = document.getElementById('ada-input');
+      input.value = '请帮我把执行时间改为：';
+      autoResizeInput(input);
+      updateSendState();
+      input.focus();
+    }
+
+    function clearComposer() {
+      const input = document.getElementById('ada-input');
+      input.value = '';
+      document.getElementById('ada-prefill-hint').style.display = 'none';
+      autoResizeInput(input);
+      updateSendState();
+      input.focus();
+    }
+
+    function autoResizeInput(el) {
+      el.style.height = 'auto';
+      el.style.height = Math.min(el.scrollHeight, 96) + 'px';
+    }
+
+    function updateSendState() {
+      const input = document.getElementById('ada-input');
+      const btn = document.getElementById('ada-send-btn');
+      btn.disabled = !input.value.trim();
+    }
+
+    function handleComposerKey(e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendAdaMessage();
+      }
+    }
+
+    /* =========================================================================
+       Studio Controls & Scenarios
+       ========================================================================= */
+    function setTheme(theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      document.getElementById('btn-light').classList.toggle('active', theme === 'light');
+      document.getElementById('btn-dark').classList.toggle('active', theme === 'dark');
+    }
+
+    function setScheme(scheme) {
+      document.documentElement.setAttribute('data-scheme', scheme);
+      document.getElementById('btn-default').classList.toggle('active', scheme === 'default');
+      document.getElementById('btn-porcelain').classList.toggle('active', scheme === 'porcelain');
+    }
+
+    function setIdeaLaunchMode(mode) {
+      state.ideaLaunchMode = mode;
+      logEvent(`切换点击示例策略: ${mode === 'autosend' ? '模式 A (直接发送)' : '模式 B (预填输入框)'}`);
+      if (state.adaOpen && state.adaIdea) {
+        openAdaChat(state.adaIdea);
+      }
+    }
+
+    function updateActiveScenarioPill(scene) {
+      document.querySelectorAll('.scenario-pills .pill-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.scene === scene);
+      });
+    }
+
+    function jumpScene(scene) {
+      closeAllMenus();
+      state.emptyPreview = false;
+      state.drawerOpen = false;
+      state.searchExpanded = false;
+      state.adaOpen = false;
+      document.getElementById('ada-screen').classList.remove('open');
+
+      if (scene === 'list') {
+        state.searchQuery = '';
+        state.filter = 'all';
+        renderAll();
+        updateActiveScenarioPill('list');
+      } else if (scene === 'search') {
+        state.searchExpanded = true;
+        renderAll();
+        updateActiveScenarioPill('search');
+      } else if (scene === 'drawer') {
+        renderAll();
+        openExamplesDrawer();
+      } else if (scene === 'ada-idea') {
+        renderAll();
+        openAdaChat(AUTOMATION_IDEAS[0]);
+      } else if (scene === 'ada-blank') {
+        renderAll();
+        openAdaChat(null);
+      } else if (scene === 'empty') {
+        state.emptyPreview = true;
+        state.searchQuery = '';
+        state.filter = 'all';
+        renderAll();
+        updateActiveScenarioPill('empty');
+      }
+    }
+
+    function resetPrototype() {
+      state.automations = structuredClone(INITIAL_AUTOMATIONS);
+      state.filter = 'all';
+      state.searchQuery = '';
+      state.searchExpanded = false;
+      state.drawerOpen = false;
+      state.drawerCategory = 'all';
+      state.adaOpen = false;
+      state.emptyPreview = false;
+      document.getElementById('ada-screen').classList.remove('open');
+      renderAll();
+      updateActiveScenarioPill('list');
+      showToast('已重置原型数据');
+      logEvent('重置全部列表与状态');
+    }
+
+    /* =========================================================================
+       Toast & Event Log
+       ========================================================================= */
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('phone-toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2100);
+    }
+
+    function logEvent(text) {
+      const log = document.getElementById('event-log');
+      const now = new Date();
+      const ts = [now.getHours(), now.getMinutes(), now.getSeconds()]
+        .map(n => String(n).padStart(2, '0'))
+        .join(':');
+      const row = document.createElement('div');
+      row.className = 'event-line';
+      row.innerHTML = `<span class="event-time">${ts}</span><span class="event-text">${escapeHtml(text)}</span>`;
+      log.prepend(row);
+    }
+
+    function clearLog() {
+      document.getElementById('event-log').innerHTML = '';
+    }
+
+    function renderAll() {
+      renderFilterMenu();
+      renderList();
+      renderBottomDock();
+      renderExamplesDrawer();
+    }
+
+    // Boot
+    renderAll();
+    logEvent('原型已就绪：可点底部 🔍 / ✨示例 / +新建 完整体验');
+  </script>
+</body>
+</html>

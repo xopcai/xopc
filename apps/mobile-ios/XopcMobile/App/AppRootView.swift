@@ -61,6 +61,7 @@ struct AppRootView: View {
     @State private var dockSearchQuery = ""
     @State private var notesSearchOpen = false
     @State private var notesDetailOpen = false
+    @State private var automationsSearchOpen = false
     @State private var mountedTabs: Set<MobileTab> = []
     @AppStorage("more.cardOrder") private var storedMoreOrder = ""
     @State private var moreMenu: MoreCardMenuSelection?
@@ -428,7 +429,7 @@ struct AppRootView: View {
 
     private var dockSearchAvailable: Bool {
         appState.activeStack.isEmpty && appState.selectedTab != .conversations && appState.selectedTab != .ada
-            && appState.selectedTab != .notes
+            && appState.selectedTab != .notes && appState.selectedTab != .automations
             && !fullScreenOverlayActive && !sidebarOpen && projectChat.conversationID == nil
             && (appState.selectedTab != .more || moreEditingPage == nil)
     }
@@ -451,12 +452,14 @@ struct AppRootView: View {
         dockSearchOpen = false
         dockSearchQuery = ""
         notesSearchOpen = false
+        automationsSearchOpen = false
     }
 
     private var showBottomTabBar: Bool {
         appState.activeStack.isEmpty
             && !dockSearchOpen
             && !(appState.selectedTab == .notes && (notesSearchOpen || notesDetailOpen))
+            && !(appState.selectedTab == .automations && automationsSearchOpen)
             && !composerFocused
             && !keyboardVisible
             && !actionPanelVisible
@@ -1571,14 +1574,19 @@ struct AppRootView: View {
     }
 
     private var automationsRoot: some View {
-        AutomationsView(
+        let automationsHasTabBar = appState.path(for: .automations).isEmpty && !automationsSearchOpen
+        let automationsTabBarClearance = max(
+            0,
+            FloatingTabBar.pillHeight + tabBarBottomPadding + MobileDockLayout.tabSpacing - bottomSafeAreaInset - MobileDockLayout.searchTabPadding
+        )
+        return AutomationsView(
             configuration: appState.gatewayConfiguration,
             onOpenConversation: appState.openConversation,
             onOpenSidebar: { setSidebar(true) },
             onOpenDetail: { id in appState.push(.automationDetail(id), in: .automations) },
             retapToken: appState.retapRevision(for: .automations),
-            dockSearchQuery: appState.selectedTab == .automations ? dockSearchQuery : "",
-            dockSearchClearance: MobileDockLayout.searchHeight
+            tabBarClearance: automationsHasTabBar ? automationsTabBarClearance : 0,
+            onSearchOpenChange: { automationsSearchOpen = $0 }
         )
     }
 
@@ -2605,6 +2613,7 @@ struct AppRootView: View {
         setSidebar(false)
         closeDockSearch()
         notesSearchOpen = false
+        automationsSearchOpen = false
         settingsPresented = false
         connectAppsPresented = false
         pendingConnectAppsAfterLinkDismiss = false

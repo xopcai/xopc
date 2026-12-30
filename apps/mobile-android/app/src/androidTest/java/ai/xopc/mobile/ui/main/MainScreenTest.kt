@@ -3247,13 +3247,14 @@ class MainScreenTest {
           }, onSendMessage = { sends++ })
       }
     }
+    composeTestRule.onNodeWithTag("automation-ideas-toggle").performClick()
     composeTestRule.onNodeWithTag("automation-idea-morning").performClick()
     composeTestRule.onNodeWithTag("automation-configuration-close").assertExists()
     composeTestRule.onNodeWithTag("assistant-input").assertTextContains(
       composeTestRule.activity.getString(R.string.automation_idea_morning_prompt))
     assertEquals(0, sends)
     composeTestRule.onNodeWithTag("automation-configuration-close").performClick()
-    composeTestRule.onNodeWithTag("automation-ideas").assertExists()
+    composeTestRule.onNodeWithTag("automation-ideas-toggle").assertExists()
     composeTestRule.runOnIdle {
       assertEquals("source", state.value.selectedConversationId)
       assertEquals(2, automationReads)
