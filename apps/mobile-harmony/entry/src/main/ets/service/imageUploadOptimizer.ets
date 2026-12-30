@@ -1,4 +1,5 @@
 import { image } from '@kit.ImageKit';
+import { adaptivePolicyForQuality, NetworkQuality, xopcNetBridge } from './xopcNetBridge';
 import {
   computeFitDimensions,
   IMAGE_OPTIMIZE_MAX_DIMENSION,
@@ -22,6 +23,19 @@ export interface OptimizedHarmonyImage {
 interface CompressionAttempt {
   dimension: number;
   quality: number;
+}
+
+export async function optimizeImageForQuality(
+  data: ArrayBuffer,
+  name: string,
+  mimeType: string,
+  hardMaxBytes: number,
+  quality: NetworkQuality = xopcNetBridge.currentQuality()
+): Promise<OptimizedHarmonyImage> {
+  const target = adaptivePolicyForQuality(quality).imageTarget;
+  const effectiveTargetBytes = Math.min(target.targetBytes, hardMaxBytes);
+  const skipBelow = quality === 'poor' ? Math.min(IMAGE_OPTIMIZE_SKIP_BYTES, effectiveTargetBytes) : IMAGE_OPTIMIZE_SKIP_BYTES;
+  return optimizeImageForUpload(data, name, mimeType, hardMaxBytes, effectiveTargetBytes, target.maxDimension, skipBelow);
 }
 
 export async function optimizeImageForUpload(

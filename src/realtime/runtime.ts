@@ -8,7 +8,7 @@ import type { Socket } from 'node:net';
 
 import { compactRunEvent } from './compact-run-event.js';
 
-import { isDesktopClientKind, isMobileClientKind } from '@xopcai/gateway-contract';
+import { isDesktopClientKind, isMobileClientKind, parseRequiredClientMetadataFromHeaders } from '@xopcai/gateway-contract';
 import {
   BACKGROUND_KEEPALIVE_CAPABILITY,
   BACKGROUND_TOOLS_CAPABILITY,
@@ -16,6 +16,9 @@ import {
   BROWSER_PREVIEW_CAPABILITY,
   REALTIME_BACKGROUND_HEARTBEAT_TIMEOUT_MS,
   REALTIME_CAPABILITIES,
+  REALTIME_CATALOG_HASH_CAPABILITY,
+  REALTIME_CHAT_COMMANDS_CAPABILITY,
+  REALTIME_DIRECT_AUTH_CAPABILITY,
   REALTIME_HEARTBEAT_INTERVAL_MS,
   REALTIME_HEARTBEAT_TIMEOUT_MS,
   REALTIME_HELLO_TIMEOUT_MS,
@@ -26,6 +29,8 @@ import {
   parseClientRealtimeMessage,
   parseClientRealtimeJsonFrame,
   type ClientRealtimeMessage,
+  type RealtimeClientKind,
+  type RealtimeCommandName,
   type RealtimeSubscription,
   type ServerRealtimeMessage,
 } from '@xopcai/realtime-protocol';
@@ -35,13 +40,19 @@ import { EndpointContextError } from '../endpoint-tools/context-store.js';
 import type { EndpointToolRuntime } from '../endpoint-tools/runtime.js';
 import { EndpointToolPolicyError } from '../endpoint-tools/policy.js';
 import type { EndpointTransport } from '../endpoint-tools/registry.js';
-import type { EndpointDesktopExecutionAuthority } from '@xopcai/endpoint-tools-protocol';
+import type { ClientEndpointMessage, EndpointDesktopExecutionAuthority } from '@xopcai/endpoint-tools-protocol';
 import { assertDesktopExecutionHello } from '../endpoint-tools/desktop-execution.js';
 import { getDesktopExecutionGrant } from '../storage/sqlite/desktop-execution-repository.js';
 import { assertDesktopObservationHello } from '../endpoint-tools/desktop-observation.js';
 import { signDesktopGatewayFrame, type DesktopFrameBinding } from '../endpoint-tools/desktop-frame.js';
 import { DesktopDeviceFrameVerifier } from '../endpoint-tools/desktop-device-frame.js';
-import { getDevice, getDesktopStateObservation, isDeviceAccessSessionActive } from '../storage/sqlite/device-access-repository.js';
+import {
+  authenticateDeviceAccessToken,
+  getDevice,
+  getDesktopStateObservation,
+  isDeviceAccessSessionActive,
+} from '../storage/sqlite/device-access-repository.js';
+import { getP2pLinkService } from '../p2p-link/p2p-link-service.js';
 import { getEndpointPrincipal } from '../storage/sqlite/endpoint-principal-repository.js';
 import { getOrCreateGatewayIdentity, signGatewayPayload } from '../storage/sqlite/gateway-identity-repository.js';
 import { createLogger } from '../utils/logger.js';
@@ -52,7 +63,7 @@ import { hasGatewayScope, type GatewayScope } from '../gateway/security/gateway-
 import type { BrowserPreviewRuntime } from './browser-preview.js';
 import type { ManagedBrowserLiveRuntime, ManagedWebRtcViewerPeer } from '../browser/managed-live-runtime.js';
 import { RealtimeBroker, type RealtimeEvent, type RealtimeSubscriptionHandle } from './broker.js';
-import { RealtimeTicketStore } from './tickets.js';
+import { RealtimeTicketStore, type RealtimeTicketClaim } from './tickets.js';
 import { ToolOutputHub, type ToolOutputTarget } from './tool-output-hub.js';
 import { RealtimeSocketWriter } from './writer.js';
 
@@ -126,8 +137,78 @@ function isAuthorizedTopic(topic: string, scopes: readonly GatewayScope[]): bool
   return false;
 }
 
+export interface RealtimeDirectAuthContext {
+  token: string;
+  request: IncomingMessage;
+  clientId: string;
+  clientKind: RealtimeClientKind;
+}
+
+export type RealtimeDirectAuthHandler = (
+  ctx: RealtimeDirectAuthContext,
+) => RealtimeTicketClaim | undefined;
+
+export interface RealtimeCommandContext {
+  connectionId: string;
+  principalId: string;
+  executionPrincipalId: string;
+  deviceId?: string;
+  endpointId?: string;
+  clientKind: RealtimeClientKind;
+  scopes: readonly GatewayScope[];
+}
+
+export interface RealtimeCommandAckResult {
+  ok: boolean;
+  code?: string;
+  message?: string;
+  result?: unknown;
+}
+
+export type RealtimeCommandHandler = (
+  ctx: RealtimeCommandContext,
+  input: { commandId: string; command: RealtimeCommandName; payload: Record<string, unknown> },
+) => Promise<RealtimeCommandAckResult>;
+
+export interface RealtimeRuntimeExtensions {
+  directAuth?: RealtimeDirectAuthHandler;
+  commandHandler?: RealtimeCommandHandler;
+}
+
+function extractBearerToken(headerValue: string | string[] | undefined): string | undefined {
+  const raw = Array.isArray(headerValue) ? headerValue[0] : headerValue;
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed.toLowerCase().startsWith('bearer ')) return undefined;
+  const token = trimmed.slice(7).trim();
+  return token.length > 0 ? token : undefined;
+}
+
+function isCommandAuthorized(command: RealtimeCommandName, scopes: readonly GatewayScope[]): boolean {
+  switch (command) {
+    case 'chat.send':
+      return hasGatewayScope(scopes, 'sessions.write') && hasGatewayScope(scopes, 'agents.run');
+    case 'chat.abort':
+      return hasGatewayScope(scopes, 'agents.run');
+    case 'session.read':
+      return hasGatewayScope(scopes, 'sessions.write') || hasGatewayScope(scopes, 'sessions.read');
+  }
+}
+
 export class RealtimeRuntime {
   private readonly setupAuthorities = new Map<string, { connectionId: string; principalId: string; connected: () => boolean }>();
+  private readonly endpointCatalogCache = new Map<string, {
+    principalId: string;
+    hash: string;
+    message: Extract<ClientEndpointMessage, { type: 'provider.catalog.replace' }>;
+  }>();
+  private directAuthHandler?: RealtimeDirectAuthHandler;
+  private commandHandler?: RealtimeCommandHandler;
+
+  setExtensions(extensions: RealtimeRuntimeExtensions): void {
+    if (extensions.directAuth !== undefined) this.directAuthHandler = extensions.directAuth;
+    if (extensions.commandHandler !== undefined) this.commandHandler = extensions.commandHandler;
+  }
 
   /** Configuration writes require a live endpoint authenticated with Gateway administrator scope. */
   canConfigureEndpoint(endpointId: string): boolean {
@@ -158,12 +239,69 @@ export class RealtimeRuntime {
     private readonly isPrincipalActive: (id: string) => boolean = () => true,
     private readonly browserPreviews?: BrowserPreviewRuntime,
     private readonly managedBrowserLive?: ManagedBrowserLiveRuntime,
+    extensions?: RealtimeRuntimeExtensions,
   ) {
+    this.directAuthHandler = extensions?.directAuth;
+    this.commandHandler = extensions?.commandHandler;
     if (browserPreviews) this.previewSweep = setInterval(() => {
       browserPreviews?.sweep();
     }, 1000).unref();
     this.wss.on('connection', (socket, request) => this.handleConnection(socket, request));
     this.wss.on('error', (err) => log.error({ err }, 'Realtime WebSocket server failed'));
+  }
+
+  private authenticateDirectUpgrade(
+    request: IncomingMessage,
+    clientId: string,
+    clientKind: RealtimeClientKind,
+    connectionProof?: string,
+  ): RealtimeTicketClaim | undefined {
+    const token = extractBearerToken(request.headers.authorization);
+    if (!token) return undefined;
+    const tunnelIngress = isTunnelUpgrade(request);
+    const parsedUrl = new URL(request.url ?? REALTIME_WS_PATH, 'http://localhost');
+    const pathAndQuery = parsedUrl.pathname + parsedUrl.search;
+    const headerMeta = parseRequiredClientMetadataFromHeaders((name) => {
+      const value = request.headers[name.toLowerCase()];
+      return Array.isArray(value) ? value[0] : value;
+    });
+
+    if (token.startsWith('xopc_at_')) {
+      const identity = authenticateDeviceAccessToken(token);
+      if (!identity) return undefined;
+      if (tunnelIngress && identity.scopes.includes('gateway.admin')) return undefined;
+      const proofHeader = typeof request.headers['x-xopc-proof'] === 'string'
+        ? request.headers['x-xopc-proof']
+        : connectionProof;
+      if (!verifyDeviceConnectionProof(identity.deviceId, token, pathAndQuery, proofHeader, tunnelIngress)) {
+        return undefined;
+      }
+      const peerId = resolveP2pUpgradePeerId(request);
+      const boundPeer = isMobileClientKind(clientKind) && peerId
+        && getP2pLinkService().isDevicePeer(identity.deviceId, peerId)
+        ? peerId
+        : undefined;
+      return {
+        clientId,
+        clientKind,
+        ...(headerMeta ? {
+          clientVersion: headerMeta.version,
+          ...(headerMeta.build ? { clientBuild: headerMeta.build } : {}),
+          clientPlatform: headerMeta.platform,
+        } : {}),
+        principalId: `device:${identity.deviceId}`,
+        principalKind: 'device',
+        executionPrincipalId: `device:${identity.deviceId}`,
+        deviceId: identity.deviceId,
+        accessSessionId: identity.accessSessionId,
+        ...(boundPeer ? { p2pPeerId: boundPeer } : {}),
+        scopes: identity.scopes,
+        expiresAt: Date.now() + 60_000,
+      };
+    }
+
+    if (tunnelIngress) return undefined;
+    return this.directAuthHandler?.({ token, request, clientId, clientKind });
   }
 
   handleUpgrade(req: IncomingMessage, socket: Socket, head: Buffer): boolean {
@@ -241,7 +379,12 @@ export class RealtimeRuntime {
     let endpointId: string | undefined;
     let principalId: string | undefined;
     let executionPrincipalId: string | undefined;
+    let clientKind: RealtimeClientKind = 'web';
+    let deviceId: string | undefined;
     let grantedScopes: readonly GatewayScope[] = [];
+    let pendingCatalogHash: string | undefined;
+    let commandMessages = 0;
+    let commandWindowAt = Date.now();
     let previewPeer: Parameters<BrowserPreviewRuntime['receive']>[0] | undefined;
     let managedViewerFactory: ((clientId?: string) => ManagedWebRtcViewerPeer) | undefined;
     let unregisterPreview: (() => void) | undefined;
@@ -410,23 +553,39 @@ export class RealtimeRuntime {
           socket.close(4401, 'First realtime message must be hello');
           return;
         }
-        // Browser WebSocket cannot set upgrade headers; verify the same proof in hello.
-        const pendingClaim = this.tickets.peek(message.payload.ticket);
         const tunnelIngress = isTunnelUpgrade(request);
-        const tunnelBrowser = pendingClaim?.principalId.startsWith(TUNNEL_BROWSER_PREFIX);
-        if (!pendingClaim || (tunnelBrowser && !verifyTunnelBrowserUpgrade(request, pendingClaim.principalId))
-          || (tunnelIngress && !tunnelBrowser && (!pendingClaim.deviceId || pendingClaim.scopes.includes('gateway.admin')))
-          || (pendingClaim.deviceId && !verifyDeviceConnectionProof(pendingClaim.deviceId, message.payload.ticket,
-            new URL(request.url!, 'http://localhost').pathname + new URL(request.url!, 'http://localhost').search,
-            typeof request.headers['x-xopc-proof'] === 'string' ? request.headers['x-xopc-proof'] : message.payload.connectionProof, tunnelIngress))) {
-          socket.close(4401, 'Realtime authentication failed');
-          return;
+        let claim: RealtimeTicketClaim | undefined;
+        let authMode: 'ticket' | 'direct' = 'ticket';
+        if (message.payload.ticket) {
+          // Browser WebSocket cannot set upgrade headers; verify the same proof in hello.
+          const pendingClaim = this.tickets.peek(message.payload.ticket);
+          const tunnelBrowser = pendingClaim?.principalId.startsWith(TUNNEL_BROWSER_PREFIX);
+          if (!pendingClaim || (tunnelBrowser && !verifyTunnelBrowserUpgrade(request, pendingClaim.principalId))
+            || (tunnelIngress && !tunnelBrowser && (!pendingClaim.deviceId || pendingClaim.scopes.includes('gateway.admin')))
+            || (pendingClaim.deviceId && !verifyDeviceConnectionProof(pendingClaim.deviceId, message.payload.ticket,
+              new URL(request.url!, 'http://localhost').pathname + new URL(request.url!, 'http://localhost').search,
+              typeof request.headers['x-xopc-proof'] === 'string' ? request.headers['x-xopc-proof'] : message.payload.connectionProof, tunnelIngress))) {
+            socket.close(4401, 'Realtime authentication failed');
+            return;
+          }
+          claim = this.tickets.consume(
+            message.payload.ticket,
+            message.payload.clientId,
+            message.payload.clientKind,
+          );
+        } else {
+          if (!message.payload.capabilities?.includes(REALTIME_DIRECT_AUTH_CAPABILITY)) {
+            socket.close(4401, 'Realtime ticket or direct-auth capability required');
+            return;
+          }
+          authMode = 'direct';
+          claim = this.authenticateDirectUpgrade(
+            request,
+            message.payload.clientId,
+            message.payload.clientKind,
+            message.payload.connectionProof,
+          );
         }
-        const claim = this.tickets.consume(
-          message.payload.ticket,
-          message.payload.clientId,
-          message.payload.clientKind,
-        );
         if (!claim || !this.isPrincipalActive(claim.principalId)) {
           socket.close(4401, 'Realtime authentication failed');
           return;
@@ -434,6 +593,8 @@ export class RealtimeRuntime {
         authenticated = true;
         principalId = claim.principalId;
         executionPrincipalId = claim.executionPrincipalId ?? principalId;
+        clientKind = claim.clientKind;
+        deviceId = claim.deviceId;
         grantedScopes = claim.scopes;
         const principalSockets = this.socketsByPrincipal.get(principalId) ?? new Set<WebSocket>();
         principalSockets.add(socket);
@@ -537,14 +698,47 @@ export class RealtimeRuntime {
           : undefined;
         backgroundKeepaliveNegotiated = Boolean(negotiatedCapabilities?.includes(BACKGROUND_KEEPALIVE_CAPABILITY));
         connectionAvailability = message.payload.endpoint?.availability ?? 'foreground';
+        if (message.payload.environment && canReportEnvironment && endpointId && connectionId && this.endpointTools && !desktopDeviceFrames) {
+          try {
+            this.endpointTools.contexts.applyEnvironment(endpointId, connectionId, message.payload.environment, message.sentAt);
+          } catch (error) {
+            if (!(error instanceof EndpointContextError)) throw error;
+          }
+        }
+        let catalogRequired: boolean | undefined;
+        let cachedCatalogToReplay: Extract<ClientEndpointMessage, { type: 'provider.catalog.replace' }> | undefined;
+        if (negotiatedCapabilities?.includes(REALTIME_CATALOG_HASH_CAPABILITY) && message.payload.providerCatalogHash && endpointId && principalId) {
+          pendingCatalogHash = message.payload.providerCatalogHash;
+          const cached = this.endpointCatalogCache.get(endpointId);
+          if (cached && cached.principalId === principalId && cached.hash === message.payload.providerCatalogHash) {
+            catalogRequired = false;
+            cachedCatalogToReplay = cached.message;
+          } else {
+            catalogRequired = true;
+          }
+        }
         writer.enqueue(scopedFrame(serverMessage('realtime.ready', {
           connectionId,
           heartbeatIntervalMs: REALTIME_HEARTBEAT_INTERVAL_MS,
           heartbeatTimeoutMs: REALTIME_HEARTBEAT_TIMEOUT_MS,
+          serverTime: Date.now(),
+          authMode,
+          ...(catalogRequired !== undefined ? { catalogRequired } : {}),
           ...(backgroundKeepaliveNegotiated ? { backgroundHeartbeatTimeoutMs: REALTIME_BACKGROUND_HEARTBEAT_TIMEOUT_MS } : {}),
           ...(message.payload.capabilities ? { negotiatedCapabilities } : {}),
           ...(endpointReady ? { endpoint: endpointReady } : {}),
         })), 'critical');
+        if (cachedCatalogToReplay && endpointId && connectionId && this.endpointTools && !desktopDeviceFrames) {
+          try {
+            this.endpointTools.handleMessage(endpointId, connectionId, {
+              ...cachedCatalogToReplay,
+              sentAt: Date.now(),
+            });
+          } catch (error) {
+            log.warn({ err: error, endpointId, connectionId }, 'Cached provider catalog replay failed');
+            this.endpointCatalogCache.delete(endpointId);
+          }
+        }
         const previewCapable = Boolean(
           negotiatedCapabilities?.includes(BROWSER_PREVIEW_CAPABILITY)
           || negotiatedCapabilities?.includes(BROWSER_MANAGED_LIVE_CAPABILITY),
@@ -650,6 +844,64 @@ export class RealtimeRuntime {
           }
         }
         writer.enqueue(serverMessage('realtime.pong', { environmentSequence }), 'critical');
+      } else if (message.kind === 'realtime.command') {
+        if (Date.now() - commandWindowAt >= 1000) { commandWindowAt = Date.now(); commandMessages = 0; }
+        if (++commandMessages > 30) {
+          writer.enqueue(serverMessage('realtime.command.ack', {
+            commandId: message.payload.commandId,
+            ok: false,
+            code: 'RATE_LIMITED',
+            message: 'Realtime command rate limit exceeded',
+          }), 'critical');
+          return;
+        }
+        if (!isCommandAuthorized(message.payload.command, grantedScopes)) {
+          writer.enqueue(serverMessage('realtime.command.ack', {
+            commandId: message.payload.commandId,
+            ok: false,
+            code: 'FORBIDDEN',
+            message: `Missing scope for command ${message.payload.command}`,
+          }), 'critical');
+          return;
+        }
+        if (!this.commandHandler || !connectionId || !principalId || !executionPrincipalId) {
+          writer.enqueue(serverMessage('realtime.command.ack', {
+            commandId: message.payload.commandId,
+            ok: false,
+            code: 'COMMAND_UNSUPPORTED',
+            message: 'Realtime command handler is not available',
+          }), 'critical');
+          return;
+        }
+        const ctx: RealtimeCommandContext = {
+          connectionId,
+          principalId,
+          executionPrincipalId,
+          ...(deviceId ? { deviceId } : {}),
+          ...(endpointId ? { endpointId } : {}),
+          clientKind,
+          scopes: grantedScopes,
+        };
+        const commandInput = message.payload;
+        void this.commandHandler(ctx, commandInput).then((ack) => {
+          if (socket.readyState !== 1) return;
+          writer.enqueue(serverMessage('realtime.command.ack', {
+            commandId: commandInput.commandId,
+            ok: ack.ok,
+            ...(ack.code ? { code: ack.code } : {}),
+            ...(ack.message ? { message: ack.message } : {}),
+            ...(ack.result !== undefined ? { result: ack.result } : {}),
+          }), 'critical');
+        }).catch((error: unknown) => {
+          if (socket.readyState !== 1) return;
+          const errorMessage = error instanceof Error ? error.message : String(error);
+          writer.enqueue(serverMessage('realtime.command.ack', {
+            commandId: commandInput.commandId,
+            ok: false,
+            code: 'COMMAND_FAILED',
+            message: errorMessage.slice(0, 500),
+          }), 'critical');
+        });
       } else if (message.kind === 'browser.preview') {
         if (Date.now() - previewWindowAt >= 1000) { previewWindowAt = Date.now(); previewMessages = 0; }
         if (++previewMessages > 100) { socket.close(4408, 'Browser preview signaling rate exceeded'); return; }
@@ -698,6 +950,22 @@ export class RealtimeRuntime {
           } else {
             if (message.kind !== 'endpoint.message') throw new Error('DESKTOP_DEVICE_FRAME_NOT_NEGOTIATED');
             this.endpointTools.handleMessage(endpointId, connectionId, message.payload);
+            if (
+              message.payload.type === 'provider.catalog.replace'
+              && pendingCatalogHash
+              && principalId
+              && this.endpointTools.providers.isLiveForConnection(endpointId, connectionId, message.payload.payload.revision)
+            ) {
+              if (!this.endpointCatalogCache.has(endpointId) && this.endpointCatalogCache.size >= 512) {
+                const oldestKey = this.endpointCatalogCache.keys().next().value;
+                if (oldestKey !== undefined) this.endpointCatalogCache.delete(oldestKey);
+              }
+              this.endpointCatalogCache.set(endpointId, {
+                principalId,
+                hash: pendingCatalogHash,
+                message: message.payload,
+              });
+            }
           }
         } catch (error) {
           log.warn({ err: error, endpointId, connectionId }, 'Realtime endpoint message failed');

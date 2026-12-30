@@ -300,7 +300,7 @@ internal fun GatewayViewModel.readProductFile(uri: Uri, optimizeImages: Boolean 
   } ?: throw IllegalStateException("ATTACHMENT_UNAVAILABLE")
   val rawBytes = output.toByteArray()
   if (canOptimize) {
-    val prepared = ai.xopc.mobile.gateway.ImageUploadOptimizer.optimizeUri(
+    val prepared = ai.xopc.mobile.gateway.ImageUploadOptimizer.optimizeUriForQuality(
       resolver = resolver,
       uri = uri,
       name = name,

@@ -26,7 +26,7 @@ vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({
 }));
 vi.mock('../entry/src/main/ets/service/realtimeClient.ets', () => ({
   realtimeClient: {
-    currentState: () => mock.connection,
+    currentTransportState: () => ({ phase: mock.connection, generation: 1, networkStatus: mock.connection === 'offline' ? 'offline' : 'online', attempt: 0 }),
     environment: () => undefined,
     turnClaim: mock.turnClaim,
     supportsClarificationV2: () => false,
@@ -160,7 +160,7 @@ describe('Harmony new-session preferences & context preservation', () => {
     expect(parseNewSessionPreferences('{bad')).toEqual({ version: 1, modelByAgent: {}, lastChatScope: { kind: 'none' } });
   });
 
-  it.each(['network_offline', 'reconnecting'])('opens remembered and inherited project drafts while %s', async state => {
+  it.each(['offline', 'backoff'])('opens remembered and inherited project drafts while %s', async state => {
     mock.connection = state;
     const repo = new XopcChatRepository();
     await repo.rememberSessionContext('research', 'proj-1');

@@ -351,7 +351,7 @@ extension AssistantView {
                     if let head = queuedHere.first {
                         queuedNotice(head)
                     }
-                    ChatConnectionNotice(phase: chatConnectionPhase, stage: chatConnectionNoticeStage,
+                    ChatConnectionNotice(phase: transportPhase, stage: chatConnectionNoticeStage,
                                          syncFailed: state.historyConnectionError,
                                          isCloud: configuration.isCloud,
                                          onRetry: retryChatConnection)
@@ -714,9 +714,9 @@ extension AssistantView {
             .task(id: chatConnectionObservation) {
                 guard chatConnectionObservation.active else { return }
                 let host = await DeviceEndpointPool.shared.host(for: GatewayClient(configuration: configuration))
-                for await phase in await host.connectionChanges() {
+                for await phase in await host.transportStateChanges() {
                     guard !Task.isCancelled else { return }
-                    chatConnectionPhase = phase
+                    transportPhase = phase
                 }
             }
             .task(id: ChatConnectionNoticeKey(interrupted: chatConnectionObservation.active && !canSendOnChatConnection,
@@ -728,7 +728,7 @@ extension AssistantView {
                 }
                 let alreadyVisible = chatConnectionNoticeStage > 0
                 let isRemoteRoute = RouteKind.classify(url: configuration.baseURL) == .remote
-                let graceMs = (chatConnectionPhase == .phoneOffline || !isRemoteRoute) ? 1500 : 3000
+                let graceMs = (transportPhase.isOffline || !isRemoteRoute) ? 1500 : 3000
                 do {
                     if !alreadyVisible {
                         try await Task.sleep(for: .milliseconds(graceMs))
@@ -738,18 +738,18 @@ extension AssistantView {
                     chatConnectionNoticeStage = 2
                 } catch { return }
             }
-            .onChange(of: chatConnectionPhase) { previous, phase in
+            .onChange(of: transportPhase) { previous, phase in
                 syncRetrySeconds = 2
-                if phase == .connected, chatConnectionObservation.active {
+                if phase.isConnected, chatConnectionObservation.active {
                     synchronizeChatConnection()
                 }
-                if previous == .phoneOffline, phase == .reconnecting, chatConnectionNoticeStage > 0 {
+                if previous.isOffline, phase.isRecovering, chatConnectionNoticeStage > 0 {
                     chatConnectionNoticeStage = 1
                     chatConnectionRetry += 1
                 }
             }
             .onChange(of: configuration) {
-                chatConnectionPhase = .reconnecting
+                transportPhase = .available
                 chatConnectionNoticeStage = 0
                 chatConnectionRetry += 1
             }
@@ -853,9 +853,9 @@ extension AssistantView {
 
     func retryChatConnection() {
         guard configuration.isUsableForNetwork else { return }
-        if chatConnectionPhase == .connected {
+        if transportPhase.isConnected {
             synchronizeChatConnection()
-        } else if chatConnectionPhase == .reconnecting {
+        } else if transportPhase.isRecovering {
             chatConnectionRetry += 1
             Task {
                 let host = await DeviceEndpointPool.shared.host(for: GatewayClient(configuration: configuration))

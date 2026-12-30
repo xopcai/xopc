@@ -373,6 +373,9 @@ extension DeviceEndpointHost {
         case .alive:
             return true
         case .silent, .timedOut, .failed:
+            if connectionState.supervisor.effectiveNetwork != .offline {
+                Task { await XopcNetBridge.shared.recordSample(rttMs: nil, failed: true) }
+            }
             teardownLiveSocket(error: GatewayClientError.transport, failedProbe: true, closeCode: nil, errorCode: nil)
             return false
         }
@@ -385,10 +388,6 @@ extension DeviceEndpointHost {
     }
 
     func stopConnectionTracking() {
-        for observer in connectionState.connectionObservers.values {
-            observer.finish()
-        }
-        connectionState.connectionObservers.removeAll()
         for observer in connectionState.transportObservers.values {
             observer.finish()
         }

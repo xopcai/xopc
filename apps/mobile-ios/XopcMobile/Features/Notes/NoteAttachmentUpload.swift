@@ -12,7 +12,7 @@ enum NoteAttachmentUpload {
             throw NoteUploadError.tooLarge
         }
         let prepared = if canOptimize {
-            try ImageUploadOptimizer.optimizeFile(
+            try ImageUploadOptimizer.optimizeFileForCurrentQuality(
                 at: url,
                 name: url.lastPathComponent,
                 mimeType: rawMime,

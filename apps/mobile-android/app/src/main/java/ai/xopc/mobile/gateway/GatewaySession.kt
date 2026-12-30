@@ -264,6 +264,7 @@ class GatewaySession internal constructor(
   fun updateNetworkEnvironment(environment: NetworkEnvironment) {
     routeEvaluations.invalidate()
     networkEnvironment = environment
+    XopcNetBridge.updateOsState(environment)
     GatewayHttpClients.evictIdleConnections()
   }
 
@@ -1019,44 +1020,71 @@ class GatewaySession internal constructor(
       active to active.routes.sortedBy { if (it.id == active.activeRouteId) 0 else 1 }
     }
     val reqHeaders = headersFor(current, headers)
-    var bearer = token()
-    var last: Exception = IllegalStateException("NO_VERIFIED_ROUTE")
+    val bearerRef = java.util.concurrent.atomic.AtomicReference(token())
     val retrySingleRouteTransient = routes.size == 1 && isSafeToRetryTransient(method, path, reqHeaders)
+
+    fun executeOnRoute(route: GatewayRoute): Pair<GatewayRoute, RoutedGatewayResponse> {
+      var activeBearer = bearerRef.get()
+      var origin = verifyRoute(current, route, activeBearer)
+      val result = executeWithResilience(current, retryTransient = retrySingleRouteTransient) {
+        try {
+          withLoopbackHealing(current, origin) {
+            http.requestWithHeaders(origin, path, method, body, activeBearer, reqHeaders)
+          }
+        } catch (error: GatewayHttpException) {
+          if (error.status != 401) throw error
+          activeBearer = synchronized(tokenLock) {
+            check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+            invalidateAccessTokenLocked(current, activeBearer)
+            token()
+          }
+          bearerRef.set(activeBearer)
+          origin = verifyRoute(current, route, activeBearer)
+          withLoopbackHealing(current, origin) {
+            http.requestWithHeaders(origin, path, method, body, activeBearer, reqHeaders)
+          }
+        }
+      }
+      return route to RoutedGatewayResponse(origin, result)
+    }
+
+    fun persistWinningRoute(winningRoute: GatewayRoute) {
+      if (winningRoute.id != current.activeRouteId) synchronized(this) {
+        val active = profile
+        if (active === current) {
+          val updated = current.copy(activeRouteId = winningRoute.id)
+          val catalog = readCatalog()
+          writeCatalog(catalog.copy(profiles = catalog.profiles.map {
+            if (it.gatewayId == updated.gatewayId) updated else it
+          }))
+          store.write("profile", profileJson(updated).toString())
+          profile = updated
+        }
+      }
+    }
+
+    if (method == "GET" && shouldRaceP2pWithFallback(routes)) {
+      val (winningRoute, response) = raceRoutesStaggered(
+        routes = routes,
+        staggerMs = effectiveHappyEyeballsStaggerMs(),
+        isFatal = { error -> error is GatewayHttpException && error.status < 500 && error.status != 408 },
+        attempt = ::executeOnRoute,
+      )
+      persistWinningRoute(winningRoute)
+      return response
+    }
+
+    var last: Exception = IllegalStateException("NO_VERIFIED_ROUTE")
     for (route in routes) {
       try {
-        var origin = verifyRoute(current, route, bearer)
-        val result = executeWithResilience(current, retryTransient = retrySingleRouteTransient) {
-          try {
-            withLoopbackHealing(current, origin) {
-              http.requestWithHeaders(origin, path, method, body, bearer, reqHeaders)
-            }
-          } catch (error: GatewayHttpException) {
-            if (error.status != 401) throw error
-            bearer = synchronized(tokenLock) {
-              check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
-              invalidateAccessTokenLocked(current, bearer)
-              token()
-            }
-            origin = verifyRoute(current, route, bearer)
-            withLoopbackHealing(current, origin) {
-              http.requestWithHeaders(origin, path, method, body, bearer, reqHeaders)
-            }
-          }
-        }
-        if (route.id != current.activeRouteId) synchronized(this) {
-          val active = profile
-          if (active === current) {
-            val updated = current.copy(activeRouteId = route.id)
-            val catalog = readCatalog()
-            writeCatalog(catalog.copy(profiles = catalog.profiles.map {
-              if (it.gatewayId == updated.gatewayId) updated else it }))
-            store.write("profile", profileJson(updated).toString())
-            profile = updated
-          }
-        }
-        return RoutedGatewayResponse(origin, result)
+        val (winningRoute, response) = executeOnRoute(route)
+        persistWinningRoute(winningRoute)
+        return response
       } catch (error: Exception) {
         last = error
+        if (error !is GatewayHttpException && networkEnvironment != NetworkEnvironment.OFFLINE) {
+          XopcNetBridge.recordSample(routeId = route.id, failed = true)
+        }
         // Only JSON upload chunks have idempotent offset acknowledgements across routes.
         val retryChunk = method == "POST" && path.matches(Regex("/api/files/spaces/[^/]+/upload")) &&
           (error is java.io.IOException || error is GatewayHttpException && error.status >= 500)

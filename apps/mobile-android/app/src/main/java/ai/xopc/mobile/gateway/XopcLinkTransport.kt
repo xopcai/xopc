@@ -256,6 +256,15 @@ internal object AndroidXopcLinkNative {
     invokeNative { nativeVoiceClose(voiceHandle) }
   }
 
+  fun netCreate(): Long = invokeNative { nativeNetCreate() }
+
+  fun netCommand(netHandle: Long, commandJson: String): String? =
+    invokeNative { nativeNetCommand(netHandle, commandJson) }
+
+  fun netDestroy(netHandle: Long) {
+    invokeNative { nativeNetDestroy(netHandle) }
+  }
+
   external fun nativeStart(context: Context, config: String, output: Array<String?>): Long
   external fun nativeEnsurePeerProxy(handle: Long, request: String): String?
   external fun nativePeerPath(handle: Long, endpointId: String): String?
@@ -279,6 +288,9 @@ internal object AndroidXopcLinkNative {
   external fun nativeVoiceUpdateEpoch(voiceHandle: Long, epoch: Int): Int
   external fun nativeVoiceGetStats(voiceHandle: Long): String?
   external fun nativeVoiceClose(voiceHandle: Long)
+  external fun nativeNetCreate(): Long
+  external fun nativeNetCommand(netHandle: Long, commandJson: String): String?
+  external fun nativeNetDestroy(netHandle: Long)
 }
 
 private object AndroidXopcLinkNativeBridge : XopcLinkNativeBridge {

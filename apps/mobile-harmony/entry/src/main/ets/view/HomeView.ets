@@ -816,7 +816,7 @@ export struct XopcHomeView {
     void this.connectApps.load();
     this.attentionTimer = setInterval((): void => {
       if (!this.layout.foreground) return;
-      if (realtimeClient.currentState() !== 'connected') {
+      if (realtimeClient.currentTransportState().phase !== 'connected') {
         this.refreshAssistantUnread();
       }
       notificationNavigation.flush();

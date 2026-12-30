@@ -131,13 +131,13 @@ struct AssistantView<Dock: View>: View {
     @State var desktopChatTarget: DesktopChatTarget?
     @State var sideChats = SideChatStore.shared
     @State var desktopTargetRetry = 0
-    @State var chatConnectionPhase: ChatConnectionPhase = .reconnecting
+    @State var transportPhase: TransportPhase = .available
     @State var chatConnectionNoticeStage = 0
     @State var chatConnectionRetry = 0
     @State var syncRetrySeconds = 2
 
     var canSendOnChatConnection: Bool {
-        chatConnectionPhase == .connected
+        transportPhase.isConnected
     }
 
     var queueConversation: ConversationSelection? {

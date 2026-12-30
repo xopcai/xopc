@@ -4783,7 +4783,19 @@ dependencies = [
  "tracing",
  "url",
  "xopc-link-core",
+ "xopc-net-core",
  "xopc-voice-media",
+]
+
+[[package]]
+name = "xopc-net-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]

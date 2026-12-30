@@ -146,7 +146,10 @@ extension DeviceEndpointHost {
             token: (ready["endpoint"] as? [String: Any])?["turnToken"] as? String ?? "",
             supportsMultiQuestion: bootstrap.multiQuestion
         )
-        if let catalog = try JSONSerialization.jsonObject(with: Data(DeviceToolCatalog.appProviderJson.utf8)) as? [String: Any] {
+        let catalogRequired = (ready["catalogRequired"] as? Bool) ?? true
+        if catalogRequired,
+           let catalog = try JSONSerialization.jsonObject(with: Data(DeviceToolCatalog.appProviderJson.utf8)) as? [String: Any]
+        {
             try await send("provider.catalog.replace", catalog)
         }
         guard self.socket === socket else { throw GatewayClientError.transport }
@@ -177,14 +180,21 @@ extension DeviceEndpointHost {
             }
         }
         defer { timeout.cancel() }
+        let catalogHash = SHA256.hash(data: Data(DeviceToolCatalog.appProviderJson.utf8))
+            .map { String(format: "%02x", $0) }.joined()
         try await send("realtime.hello", [
-            "ticket": ticket, "clientId": endpointId, "clientKind": XopcClientMetadata.kind, "subscriptions": [],
+            "ticket": ticket, "clientId": endpointId, "clientKind": XopcClientMetadata.kind,
+            "subscriptions": runSubscriptions.helloSubscriptions(),
             "endpoint": endpoint,
+            "providerCatalogHash": catalogHash,
             "capabilities": [
                 "endpoint.tools.v3",
                 "mobile.mcp-setup-card.v1",
                 "realtime.background-keepalive.v1",
                 "endpoint.background-tools.v1",
+                "realtime.direct-auth.v1",
+                "realtime.chat-commands.v1",
+                "realtime.catalog-hash.v1",
                 "browser.preview.v1",
                 "browser.managed.v1"
             ]
@@ -328,6 +338,10 @@ extension DeviceEndpointHost {
                 guard self.socket === socket else { return }
                 markInboundFrameReceived(kind: frame["kind"] as? String)
                 if frame["kind"] as? String == "realtime.pong" {
+                    let rttMs = Int64(max(0, Date().timeIntervalSince(lastPingSentAt) * 1000))
+                    if rttMs <= 10_000 {
+                        Task { await XopcNetBridge.shared.recordSample(rttMs: rttMs, failed: false) }
+                    }
                     acknowledgeEnvironment((frame["payload"] as? [String: Any])?["environmentSequence"] as? Int)
                 }
                 dispatchBrowserLiveFrame(frame, data: data)

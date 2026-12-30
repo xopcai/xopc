@@ -33,8 +33,6 @@ struct DeviceEndpointConnectionState {
     var sessionEndGeneration: Int?
     var sessionEndWaiter: CheckedContinuation<HostSessionEnd, Never>?
     var pendingSessionEnd: HostSessionEnd?
-    var connectionPhase: ChatConnectionPhase = .reconnecting
-    var connectionObservers: [UUID: AsyncStream<ChatConnectionPhase>.Continuation] = [:]
     var transportObservers: [UUID: AsyncStream<TransportPhase>.Continuation] = [:]
     var subscriptionObservers: [UUID: AsyncStream<[String: TopicCursorEntry]>.Continuation] = [:]
     var networkMonitor: NWPathMonitor?
@@ -64,7 +62,7 @@ extension DeviceEndpointHost {
 
     var shouldMaintainConnection: Bool {
         !retired && (
-            !connectionState.connectionObservers.isEmpty
+            !connectionState.transportObservers.isEmpty
                 || !connectionState.attemptWaiters.isEmpty
                 || !connectionState.connectedWaiters.isEmpty
         )
@@ -150,22 +148,6 @@ extension DeviceEndpointHost {
         connectionState.connectedWaiters.removeValue(forKey: id)?.continuation.resume(throwing: CancellationError())
     }
 
-    func connectionChanges() -> AsyncStream<ChatConnectionPhase> {
-        let (stream, continuation) = AsyncStream<ChatConnectionPhase>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        guard !retired else { continuation.finish(); return stream }
-        let id = UUID()
-        connectionState.connectionObservers[id] = continuation
-        continuation.onTermination = { [weak self] _ in Task { await self?.removeConnectionObserver(id) } }
-        if connectionState.connectionPhase == .phoneOffline, connectionState.networkPath == nil {
-            setConnectionPhase(.reconnecting)
-        }
-        continuation.yield(connectionState.connectionPhase)
-        startNetworkMonitor()
-        ensureSupervisorRunning()
-        enqueueSignal(.connectRequested)
-        return stream
-    }
-
     func transportStateChanges() -> AsyncStream<TransportPhase> {
         let (stream, continuation) = AsyncStream<TransportPhase>.makeStream(bufferingPolicy: .bufferingNewest(1))
         guard !retired else { continuation.finish(); return stream }
@@ -173,6 +155,9 @@ extension DeviceEndpointHost {
         connectionState.transportObservers[id] = continuation
         continuation.onTermination = { [weak self] _ in Task { await self?.removeTransportObserver(id) } }
         continuation.yield(connectionState.supervisor.phase)
+        startNetworkMonitor()
+        ensureSupervisorRunning()
+        enqueueSignal(.connectRequested)
         return stream
     }
 
@@ -235,17 +220,8 @@ extension DeviceEndpointHost {
         }
     }
 
-    func setConnectionPhase(_ phase: ChatConnectionPhase) {
-        guard connectionState.connectionPhase != phase else { return }
-        connectionState.connectionPhase = phase
-        for observer in connectionState.connectionObservers.values {
-            observer.yield(phase)
-        }
-    }
-
     func publishConnectionState() {
         let phase = connectionState.supervisor.phase
-        setConnectionPhase(phase.chatConnectionPhase)
         for observer in connectionState.transportObservers.values {
             observer.yield(phase)
         }
@@ -292,9 +268,11 @@ extension DeviceEndpointHost {
         connectionState.networkPath = path
         let status: NetworkStatus = path.status == .satisfied ? .online : .unknown
         let pathChanged = recoveredDuringDebounce || previous != path
+        let env = NetworkEnvironment.from(path)
+        let isConstrained = path.isConstrained
+        Task { await XopcNetBridge.shared.updateOsState(environment: env, offline: false, constrained: isConstrained) }
         applyObservedNetworkStatus(status, hadPreviousPath: previous != nil, pathChanged: pathChanged)
         if previous != nil, pathChanged, path.status == .satisfied, let profileID = client.configuration.localIdentity {
-            let env = NetworkEnvironment.from(path)
             Task { await DeviceEndpointPool.shared.notifyNetworkEnvironmentChanged(profileID: profileID, environment: env) }
         }
     }
@@ -344,6 +322,7 @@ extension DeviceEndpointHost {
     }
 
     func applyNetworkLossStatus() {
+        Task { await XopcNetBridge.shared.updateOsState(environment: .other, offline: true, constrained: false) }
         let previousPhase = connectionState.supervisor.phase
         let action = connectionState.supervisor.updateNetwork(.offline)
         // Probe-before-reconnect: probe any live established socket instead of blindly tearing it down.
@@ -385,18 +364,14 @@ extension DeviceEndpointHost {
         }
     }
 
-    private func removeConnectionObserver(_ id: UUID) {
-        connectionState.connectionObservers.removeValue(forKey: id)
-        if connectionState.connectionObservers.isEmpty {
+    private func removeTransportObserver(_ id: UUID) {
+        connectionState.transportObservers.removeValue(forKey: id)
+        if connectionState.transportObservers.isEmpty {
             stopNetworkMonitor()
             if !shouldMaintainConnection {
                 enqueueSignal(.disconnectRequested)
             }
         }
-    }
-
-    private func removeTransportObserver(_ id: UUID) {
-        connectionState.transportObservers.removeValue(forKey: id)
     }
 
     private func removeSubscriptionObserver(_ id: UUID) {

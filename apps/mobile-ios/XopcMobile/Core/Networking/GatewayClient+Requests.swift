@@ -1,6 +1,17 @@
 import Foundation
 
 extension GatewayClient {
+    static func defaultTimeout(forPath path: String) -> TimeInterval {
+        switch path {
+        case "/api/health", "/api/realtime/tickets":
+            10
+        case "/api/memory/consolidate", "/api/memory/quick-correct":
+            90
+        default:
+            20
+        }
+    }
+
     func requestRawJSON(
         path: String,
         queryItems: [URLQueryItem] = [],
@@ -13,9 +24,7 @@ extension GatewayClient {
     ) async throws -> Data {
         let url = try makeURL(path: path, queryItems: queryItems)
         var request = URLRequest(url: url)
-        if let timeout {
-            request.timeoutInterval = timeout
-        }
+        request.timeoutInterval = timeout ?? Self.defaultTimeout(forPath: path)
         request.httpMethod = method
         request.httpBody = body
         if let idempotencyKey {
@@ -85,6 +94,7 @@ extension GatewayClient {
     ) async throws -> Data {
         let url = try makeURL(path: path, queryItems: queryItems)
         var request = URLRequest(url: url)
+        request.timeoutInterval = 60
         request.setValue(Locale.preferredLanguages.first, forHTTPHeaderField: "Accept-Language")
         if !configuration.token.isEmpty {
             request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
@@ -112,6 +122,7 @@ extension GatewayClient {
     ) async throws -> (statusCode: Int, data: Data) {
         let url = try makeURL(path: path, queryItems: queryItems)
         var request = URLRequest(url: url)
+        request.timeoutInterval = Self.defaultTimeout(forPath: path)
         request.httpMethod = method
         request.httpBody = body
         request.setValue(accept, forHTTPHeaderField: "Accept")
@@ -136,19 +147,175 @@ extension GatewayClient {
     }
 
     private func performSelfHostedRequest(_ original: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(original))
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw GatewayClientError.transport
+        let retryDelays = Self.selfHostedRetryDelaysOverride ?? [0.25, 0.75]
+        let retryTransient = Self.isSafeToRetryTransient(original)
+        var currentBaseURL = configuration.baseURL
+        var currentRequest = original
+        var refreshedAuth = false
+        var healedLoopback = false
+        var transientAttempt = 0
+
+        while true {
+            let signed: URLRequest
+            do {
+                signed = try await GatewayPairingService.shared.signedRequest(currentRequest)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw GatewayClientError.transport
+            }
+
+            let activeSession = sessionForRequest(signed)
+            do {
+                let (data, response) = try await activeSession.data(for: signed)
+                guard let httpResponse = response as? HTTPURLResponse else {
+                    throw GatewayClientError.invalidResponse
+                }
+                if httpResponse.statusCode == 401,
+                   !refreshedAuth,
+                   let profileID = configuration.localIdentity,
+                   let refreshed = try? await GatewayPairingService.shared.refresh(profileID: profileID)
+                {
+                    refreshedAuth = true
+                    currentRequest = Self.rebindRequest(currentRequest, from: currentBaseURL, to: refreshed)
+                    currentBaseURL = refreshed.baseURL
+                    continue
+                }
+                if retryTransient,
+                   Self.isTransientHTTPStatus(httpResponse.statusCode),
+                   transientAttempt < retryDelays.count
+                {
+                    let delay = retryDelays[transientAttempt]
+                    transientAttempt += 1
+                    if delay > 0 {
+                        try await Task.sleep(for: .seconds(delay))
+                    }
+                    if let profileID = configuration.localIdentity,
+                       await GatewayPairingService.shared.routes(profileID: profileID).count >= 2,
+                       let refreshed = try? await GatewayPairingService.shared.refresh(profileID: profileID, recovering: true)
+                    {
+                        currentRequest = Self.rebindRequest(currentRequest, from: currentBaseURL, to: refreshed)
+                        currentBaseURL = refreshed.baseURL
+                    }
+                    continue
+                }
+                return (data, httpResponse)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let clientError as GatewayClientError {
+                throw clientError
+            } catch {
+                if !healedLoopback,
+                   let requestURL = currentRequest.url,
+                   XopcLinkLoopback.isLoopbackConnectionError(error, for: requestURL)
+                {
+                    healedLoopback = true
+                    await GatewayPairingService.shared.invalidatePeerProxy(for: requestURL)
+                    if let profileID = configuration.localIdentity,
+                       let refreshed = try? await GatewayPairingService.shared.refresh(profileID: profileID, recovering: true)
+                    {
+                        currentRequest = Self.rebindRequest(currentRequest, from: currentBaseURL, to: refreshed)
+                        currentBaseURL = refreshed.baseURL
+                        continue
+                    }
+                }
+                if retryTransient,
+                   Self.isTransientTransportError(error),
+                   transientAttempt < retryDelays.count
+                {
+                    let delay = retryDelays[transientAttempt]
+                    transientAttempt += 1
+                    if delay > 0 {
+                        try await Task.sleep(for: .seconds(delay))
+                    }
+                    if let profileID = configuration.localIdentity,
+                       await GatewayPairingService.shared.routes(profileID: profileID).count >= 2,
+                       let refreshed = try? await GatewayPairingService.shared.refresh(profileID: profileID, recovering: true)
+                    {
+                        currentRequest = Self.rebindRequest(currentRequest, from: currentBaseURL, to: refreshed)
+                        currentBaseURL = refreshed.baseURL
+                    }
+                    continue
+                }
+                if Self.isTransientTransportError(error) {
+                    Task { await XopcNetBridge.shared.recordSample(rttMs: nil, failed: true) }
+                }
+                throw GatewayClientError.transport
+            }
         }
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw GatewayClientError.invalidResponse
+    }
+
+    private func sessionForRequest(_ request: URLRequest) -> URLSession {
+        guard let url = request.url else { return session }
+        if session === URLSession.shared, XopcLinkLoopback.guardToken(for: url) != nil {
+            return XopcLinkLoopback.session
         }
-        return (data, httpResponse)
+        if session === XopcLinkLoopback.session, XopcLinkLoopback.guardToken(for: url) == nil {
+            return URLSession.shared
+        }
+        return session
+    }
+
+    static func isSafeToRetryTransient(_ request: URLRequest) -> Bool {
+        let method = (request.httpMethod ?? "GET").uppercased()
+        if method == "GET" || method == "HEAD" {
+            return true
+        }
+        if let idempotencyKey = request.value(forHTTPHeaderField: "Idempotency-Key"),
+           !idempotencyKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            return true
+        }
+        return false
+    }
+
+    private static func isTransientHTTPStatus(_ statusCode: Int) -> Bool {
+        statusCode == 408 || statusCode == 502 || statusCode == 503 || statusCode == 504
+    }
+
+    private static func isTransientTransportError(_ error: Error) -> Bool {
+        guard let urlError = error as? URLError else { return false }
+        switch urlError.code {
+        case .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost, .dnsLookupFailed, .resourceUnavailable:
+            return true
+        default:
+            return false
+        }
+    }
+
+    static func rebindRequest(_ request: URLRequest, from oldBaseURL: URL, to connection: GatewayPairedConnection) -> URLRequest {
+        var updated = request
+        if !connection.accessToken.isEmpty {
+            updated.setValue("Bearer \(connection.accessToken)", forHTTPHeaderField: "Authorization")
+        }
+        if let oldURL = request.url,
+           let oldComponents = URLComponents(url: oldURL, resolvingAgainstBaseURL: false),
+           let oldBaseComponents = URLComponents(url: oldBaseURL, resolvingAgainstBaseURL: false),
+           var nextComponents = URLComponents(url: connection.baseURL, resolvingAgainstBaseURL: false)
+        {
+            let oldPrefix = oldBaseComponents.percentEncodedPath.hasSuffix("/")
+                ? String(oldBaseComponents.percentEncodedPath.dropLast())
+                : oldBaseComponents.percentEncodedPath
+            let oldFullPath = oldComponents.percentEncodedPath
+            let relativePath: String = if !oldPrefix.isEmpty, oldFullPath.hasPrefix(oldPrefix + "/") {
+                String(oldFullPath.dropFirst(oldPrefix.count))
+            } else if !oldPrefix.isEmpty, oldFullPath == oldPrefix {
+                ""
+            } else {
+                oldFullPath
+            }
+            let nextPrefix = nextComponents.percentEncodedPath.hasSuffix("/")
+                ? String(nextComponents.percentEncodedPath.dropLast())
+                : nextComponents.percentEncodedPath
+            nextComponents.percentEncodedPath = nextPrefix + (relativePath.hasPrefix("/") || relativePath.isEmpty ? relativePath : "/" + relativePath)
+            nextComponents.percentEncodedQuery = oldComponents.percentEncodedQuery
+            if let nextURL = nextComponents.url {
+                updated.url = nextURL
+            }
+        }
+        updated.setValue(nil, forHTTPHeaderField: "X-Xopc-Proof")
+        updated.setValue(nil, forHTTPHeaderField: XopcLinkTransport.localGuardHeader)
+        return updated
     }
 
     private func performCloudRequest(_ original: URLRequest) async throws -> (Data, HTTPURLResponse) {

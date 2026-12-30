@@ -124,6 +124,9 @@ export interface XopcLinkNativeModule {
   voiceUpdateEpoch?: (epoch: number) => number;
   voiceGetStats?: () => string;
   voiceClose?: () => Promise<void>;
+  netCreate?: () => number;
+  netCommand?: (handle: number, commandJson: string) => string;
+  netDestroy?: (handle: number) => void;
 }
 
 function cloneHeaders(headers: Record<string, string>): Record<string, string> {

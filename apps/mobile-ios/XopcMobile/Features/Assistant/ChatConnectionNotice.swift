@@ -4,7 +4,7 @@ struct ChatConnectionNotice: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.locale) private var locale
 
-    let phase: ChatConnectionPhase
+    let phase: TransportPhase
     let stage: Int
     let syncFailed: Bool
     var isCloud = false
@@ -24,11 +24,14 @@ struct ChatConnectionNotice: View {
         {
             return nil
         }
-        if phase == .connected {
+        if phase.isConnected {
             return syncFailed ? Labels(title: "会话同步中断", detail: "会继续自动重试", action: "重试同步") : nil
         }
+        if case .blocked = phase {
+            return Labels(title: "暂时连不上网关", detail: "请检查连接凭据或版本", action: "立即重连")
+        }
         guard stage > 0 else { return nil }
-        if phase == .phoneOffline {
+        if phase.isOffline {
             return Labels(title: "手机网络已断开", detail: "网络恢复后会自动重连")
         }
         return stage == 2
@@ -37,7 +40,7 @@ struct ChatConnectionNotice: View {
     }
 
     private var isCompactProgress: Bool {
-        phase == .reconnecting && stage == 1 && !syncFailed
+        phase.isRecovering && !phase.isBlocked && stage == 1 && !syncFailed
     }
 
     var body: some View {
@@ -61,7 +64,7 @@ struct ChatConnectionNotice: View {
                 .accessibilityIdentifier("chat-network-notice")
             } else {
                 HStack(spacing: 8) {
-                    Image(systemName: phase == .phoneOffline ? "wifi.slash" : "arrow.clockwise")
+                    Image(systemName: phase.isOffline ? "wifi.slash" : "arrow.clockwise")
                         .font(.subheadline)
                         .foregroundStyle(mobileTheme.secondary)
                         .accessibilityHidden(true)

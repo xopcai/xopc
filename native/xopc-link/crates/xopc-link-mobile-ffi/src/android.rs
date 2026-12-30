@@ -13,6 +13,7 @@ use jni::{
 
 use super::{
     XopcLinkHandle, json_err_string,
+    net::{XopcNetHandle, xopc_net_runtime_command, xopc_net_runtime_create, xopc_net_runtime_destroy},
     voice::{
         XopcVoiceHandle, xopc_voice_barge_in_fade, xopc_voice_close, xopc_voice_get_stats_json,
         xopc_voice_open, xopc_voice_poll_playback_pcm, xopc_voice_push_capture_pcm,
@@ -412,5 +413,60 @@ extern "system" fn Java_ai_xopc_mobile_gateway_AndroidXopcLinkNative_nativeVoice
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         unsafe { xopc_voice_close(jlong_to_voice_handle(voice_handle)) };
+    }));
+}
+
+fn jlong_to_net_handle(handle: jlong) -> *mut XopcNetHandle {
+    if handle <= 0 {
+        return ptr::null_mut();
+    }
+    ptr::without_provenance_mut(handle as usize)
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_xopc_mobile_gateway_AndroidXopcLinkNative_nativeNetCreate<'local>(
+    _: EnvUnowned<'local>,
+    _: JObject<'local>,
+) -> jlong {
+    let outcome = catch_unwind(AssertUnwindSafe(|| xopc_net_runtime_create().addr() as jlong));
+    outcome.unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_xopc_mobile_gateway_AndroidXopcLinkNative_nativeNetCommand<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _: JObject<'local>,
+    net_handle: jlong,
+    command_json: JString<'local>,
+) -> jstring {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let env_outcome = unowned_env
+            .with_env(|env| -> jni::errors::Result<jstring> {
+                let Some(cmd_cstr) = jstring_to_c_string(env, &command_json) else {
+                    let err = json_err_string("invalid or null command JSON string");
+                    return Ok(JString::from_str(env, &err).map_or(ptr::null_mut(), JString::into_raw));
+                };
+                let raw = unsafe {
+                    xopc_net_runtime_command(jlong_to_net_handle(net_handle), cmd_cstr.as_ptr())
+                };
+                Ok(c_string_to_jstring(env, raw).map_or(ptr::null_mut(), JString::into_raw))
+            })
+            .into_outcome();
+        match env_outcome {
+            Outcome::Ok(ptr) => ptr,
+            Outcome::Err(_) | Outcome::Panic(_) => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_xopc_mobile_gateway_AndroidXopcLinkNative_nativeNetDestroy<'local>(
+    _: EnvUnowned<'local>,
+    _: JObject<'local>,
+    net_handle: jlong,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        xopc_net_runtime_destroy(jlong_to_net_handle(net_handle));
     }));
 }

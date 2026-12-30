@@ -126,6 +126,19 @@ struct DeviceRunSubscriptions: Sendable {
         cursorRegistry.allSnapshots()
     }
 
+    func helloSubscriptions() -> [[String: Any]] {
+        let activeTopics = topics.keys.sorted()
+        return activeTopics.map { topic in
+            let afterSeq = topics[topic]?.values.map(\.committedSequence).min()
+                ?? cursorRegistry.cursor(for: topic)
+            var item: [String: Any] = ["topic": topic, "view": "compact"]
+            if afterSeq > 0 {
+                item["afterSeq"] = afterSeq
+            }
+            return item
+        }
+    }
+
     mutating func receive(_ raw: [String: Any], data: Data) throws -> String? {
         guard let payload = raw["payload"] as? [String: Any] else { return nil }
         let kind = raw["kind"] as? String

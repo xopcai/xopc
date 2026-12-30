@@ -21,6 +21,7 @@ use xopc_link_core::{LinkEndpointConfig, XopcLinkClient, generate_secret_key};
 
 #[cfg(target_os = "android")]
 mod android;
+pub mod net;
 pub mod voice;
 
 const START_TIMEOUT: Duration = Duration::from_secs(15);

@@ -682,16 +682,22 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
     realtimeJob = viewModelScope.launch {
       realtime.run(
-        onState = { status ->
-          updateRealtimeStatus(status)
-          if (status == "connected") {
-            realtimeReadyRevision++
-            recoverConnectedState()
-          }
-        },
         onTransportState = { snapshot ->
+          val status = when (snapshot.phase) {
+            TransportPhase.AVAILABLE, TransportPhase.BLOCKED -> "offline"
+            TransportPhase.OFFLINE -> "network_offline"
+            TransportPhase.CONNECTING ->
+              if (snapshot.recovering || snapshot.failureCount > 0 || snapshot.attempt > 1) "reconnecting" else "connecting"
+            TransportPhase.BACKOFF -> "reconnecting"
+            TransportPhase.CONNECTED -> "connected"
+          }
           mutableState.update {
             it.copy(transportPhase = snapshot.phase, blockedReason = snapshot.blockedReason)
+          }
+          updateRealtimeStatus(status)
+          if (snapshot.isConnected) {
+            realtimeReadyRevision++
+            recoverConnectedState()
           }
         },
         onSubscriptionState = { topics ->

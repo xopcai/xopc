@@ -28,6 +28,7 @@ export interface XopcTransportState {
   retryAtMs?: number;
   blockedReason?: BlockedReason;
   lastError?: string;
+  recovering?: boolean;
 }
 
 export interface XopcSubscriptionState {

@@ -6,7 +6,6 @@ const mocks = vi.hoisted(() => {
     replaceLatest: vi.fn(), nextTurnSuggestion: vi.fn(),
     create: vi.fn(), draft: vi.fn(), pendingInput: vi.fn(), reconcile: vi.fn(),
     subscribe: vi.fn(), unsubscribe: vi.fn(), reconnect: vi.fn(), start: vi.fn(),
-    currentState: vi.fn(() => 'connected'),
     currentTransportState: vi.fn(() => ({ phase: 'connected', generation: 1, networkStatus: 'online', attempt: 0 })),
     notifyCredentialsChanged: vi.fn(),
     cachedHistory: vi.fn(), rememberHistory: vi.fn() };
@@ -24,7 +23,6 @@ vi.mock('../entry/src/main/ets/service/realtimeClient.ets', () => ({ realtimeCli
   start: mocks.start,
   currentTransportState: mocks.currentTransportState,
   notifyCredentialsChanged: mocks.notifyCredentialsChanged,
-  currentState: mocks.currentState,
 } }));
 vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySession: {
   currentProfile: mocks.profile,
@@ -403,7 +401,6 @@ describe('chat history isolation', () => {
   });
   beforeEach(() => { vi.resetAllMocks(); mocks.queued.mockResolvedValue([]); mocks.draft.mockResolvedValue(undefined); mocks.reconcile.mockResolvedValue(undefined);
     mocks.activeRun.mockResolvedValue({ active: false }); mocks.rememberHistory.mockResolvedValue(undefined);
-    mocks.currentState.mockReturnValue('connected');
     mocks.currentTransportState.mockReturnValue({ phase: 'connected', generation: 1, networkStatus: 'online', attempt: 0 }); });
   it('never enqueues an interrupted send under a newly selected gateway', async () => {
     const chat = new XopcChatViewModel();
@@ -467,13 +464,13 @@ describe('chat history isolation', () => {
     try {
       chat.activate();
       await chat.open('one');
-      realtimeClient.onState('network_offline');
+      realtimeClient.onTransportState({ phase: 'offline', generation: 1, networkStatus: 'offline', attempt: 0 });
       expect(await chat.send('same')).toBe(true);
       expect(await chat.send('same')).toBe(true);
       expect(chat.rows.slice(-2).map(row => row.sendState)).toEqual(['queued', 'queued']);
       expect(mocks.send).not.toHaveBeenCalled();
       chat.dispose();
-      mocks.currentState.mockReturnValue('network_offline');
+      mocks.currentTransportState.mockReturnValue({ phase: 'offline', generation: 1, networkStatus: 'offline', attempt: 0 });
       restored.activate();
       await restored.open('one');
       expect(restored.rows.slice(-2).map(row => row.id)).toEqual(['first', 'second']);
@@ -481,7 +478,7 @@ describe('chat history isolation', () => {
         expect(rows.shift()?.id).toBe(item.id);
         return '';
       });
-      realtimeClient.onState('connected');
+      realtimeClient.onTransportState({ phase: 'connected', generation: 2, networkStatus: 'online', attempt: 0 });
       await vi.advanceTimersByTimeAsync(2000);
       expect(mocks.deliverQueued.mock.calls.map(([item]) => item.id)).toEqual(['first', 'first', 'second']);
       expect(rows).toHaveLength(0);
@@ -491,28 +488,28 @@ describe('chat history isolation', () => {
     vi.useFakeTimers();
     const chat = new XopcChatViewModel(); chat.activate();
     try {
-      realtimeClient.onState('network_offline');
+      realtimeClient.onTransportState({ phase: 'offline', generation: 1, networkStatus: 'offline', attempt: 0 });
       vi.advanceTimersByTime(700);
-      realtimeClient.onState('reconnecting');
+      realtimeClient.onTransportState({ phase: 'backoff', generation: 1, networkStatus: 'online', attempt: 1 });
       vi.advanceTimersByTime(700);
       expect(chat.connectionNotice).toBe('');
-      realtimeClient.onState('connected');
+      realtimeClient.onTransportState({ phase: 'connected', generation: 2, networkStatus: 'online', attempt: 0 });
       vi.advanceTimersByTime(8000);
       expect(chat.connectionNotice).toBe('');
 
-      realtimeClient.onState('reconnecting');
+      realtimeClient.onTransportState({ phase: 'backoff', generation: 2, networkStatus: 'online', attempt: 1 });
       vi.advanceTimersByTime(3000);
       expect(chat.connectionNotice).toBe('progress');
       vi.advanceTimersByTime(9000);
       expect(chat.connectionNotice).toBe('retry');
-      realtimeClient.onState('network_offline');
-      realtimeClient.onState('reconnecting');
+      realtimeClient.onTransportState({ phase: 'offline', generation: 2, networkStatus: 'offline', attempt: 1 });
+      realtimeClient.onTransportState({ phase: 'backoff', generation: 2, networkStatus: 'online', attempt: 2 });
       expect(chat.connectionNotice).toBe('progress');
       vi.advanceTimersByTime(12000);
       chat.reconnect();
       expect(mocks.reconnect).toHaveBeenCalledOnce();
       expect(chat.connectionNotice).toBe('progress');
-      realtimeClient.onState('connected');
+      realtimeClient.onTransportState({ phase: 'connected', generation: 3, networkStatus: 'online', attempt: 0 });
       expect(chat.connectionNotice).toBe('');
     } finally { chat.dispose(); vi.useRealTimers(); }
   });
@@ -523,11 +520,11 @@ describe('chat history isolation', () => {
     mocks.history.mockResolvedValue(page('one', 'fresh'));
     const chat = new XopcChatViewModel(); chat.activate();
     try {
-      realtimeClient.onState('reconnecting');
+      realtimeClient.onTransportState({ phase: 'backoff', generation: 1, networkStatus: 'online', attempt: 1 });
       const opening = chat.open('one');
       await vi.waitFor(() => expect(mocks.history).toHaveBeenCalledOnce());
       expect(chat.rows[0].text).toBe('saved');
-      realtimeClient.onState('connected');
+      realtimeClient.onTransportState({ phase: 'connected', generation: 2, networkStatus: 'online', attempt: 0 });
       failHistory(new Error('NETWORK_TIMEOUT'));
       await opening;
       await vi.waitFor(() => expect(chat.rows[0].text).toBe('fresh'));
@@ -890,7 +887,7 @@ describe('chat history isolation', () => {
       if (end === 'run_end') emit('run_end', { status: 'success' });
       else {
         mocks.activeRun.mockResolvedValue({ active: false });
-        realtimeClient.onState('connected');
+        realtimeClient.onTransportState({ phase: 'connected', generation: 2, networkStatus: 'online', attempt: 0 });
       }
       await vi.advanceTimersByTimeAsync(0);
       expect(chat.liveRow?.generatedMediaIds).toEqual(['song']);
@@ -959,7 +956,7 @@ describe('chat history isolation', () => {
     realtimeClient.onEvent({ topic: 'run:run', seq: 1, event: 'assistant_delta',
       data: { conversationId: 'one', runId: 'run', payload: { delta: 'Partial answer' } } });
     mocks.history.mockRejectedValueOnce(new Error('OFFLINE')); mocks.activeRun.mockResolvedValue({ active: true, runId: 'run' });
-    realtimeClient.onState('connected');
+    realtimeClient.onTransportState({ phase: 'connected', generation: 2, networkStatus: 'online', attempt: 0 });
     await vi.waitFor(() => expect(chat.error).toBe('OFFLINE'));
     expect(chat.liveRow?.text).toBe('Partial answer'); expect(chat.runId).toBe('run'); chat.dispose();
   });
@@ -970,7 +967,7 @@ describe('chat history isolation', () => {
     delta(1, 'Hello', 0);
     mocks.history.mockResolvedValue({ session: { key: 'one', messages: [{ id: 'user', role: 'user', content: 'question' }] }, pagination: { hasMore: false } });
     mocks.activeRun.mockResolvedValue({ active: true, runId: 'run' });
-    realtimeClient.onState('connected');
+    realtimeClient.onTransportState({ phase: 'connected', generation: 2, networkStatus: 'online', attempt: 0 });
     await vi.waitFor(() => expect(mocks.activeRun).toHaveBeenCalled());
     expect(chat.liveRow?.text).toBe('Hello');
     delta(1, 'Hello', 0); delta(2, ' world', 5);
@@ -1010,7 +1007,7 @@ describe('chat history isolation', () => {
     mocks.history.mockRejectedValueOnce(new Error('HTTP_503'));
     const chat = new XopcChatViewModel();
     chat.activate();
-    realtimeClient.onState('connected');
+    realtimeClient.onTransportState({ phase: 'connected', generation: 2, networkStatus: 'online', attempt: 0 });
     expect(chat.connection).toBe('connected');
     await chat.open('one');
     expect(chat.connection).toBe('connected');
@@ -1071,7 +1068,6 @@ describe('chat history isolation', () => {
   });
 
   it('keeps realtime blocked during passive resume and notifies credentials changed on authenticated loadHistory success', async () => {
-    mocks.currentState.mockReturnValue('unauthorized');
     mocks.currentTransportState.mockReturnValue({
       phase: 'blocked', blockedReason: 'authentication', generation: 1, networkStatus: 'online', attempt: 0,
     });

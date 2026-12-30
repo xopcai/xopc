@@ -85,6 +85,31 @@ object ImageUploadOptimizer {
     return if (dot > 0 && dot < trimmed.length - 1) "${trimmed.substring(0, dot)}.$ext" else "$trimmed.$ext"
   }
 
+  fun optimizeUriForQuality(
+    resolver: ContentResolver,
+    uri: Uri,
+    name: String,
+    mimeType: String,
+    rawBytes: ByteArray,
+    quality: NetworkQuality = XopcNetBridge.currentQuality(),
+    hardMaxBytes: Int = TARGET_BYTES,
+  ): OptimizedImageUpload {
+    val target = AdaptiveNetworkPolicy.forQuality(quality).imageTarget
+    val effectiveTargetBytes = minOf(target.targetBytes, hardMaxBytes)
+    val skipBelow = if (quality == NetworkQuality.POOR) minOf(SKIP_BELOW_BYTES, effectiveTargetBytes) else SKIP_BELOW_BYTES
+    return optimizeUri(
+      resolver = resolver,
+      uri = uri,
+      name = name,
+      mimeType = mimeType,
+      rawBytes = rawBytes,
+      targetBytes = effectiveTargetBytes,
+      maxDimension = target.maxDimension,
+      hardMaxBytes = hardMaxBytes,
+      skipBelowBytes = skipBelow,
+    )
+  }
+
   fun optimizeUri(
     resolver: ContentResolver,
     uri: Uri,

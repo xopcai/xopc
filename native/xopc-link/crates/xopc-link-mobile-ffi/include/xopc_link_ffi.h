@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 typedef struct XopcLinkHandle XopcLinkHandle;
+typedef struct XopcNetHandle XopcNetHandle;
 typedef struct XopcVoiceHandle XopcVoiceHandle;
 
 /**
@@ -146,6 +147,24 @@ char *xopc_voice_get_stats_json(XopcVoiceHandle *voice_handle);
  * Closes and frees a `XopcVoiceHandle`. Double-close is a safe no-op.
  */
 void xopc_voice_close(XopcVoiceHandle *voice_handle);
+
+/* ── Unified Mobile Network Core (`xopc-net-core`) FFI ──────────────────── */
+
+/**
+ * Creates a shared mobile network core runtime (`RouteDirector` + `QoS` + `Supervisor` + `Scheduler`).
+ */
+XopcNetHandle *xopc_net_runtime_create(void);
+
+/**
+ * Executes a JSON `NetCommand` against `handle` and returns a JSON response string
+ * (free via `xopc_link_string_free`).
+ */
+char *xopc_net_runtime_command(XopcNetHandle *handle, const char *command_json);
+
+/**
+ * Destroys and frees a `XopcNetHandle`. Double-destroy is a safe no-op.
+ */
+void xopc_net_runtime_destroy(XopcNetHandle *handle);
 
 #ifdef __cplusplus
 }

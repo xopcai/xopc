@@ -19,3 +19,7 @@ export const noteAacOpen: (fd: number, sampleRate?: number, bitRate?: number) =>
 export const noteAacFeed: (handleId: number, pcm: ArrayBuffer) => boolean;
 export const noteAacFinish: (handleId: number) => Promise<boolean>;
 export const noteAacAbort: (handleId: number) => void;
+
+export const netCreate: () => number;
+export const netCommand: (handle: number, commandJson: string) => string;
+export const netDestroy: (handle: number) => void;

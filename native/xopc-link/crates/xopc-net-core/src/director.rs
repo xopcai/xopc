@@ -1,0 +1,350 @@
+use std::collections::HashMap;
+use std::future::Future;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::select;
+
+use crate::qos::{NetworkEnvironment, NetworkQuality};
+
+const ROUTE_CIRCUIT_OPEN_MS: i64 = 15_000;
+const ROUTE_CIRCUIT_FAILURE_THRESHOLD: u32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ManagedRouteKind {
+    P2p,
+    Tailscale,
+    XopcSecureLink,
+    CustomHttps,
+    Cloud,
+}
+
+impl ManagedRouteKind {
+    pub fn is_p2p(self) -> bool {
+        self == Self::P2p
+    }
+
+    pub fn is_https_fallback(self) -> bool {
+        matches!(self, Self::Tailscale | Self::XopcSecureLink | Self::CustomHttps)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum P2pPathKind {
+    DirectLan,
+    DirectIpv6,
+    DirectIpv4,
+    Relay,
+    Unknown,
+}
+
+impl P2pPathKind {
+    pub fn is_direct(self) -> bool {
+        matches!(self, Self::DirectLan | Self::DirectIpv6 | Self::DirectIpv4)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteDescriptor {
+    pub id: String,
+    pub kind: ManagedRouteKind,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteHealth {
+    pub score: u8,
+    pub ewma_rtt_ms: Option<u64>,
+    pub consecutive_failures: u32,
+    pub circuit_open_until_ms: Option<i64>,
+}
+
+impl Default for RouteHealth {
+    fn default() -> Self {
+        Self {
+            score: 80,
+            ewma_rtt_ms: None,
+            consecutive_failures: 0,
+            circuit_open_until_ms: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutePlan {
+    pub ordered_routes: Vec<RouteDescriptor>,
+    pub race_pair: Option<(RouteDescriptor, RouteDescriptor)>,
+    pub stagger_ms: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RouteDirector {
+    routes: Vec<RouteDescriptor>,
+    active_route_id: Option<String>,
+    pinned_route: bool,
+    health: HashMap<String, RouteHealth>,
+}
+
+impl RouteDirector {
+    pub fn configure(
+        &mut self,
+        routes: Vec<RouteDescriptor>,
+        active_route_id: Option<String>,
+        pinned_route: bool,
+    ) {
+        self.routes = routes;
+        self.active_route_id = active_route_id.or_else(|| self.routes.first().map(|r| r.id.clone()));
+        self.pinned_route = pinned_route;
+        let ids: Vec<String> = self.routes.iter().map(|r| r.id.clone()).collect();
+        self.health.retain(|k, _| ids.contains(k));
+        for id in ids {
+            self.health.entry(id).or_default();
+        }
+    }
+
+    pub fn active_route(&self) -> Option<&RouteDescriptor> {
+        let active_id = self.active_route_id.as_deref()?;
+        self.routes.iter().find(|r| r.id == active_id).or_else(|| self.routes.first())
+    }
+
+    pub fn set_active_route(&mut self, route_id: &str, pinned: Option<bool>) -> bool {
+        if !self.routes.iter().any(|r| r.id == route_id) {
+            return false;
+        }
+        self.active_route_id = Some(route_id.to_string());
+        if let Some(pin) = pinned {
+            self.pinned_route = pin;
+        }
+        true
+    }
+
+    pub fn clear_circuits(&mut self) {
+        for entry in self.health.values_mut() {
+            entry.circuit_open_until_ms = None;
+            entry.consecutive_failures = 0;
+        }
+    }
+
+    pub fn record_success(&mut self, route_id: &str, rtt_ms: u64) {
+        let entry = self.health.entry(route_id.to_string()).or_default();
+        entry.consecutive_failures = 0;
+        entry.circuit_open_until_ms = None;
+        entry.score = entry.score.saturating_add(10).min(100);
+        entry.ewma_rtt_ms = Some(match entry.ewma_rtt_ms {
+            Some(prev) => ((prev as f64) * 0.7 + (rtt_ms as f64) * 0.3).round() as u64,
+            None => rtt_ms,
+        });
+    }
+
+    pub fn record_failure(&mut self, route_id: &str, now_ms: i64) {
+        let entry = self.health.entry(route_id.to_string()).or_default();
+        entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
+        entry.score = entry.score.saturating_sub(25);
+        if entry.consecutive_failures >= ROUTE_CIRCUIT_FAILURE_THRESHOLD {
+            entry.circuit_open_until_ms = Some(now_ms + ROUTE_CIRCUIT_OPEN_MS);
+        }
+    }
+
+    pub fn health_snapshot(&self) -> HashMap<String, RouteHealth> {
+        self.health.clone()
+    }
+
+    pub fn stagger_delay_ms(
+        env: NetworkEnvironment,
+        quality: NetworkQuality,
+        recovering: bool,
+    ) -> u64 {
+        if recovering || quality == NetworkQuality::Poor {
+            return 300;
+        }
+        if env == NetworkEnvironment::Cellular || quality == NetworkQuality::Degraded {
+            return 600;
+        }
+        1200
+    }
+
+    pub fn plan(
+        &self,
+        env: NetworkEnvironment,
+        quality: NetworkQuality,
+        recovering: bool,
+        now_ms: i64,
+    ) -> RoutePlan {
+        let mut ordered = self.ordered_candidates(now_ms);
+        if ordered.is_empty() {
+            ordered = self.routes.clone();
+        }
+        let stagger_ms = Self::stagger_delay_ms(env, quality, recovering);
+        let race_pair = if !self.pinned_route && ordered.len() >= 2 && ordered[0].kind.is_p2p() {
+            ordered
+                .iter()
+                .skip(1)
+                .find(|r| r.kind.is_https_fallback())
+                .map(|fallback| (ordered[0].clone(), fallback.clone()))
+        } else {
+            None
+        };
+        RoutePlan {
+            ordered_routes: ordered,
+            race_pair,
+            stagger_ms,
+        }
+    }
+
+    /// Make-before-break upgrade policy: when currently on HTTPS fallback, only promote to P2P
+    /// on Wi-Fi or when P2P has achieved a direct path that is not significantly slower than HTTPS.
+    pub fn should_upgrade_to_p2p(
+        &self,
+        env: NetworkEnvironment,
+        p2p_path: P2pPathKind,
+        p2p_rtt_ms: Option<u64>,
+    ) -> bool {
+        if self.pinned_route {
+            return false;
+        }
+        let Some(active) = self.active_route() else {
+            return false;
+        };
+        if active.kind.is_p2p() {
+            return false;
+        }
+        if env != NetworkEnvironment::Wifi && !p2p_path.is_direct() {
+            return false;
+        }
+        if let (Some(p2p_rtt), Some(https_rtt)) = (
+            p2p_rtt_ms,
+            self.health.get(&active.id).and_then(|h| h.ewma_rtt_ms),
+        ) && https_rtt > 0
+            && p2p_rtt > ((https_rtt as f64) * 1.2).round() as u64
+        {
+            return false;
+        }
+        true
+    }
+
+    fn ordered_candidates(&self, now_ms: i64) -> Vec<RouteDescriptor> {
+        let mut available: Vec<RouteDescriptor> = self
+            .routes
+            .iter()
+            .filter(|r| !self.is_circuit_open(&r.id, now_ms))
+            .cloned()
+            .collect();
+        let mut tripped: Vec<RouteDescriptor> = self
+            .routes
+            .iter()
+            .filter(|r| self.is_circuit_open(&r.id, now_ms))
+            .cloned()
+            .collect();
+
+        let sort_group = |group: &mut Vec<RouteDescriptor>| {
+            if !self.pinned_route
+                && let Some(pos) = group.iter().position(|r| r.kind.is_p2p())
+            {
+                let p2p = group.remove(pos);
+                group.sort_by(|a, b| self.route_priority_cmp(a, b));
+                group.insert(0, p2p);
+                return;
+            }
+            group.sort_by(|a, b| {
+                let a_active = self.active_route_id.as_deref() == Some(a.id.as_str());
+                let b_active = self.active_route_id.as_deref() == Some(b.id.as_str());
+                b_active.cmp(&a_active).then_with(|| self.route_priority_cmp(a, b))
+            });
+        };
+
+        sort_group(&mut available);
+        sort_group(&mut tripped);
+        available.extend(tripped);
+        available
+    }
+
+    fn route_priority_cmp(&self, a: &RouteDescriptor, b: &RouteDescriptor) -> std::cmp::Ordering {
+        let score_a = self.health.get(&a.id).map(|h| h.score).unwrap_or(80);
+        let score_b = self.health.get(&b.id).map(|h| h.score).unwrap_or(80);
+        score_b.cmp(&score_a)
+    }
+
+    fn is_circuit_open(&self, route_id: &str, now_ms: i64) -> bool {
+        self.health
+            .get(route_id)
+            .and_then(|h| h.circuit_open_until_ms)
+            .map(|until| now_ms < until)
+            .unwrap_or(false)
+    }
+}
+
+/// Staggered Happy Eyeballs async race: starts `primary` immediately; launches `fallback` after
+/// `stagger` (or immediately on non-fatal primary failure); returns the first success.
+pub async fn staggered_race<T, E, F1, F2, Fut1, Fut2>(
+    stagger: Duration,
+    is_fatal: impl Fn(&E) -> bool,
+    primary: F1,
+    fallback: F2,
+) -> Result<T, E>
+where
+    F1: FnOnce() -> Fut1,
+    F2: FnOnce() -> Fut2,
+    Fut1: Future<Output = Result<T, E>>,
+    Fut2: Future<Output = Result<T, E>>,
+{
+    let primary_fut = primary();
+    tokio::pin!(primary_fut);
+
+    select! {
+        res = &mut primary_fut => {
+            match res {
+                Ok(val) => return Ok(val),
+                Err(err) => {
+                    if is_fatal(&err) {
+                        return Err(err);
+                    }
+                    return fallback().await;
+                }
+            }
+        }
+        _ = tokio::time::sleep(stagger) => {}
+    }
+
+    let fallback_fut = fallback();
+    tokio::pin!(fallback_fut);
+
+    let mut primary_done = false;
+    let mut fallback_done = false;
+    let mut last_err: Option<E> = None;
+
+    while !primary_done || !fallback_done {
+        select! {
+            res = &mut primary_fut, if !primary_done => {
+                primary_done = true;
+                match res {
+                    Ok(val) => return Ok(val),
+                    Err(err) => {
+                        if is_fatal(&err) {
+                            return Err(err);
+                        }
+                        last_err = Some(err);
+                    }
+                }
+            }
+            res = &mut fallback_fut, if !fallback_done => {
+                fallback_done = true;
+                match res {
+                    Ok(val) => return Ok(val),
+                    Err(err) => {
+                        if is_fatal(&err) {
+                            return Err(err);
+                        }
+                        last_err = Some(err);
+                    }
+                }
+            }
+        }
+    }
+
+    Err(last_err.expect("staggered_race exhausted without error"))
+}

@@ -65,14 +65,9 @@ data class TransportStateSnapshot(
   val blockedReason: BlockedReason? = null,
   val lastError: String? = null,
   val retryAtMs: Long? = null,
+  val recovering: Boolean = false,
 ) {
-  fun toLegacyStatus(recovering: Boolean = attempt > 1 || failureCount > 0): String = when (phase) {
-    TransportPhase.AVAILABLE, TransportPhase.BLOCKED -> "offline"
-    TransportPhase.OFFLINE -> "network_offline"
-    TransportPhase.CONNECTING -> if (recovering || failureCount > 0 || attempt > 1) "reconnecting" else "connecting"
-    TransportPhase.BACKOFF -> "reconnecting"
-    TransportPhase.CONNECTED -> "connected"
-  }
+  val isConnected: Boolean get() = phase == TransportPhase.CONNECTED
 }
 
 data class ProbeSpec(

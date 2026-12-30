@@ -2,6 +2,7 @@
 members = [
     "crates/xopc-voice-media",
     "crates/xopc-link-core",
+    "crates/xopc-net-core",
     "crates/xopc-link-daemon",
     "crates/xopc-link-bench",
     "crates/xopc-link-mobile-ffi",
