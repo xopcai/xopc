@@ -16,6 +16,7 @@ import type { Config } from '../../../../config/schema.js';
 import { BrowserConfigSchema, McpConfigSchema, VoiceConfigSchema } from '../../../../config/schema.js';
 import { BindingsSchema } from '../../../../routing/binding-schema.js';
 import { AgentCatalogService } from '../../../../agent-catalog/service.js';
+import { clearUnboundCatalog } from '../../../../providers/unbound-catalog.js';
 import { CredentialResolver } from '../../../../auth/credentials.js';
 import { isMaskedSecretPatchValue } from '../../lib/mask-secret-length.js';
 import { applyToolsWebPatch } from '../../../config-tools-web.js';
@@ -206,6 +207,7 @@ export async function applyMiscPatch(config: Config, body: any): Promise<PatchRe
         !isMaskedSecretPatchValue(apiKey)
       ) {
         await resolver.saveApiKey(key, apiKey, { profileName: 'default' });
+        if (key === 'unbound') clearUnboundCatalog();
       }
     }
   }
