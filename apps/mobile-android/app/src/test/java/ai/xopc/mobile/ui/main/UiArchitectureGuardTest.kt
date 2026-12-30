@@ -193,8 +193,8 @@ class UiArchitectureGuardTest {
     assertTrue("ContextPanelSheet reference picker must support horizontal swipe tab switching", contextPanel.contains("assistant-reference-pager"))
     assertTrue("Conversations top filter must not expose experts", !conversationsScreen.contains("sessions-mode-experts"))
     val spaceLibrary = File(uiMainDir(), "SpaceLibraryScreen.kt").readText()
-    assertTrue("SpaceLibraryScreen must disable horizontal swipe switching on root tab and enable it on top-tab subpage",
-      spaceLibrary.contains("userScrollEnabled = !isLibraryRoot"))
+    assertTrue("SpaceLibraryScreen must switch scopes via header PageTitleMenu without SegmentedTabs or HorizontalPager",
+      spaceLibrary.contains("space-scope-menu") && !spaceLibrary.contains("SegmentedTabs(") && !spaceLibrary.contains("HorizontalPager("))
     val progress = File(uiMainDir(), "ProgressScreen.kt").readText()
     assertTrue("ProgressScreen projects must switch filters via header PageTitleMenu without SegmentedTabs",
       progress.contains("progress-project-filter-menu") && !progress.contains("progress-projects-pager"))

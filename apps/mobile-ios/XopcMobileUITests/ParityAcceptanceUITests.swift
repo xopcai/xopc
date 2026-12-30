@@ -2412,8 +2412,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.buttons["automation-filter-paused"].tap()
 
         openSecondaryPage("library")
-        XCTAssertTrue(app.buttons["library-scope-favorites"].waitForExistence(timeout: 5))
-        app.buttons["library-scope-favorites"].tap()
+        app.selectPageOption("library-scope-favorites", from: "space-scope-menu")
         openSecondaryPage("automations")
         let paused = app.buttons["automation-filter-paused"]
         XCTAssertTrue(paused.waitForExistence(timeout: 6))
@@ -2421,18 +2420,16 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.buttons["automation-filter-all"].tap()
 
         openSecondaryPage("library")
-        let favorites = app.buttons["library-scope-favorites"]
-        XCTAssertTrue(favorites.waitForExistence(timeout: 6))
-        XCTAssertTrue(favorites.isSelected)
-        app.buttons["library-scope-all"].tap()
+        let favoritesMenu = app.buttons.matching(identifier: "space-scope-menu")
+            .matching(NSPredicate(format: "label CONTAINS %@", "收藏")).firstMatch
+        XCTAssertTrue(favoritesMenu.waitForExistence(timeout: 6))
+        app.selectPageOption("library-scope-all", from: "space-scope-menu")
     }
 
     func testSecondaryLibrarySearchKeepsQueryAcrossScopes() {
         openSecondaryPage("library")
         let row = app.buttons["space-item-55555555-5555-4555-8555-555555555555"]
-        let all = app.buttons["library-scope-all"]
-        XCTAssertTrue(all.waitForExistence(timeout: 5))
-        all.tap()
+        app.selectPageOption("library-scope-all", from: "space-scope-menu")
         XCTAssertTrue(row.waitForExistence(timeout: 6))
         app.buttons["space-open-search"].tap()
         let field = app.textFields["space-search"]
@@ -2442,12 +2439,14 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "unlikely-file-2049")
         XCTAssertTrue(app.staticTexts["没有匹配的资料"].waitForExistence(timeout: 5))
         XCTAssertFalse(row.isHittable)
-        app.buttons["library-scope-trash"].tap()
+        app.selectPageOption("library-scope-trash", from: "space-scope-menu")
         XCTAssertEqual(field.value as? String, "unlikely-file-2049")
         app.buttons["secondary-search-back"].tap()
         XCTAssertFalse(field.exists)
-        XCTAssertTrue(app.buttons["library-scope-trash"].isSelected)
-        all.tap()
+        let trashMenu = app.buttons.matching(identifier: "space-scope-menu")
+            .matching(NSPredicate(format: "label CONTAINS %@", "回收站")).firstMatch
+        XCTAssertTrue(trashMenu.waitForExistence(timeout: 5))
+        app.selectPageOption("library-scope-all", from: "space-scope-menu")
         XCTAssertTrue(row.waitForExistence(timeout: 6))
         capture("library-secondary-scopes")
     }
@@ -2542,11 +2541,11 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(item.waitForNonExistence(timeout: 5))
         app.buttons["撤销"].tap()
         XCTAssertTrue(item.waitForExistence(timeout: 5))
-        app.buttons["library-scope-favorites"].tap()
+        app.selectPageOption("library-scope-favorites", from: "space-scope-menu")
         XCTAssertTrue(item.waitForExistence(timeout: 5))
-        app.buttons["library-scope-trash"].tap()
+        app.selectPageOption("library-scope-trash", from: "space-scope-menu")
         XCTAssertTrue(app.staticTexts["回收站为空"].waitForExistence(timeout: 5))
-        app.buttons["library-scope-all"].tap()
+        app.selectPageOption("library-scope-all", from: "space-scope-menu")
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         item.tap()
         app.buttons["在对话中使用"].tap()
@@ -4466,17 +4465,17 @@ final class MobileLayoutParityUITests: XCTestCase {
         assertTitle("sessions-mode-menu", contains: "最近")
 
         openSecondaryPage("library")
-        let all = app.buttons["library-scope-all"]
-        XCTAssertTrue(all.waitForExistence(timeout: 5))
-        all.tap()
+        app.selectPageOption("library-scope-all", from: "space-scope-menu")
+        assertTitle("space-scope-menu", contains: "全部资料")
         let item = app.buttons["space-item-55555555-5555-4555-8555-555555555555"]
         XCTAssertTrue(item.waitForExistence(timeout: 6))
         item.swipeLeft()
-        let favorites = app.buttons["library-scope-favorites"]
-        XCTAssertTrue(favorites.isSelected)
+        assertTitle("space-scope-menu", contains: "全部资料")
         XCTAssertFalse(app.buttons["preview-actions"].exists)
-        all.tap()
-        XCTAssertTrue(all.isSelected)
+        app.selectPageOption("library-scope-favorites", from: "space-scope-menu")
+        assertTitle("space-scope-menu", contains: "收藏")
+        app.selectPageOption("library-scope-all", from: "space-scope-menu")
+        assertTitle("space-scope-menu", contains: "全部资料")
 
         tab("projects")
         let project = app.descendants(matching: .any)["project-fixture-project"].firstMatch

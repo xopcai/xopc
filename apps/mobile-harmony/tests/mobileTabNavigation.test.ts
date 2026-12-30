@@ -362,8 +362,10 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     // while pushed sub-pages with top SegmentedTabs enable horizontal swipe switching.
     expect(sessions).toContain('.disableSwipe(true)');
     expect(notes).toContain('.disableSwipe(this.rootTab || this.model.selecting)');
-    expect(library).toContain('.disableSwipe(this.rootTab)');
     expect(library).toContain("titleMenuId: 'space-scope-menu'");
+    expect(library).not.toContain('XopcSegmentedTabs(');
+    expect(library).not.toContain('Swiper(');
+    expect(library).toContain('this.fileList()');
 
     // Workspace uses header dropdown filters, while schedule and reference views support horizontal swipe tab switching
     const workspace = readFileSync(new URL('../entry/src/main/ets/view/WorkspaceView.ets', import.meta.url), 'utf8');

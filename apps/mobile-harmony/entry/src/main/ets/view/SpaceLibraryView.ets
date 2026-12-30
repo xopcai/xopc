@@ -3,7 +3,6 @@ import { util } from '@kit.ArkTS';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { XOPC_PAGE_PADDING_X } from '../common/designTokens';
 import { xopcConfirmDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
-import { xopcPagerAnimated, xopcPagerDuration } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { chatMediaSource } from '../common/chatMediaSource';
 import { MAX_ATTACHMENT_BYTES } from '../common/attachments';
@@ -13,7 +12,6 @@ import { XopcMusicPreviewContent, XopcPreviewHeader } from './MusicPlaybackView'
 import { createManagedShare, shareChatLink, shareReachabilityText } from '../service/chatMediaShare';
 import { copyChatMessage } from '../service/chatMessageActions';
 import { appSettings } from '../service/settings';
-import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { readChatMedia } from '../service/chatMedia';
 import { downloadGatewayMediaFile, removeGeneratedMediaFile } from '../service/generatedMediaFile';
 import { gatewaySession } from '../service/gatewaySession';
@@ -32,7 +30,7 @@ import {
   XopcPaginationFooter,
   XopcUndoBar,
 } from './MobileComponents';
-import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcPagerProgress, XopcSegmentedTabs } from './SegmentedTabs';
+import { SEGMENTED_PAGE_TAP_SLOP_VP } from './SegmentedTabs';
 
 interface XopcLibraryVersion {
   id: string;
@@ -89,18 +87,6 @@ const LIBRARY_SCOPES: string[] = ['all', 'favorites', 'trash'];
 const LIBRARY_KINDS: string[] = ['', 'document', 'spreadsheet', 'presentation', 'image', 'audio', 'video', 'archive', 'file'];
 const snapshots = new XopcListSnapshots<XopcLibraryPage>();
 
-@ObservedV2
-class XopcLibraryScopeState {
-  readonly scope: string;
-  @Trace items: XopcLibraryItem[] = [];
-  @Trace cursor: string = '';
-  @Trace loading: boolean = true;
-  @Trace listFailed: boolean = false;
-  @Trace moreFailed: boolean = false;
-
-  constructor(scope: string) { this.scope = scope; }
-}
-
 @ComponentV2
 export struct XopcSpaceLibraryView {
   @Param initialId: string = '';
@@ -117,8 +103,12 @@ export struct XopcSpaceLibraryView {
   @Event onUseInChat: (file: XopcChatAttachment, source?: XopcLibraryOrigin) => Promise<void> =
     (_file: XopcChatAttachment, _source?: XopcLibraryOrigin): Promise<void> => Promise.resolve();
   @Local colors: XopcThemeColors = appThemeColors;
-  @Local layout: XopcLayoutState = layoutState;
   @Local scope: string = 'all';
+  @Local items: XopcLibraryItem[] = [];
+  @Local cursor: string = '';
+  @Local listLoading: boolean = true;
+  @Local listFailed: boolean = false;
+  @Local moreFailed: boolean = false;
   @Local query: string = '';
   @Local searchOpen: boolean = false;
   @Local kind: string = '';
@@ -136,13 +126,8 @@ export struct XopcSpaceLibraryView {
   private detailRequest: number = 0;
   private leavingForSource: boolean = false;
   private searchTimer: number = -1;
-  private pager: SwiperController = new SwiperController();
-  private pagerProgress: XopcPagerProgress = new XopcPagerProgress();
-  private listScrollers: Scroller[] = LIBRARY_SCOPES.map((): Scroller => new Scroller());
+  private listScroller: Scroller = new Scroller();
   private initialized: boolean = false;
-  private pages: XopcLibraryScopeState[] = LIBRARY_SCOPES.map((scope: string): XopcLibraryScopeState => new XopcLibraryScopeState(scope));
-
-  @Computed get scopeIndex(): number { return Math.max(0, LIBRARY_SCOPES.indexOf(this.scope)); }
 
   aboutToAppear(): void {
     this.scope = appSettings.pageSelection('library-scope', LIBRARY_SCOPES, 'all');
@@ -171,7 +156,7 @@ export struct XopcSpaceLibraryView {
 
   @Monitor('scrollTopRevision')
   onScrollTop(): void {
-    if (this.scrollTopRevision > 0) this.listScrollers[this.scopeIndex]?.scrollEdge(Edge.Top);
+    if (this.scrollTopRevision > 0) this.listScroller.scrollEdge(Edge.Top);
   }
 
   @Monitor('detailOpen')
@@ -206,37 +191,42 @@ export struct XopcSpaceLibraryView {
       type: item.kind, uri: 'xopc-space:' + item.id + '/' + version.id };
   }
 
-  private async load(after: string = '', cached: boolean = true): Promise<void> {
-    const state = this.pages[Math.max(0, LIBRARY_SCOPES.indexOf(this.scope))];
-    if (after && (state.loading || state.cursor !== after || this.selected)) return;
+  private async load(after: string = '', cached: boolean = true, clearIfUncached: boolean = false): Promise<void> {
+    if (after && (this.listLoading || this.cursor !== after || this.selected)) return;
     const seq = ++this.listRequest;
     const endpoint = ITEM_PATH + '?view=' + this.scope + '&q=' + encodeURIComponent(this.query.trim())
       + (this.kind ? '&kind=' + this.kind : '');
     const owner = activeListScope();
     const snapshot = !after && cached ? snapshots.read(owner, endpoint) : undefined;
-    if (snapshot) { state.items = snapshot.items; state.cursor = snapshot.nextCursor ?? ''; }
-    state.loading = true;
-    state.listFailed = false;
-    state.moreFailed = false;
+    if (snapshot) {
+      this.items = snapshot.items;
+      this.cursor = snapshot.nextCursor ?? '';
+    } else if (!after && clearIfUncached) {
+      this.items = [];
+      this.cursor = '';
+    }
+    this.listLoading = true;
+    this.listFailed = false;
+    this.moreFailed = false;
     try {
       const page = JSON.parse(await gatewaySession.request(endpoint +
         (after ? '&cursor=' + encodeURIComponent(after) : ''))) as XopcLibraryPage;
       if (seq !== this.listRequest) return;
       if (!after) {
-        state.items = page.items;
+        this.items = page.items;
         snapshots.write(owner, endpoint, page, Date.now());
       } else {
-        const known = new Set<string>(state.items.map((item: XopcLibraryItem): string => item.id));
-        state.items = state.items.concat(page.items.filter((item: XopcLibraryItem): boolean => !known.has(item.id)));
+        const known = new Set<string>(this.items.map((item: XopcLibraryItem): string => item.id));
+        this.items = this.items.concat(page.items.filter((item: XopcLibraryItem): boolean => !known.has(item.id)));
       }
-      state.cursor = page.nextCursor !== after ? page.nextCursor ?? '' : '';
+      this.cursor = page.nextCursor !== after ? page.nextCursor ?? '' : '';
     } catch (_) {
       if (seq === this.listRequest) {
-        state.listFailed = !after;
-        state.moreFailed = !!after;
+        this.listFailed = !after;
+        this.moreFailed = !!after;
       }
     }
-    finally { if (seq === this.listRequest) state.loading = false; }
+    finally { if (seq === this.listRequest) this.listLoading = false; }
   }
 
   @Monitor('dockSearchQuery')
@@ -249,24 +239,19 @@ export struct XopcSpaceLibraryView {
   private setFilters(reset: boolean = true): void {
     clearTimeout(this.searchTimer);
     ++this.listRequest;
-    const state = this.pages[Math.max(0, LIBRARY_SCOPES.indexOf(this.scope))];
-    if (reset) { state.items = []; state.cursor = ''; }
-    state.loading = true;
-    state.listFailed = false;
-    state.moreFailed = false;
-    this.searchTimer = setTimeout((): void => { void this.load(); }, this.query ? 240 : 0);
+    if (this.query.trim()) {
+      if (reset) { this.items = []; this.cursor = ''; }
+      this.listLoading = true;
+      this.listFailed = false;
+      this.moreFailed = false;
+      this.searchTimer = setTimeout((): void => { void this.load(); }, 240);
+    } else {
+      void this.load('', true, reset);
+    }
   }
 
   private selectScope(scope: string): void {
-    const index = LIBRARY_SCOPES.indexOf(scope);
-    const current = LIBRARY_SCOPES.indexOf(this.scope);
-    if (index < 0 || index === current || this.busy || this.detailOpen) return;
-    this.pager.changeIndex(index, xopcPagerAnimated(this.layout.reduceMotion, index - current));
-  }
-
-  private commitScope(index: number): void {
-    const scope = LIBRARY_SCOPES[index];
-    if (!scope || scope === this.scope) return;
+    if (!LIBRARY_SCOPES.includes(scope) || scope === this.scope || this.busy || this.detailOpen) return;
     if (this.rootTab) {
       this.getUIContext().getFocusController().clearFocus();
       this.query = '';
@@ -275,6 +260,7 @@ export struct XopcSpaceLibraryView {
     appSettings.rememberPageSelection('library-scope', scope);
     this.undo = undefined;
     this.error = '';
+    this.listScroller.scrollEdge(Edge.Top);
     this.setFilters();
   }
 
@@ -442,17 +428,28 @@ export struct XopcSpaceLibraryView {
     finally { await removeGeneratedMediaFile(temp); this.busy = false; }
   }
 
+  private scopeMenuOptions(): XopcPageTitleOption[] {
+    return [
+      { key: 'all', label: this.t('全部资料', 'All files'), id: 'space-tab-all' },
+      { key: 'favorites', label: this.t('收藏', 'Favorites'), id: 'space-tab-favorites' },
+      { key: 'trash', label: this.t('回收站', 'Trash'), id: 'space-tab-trash' },
+    ];
+  }
+
+  private currentScopeLabel(): string {
+    if (this.scope === 'favorites') return this.t('收藏', 'Favorites');
+    if (this.scope === 'trash') return this.t('回收站', 'Trash');
+    return this.t('全部资料', 'All files');
+  }
+
   @Builder
   listHeader() {
-    XopcPageHeader({ heading: !this.rootTab ? $r('app.string.library') : this.scope === 'favorites' ? this.t('收藏', 'Favorites')
-      : this.scope === 'trash' ? this.t('回收站', 'Trash') : this.t('全部资料', 'All files'),
-      showStaticTitle: !this.rootTab, plainTitle: !this.rootTab,
+    XopcPageHeader({
+      heading: this.currentScopeLabel(),
       backVisible: !this.rootTab, onBack: (): void => { this.back(); },
       drawerVisible: this.rootTab, drawerId: 'library-header-sidebar', onOpenDrawer: this.onOpenSidebar,
       selectedTitle: this.scope, titleMenuId: 'space-scope-menu',
-      titleOptions: this.rootTab ? [{ key: 'all', label: this.t('全部资料', 'All files'), id: 'space-tab-all' },
-        { key: 'favorites', label: this.t('收藏', 'Favorites'), id: 'space-tab-favorites' },
-        { key: 'trash', label: this.t('回收站', 'Trash'), id: 'space-tab-trash' }] : [],
+      titleOptions: this.scopeMenuOptions(),
       onSelectTitle: (scope: string): void => { this.selectScope(scope); },
       actionId: 'space-file-type',
       actionIcon: $r('sys.symbol.slider_horizontal_2'),
@@ -467,22 +464,9 @@ export struct XopcSpaceLibraryView {
         this.kind = nextKind;
         appSettings.rememberPageSelection('library-kind', this.kind);
         this.setFilters();
-      } }).id('space-library-header')
-    if (!this.rootTab) {
-      Column() {
-        XopcSegmentedTabs({
-          options: [
-            { key: 'all', label: $r('app.string.filter_all'), testId: 'space-tab-all' },
-            { key: 'favorites', label: this.t('收藏', 'Favorites'), testId: 'space-tab-favorites' },
-            { key: 'trash', label: this.t('回收站', 'Trash'), testId: 'space-tab-trash' },
-          ],
-          segmentMin: 40, selectedKey: this.scope, pagerProgress: this.pagerProgress, swipeToSelect: true,
-          onSelect: (key: string): void => { this.selectScope(key); },
-        })
-      }.width('100%').constraintSize({ minHeight: 52 })
-        .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
-        .hitTestBehavior(HitTestMode.Default)
-    } else if (this.dockSearchQuery === undefined) {
+      },
+    }).id('space-library-header')
+    if (this.rootTab && this.dockSearchQuery === undefined) {
       Column() {
         TextInput({ text: this.query, placeholder: this.t('搜索资料', 'Search files') }).id('space-search')
           .width('100%').height(44).maxLength(160).backgroundColor(this.colors.panel).fontColor(this.colors.foreground)
@@ -494,7 +478,7 @@ export struct XopcSpaceLibraryView {
   }
 
   @Builder
-  fileRow(item: XopcLibraryItem, scope: string) {
+  fileRow(item: XopcLibraryItem) {
     Row({ space: 10 }) {
       Column() {
         SymbolGlyph(item.kind === 'audio' ? $r('sys.symbol.mic')
@@ -512,7 +496,7 @@ export struct XopcSpaceLibraryView {
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor([this.colors.tertiary])
-    }.id('space-item-' + scope + '-' + item.id).width('100%').constraintSize({ minHeight: 64 }).padding({ left: 14, right: 14, top: 12, bottom: 12 })
+    }.id('space-item-' + this.scope + '-' + item.id).width('100%').constraintSize({ minHeight: 64 }).padding({ left: 14, right: 14, top: 12, bottom: 12 })
       .borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12)).backgroundColor(this.colors.panel)
       .onClick((): void => { void this.open(item.id, item); }, SEGMENTED_PAGE_TAP_SLOP_VP)
   }
@@ -639,61 +623,45 @@ export struct XopcSpaceLibraryView {
   }
 
   @Builder
-  fileList(page: XopcLibraryScopeState) {
-    Refresh({ refreshing: page.loading && page.items.length > 0 }) {
-      List({ space: 8, scroller: this.listScrollers[Math.max(0, LIBRARY_SCOPES.indexOf(page.scope))] }) {
-        if (page.loading && !page.items.length) {
+  fileList() {
+    Refresh({ refreshing: this.listLoading && this.items.length > 0 }) {
+      List({ space: 8, scroller: this.listScroller }) {
+        if (this.listLoading && !this.items.length) {
           ListItem() { XopcListSkeleton() }
-        } else if (page.listFailed) {
+        } else if (this.listFailed) {
           ListItem() {
             XopcErrorState({ error: 'LOAD_FAILED', context: 'collection',
               actionLabel: $r('app.string.retry'), onAction: (): void => { void this.load(); } })
           }
-        } else if (!page.items.length) {
+        } else if (!this.items.length) {
           ListItem() {
             XopcEmptyHint({
               message: this.query.trim() || this.kind ? this.t('没有匹配的资料', 'No matching files')
-                : page.scope === 'favorites' ? this.t('暂无收藏', 'No favorites')
-                  : page.scope === 'trash' ? this.t('回收站为空', 'Trash is empty') : this.t('暂无资料', 'No results yet'),
+                : this.scope === 'favorites' ? this.t('暂无收藏', 'No favorites')
+                  : this.scope === 'trash' ? this.t('回收站为空', 'Trash is empty') : this.t('暂无资料', 'No results yet'),
               centered: true,
             })
           }
         }
-        Repeat<XopcLibraryItem>(page.items).each((entry: RepeatItem<XopcLibraryItem>) => {
-          ListItem() { this.fileRow(entry.item, page.scope) }
-        }).key((entry: XopcLibraryItem): string => entry.id).virtualScroll({ totalCount: page.items.length })
-        if (page.cursor && !page.listFailed) {
+        Repeat<XopcLibraryItem>(this.items).each((entry: RepeatItem<XopcLibraryItem>) => {
+          ListItem() { this.fileRow(entry.item) }
+        }).key((entry: XopcLibraryItem): string => entry.id).virtualScroll({ totalCount: this.items.length })
+        if (this.cursor && !this.listFailed) {
           ListItem() {
-            XopcPaginationFooter({ loadingPage: page.loading, failedPage: page.moreFailed,
-              onLoad: (): void => { if (page.scope === this.scope) void this.load(page.cursor); } })
+            XopcPaginationFooter({ loadingPage: this.listLoading, failedPage: this.moreFailed,
+              onLoad: (): void => { void this.load(this.cursor); } })
           }
         }
-      }.id('space-list-' + page.scope).height('100%').width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X })
-        .contentStartOffset(this.rootTab ? XOPC_PAGE_HEADER_HEIGHT_VP + (this.dockSearchQuery === undefined ? 52 : 0) : 0)
+      }.id('space-list-' + this.scope).height('100%').width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X })
+        .contentStartOffset(XOPC_PAGE_HEADER_HEIGHT_VP + (this.rootTab && this.dockSearchQuery === undefined ? 52 : 0))
         .contentEndOffset(this.rootTab ? this.bottomChromeInset + 24 : XOPC_BOTTOM_SEARCH_CLEARANCE_VP).cachedCount(5)
-    }.layoutWeight(1).width('100%').pullToRefresh(!page.loading && !this.busy).onRefreshing((): void => { void this.load(); })
+    }.layoutWeight(1).width('100%').pullToRefresh(!this.listLoading && !this.busy).onRefreshing((): void => { void this.load(); })
   }
 
   build() {
     Stack({ alignContent: Alignment.Top }) {
       Column() {
-        if (!this.rootTab) {
-          this.listHeader()
-        }
-        Swiper(this.pager) {
-          ForEach(this.pages, (page: XopcLibraryScopeState) => {
-            Column() {
-              this.fileList(page)
-            }.width('100%').height('100%').accessibilityLevel(page.scope === this.scope ? 'auto' : 'no-hide-descendants')
-          }, (page: XopcLibraryScopeState): string => page.scope)
-        }.id('space-library-pager').index(this.scopeIndex).loop(false).indicator(false).cachedCount(2)
-          .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(this.rootTab)
-          .onContentDidScroll((_selected: number, index: number, position: number, length: number): void => {
-            this.pagerProgress.update(index, position, length);
-          })
-          .onAnimationEnd((): void => { this.pagerProgress.reset(); })
-          .onChange((index: number): void => { this.commitScope(index); })
-          .width('100%').layoutWeight(1).clip(true)
+        this.fileList()
         if (this.undo) {
           Column() {
             XopcUndoBar({
@@ -719,11 +687,10 @@ export struct XopcSpaceLibraryView {
           })
         }
       }.width('100%').height('100%')
-      if (this.rootTab) {
-        Column() {
-          this.listHeader()
-        }.width('100%').hitTestBehavior(HitTestMode.None)
-      } else {
+      Column() {
+        this.listHeader()
+      }.width('100%').hitTestBehavior(HitTestMode.None)
+      if (!this.rootTab) {
         Column() {
           XopcPageBottomSearchBar({
             searchLabel: this.t('搜索资料', 'Search files'),

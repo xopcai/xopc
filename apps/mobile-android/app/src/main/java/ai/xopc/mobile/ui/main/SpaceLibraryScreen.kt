@@ -62,7 +62,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -144,14 +143,9 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   }
 
   val scopes = listOf(
-    SegmentOption("all", if (isLibraryRoot) t("全部资料", "All files") else t("全部", "All"), "space-tab-all"),
+    SegmentOption("all", t("全部资料", "All files"), "space-tab-all"),
     SegmentOption("favorites", t("收藏", "Favorites"), "space-tab-favorites"),
     SegmentOption("trash", t("回收站", "Trash"), "space-tab-trash"),
-  )
-  val motionAllowed = rememberMotionAllowed()
-  val scopePager = androidx.compose.foundation.pager.rememberPagerState(
-    initialPage = scopes.indexOfFirst { it.value == view }.coerceAtLeast(0),
-    pageCount = { scopes.size },
   )
   fun selectScope(value: String) {
     if (view == value) return
@@ -159,21 +153,10 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
     view = value
     navigation.rememberSelection("library-scope", value)
   }
-  LaunchedEffect(scopePager) {
-    androidx.compose.runtime.snapshotFlow { scopePager.settledPage }.collect { index ->
-      val target = scopes.getOrNull(index)?.value ?: return@collect
-      if (target != view) selectScope(target)
-    }
-  }
-  LaunchedEffect(view) {
-    val targetIndex = scopes.indexOfFirst { it.value == view }
-    if (targetIndex >= 0 && scopePager.currentPage != targetIndex) {
-      val distance = targetIndex - scopePager.currentPage
-      if (xopcPagerAnimated(motionAllowed, distance)) scopePager.animateScrollToPage(targetIndex)
-      else scopePager.scrollToPage(targetIndex)
-    }
-  }
   val listState = rememberLazyListState()
+  LaunchedEffect(view) {
+    listState.scrollToItem(0)
+  }
   LaunchedEffect(scrollToTopRevision) {
     if (scrollToTopRevision > 0) {
       listState.animateScrollToItem(0)
@@ -225,106 +208,76 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   XopcFloatingHeaderScaffold(
     modifier = Modifier.fillMaxSize().then(if (isLibraryRoot) sidebarGesture else Modifier).padding(insets).testTag("space-library"),
     header = {
-      Column(Modifier.fillMaxWidth()) {
-        XopcPageHeader(
-          backTag = "library-back",
-          onBack = { if (!isLibraryRoot && (searchOpen || localQuery.isNotBlank())) closeSearch() else onExit() },
-          showBack = !isLibraryRoot,
-          title = if (isLibraryRoot) null else stringResource(R.string.library_title),
-          plainTitle = !isLibraryRoot,
-          leadingContent = if (isLibraryRoot) ({ PageSidebarButton("library-sidebar", onOpenSidebar) }) else null,
-          titleContent = if (isLibraryRoot) ({ PageTitleMenu(scopes, view, "space-scope-menu", onSelect = ::selectScope) }) else null,
-        ) {
-          fileTypeFilter()
-        }
-        if (!isLibraryRoot) {
-          SegmentedTabs(
-            scopes,
-            view,
-            ::selectScope,
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, bottom = 8.dp),
-            minimumSegmentWidth = 40.dp,
-            swipeToSelect = true,
-            pager = scopePager,
-          )
-        }
+      XopcPageHeader(
+        backTag = "library-back",
+        onBack = { if (!isLibraryRoot && (searchOpen || localQuery.isNotBlank())) closeSearch() else onExit() },
+        showBack = !isLibraryRoot,
+        title = null,
+        plainTitle = false,
+        leadingContent = if (isLibraryRoot) ({ PageSidebarButton("library-sidebar", onOpenSidebar) }) else null,
+        titleContent = { PageTitleMenu(scopes, view, "space-scope-menu", Modifier.fillMaxWidth(), onSelect = ::selectScope) },
+      ) {
+        fileTypeFilter()
       }
     },
   ) { headerTopPadding ->
     Box(Modifier.fillMaxSize()) {
-    androidx.compose.foundation.pager.HorizontalPager(
-      state = scopePager,
-      modifier = Modifier.fillMaxSize(),
-      key = { scopes[it].value },
-      userScrollEnabled = !isLibraryRoot,
-      flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(scopePager, snapPositionalThreshold = 0.33f),
-    ) { pageIndex ->
-      val pageScope = scopes[pageIndex].value
-      if (pageScope != view) {
-        Box(Modifier.fillMaxSize().padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = headerTopPadding)) {
-          XopcListSkeleton(rows = 5)
-        }
-      } else {
-    XopcPullToRefreshBox(
-      isRefreshing = loading && items.isNotEmpty(),
-      onRefresh = { refresh++ },
-      modifier = Modifier.fillMaxSize(),
-    ) {
-    LazyColumn(
-      Modifier.fillMaxSize(),
-      state = listState,
-      contentPadding = PaddingValues(
-        start = XopcDesignTokens.PagePaddingX,
-        end = XopcDesignTokens.PagePaddingX,
-        top = headerTopPadding,
-        bottom = if (isLibraryRoot) bottomChromeInset + 24.dp else BOTTOM_SEARCH_CLEARANCE,
-      ),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      if (loading && items.isEmpty()) item {
-        XopcListSkeleton(rows = 5)
-      } else if (failed) item {
-        XopcErrorState(
-          message = t("加载失败", "Could not load"),
-          retryLabel = t("重试", "Retry"),
-          onRetry = { refresh++ },
-        )
-      } else if (items.isEmpty()) item {
-        XopcEmptyState(
-          message = when {
-            (query.isNotBlank() || kind.isNotEmpty()) -> t("没有匹配的资料", "No matching results")
-            view == "favorites" -> t("暂无收藏", "No favorites")
-            view == "trash" -> t("回收站为空", "Trash is empty")
-            else -> t("暂无资料", "No results yet")
-          },
-        )
-      }
-      items(items, key = { it.id }) { file ->
-        LibraryRow(file, date = formatter.format(Date(file.updatedAt)), zh = zh, onOpen = { selected = file.id })
-      }
-      cursor?.let { next -> item {
-        TextButton(onClick = {
-          loading = true
-          coroutine.launch {
-            val filterKey = Triple(view, cleanQuery, kind)
-            try {
-              val page = access.page(profile, filterKey.first, filterKey.second, filterKey.third, next)
-              if (filterKey == Triple(view, query.trim(), kind)) {
-                items = (items + page.items).distinctBy { it.id }
-                cursor = page.cursor
-              }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { failed = true }
-            finally { loading = false }
+      XopcPullToRefreshBox(
+        isRefreshing = loading && items.isNotEmpty(),
+        onRefresh = { refresh++ },
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        LazyColumn(
+          Modifier.fillMaxSize(),
+          state = listState,
+          contentPadding = PaddingValues(
+            start = XopcDesignTokens.PagePaddingX,
+            end = XopcDesignTokens.PagePaddingX,
+            top = headerTopPadding,
+            bottom = if (isLibraryRoot) bottomChromeInset + 24.dp else BOTTOM_SEARCH_CLEARANCE,
+          ),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          if (loading && items.isEmpty()) item {
+            XopcListSkeleton(rows = 5)
+          } else if (failed) item {
+            XopcErrorState(
+              message = t("加载失败", "Could not load"),
+              retryLabel = t("重试", "Retry"),
+              onRetry = { refresh++ },
+            )
+          } else if (items.isEmpty()) item {
+            XopcEmptyState(
+              message = when {
+                (query.isNotBlank() || kind.isNotEmpty()) -> t("没有匹配的资料", "No matching results")
+                view == "favorites" -> t("暂无收藏", "No favorites")
+                view == "trash" -> t("回收站为空", "Trash is empty")
+                else -> t("暂无资料", "No results yet")
+              },
+            )
           }
-        }, enabled = !loading) { Text(t("加载更多", "Load more")) }
-      } }
-    }
-    }
+          items(items, key = { it.id }) { file ->
+            LibraryRow(file, date = formatter.format(Date(file.updatedAt)), zh = zh, onOpen = { selected = file.id })
+          }
+          cursor?.let { next -> item {
+            TextButton(onClick = {
+              loading = true
+              coroutine.launch {
+                val filterKey = Triple(view, cleanQuery, kind)
+                try {
+                  val page = access.page(profile, filterKey.first, filterKey.second, filterKey.third, next)
+                  if (filterKey == Triple(view, query.trim(), kind)) {
+                    items = (items + page.items).distinctBy { it.id }
+                    cursor = page.cursor
+                  }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { failed = true }
+                finally { loading = false }
+              }
+            }, enabled = !loading) { Text(t("加载更多", "Load more")) }
+          } }
+        }
       }
-    }
     undo?.let { (id, revision) ->
       XopcUndoBar(
         message = if (undoFailed) t("操作未完成，请重试", "Could not complete the action. Try again.")

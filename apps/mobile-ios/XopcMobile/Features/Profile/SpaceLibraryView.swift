@@ -99,7 +99,6 @@ struct SpaceLibraryView: View {
     @Environment(\.mobileTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("navigation.library-scope") private var scope = LibraryScope.all
-    @State private var pagerProgress = PageScrollProgress()
     @State private var query = ""
     @State private var searchOpen = false
     @AppStorage("navigation.library-kind") private var kind = ""
@@ -131,7 +130,7 @@ struct SpaceLibraryView: View {
     }
 
     var body: some View {
-        libraryContent
+        libraryList
             .sheet(item: $selectedItem) { item in
                 SpaceLibraryDetail(configuration: configuration, item: item, searchHit: item.hit, onOpenSource: onOpenSource,
                                    onUseInChat: onUseInChat, onChange: { refresh += 1 }, onTrash: {
@@ -180,7 +179,9 @@ struct SpaceLibraryView: View {
                 }
             }
             .mobilePageTitle(Text(verbatim: label("资料库", "Library"))) {
-                MobilePageTitleMenu(options: scopeOptions, selected: scope, identifier: "space-scope-menu") { scope = $0 }
+                MobilePageTitleMenu(options: scopeOptions, selected: scope, identifier: "space-scope-menu") { next in
+                    MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { scope = next }
+                }
             }
             .mobileSearchBack(onOpenSidebar == nil && (searchOpen || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) {
                 searchOpen = false
@@ -276,6 +277,9 @@ struct SpaceLibraryView: View {
             .scrollContentBackground(.hidden)
             .contentMargins(.bottom, 24 + dockSearchClearance, for: .scrollContent)
             .refreshable { await load(filters) }
+            .onChange(of: scope) {
+                scroller.scrollTo("library-list-top", anchor: .top)
+            }
             .onChange(of: retapToken) {
                 guard retapToken > 0 else { return }
                 MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
@@ -298,8 +302,7 @@ struct SpaceLibraryView: View {
 
     private var scopeOptions: [SegmentOption<LibraryScope>] {
         LibraryScope.allCases.map {
-            SegmentOption(id: $0, title: $0 == .all && onOpenSidebar == nil ? "全部" : $0.title,
-                          accessibilityID: "library-scope-\($0.rawValue)")
+            SegmentOption(id: $0, title: $0.title, accessibilityID: "library-scope-\($0.rawValue)")
         }
     }
 
@@ -335,28 +338,6 @@ struct SpaceLibraryView: View {
 }
 
 private extension SpaceLibraryView {
-    @ViewBuilder
-    var libraryContent: some View {
-        if onOpenSidebar == nil {
-            MobilePagePager(pages: scopeOptions.map(\.id), selection: $scope, progress: pagerProgress) { page in
-                if page == scope {
-                    libraryList
-                } else {
-                    List {
-                        MobileListSkeleton(rows: 5)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                }
-            }
-            .accessibilityIdentifier("space-library-pager")
-        } else {
-            libraryList
-        }
-    }
-
     var fileTypeMenu: some View {
         Menu {
             Picker(label("资料类型", "File type"), selection: $kind) {
