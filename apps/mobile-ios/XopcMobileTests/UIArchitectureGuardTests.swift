@@ -344,8 +344,7 @@ extension UIArchitectureGuardTests {
             "Features/Profile/FilesView.swift",
             "Features/Capabilities/CapabilitiesView.swift",
             "Features/Profile/SpaceLibraryView.swift",
-            "Features/Progress/ProgressView.swift",
-            "Features/Progress/AutomationsView.swift"
+            "Features/Progress/ProgressView.swift"
         ] {
             let text = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent(rel), encoding: .utf8)
             #expect(text.contains("PageBottomSearchBar("), "\(rel) must adopt bottom PageBottomSearchBar")
@@ -363,7 +362,8 @@ extension UIArchitectureGuardTests {
     @Test func notesAndConversationsAdoptBottomActionSearchBar() throws {
         for rel in [
             "Features/Conversations/ConversationsView.swift",
-            "Features/Notes/NotesView.swift"
+            "Features/Notes/NotesView.swift",
+            "Features/Progress/AutomationsView.swift"
         ] {
             let text = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent(rel), encoding: .utf8)
             #expect(text.contains("BottomActionSearchBar("), "\(rel) must adopt BottomActionSearchBar")
