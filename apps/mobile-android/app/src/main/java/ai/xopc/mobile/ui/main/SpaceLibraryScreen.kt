@@ -38,7 +38,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -178,12 +177,10 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
           else t("文件类型：$activeKindLabel", "File type: $activeKindLabel"),
         )
       }
-      DropdownMenu(
+      XopcDropdownMenu(
         expanded = filterMenu,
         onDismissRequest = { filterMenu = false },
         modifier = Modifier.widthIn(min = 180.dp),
-        shape = RoundedCornerShape(22.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
       ) {
         fileKinds.forEachIndexed { index, type ->
           val current = type == kind

@@ -1141,6 +1141,7 @@ struct AppRootView: View {
                     .contentShape(Rectangle())
             }
             .coordinateSpace(name: moreSortCoordinateSpace)
+            .blur(radius: moreMenu?.page == page ? 2.5 : 0)
             .accessibilityIdentifier("more-list")
             .accessibilityHidden(moreMenu?.page == page)
             .overlayPreferenceValue(MoreCardMenuAnchor.self) { anchor in
@@ -1227,21 +1228,20 @@ struct AppRootView: View {
             GeometryReader { proxy in
                 if let menu = moreMenu, menu.page == page, let anchor {
                     let card = proxy[anchor]
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture { dismissMoreCardMenu() }
-                        .accessibilityHidden(true)
+                    MobileFloatingMenuScrim(edges: .all) {
+                        dismissMoreCardMenu()
+                    }
 
                     MoreCardMenuLayout(card: card) {
                         ViewThatFits(in: .vertical) {
                             moreCardMenu(page: page, pinTab: menu.pinTab)
                             ScrollView { moreCardMenu(page: page, pinTab: menu.pinTab) }
                         }
-                        .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
+                        .mobileFloatingMenuSurface()
                         .accessibilityAddTraits(.isModal)
                         .accessibilityAction(.escape) { dismissMoreCardMenu() }
                     }
-                    .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97, anchor: UnitPoint(
+                    .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.96, anchor: UnitPoint(
                         x: card.midX / max(1, proxy.size.width), y: card.midY / max(1, proxy.size.height)
                     ))))
                 }
@@ -2861,14 +2861,20 @@ private struct MoreCardMenuLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         guard let menu = subviews.first else { return }
-        let viewport = bounds.insetBy(dx: 8, dy: 8)
-        let width = min(228, max(1, viewport.width))
-        let height = min(max(1, viewport.height), menu.sizeThatFits(.init(width: width, height: nil)).height)
+        let viewport = bounds.insetBy(dx: 12, dy: 8)
+        let width = min(236, max(1, viewport.width))
+        let gap: CGFloat = 8
+        let naturalHeight = menu.sizeThatFits(.init(width: width, height: nil)).height
+        let spaceBelow = max(0, viewport.maxY - (bounds.minY + card.maxY + gap))
+        let spaceAbove = max(0, (bounds.minY + card.minY - gap) - viewport.minY)
+        let placeBelow = spaceBelow >= naturalHeight || spaceBelow >= spaceAbove
+        let sideSpace = placeBelow ? spaceBelow : spaceAbove
+        let maxHeight = sideSpace >= 120 ? sideSpace : max(120, viewport.height)
+        let height = min(maxHeight, naturalHeight)
         let menuX = min(max(viewport.minX, bounds.minX + card.midX - width / 2), viewport.maxX - width)
-        let below = bounds.minY + card.maxY + 6
-        let above = bounds.minY + card.minY - height - 6
-        let menuY = below + height <= viewport.maxY || above < viewport.minY ? below : above
-        menu.place(at: CGPoint(x: menuX, y: min(max(viewport.minY, menuY), viewport.maxY - height)),
+        let rawY = placeBelow ? bounds.minY + card.maxY + gap : bounds.minY + card.minY - gap - height
+        let menuY = min(max(viewport.minY, rawY), viewport.maxY - height)
+        menu.place(at: CGPoint(x: menuX, y: menuY),
                    anchor: .topLeading, proposal: .init(width: width, height: height))
     }
 }

@@ -164,7 +164,7 @@ internal fun ConversationShareSheet(state: ConnectionUiState, onReload: (String)
                 modifier = Modifier.testTag("conversations-share-expiry")) {
                 Text(stringResource(R.string.session_share_duration, stringResource(duration)))
               }
-              DropdownMenu(expiryOpen, { expiryOpen = false }) {
+              XopcDropdownMenu(expiryOpen, { expiryOpen = false }) {
                 listOf(3_600_000L to R.string.session_share_hour, 86_400_000L to R.string.session_share_day,
                   604_800_000L to R.string.session_share_week, 2_592_000_000L to R.string.session_share_month).forEach { (ms, label) ->
                   DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = { ttl = ms; expiryOpen = false },

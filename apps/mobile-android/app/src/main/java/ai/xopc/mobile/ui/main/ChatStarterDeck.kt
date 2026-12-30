@@ -53,7 +53,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
@@ -943,7 +942,7 @@ private fun StarterDeckCard(
                 contentDescription = stringResource(R.string.starter_deck_more),
               )
             }
-            DropdownMenu(
+            XopcDropdownMenu(
               expanded = menuOpen,
               onDismissRequest = { menuOpen = false },
             ) {

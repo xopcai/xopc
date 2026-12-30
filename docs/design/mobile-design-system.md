@@ -108,9 +108,16 @@
 | **`large`** | 约 `88%` / `LARGE` | 显示 | `panel`（能力面板用 `canvas`） | `[.fraction(0.88), .large]` | `heightIn(max = 0.90f)` | `height: SheetSize.LARGE, dragBar: true` |
 | **`immersive`** | `94%` | 隐藏 | `chat.canvas / panel` | `[.fraction(0.94)]` + `.hidden` | `fillMaxHeight(0.94f)` + `dragHandle = null` | `height: '94%', dragBar: false` |
 
-### 4.2 确认弹窗与上下文菜单
+### 4.2 确认弹窗与上下文/浮层菜单（焦点抬升风格）
 - **确认弹窗铁律**：左取消（次要色）/ 右主操作（常规强调色、破坏性 `danger` + 具体动作动词）。
-- **列表项上下文菜单**：长按呼出带触觉反馈的上下文菜单，常规操作在前、破坏性操作置底标红；多选态三端统一“顶栏计数 + 底部悬浮胶囊 `BatchActionBar`”。
+- **三端统一浮层与上下文菜单风格（禁止白底叠白底、禁止零遮罩零轮廓的裸浮层）**：
+  - **景深与焦点分离**：所有长按上下文菜单与自定义浮层弹出时，底层页面/抽屉内容轻度模糊（Android 12+ `3dp` / iOS `2.5pt` / 鸿蒙 `4vp`）并叠加语义遮罩 `scrim`（`0.72` 透明系数）；长按目标项原地抬升（Spotlight Lift，微放大 `1.015×`、`RadiusSm` 圆角、`panel` 底色 + `0.5` 语义细轮廓，严格遵循 `reduceMotion`），使操作对象一目了然。
+  - **菜单表面与分组**：统一使用语义 `panel / surface` 表面 + 主题缩放 `RadiusMd (16)` 圆角 + `0.5` 语义 `border / outlineVariant` 细轮廓；常规操作项高 `46`、条件强调项（如「标为已读」）用主题强调色；破坏性操作（「删除」）通过 `5` 高度的语义 `background / canvas / surface` 隔离带独立置底标红；禁用项采用 `0.42` 透明度并在行尾展示简洁原因胶囊（如「运行中」）。
+  - **三端唯一共享载体（零 Legacy 裸 API）**：
+    - **Android**：全站下拉/溢出菜单统一走 `XopcDropdownMenu`，自定义锚定浮层统一走 `XopcFloatingMenuPopup`，破坏性分隔带走 `XopcMenuDangerSeparator`（禁止裸 `DropdownMenu` 与已废弃的 `MoreCardMenu`）。
+    - **iOS**：标准长按走原生 `.contextMenu`，自定义浮层（侧栏会话菜单 / 显示选项 / 更多页卡片菜单）统一复用 `MobileFloatingMenuScrim` + `.mobileFloatingMenuSurface()` + `MobileFloatingMenuDangerDivider`。
+    - **鸿蒙**：所有 `.bindContextMenu` 强制走 `xopcContextMenuOptions`（内置原生 `MenuPreviewMode.IMAGE` 焦点抬升与模糊遮罩 + `HapticFeedbackMode.ENABLED` + `panel` / `RadiusMd`），自定义浮层统一复用 `xopcFloatingMenuTransition` + `xopcScrimTransition` + `0.5vp` `border`。
+  - **多选态**：三端统一“顶栏计数 + 底部悬浮胶囊 `BatchActionBar`”。
 
 ---
 

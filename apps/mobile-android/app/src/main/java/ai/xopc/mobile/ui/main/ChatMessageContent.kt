@@ -84,7 +84,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Surface
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -556,9 +555,8 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
 
     if (menuContent != null && !showsAssistantFooterBar) {
       Box(Modifier.absoluteOffset { IntOffset(pressPosition.x.roundToInt(), pressPosition.y.roundToInt()) }) {
-        DropdownMenu(expanded = true, onDismissRequest = onDismissMenu,
+        XopcDropdownMenu(expanded = true, onDismissRequest = onDismissMenu,
           modifier = Modifier.widthIn(min = 216.dp, max = 280.dp).heightIn(max = 480.dp),
-          shape = themedCorners(18), containerColor = MaterialTheme.colorScheme.surfaceContainer,
           content = menuContent)
       }
     }
@@ -697,12 +695,10 @@ private fun ChatAssistantFooterBar(
         modifier = Modifier.size(16.dp),
       )
       if (menuContent != null) {
-        DropdownMenu(
+        XopcDropdownMenu(
           expanded = true,
           onDismissRequest = onDismissMenu,
           modifier = Modifier.widthIn(min = 216.dp, max = 280.dp).heightIn(max = 480.dp),
-          shape = themedCorners(18),
-          containerColor = MaterialTheme.colorScheme.surfaceContainer,
           content = menuContent,
         )
       }

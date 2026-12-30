@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -202,7 +201,7 @@ internal fun SpaceQuickSettingsSheet(
               ) {
                 Text(selectedIcon, fontSize = 22.sp)
               }
-              DropdownMenu(expanded = iconMenuOpen, onDismissRequest = { iconMenuOpen = false }) {
+              XopcDropdownMenu(expanded = iconMenuOpen, onDismissRequest = { iconMenuOpen = false }) {
                 SPACE_ICON_CHOICES.forEach { emoji ->
                   DropdownMenuItem(
                     text = { Text(emoji, fontSize = 20.sp) },

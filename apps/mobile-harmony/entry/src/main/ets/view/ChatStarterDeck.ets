@@ -17,7 +17,7 @@ import {
   xopcCloseIcon,
   xopcMoreIcon,
 } from '../common/designTokens';
-import { xopcSheetOptions } from '../common/dialogActions';
+import { xopcContextMenuOptions, xopcSheetOptions } from '../common/dialogActions';
 import { mobileRoute } from '../common/mobileRoute';
 import {
   XOPC_MOTION_EXIT_MS,
@@ -415,9 +415,7 @@ export struct XopcChatStarterDeck {
       .borderRadius(this.colors.corner(XOPC_RADIUS_LG))
       .clipShape(this.colors.cornerClip(XOPC_RADIUS_LG))
       .alignItems(HorizontalAlign.Start)
-      .bindContextMenu(this.busyCardId !== card.id ? this.cardMenu(card) : undefined, ResponseType.LongPress, {
-        hapticFeedbackMode: HapticFeedbackMode.ENABLED,
-      })
+      .bindContextMenu(this.busyCardId !== card.id ? this.cardMenu(card) : undefined, ResponseType.LongPress, xopcContextMenuOptions())
   }
 
   @Builder

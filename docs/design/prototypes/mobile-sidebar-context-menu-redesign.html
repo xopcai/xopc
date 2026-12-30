@@ -1,0 +1,2233 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-scheme="default">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>xopc 移动端 · 侧栏会话长按菜单优化原型</title>
+  <style>
+    /* =========================================================================
+       xopc Design Tokens — Synced from packages/design-tokens/src/palettes.ts
+       ========================================================================= */
+    :root {
+      --canvas: #F5F5F7;
+      --rail: #FAFAFB;
+      --panel: #FFFFFF;
+      --overlay: #FFFFFF;
+      --grouped: #F9F9FB;
+      --inset: #E4E5E9;
+      --hover: #EFEFF1;
+      --active: #E7E8EC;
+
+      --fg: #141518;
+      --fg-muted: #52555E;
+      --fg-subtle: #5D616B;
+      --fg-disabled: #9A9EA8;
+
+      --edge-subtle: #EFEFF1;
+      --edge: #E5E6EA;
+      --edge-strong: #CFD2D9;
+
+      --accent: #2C5FE8;
+      --accent-hover: #2353D6;
+      --accent-soft: #F0F5FF;
+      --accent-fg: #1F4FD1;
+      --on-accent: #FFFFFF;
+
+      --danger: #A12632;
+      --danger-solid: #D63B47;
+      --danger-soft: #FDECEC;
+      --success: #176141;
+      --success-soft: #E6F5EC;
+      --warning: #734600;
+      --warning-soft: #FFF2D2;
+
+      --drawer-scrim: rgba(0, 0, 0, 0.36);
+      --menu-scrim: rgba(20, 21, 24, 0.24);
+      --menu-shadow: 0 12px 32px rgba(20, 21, 24, 0.14), 0 2px 8px rgba(20, 21, 24, 0.06);
+      --lift-shadow: 0 8px 24px rgba(20, 21, 24, 0.12), 0 1px 4px rgba(20, 21, 24, 0.06);
+      --sheet-shadow: 0 -8px 32px rgba(20, 21, 24, 0.14);
+
+      /* Studio Chrome */
+      --studio-bg: #ECEEF2;
+      --studio-panel: #FFFFFF;
+      --studio-border: #DCDFE6;
+      --phone-bezel: #1B1D22;
+      --shadow-phone: 0 22px 54px rgba(20, 21, 24, 0.15), 0 4px 14px rgba(20, 21, 24, 0.08);
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+    }
+
+    [data-theme="dark"] {
+      --canvas: #141518;
+      --rail: #101114;
+      --panel: #1C1D22;
+      --overlay: #24262D;
+      --grouped: #17181C;
+      --inset: #272930;
+      --hover: #25272D;
+      --active: #2F323A;
+
+      --fg: #F3F4F6;
+      --fg-muted: #A8ACB6;
+      --fg-subtle: #8F94A0;
+      --fg-disabled: #5E636E;
+
+      --edge-subtle: #24262B;
+      --edge: #32353E;
+      --edge-strong: #434752;
+
+      --accent: #749AFF;
+      --accent-hover: #8DACFF;
+      --accent-soft: #1C2844;
+      --accent-fg: #AEC4FF;
+      --on-accent: #0D1220;
+
+      --danger: #FF8383;
+      --danger-solid: #FF5D5D;
+      --danger-soft: #382124;
+      --success: #66D89A;
+      --success-soft: #1A2F24;
+      --warning: #FFBC63;
+      --warning-soft: #352C22;
+
+      --drawer-scrim: rgba(0, 0, 0, 0.56);
+      --menu-scrim: rgba(0, 0, 0, 0.52);
+      --menu-shadow: 0 18px 42px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      --lift-shadow: 0 12px 30px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.1);
+      --sheet-shadow: 0 -10px 36px rgba(0, 0, 0, 0.55);
+
+      --studio-bg: #0D0E11;
+      --studio-panel: #17191E;
+      --studio-border: #282B33;
+      --phone-bezel: #090A0D;
+      --shadow-phone: 0 26px 66px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    /* Warm Porcelain Theme */
+    [data-scheme="porcelain"][data-theme="light"] {
+      --canvas: #F6F0E7;
+      --rail: #F1EAE1;
+      --panel: #FFFCF7;
+      --overlay: #FFFCF7;
+      --grouped: #F4EDE4;
+      --inset: #E8DFD5;
+      --hover: #EFE7DD;
+      --active: #E8D9CF;
+      --fg: #352E2A;
+      --fg-muted: #665B54;
+      --fg-subtle: #786C64;
+      --edge-subtle: #EFE7DE;
+      --edge: #E4DCD3;
+      --edge-strong: #D2C7BC;
+      --accent: #985D4D;
+      --accent-soft: #F3E7E1;
+      --accent-fg: #874F41;
+      --on-accent: #FFFCF7;
+    }
+
+    [data-scheme="porcelain"][data-theme="dark"] {
+      --canvas: #211C19;
+      --rail: #1D1916;
+      --panel: #2B2420;
+      --overlay: #332B26;
+      --grouped: #25201D;
+      --inset: #3B322C;
+      --hover: #352D28;
+      --active: #493A32;
+      --fg: #F3EAE1;
+      --fg-muted: #C5B5A8;
+      --fg-subtle: #A7988C;
+      --edge-subtle: #3A312B;
+      --edge: #4A3E35;
+      --edge-strong: #5E4F44;
+      --accent: #D4A08C;
+      --accent-soft: #42312A;
+      --accent-fg: #E2B39F;
+      --on-accent: #211C19;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--studio-bg);
+      color: var(--fg);
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    /* =========================================================================
+       Studio Header & Controls
+       ========================================================================= */
+    .studio-header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: color-mix(in srgb, var(--studio-panel) 90%, transparent);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--studio-border);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .studio-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .studio-badge {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      display: grid;
+      place-items: center;
+      font-weight: 600;
+      font-size: 14px;
+    }
+
+    .studio-title {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+
+    .studio-sub {
+      font-size: 12px;
+      color: var(--fg-muted);
+    }
+
+    .studio-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .seg {
+      display: inline-flex;
+      background: var(--canvas);
+      border: 1px solid var(--studio-border);
+      padding: 3px;
+      border-radius: 10px;
+      gap: 2px;
+    }
+
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--fg-muted);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 5px 11px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background 0.16s ease, color 0.16s ease;
+    }
+
+    .seg button.active {
+      background: var(--studio-panel);
+      color: var(--fg);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    .seg button:hover:not(.active) {
+      color: var(--fg);
+    }
+
+    /* =========================================================================
+       Main Layout
+       ========================================================================= */
+    .studio-main {
+      max-width: 1560px;
+      margin: 0 auto;
+      padding: 24px 24px 56px;
+    }
+
+    /* Problem Diagnosis Strip */
+    .diagnosis-bar {
+      background: var(--studio-panel);
+      border: 1px solid var(--studio-border);
+      border-radius: 14px;
+      padding: 16px 20px;
+      margin-bottom: 24px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+
+    .diag-item {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+
+    .diag-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: var(--danger-soft);
+      color: var(--danger);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .diag-icon.good {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+
+    .diag-title {
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 2px;
+    }
+
+    .diag-desc {
+      font-size: 12px;
+      color: var(--fg-muted);
+      line-height: 1.5;
+    }
+
+    /* Scenario Quick-Jump Bar */
+    .scenario-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+
+    .scenario-pills {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .scenario-label {
+      font-size: 12.5px;
+      color: var(--fg-muted);
+      font-weight: 500;
+      margin-right: 4px;
+    }
+
+    .pill-btn {
+      border: 1px solid var(--studio-border);
+      background: var(--studio-panel);
+      color: var(--fg-muted);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+
+    .pill-btn:hover {
+      border-color: var(--edge-strong);
+      color: var(--fg);
+    }
+
+    .pill-btn.active {
+      background: var(--accent-soft);
+      border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+      color: var(--accent-fg);
+    }
+
+    .pill-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .hint-chip {
+      font-size: 12px;
+      color: var(--fg-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* =========================================================================
+       Compare Grid (4 Phones Side-by-Side)
+       ========================================================================= */
+    .compare-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(310px, 1fr));
+      gap: 20px;
+      align-items: start;
+      overflow-x: auto;
+      padding-bottom: 12px;
+    }
+
+    @media (max-width: 1380px) {
+      .compare-grid {
+        grid-template-columns: repeat(2, minmax(320px, 1fr));
+      }
+    }
+
+    @media (max-width: 740px) {
+      .compare-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .proposal-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .proposal-head {
+      width: 100%;
+      max-width: 344px;
+      background: var(--studio-panel);
+      border: 1px solid var(--studio-border);
+      border-radius: 14px;
+      padding: 12px 14px;
+    }
+
+    .proposal-head.recommended {
+      border-color: color-mix(in srgb, var(--accent) 55%, var(--studio-border));
+    }
+
+    .proposal-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .proposal-name {
+      font-size: 14px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tag {
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--canvas);
+      color: var(--fg-muted);
+    }
+
+    .tag.danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .tag.accent {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+
+    .tag.success {
+      background: var(--success-soft);
+      color: var(--success);
+    }
+
+    .proposal-summary {
+      font-size: 12px;
+      color: var(--fg-muted);
+      line-height: 1.45;
+    }
+
+    /* =========================================================================
+       Interactive Single Focus Layout
+       ========================================================================= */
+    .interactive-layout {
+      display: grid;
+      grid-template-columns: 380px minmax(340px, 1fr);
+      gap: 28px;
+      align-items: start;
+      justify-content: center;
+      max-width: 1080px;
+      margin: 0 auto;
+    }
+
+    @media (max-width: 860px) {
+      .interactive-layout {
+        grid-template-columns: 1fr;
+        justify-items: center;
+      }
+    }
+
+    .spec-card {
+      background: var(--studio-panel);
+      border: 1px solid var(--studio-border);
+      border-radius: 16px;
+      padding: 20px 22px;
+      width: 100%;
+    }
+
+    .spec-card h3 {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .spec-card p.lead {
+      font-size: 13px;
+      color: var(--fg-muted);
+      margin-bottom: 16px;
+    }
+
+    .spec-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .spec-list li {
+      font-size: 13px;
+      color: var(--fg);
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+
+    .spec-bullet {
+      width: 18px;
+      height: 18px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 600;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    .spec-bullet.warn {
+      background: var(--warning-soft);
+      color: var(--warning);
+    }
+
+    .spec-bullet.bad {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .action-log {
+      margin-top: 16px;
+      border-top: 1px solid var(--edge);
+      padding-top: 14px;
+    }
+
+    .action-log-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--fg-muted);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .action-log-box {
+      background: var(--canvas);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--fg-muted);
+      min-height: 54px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .reset-link {
+      border: none;
+      background: none;
+      color: var(--accent-fg);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    /* =========================================================================
+       Phone Mockup Shell
+       ========================================================================= */
+    .phone-frame {
+      width: 344px;
+      height: 708px;
+      background: var(--phone-bezel);
+      border-radius: 44px;
+      padding: 10px;
+      box-shadow: var(--shadow-phone);
+      position: relative;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .phone-screen {
+      width: 100%;
+      height: 100%;
+      border-radius: 34px;
+      overflow: hidden;
+      position: relative;
+      background: var(--canvas);
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Underlying Chat Preview (Peeking on right side of drawer) */
+    .bg-chat-canvas {
+      position: absolute;
+      inset: 0;
+      background: var(--panel);
+      padding: 52px 14px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      pointer-events: none;
+    }
+
+    .bg-chat-text {
+      margin-left: auto;
+      width: 56%;
+      font-size: 12px;
+      line-height: 1.7;
+      color: var(--fg);
+      opacity: 0.82;
+    }
+
+    .bg-chat-code {
+      background: var(--grouped);
+      border-radius: 8px;
+      padding: 6px 8px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--fg-muted);
+      margin-bottom: 8px;
+    }
+
+    .bg-chat-mic {
+      position: absolute;
+      right: 12px;
+      bottom: 42px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--accent);
+      opacity: 0.8;
+    }
+
+    .drawer-backdrop {
+      position: absolute;
+      inset: 0;
+      background: var(--drawer-scrim);
+      pointer-events: none;
+    }
+
+    /* Status Bar */
+    .status-bar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 36px;
+      padding: 10px 20px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--fg);
+      z-index: 40;
+      pointer-events: none;
+    }
+
+    .status-right {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 10.5px;
+    }
+
+    .battery-pill {
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--fg);
+      color: var(--panel);
+      font-size: 9.5px;
+      font-weight: 700;
+    }
+
+    /* Left Sidebar Drawer */
+    .drawer {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 84%;
+      background: var(--panel);
+      border-top-right-radius: 22px;
+      border-bottom-right-radius: 22px;
+      display: flex;
+      flex-direction: column;
+      padding-top: 40px;
+      overflow: hidden;
+      z-index: 10;
+    }
+
+    .drawer-header {
+      padding: 6px 12px 10px 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .avatar {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      display: grid;
+      place-items: center;
+      font-size: 14px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .drawer-username {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1;
+    }
+
+    .header-icon-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--grouped);
+      color: var(--fg);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    /* Conversation List */
+    .conv-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 2px 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      scrollbar-width: none;
+    }
+    .conv-list::-webkit-scrollbar { display: none; }
+
+    .section-heading {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--fg-subtle);
+      padding: 6px 8px 3px;
+    }
+
+    .conv-row {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: background 0.14s ease, transform 0.14s ease;
+    }
+
+    .conv-row:hover {
+      background: var(--hover);
+    }
+
+    .conv-row.pressing {
+      transform: scale(0.98);
+      background: var(--active);
+    }
+
+    .conv-row.selected {
+      background: var(--accent-soft);
+    }
+
+    .conv-row.menu-target {
+      background: var(--active);
+    }
+
+    .live-dot {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      background: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .conv-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .conv-title {
+      font-size: 13.5px;
+      font-weight: 400;
+      color: var(--fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .conv-row.selected .conv-title,
+    .conv-row.menu-target .conv-title {
+      font-weight: 500;
+    }
+
+    .conv-sub {
+      font-size: 11px;
+      color: var(--fg-muted);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .conv-time {
+      font-size: 11px;
+      color: var(--fg-subtle);
+      flex-shrink: 0;
+    }
+
+    .unread-badge {
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 10px;
+      font-weight: 600;
+      display: grid;
+      place-items: center;
+    }
+
+    /* Drawer Bottom Bar */
+    .drawer-footer {
+      padding: 8px 12px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      background: var(--panel);
+    }
+
+    .new-chat-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .space-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 36px;
+      padding: 4px 5px 4px 10px;
+      border-radius: 999px;
+      background: var(--grouped);
+      font-size: 11px;
+      color: var(--fg-muted);
+    }
+
+    .space-plus {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--fg);
+      color: var(--panel);
+      display: grid;
+      place-items: center;
+      font-size: 15px;
+      line-height: 1;
+    }
+
+    .home-indicator {
+      position: absolute;
+      bottom: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 106px;
+      height: 4px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--fg) 22%, transparent);
+      z-index: 60;
+      pointer-events: none;
+    }
+
+    /* =========================================================================
+       MENU OVERLAYS — 4 Variants (Before / A / B / C)
+       ========================================================================= */
+    .overlay-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 30;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.16s ease;
+    }
+
+    .overlay-layer.open {
+      pointer-events: auto;
+      opacity: 1;
+    }
+
+    .overlay-scrim {
+      position: absolute;
+      inset: 0;
+      transition: background 0.18s ease, backdrop-filter 0.18s ease;
+    }
+
+    /* ---- BEFORE: Faithful reproduction of the screenshot's broken menu ---- */
+    .variant-before .overlay-scrim {
+      background: transparent;
+    }
+
+    .menu-before {
+      position: absolute;
+      left: 10px;
+      width: 192px; /* mirrors 220dp inside drawer leaving right timestamps exposed */
+      background: var(--panel); /* SAME pure white as drawer, zero border, zero shadow! */
+      border-radius: 16px;
+      padding: 5px 0;
+      box-shadow: none;
+      border: none;
+      transform-origin: left bottom;
+      animation: popIn 0.16s cubic-bezier(0.32, 0.72, 0, 1);
+    }
+
+    .menu-before .m-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 40px;
+      padding: 0 14px;
+      font-size: 14px;
+      color: var(--fg);
+      cursor: pointer;
+    }
+
+    .menu-before .m-row:hover { background: var(--hover); }
+    .menu-before .m-row.disabled { opacity: 0.36; cursor: not-allowed; }
+    .menu-before .m-row.danger:not(.disabled) { color: var(--danger); }
+    .menu-before .m-divider {
+      height: 1px;
+      background: var(--edge);
+      margin: 4px 12px;
+    }
+
+    /* ---- PROPOSAL A: Spotlight Lift + Soft Dimmed Blur + Elevated Popover ---- */
+    .variant-a .overlay-scrim {
+      background: var(--menu-scrim);
+      backdrop-filter: blur(3.5px);
+      -webkit-backdrop-filter: blur(3.5px);
+    }
+
+    .spotlight-row {
+      position: absolute;
+      left: 10px;
+      width: calc(84% - 20px);
+      background: var(--overlay);
+      border-radius: 12px;
+      padding: 8px 11px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: var(--lift-shadow);
+      border: 1px solid var(--edge);
+      z-index: 32;
+      animation: liftIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .menu-a {
+      position: absolute;
+      left: 12px;
+      width: 236px;
+      background: var(--overlay);
+      border-radius: 16px;
+      border: 1px solid var(--edge);
+      box-shadow: var(--menu-shadow);
+      overflow: hidden;
+      z-index: 34;
+      animation: popIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .menu-a-group {
+      padding: 5px;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .menu-a-sep {
+      height: 5px;
+      background: var(--canvas);
+      border-top: 1px solid var(--edge-subtle);
+      border-bottom: 1px solid var(--edge-subtle);
+    }
+
+    .menu-a-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 42px;
+      padding: 0 11px;
+      border-radius: 10px;
+      font-size: 13.5px;
+      font-weight: 450;
+      color: var(--fg);
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+
+    .menu-a-item:hover:not(.disabled) { background: var(--hover); }
+    .menu-a-item:active:not(.disabled) { background: var(--active); }
+
+    .menu-a-item.accent { color: var(--accent-fg); }
+    .menu-a-item.danger { color: var(--danger); }
+    .menu-a-item.danger:hover:not(.disabled) { background: var(--danger-soft); }
+
+    .menu-a-item.disabled {
+      color: var(--fg-disabled);
+      cursor: not-allowed;
+    }
+
+    .menu-a-item .item-label { flex: 1; }
+
+    .reason-pill {
+      font-size: 10.5px;
+      font-weight: 500;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: var(--grouped);
+      color: var(--fg-subtle);
+    }
+
+    /* ---- PROPOSAL B: Compact Bottom Action Sheet (Full Phone Width) ---- */
+    .variant-b .overlay-scrim {
+      background: var(--drawer-scrim);
+    }
+
+    .sheet-b {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: var(--canvas);
+      border-top-left-radius: 22px;
+      border-top-right-radius: 22px;
+      padding: 8px 14px 24px;
+      box-shadow: var(--sheet-shadow);
+      z-index: 35;
+      animation: sheetUp 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+    }
+
+    .sheet-handle {
+      width: 36px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--edge-strong);
+      margin: 0 auto 12px;
+    }
+
+    .sheet-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      background: var(--overlay);
+      border-radius: 14px;
+      margin-bottom: 10px;
+    }
+
+    .sheet-header-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .sheet-header-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sheet-header-meta {
+      font-size: 11.5px;
+      color: var(--fg-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      font-weight: 500;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+
+    .sheet-close-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: none;
+      background: var(--grouped);
+      color: var(--fg-muted);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .sheet-group {
+      background: var(--overlay);
+      border-radius: 14px;
+      overflow: hidden;
+      margin-bottom: 10px;
+    }
+
+    .sheet-group:last-child { margin-bottom: 0; }
+
+    .sheet-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 46px;
+      padding: 0 14px;
+      font-size: 14px;
+      font-weight: 450;
+      color: var(--fg);
+      cursor: pointer;
+      position: relative;
+      transition: background 0.12s ease;
+    }
+
+    .sheet-item + .sheet-item::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 44px;
+      right: 14px;
+      height: 1px;
+      background: var(--edge-subtle);
+    }
+
+    .sheet-item:hover:not(.disabled) { background: var(--hover); }
+    .sheet-item.accent { color: var(--accent-fg); }
+    .sheet-item.danger { color: var(--danger); }
+    .sheet-item.danger:hover:not(.disabled) { background: var(--danger-soft); }
+    .sheet-item.disabled { color: var(--fg-disabled); cursor: not-allowed; }
+    .sheet-item .item-label { flex: 1; }
+
+    /* ---- PROPOSAL C: Spotlight Lift + Quick 4-Tile Action Strip + Compact Footer ---- */
+    .variant-c .overlay-scrim {
+      background: var(--menu-scrim);
+      backdrop-filter: blur(3.5px);
+      -webkit-backdrop-filter: blur(3.5px);
+    }
+
+    .menu-c {
+      position: absolute;
+      left: 10px;
+      width: calc(84% - 20px);
+      background: var(--overlay);
+      border-radius: 18px;
+      border: 1px solid var(--edge);
+      box-shadow: var(--menu-shadow);
+      padding: 8px;
+      z-index: 34;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      animation: popIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .quick-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+    }
+
+    .quick-tile {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 10px 4px 8px;
+      border-radius: 12px;
+      background: var(--grouped);
+      color: var(--fg);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.12s ease, transform 0.1s ease;
+    }
+
+    .quick-tile:hover { background: var(--hover); }
+    .quick-tile:active { transform: scale(0.95); background: var(--active); }
+
+    .menu-c-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      height: 40px;
+      padding: 0 12px;
+      border-radius: 11px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+
+    .menu-c-row.mark-read {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+
+    .menu-c-row.danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .menu-c-row.disabled {
+      background: var(--grouped);
+      color: var(--fg-disabled);
+      cursor: not-allowed;
+    }
+
+    /* Toast inside phone */
+    .phone-toast {
+      position: absolute;
+      bottom: 68px;
+      left: 50%;
+      transform: translateX(-50%) translateY(10px);
+      background: var(--fg);
+      color: var(--panel);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 7px 14px;
+      border-radius: 999px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.2);
+      z-index: 55;
+      opacity: 0;
+      pointer-events: none;
+      white-space: nowrap;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+
+    .phone-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Subtle annotation callout on Before */
+    .callout-badge {
+      position: absolute;
+      right: 12px;
+      top: 178px;
+      background: var(--danger-solid);
+      color: #FFFFFF;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 3px 7px;
+      border-radius: 6px;
+      z-index: 38;
+      pointer-events: none;
+      box-shadow: 0 4px 12px rgba(214, 59, 71, 0.32);
+    }
+
+    /* =========================================================================
+       Comparison Matrix Table
+       ========================================================================= */
+    .matrix-section {
+      margin-top: 32px;
+      background: var(--studio-panel);
+      border: 1px solid var(--studio-border);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+
+    .matrix-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--studio-border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .matrix-header h2 {
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .matrix-header span {
+      font-size: 12px;
+      color: var(--fg-muted);
+    }
+
+    .matrix-table-wrap {
+      overflow-x: auto;
+    }
+
+    table.matrix {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    table.matrix th, table.matrix td {
+      padding: 12px 16px;
+      text-align: left;
+      border-bottom: 1px solid var(--edge-subtle);
+      vertical-align: top;
+    }
+
+    table.matrix th {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--fg-muted);
+      background: var(--grouped);
+      white-space: nowrap;
+    }
+
+    table.matrix tr:last-child td { border-bottom: none; }
+
+    .score-good { color: var(--success); font-weight: 600; }
+    .score-mid { color: var(--warning); font-weight: 500; }
+    .score-bad { color: var(--danger); font-weight: 600; }
+
+    .code-ref {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: var(--canvas);
+      padding: 1px 5px;
+      border-radius: 5px;
+      color: var(--fg-muted);
+    }
+
+    /* Animations */
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.95); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    @keyframes liftIn {
+      from { transform: scale(1); box-shadow: none; }
+      to { transform: scale(1.015); box-shadow: var(--lift-shadow); }
+    }
+
+    @keyframes sheetUp {
+      from { transform: translateY(28px); opacity: 0.6; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <!-- Studio Header -->
+  <header class="studio-header">
+    <div class="studio-brand">
+      <div class="studio-badge">X</div>
+      <div>
+        <div class="studio-title">侧栏会话长按菜单 · 交互与视觉优化原型</div>
+        <div class="studio-sub">xopc 移动端三端统一设计（Android · iOS · 鸿蒙）· 长按或点击任意会话可实时体验</div>
+      </div>
+    </div>
+
+    <div class="studio-controls">
+      <div class="seg" role="tablist" aria-label="视图模式">
+        <button id="modeCompare" class="active" onclick="setViewMode('compare')">4 联屏对比</button>
+        <button id="modeInteractive" onclick="setViewMode('interactive')">单机深度体验</button>
+      </div>
+
+      <div class="seg" aria-label="主题明暗">
+        <button id="themeLight" class="active" onclick="setTheme('light')">浅色</button>
+        <button id="themeDark" onclick="setTheme('dark')">深色</button>
+      </div>
+
+      <div class="seg" aria-label="配色预设">
+        <button id="schemeDefault" class="active" onclick="setScheme('default')">默认蓝</button>
+        <button id="schemePorcelain" onclick="setScheme('porcelain')">暖瓷</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="studio-main">
+
+    <!-- Root Cause Diagnosis -->
+    <section class="diagnosis-bar">
+      <div class="diag-item">
+        <div class="diag-icon">1</div>
+        <div>
+          <div class="diag-title">浮层与抽屉完全同色融合</div>
+          <div class="diag-desc">三端菜单均用纯白 <code>panel</code>，且零阴影、零描边、零遮罩，底层时间戳（昨天/2天）在右侧透出干扰视线。</div>
+        </div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-icon">2</div>
+        <div>
+          <div class="diag-title">焦点弱、缺少对象确认</div>
+          <div class="diag-desc">长按后列表仍 100% 亮起，目标行仅浅灰填充；执行归档或删除前难一眼锁定操作对象。</div>
+        </div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-icon">3</div>
+        <div>
+          <div class="diag-title">单手够不着 & 禁用无解释</div>
+          <div class="diag-desc">窄浮层随行上下翻转、手指易遮挡；运行中禁用「删除」仅置灰，用户不知道为何点不了。</div>
+        </div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-icon good">✓</div>
+        <div>
+          <div class="diag-title">避坑：不做行内左滑手势</div>
+          <div class="diag-desc">侧栏本身支持「向左滑关闭抽屉」，行内左滑易与关抽屉冲突，因此三套方案均聚焦长按/点击体验。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Scenario Switcher -->
+    <section class="scenario-bar">
+      <div class="scenario-pills">
+        <span class="scenario-label">测试目标会话：</span>
+        <button class="pill-btn active" data-scenario="running" onclick="applyScenario('running')">
+          <span class="pill-dot" style="color:var(--accent)"></span>运行中（当前截图场景）
+        </button>
+        <button class="pill-btn" data-scenario="pinned" onclick="applyScenario('pinned')">
+          顶部 · 已置顶会话
+        </button>
+        <button class="pill-btn" data-scenario="unread" onclick="applyScenario('unread')">
+          中部 · 有未读消息
+        </button>
+        <button class="pill-btn" data-scenario="bottom" onclick="applyScenario('bottom')">
+          底部 · 普通会话
+        </button>
+        <button class="pill-btn" data-scenario="closed" onclick="applyScenario('closed')">
+          关闭菜单（手动长按/点击试试）
+        </button>
+      </div>
+      <div class="hint-chip">💡 在手机画面中<strong>点击或长按任意会话行</strong>均可直接触发对应菜单并执行操作</div>
+    </section>
+
+    <!-- VIEW 1: 4-Column Comparison -->
+    <section id="compareView" class="compare-grid">
+      <div class="proposal-col">
+        <div class="proposal-head">
+          <div class="proposal-top-row">
+            <div class="proposal-name">现状（Before）</div>
+            <span class="tag danger">问题还原</span>
+          </div>
+          <div class="proposal-summary">纯白浮层贴白底，无遮罩无阴影无边框；宽 220dp 右侧透出底层时间戳，删除禁用无说明。</div>
+        </div>
+        <div id="phone-before"></div>
+      </div>
+
+      <div class="proposal-col">
+        <div class="proposal-head recommended">
+          <div class="proposal-top-row">
+            <div class="proposal-name">方案 A · 焦点抬升悬浮卡</div>
+            <span class="tag accent">推荐 · 最优雅</span>
+          </div>
+          <div class="proposal-summary">柔暗微模糊遮罩 + 目标行独立浮起 + 高对比度分组菜单卡（边框+弥散阴影+禁用原因胶囊）。</div>
+        </div>
+        <div id="phone-a"></div>
+      </div>
+
+      <div class="proposal-col">
+        <div class="proposal-head">
+          <div class="proposal-top-row">
+            <div class="proposal-name">方案 B · 底部操作面板</div>
+            <span class="tag success">单手最顺手</span>
+          </div>
+          <div class="proposal-summary">复用三端统一 Bottom Sheet：顶部回显目标会话卡片，操作全部落入底部大拇指黄金热区。</div>
+        </div>
+        <div id="phone-b"></div>
+      </div>
+
+      <div class="proposal-col">
+        <div class="proposal-head">
+          <div class="proposal-top-row">
+            <div class="proposal-name">方案 C · 焦点 + 快捷宫格</div>
+            <span class="tag">高度最紧凑</span>
+          </div>
+          <div class="proposal-summary">目标行浮起 + 4 列图标快捷磁贴（置顶/重命名/分享/归档）+ 独立底部危险条，高度压缩 40%。</div>
+        </div>
+        <div id="phone-c"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: Interactive Single Focus Mode -->
+    <section id="interactiveView" class="interactive-layout hidden">
+      <div style="display:flex;flex-direction:column;align-items:center;gap:12px;">
+        <div class="seg" style="width:100%;justify-content:center;">
+          <button id="pickBefore" onclick="setActiveVariant('before')">现状</button>
+          <button id="pickA" class="active" onclick="setActiveVariant('a')">方案 A</button>
+          <button id="pickB" onclick="setActiveVariant('b')">方案 B</button>
+          <button id="pickC" onclick="setActiveVariant('c')">方案 C</button>
+        </div>
+        <div id="phone-single"></div>
+      </div>
+
+      <div class="spec-card" id="specPanel"></div>
+    </section>
+
+    <!-- Comparison Matrix -->
+    <section class="matrix-section">
+      <div class="matrix-header">
+        <h2>方案综合对比 & 三端落地评估</h2>
+        <span>涉及文件：<code class="code-ref">MoreCardMenu.kt</code> / <code class="code-ref">ChatSidebar.kt</code> · <code class="code-ref">ChatSidebarView+Sections.swift</code> · <code class="code-ref">ChatSidebar.ets</code></span>
+      </div>
+      <div class="matrix-table-wrap">
+        <table class="matrix">
+          <thead>
+            <tr>
+              <th style="width:160px;">方案</th>
+              <th>视觉清晰度</th>
+              <th>单手操作性</th>
+              <th>空间连续性</th>
+              <th>防误触 & 禁用提示</th>
+              <th>三端工程落地成本</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>现状（Before）</strong></td>
+              <td><span class="score-bad">差</span> — 白底叠白底、底层文字透出</td>
+              <td><span class="score-mid">一般</span> — 随行上下飘动</td>
+              <td><span class="score-mid">一般</span> — 无焦点分离</td>
+              <td><span class="score-bad">弱</span> — 禁用仅置灰</td>
+              <td>—</td>
+            </tr>
+            <tr>
+              <td><strong>方案 A · 焦点抬升悬浮卡</strong><br><span class="tag accent" style="margin-top:4px;display:inline-block;">推荐</span></td>
+              <td><span class="score-good">极佳</span> — 柔暗模糊遮罩 + 浮起阴影 + 1px 轮廓 + 独立危险分组</td>
+              <td><span class="score-good">良好</span> — 紧贴手指落点，42–46dp 舒适热区</td>
+              <td><span class="score-good">最佳</span> — 目标行原地浮起，完全符合 iOS/鸿蒙心智</td>
+              <td><span class="score-good">强</span> — 独立隔离带 +「运行中」胶囊解释</td>
+              <td><strong>中</strong> — Android 改 Overlay 层 + 焦点行副本；iOS/鸿蒙已有同层 Overlay，补遮罩/阴影/副本即可</td>
+            </tr>
+            <tr>
+              <td><strong>方案 B · 底部操作面板</strong><br><span class="tag success" style="margin-top:4px;display:inline-block;">单手友好</span></td>
+              <td><span class="score-good">极佳</span> — 全屏遮罩 + 分组白卡 + 顶栏会话回显</td>
+              <td><span class="score-good">最佳</span> — 永远在屏幕下半区，大拇指零伸展</td>
+              <td><span class="score-mid">中等</span> — 视线从顶部移到底部（靠 Header 回显弥补）</td>
+              <td><span class="score-good">极强</span> — 回显完整标题，删除独立成组且说明原因</td>
+              <td><strong>最低</strong> — 三端直接复用现有 <code class="code-ref">XopcBottomSheet</code> / <code class="code-ref">MobileSheetPreset.compact</code> / <code class="code-ref">bindSheet</code></td>
+            </tr>
+            <tr>
+              <td><strong>方案 C · 焦点 + 快捷宫格</strong></td>
+              <td><span class="score-good">极佳</span> — 图标+短标签一眼扫读，几乎不遮挡列表</td>
+              <td><span class="score-good">良好</span> — 4 列大磁贴，高度缩减 40%，极少翻转</td>
+              <td><span class="score-good">佳</span> — 目标行原地浮起，视觉紧凑利落</td>
+              <td><span class="score-good">强</span> — 常规磁贴与红色删除条彻底形态区隔</td>
+              <td><strong>中</strong> — 与方案 A 相同底层，仅菜单卡片内部改 4 列 Grid + 底部条（注意文案本地化如英文长度）</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    // =========================================================================
+    // Icons (Lucide-style 1.75px stroke, matching xopc iconography)
+    // =========================================================================
+    const ICONS = {
+      search: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`,
+      sliders: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2.2" fill="var(--grouped)"/><circle cx="15" cy="16" r="2.2" fill="var(--grouped)"/></svg>`,
+      pin: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
+      unpin: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"/><path d="m2 2 20 20"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/></svg>`,
+      rename: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z"/></svg>`,
+      share: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
+      archive: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>`,
+      trash: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`,
+      checkCircle: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>`,
+      close: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>`,
+      mic: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>`
+    };
+
+    // =========================================================================
+    // Conversation Seed Data (Faithful to User Screenshot)
+    // =========================================================================
+    const INITIAL_CONVERSATIONS = [
+      { id: 'c1', title: '全平台发布', project: 'xopc', time: '46m', pinned: true, running: false, unread: 0 },
+      { id: 'c2', title: '产品能力评审与网站架构优化', project: 'xopc', time: '3h', pinned: true, running: false, unread: 0 },
+      { id: 'c3', title: '移动端网络层重连方案讨论', project: 'xopc', time: '昨天', pinned: false, running: false, unread: 0 },
+      { id: 'c4', title: '设计系统双色模式对比度校验', project: 'xopc', time: '2天', pinned: false, running: false, unread: 0 },
+      { id: 'c5', title: '侧栏分组折叠状态持久化', project: 'xopc', time: '2天', pinned: false, running: false, unread: 0 },
+      { id: 'c6', title: '插件生态实现用途与来源', project: 'xopc', time: '刚刚', pinned: false, running: true, unread: 0 },
+      { id: 'c7', title: '邮箱白名单邀请设计', project: 'xopc', time: '2h', pinned: false, running: false, unread: 0 },
+      { id: 'c8', title: '内置模型微调支持', project: 'xopc', time: '3h', pinned: false, running: false, unread: 2 },
+      { id: 'c9', title: '移动端项目任务现状原型', project: 'xopc', time: '3h', pinned: false, running: false, unread: 0 },
+      { id: 'c10', title: '预览支持左右键切换吗', project: 'xopc', time: '3h', pinned: false, running: false, unread: 0 },
+      { id: 'c11', title: 'Fork of 应用页布局与我的应用排序', project: 'xopc', time: '3h', pinned: false, running: false, unread: 0 },
+    ];
+
+    let state = {
+      viewMode: 'compare', // 'compare' | 'interactive'
+      activeVariant: 'a',  // 'before' | 'a' | 'b' | 'c'
+      theme: 'light',
+      scheme: 'default',
+      scenario: 'running',
+      conversations: structuredClone(INITIAL_CONVERSATIONS),
+      selectedId: 'c6',
+      openTargetId: 'c6', // null when closed
+      logs: ['已加载截图还原场景：长按「插件生态实现用途与来源」（运行中会话）']
+    };
+
+    const SPEC_DOCS = {
+      before: {
+        title: '现状（Before · 截图问题还原）',
+        badge: { text: '存在明显可用性缺陷', cls: 'danger' },
+        lead: '三端当前实现均将纯白浮层直接叠加在纯白侧栏上，缺少遮罩、边框与阴影，导致菜单与底层列表融为一体。',
+        points: [
+          { type: 'bad', text: '<strong>无视觉分层</strong>：菜单底色 <code>panel</code> 与抽屉完全一致，Android <code>MoreCardMenu</code> <code>shadowElevation=0</code>，iOS/鸿蒙也未加阴影和边框。' },
+          { type: 'bad', text: '<strong>底层信息透出</strong>：固定 <code>220dp</code> 宽度左对齐，底层行的「昨天 / 2天」时间戳紧贴菜单右侧，造成视觉杂乱。' },
+          { type: 'bad', text: '<strong>焦点模糊</strong>：背景列表未压暗，被长按行只换了浅灰背景，像普通选中态。' },
+          { type: 'warn', text: '<strong>禁用无反馈</strong>：运行中会话不可删除，但「删除」项只设了 0.38 透明度，用户困惑为什么点不了。' },
+        ]
+      },
+      a: {
+        title: '方案 A · 焦点抬升悬浮菜单（Spotlight Popover）',
+        badge: { text: '推荐方案 · 综合最优', cls: 'accent' },
+        lead: '保留「长按原地呼出」的自然直觉，通过「背景柔暗微模糊 + 目标行浮起 + 高对比度分组浮层」彻底建立层级秩序。',
+        points: [
+          { type: 'good', text: '<strong>三层清晰景深</strong>：底层列表压暗 + 轻模糊（Light <code>rgba(20,21,24,0.24)</code> / Dark <code>rgba(0,0,0,0.52)</code>），彻底消除底层文字干扰。' },
+          { type: 'good', text: '<strong>焦点行独立抬升</strong>：目标会话行以独立圆角卡片浮于遮罩之上（微放大 <code>1.015×</code> + 柔和阴影），一眼锁死操作对象。' },
+          { type: 'good', text: '<strong>高辨识度菜单卡</strong>：<code>overlay</code> 表面 + <code>1px border-edge</code> + 多层柔和 <code>shadow-popover</code>，宽 <code>240dp</code> 紧贴焦点行上下智能翻转。' },
+          { type: 'good', text: '<strong>危险操作隔离 + 禁用原因</strong>：底部独立分组放置「删除」，运行中不可删时右侧显示「运行中」轻胶囊提示。' },
+        ]
+      },
+      b: {
+        title: '方案 B · 底部操作面板（Compact Action Sheet）',
+        badge: { text: '单手拇指体验最佳 · 改造成本最低', cls: 'success' },
+        lead: '长按任意会话行后，从底部弹出全宽半屏操作面板，彻底摆脱侧栏狭窄空间的定位纠结。',
+        points: [
+          { type: 'good', text: '<strong>100% 落在拇指黄金热区</strong>：即使长按最顶部的置顶会话，所有操作依然在屏幕底部，单手操作零伸展。' },
+          { type: 'good', text: '<strong>头部上下文回显</strong>：顶部卡片完整展示会话标题、所属项目及状态标签（如「运行中」「已置顶」），删档前零心理负担。' },
+          { type: 'good', text: '<strong>分组圆角白卡</strong>：沿用 iOS / xopc <code>canvas</code> 托底 + <code>overlay</code> 分组卡设计，常规项与破坏性「删除」天然隔离，行高 ≥ 48dp。' },
+          { type: 'good', text: '<strong>三端原生底座直接复用</strong>：直接走现有 <code>XopcBottomSheet</code> / <code>MobileSheetPreset.compact</code> / <code>bindSheet</code>，无定位边界 Bug。' },
+        ]
+      },
+      c: {
+        title: '方案 C · 焦点抬升 + 快捷图标宫格（Compact Grid）',
+        badge: { text: '竖向最紧凑 · 扫视最快', cls: '' },
+        lead: '结合焦点抬升与横向 4 列快捷磁贴，把高频动作（置顶、重命名、分享、归档）浓缩在一行内，菜单高度减少约 40%。',
+        points: [
+          { type: 'good', text: '<strong>高度极紧凑，几乎不遮挡列表</strong>：总高仅约 <code>116–164dp</code>，无论在屏幕哪里长按都很少撞边界或需要滚动。' },
+          { type: 'good', text: '<strong>高频图标+短文案一目了然</strong>：4 个核心操作横向平铺成大触控磁贴，底部以形态完全不同的全宽红色柔底条呈现「删除」，天然防误触。' },
+          { type: 'good', text: '<strong>条件项动态插入</strong>：有未读消息时才插入蓝色「标为已读」横条，保持常态极简。' },
+          { type: 'warn', text: '<strong>本地化注意点</strong>：英文环境下 <code>Unpin / Rename / Archive</code> 字符较长，需用 <code>11px</code> 紧凑字号或保证宽度 ≥ <code>268dp</code>。' },
+        ]
+      }
+    };
+
+    // =========================================================================
+    // Render Phone Component
+    // =========================================================================
+    function renderPhone(containerId, variant) {
+      const container = document.getElementById(containerId);
+      if (!container) return;
+      const prevList = container.querySelector('.conv-list');
+      const prevScrollTop = prevList ? prevList.scrollTop : 0;
+
+      const pinned = state.conversations.filter(c => c.pinned);
+      const recent = state.conversations.filter(c => !c.pinned);
+      const target = state.conversations.find(c => c.id === state.openTargetId) || null;
+
+      const renderRowHTML = (c, isSpotlight = false) => {
+        const isSelected = c.id === state.selectedId;
+        const isTarget = c.id === state.openTargetId;
+        const showDot = c.running;
+        const rowClass = isSpotlight
+          ? 'spotlight-row'
+          : `conv-row ${isTarget ? 'menu-target' : isSelected ? 'selected' : ''}`;
+
+        return `
+          <div class="${rowClass}" data-id="${c.id}" ${isSpotlight ? '' : `data-row-variant="${variant}"`}>
+            ${showDot ? '<span class="live-dot"></span>' : ''}
+            <div class="conv-body">
+              <div class="conv-title">${escapeHtml(c.title)}</div>
+              <div class="conv-sub">
+                <span>${escapeHtml(c.project)}</span>
+                ${c.running && isSpotlight ? '<span class="status-chip"><span class="live-dot" style="width:5px;height:5px;"></span>运行中</span>' : ''}
+              </div>
+            </div>
+            ${c.unread > 0 ? `<span class="unread-badge">${c.unread}</span>` : ''}
+            <span class="conv-time">${escapeHtml(c.time)}</span>
+          </div>
+        `;
+      };
+
+      const overlayHTML = target ? buildOverlayHTML(variant, target, renderRowHTML(target, true)) : '';
+
+      container.innerHTML = `
+        <div class="phone-frame" data-phone-variant="${variant}">
+          <div class="phone-screen">
+            <!-- Underlying Chat Peeking on Right -->
+            <div class="bg-chat-canvas">
+              <div class="bg-chat-text">
+                <div class="bg-chat-code">eMeta<br>来源<br>、支<br>退）。</div>
+                <div>对应测</div>
+                <div style="margin-top:16px;">b 测<br>新的测</div>
+                <div style="margin-top:18px;">并补充</div>
+                <div style="margin-top:16px;">K 删除<br>类型检</div>
+                <div style="margin-top:18px;">个测试<br>查，等</div>
+              </div>
+              <div class="bg-chat-mic">${ICONS.mic}</div>
+            </div>
+            <div class="drawer-backdrop"></div>
+
+            <!-- Status Bar -->
+            <div class="status-bar">
+              <span>05:08</span>
+              <div class="status-right">
+                <span>5A</span>
+                <span>•••</span>
+                <span class="battery-pill">71</span>
+              </div>
+            </div>
+
+            <!-- Left Sidebar Drawer -->
+            <div class="drawer">
+              <div class="drawer-header">
+                <div class="avatar">M</div>
+                <div class="drawer-username">micjoycedeMacBo...</div>
+                <div class="header-icon-btn">${ICONS.search}</div>
+                <div class="header-icon-btn">${ICONS.sliders}</div>
+              </div>
+
+              <div class="conv-list" data-list-variant="${variant}">
+                ${pinned.length ? `<div class="section-heading">已置顶</div>` : ''}
+                ${pinned.map(c => renderRowHTML(c, false)).join('')}
+                <div class="section-heading" style="margin-top:2px;">最近</div>
+                ${recent.map(c => renderRowHTML(c, false)).join('')}
+              </div>
+
+              <div class="drawer-footer">
+                <div class="new-chat-pill">${ICONS.rename}<span>新建</span></div>
+                <div class="space-pill">
+                  <span>餐</span>
+                  <span class="space-plus">+</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Menu Overlay -->
+            <div class="overlay-layer variant-${variant} ${target ? 'open' : ''}" data-overlay-variant="${variant}">
+              <div class="overlay-scrim" onclick="closeMenu()"></div>
+              ${overlayHTML}
+            </div>
+
+            ${variant === 'before' && target ? '<div class="callout-badge">← 底层时间戳透出</div>' : ''}
+
+            <div class="phone-toast" id="toast-${containerId}"></div>
+            <div class="home-indicator"></div>
+          </div>
+        </div>
+      `;
+
+      // Restore scroll position before positioning overlay
+      const nextList = container.querySelector('.conv-list');
+      if (nextList && prevScrollTop > 0) {
+        nextList.scrollTop = prevScrollTop;
+      }
+
+      // Position anchored overlays accurately relative to the clicked/target row
+      if (target) {
+        positionOverlay(container, variant, target);
+      }
+
+      // Bind row interactions (both click and 260ms long-press work smoothly in browser)
+      bindRowEvents(container, variant);
+    }
+
+    function buildOverlayHTML(variant, target, spotlightRowHTML) {
+      const canDelete = !target.running;
+      const canMarkRead = target.unread > 0;
+      const pinAction = target.pinned ? 'unpin' : 'pin';
+      const pinLabel = target.pinned ? '取消置顶' : '置顶';
+      const pinIcon = target.pinned ? ICONS.unpin : ICONS.pin;
+
+      if (variant === 'before') {
+        return `
+          <div class="menu-before" data-menu-box>
+            ${canMarkRead ? `<div class="m-row" onclick="runAction('mark-read','${target.id}')">${ICONS.checkCircle}<span>标为已读</span></div>` : ''}
+            <div class="m-row" onclick="runAction('${pinAction}','${target.id}')">${pinIcon}<span>${pinLabel}</span></div>
+            <div class="m-row" onclick="runAction('rename','${target.id}')">${ICONS.rename}<span>重命名</span></div>
+            <div class="m-row" onclick="runAction('share','${target.id}')">${ICONS.share}<span>分享</span></div>
+            <div class="m-row" onclick="runAction('archive','${target.id}')">${ICONS.archive}<span>归档</span></div>
+            <div class="m-divider"></div>
+            <div class="m-row danger ${canDelete ? '' : 'disabled'}" onclick="${canDelete ? `runAction('delete','${target.id}')` : `showToast('现状：点不动，但没有提示为什么')`}">${ICONS.trash}<span>删除</span></div>
+          </div>
+        `;
+      }
+
+      if (variant === 'a') {
+        return `
+          ${spotlightRowHTML}
+          <div class="menu-a" data-menu-box>
+            <div class="menu-a-group">
+              ${canMarkRead ? `<div class="menu-a-item accent" onclick="runAction('mark-read','${target.id}')">${ICONS.checkCircle}<span class="item-label">标为已读</span><span class="reason-pill" style="background:var(--accent-soft);color:var(--accent-fg);">${target.unread} 条</span></div>` : ''}
+              <div class="menu-a-item" onclick="runAction('${pinAction}','${target.id}')">${pinIcon}<span class="item-label">${pinLabel}</span></div>
+              <div class="menu-a-item" onclick="runAction('rename','${target.id}')">${ICONS.rename}<span class="item-label">重命名</span></div>
+              <div class="menu-a-item" onclick="runAction('share','${target.id}')">${ICONS.share}<span class="item-label">分享</span></div>
+              <div class="menu-a-item" onclick="runAction('archive','${target.id}')">${ICONS.archive}<span class="item-label">归档</span></div>
+            </div>
+            <div class="menu-a-sep"></div>
+            <div class="menu-a-group">
+              <div class="menu-a-item danger ${canDelete ? '' : 'disabled'}" onclick="${canDelete ? `runAction('delete','${target.id}')` : `showToast('会话正在运行中，完成后可删除')`}">
+                ${ICONS.trash}
+                <span class="item-label">删除</span>
+                ${canDelete ? '' : '<span class="reason-pill">运行中</span>'}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (variant === 'b') {
+        return `
+          <div class="sheet-b" data-menu-box>
+            <div class="sheet-handle"></div>
+            <div class="sheet-header">
+              <div class="sheet-header-info">
+                <div class="sheet-header-title">${escapeHtml(target.title)}</div>
+                <div class="sheet-header-meta">
+                  <span>${escapeHtml(target.project)}</span>
+                  <span>·</span>
+                  <span>${escapeHtml(target.time)}</span>
+                  ${target.running ? '<span class="status-chip"><span class="live-dot" style="width:5px;height:5px;"></span>运行中</span>' : ''}
+                  ${target.pinned ? '<span class="status-chip">已置顶</span>' : ''}
+                  ${target.unread > 0 ? `<span class="status-chip">${target.unread} 条未读</span>` : ''}
+                </div>
+              </div>
+              <button class="sheet-close-btn" onclick="closeMenu()" aria-label="关闭">${ICONS.close}</button>
+            </div>
+
+            <div class="sheet-group">
+              ${canMarkRead ? `<div class="sheet-item accent" onclick="runAction('mark-read','${target.id}')">${ICONS.checkCircle}<span class="item-label">标为已读</span></div>` : ''}
+              <div class="sheet-item" onclick="runAction('${pinAction}','${target.id}')">${pinIcon}<span class="item-label">${pinLabel}</span></div>
+              <div class="sheet-item" onclick="runAction('rename','${target.id}')">${ICONS.rename}<span class="item-label">重命名</span></div>
+              <div class="sheet-item" onclick="runAction('share','${target.id}')">${ICONS.share}<span class="item-label">分享会话</span></div>
+              <div class="sheet-item" onclick="runAction('archive','${target.id}')">${ICONS.archive}<span class="item-label">归档</span></div>
+            </div>
+
+            <div class="sheet-group">
+              <div class="sheet-item danger ${canDelete ? '' : 'disabled'}" onclick="${canDelete ? `runAction('delete','${target.id}')` : `showToast('会话正在运行中，完成后可删除')`}">
+                ${ICONS.trash}
+                <span class="item-label">删除会话</span>
+                ${canDelete ? '' : '<span class="reason-pill">运行中不可删</span>'}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (variant === 'c') {
+        return `
+          ${spotlightRowHTML}
+          <div class="menu-c" data-menu-box>
+            ${canMarkRead ? `<div class="menu-c-row mark-read" onclick="runAction('mark-read','${target.id}')">${ICONS.checkCircle}<span>标为已读（${target.unread} 条）</span></div>` : ''}
+            <div class="quick-grid">
+              <div class="quick-tile" onclick="runAction('${pinAction}','${target.id}')">${pinIcon}<span>${target.pinned ? '取消置顶' : '置顶'}</span></div>
+              <div class="quick-tile" onclick="runAction('rename','${target.id}')">${ICONS.rename}<span>重命名</span></div>
+              <div class="quick-tile" onclick="runAction('share','${target.id}')">${ICONS.share}<span>分享</span></div>
+              <div class="quick-tile" onclick="runAction('archive','${target.id}')">${ICONS.archive}<span>归档</span></div>
+            </div>
+            <div class="menu-c-row ${canDelete ? 'danger' : 'disabled'}" onclick="${canDelete ? `runAction('delete','${target.id}')` : `showToast('会话正在运行中，完成后可删除')`}">
+              ${ICONS.trash}
+              <span>${canDelete ? '删除会话' : '删除（运行中不可删）'}</span>
+            </div>
+          </div>
+        `;
+      }
+
+      return '';
+    }
+
+    function positionOverlay(container, variant, target) {
+      const screen = container.querySelector('.phone-screen');
+      const row = container.querySelector(`.conv-row[data-id="${target.id}"]`);
+      if (!screen || !row) return;
+
+      // Scroll row cleanly into view if needed
+      const list = container.querySelector('.conv-list');
+      if (list) {
+        const listRect = list.getBoundingClientRect();
+        const rowRect0 = row.getBoundingClientRect();
+        if (rowRect0.top < listRect.top + 8) {
+          list.scrollTop -= (listRect.top + 8 - rowRect0.top);
+        } else if (rowRect0.bottom > listRect.bottom - 8) {
+          list.scrollTop += (rowRect0.bottom - (listRect.bottom - 8));
+        }
+      }
+
+      const screenRect = screen.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      const rowTop = rowRect.top - screenRect.top;
+      const rowBottom = rowRect.bottom - screenRect.top;
+      const screenH = screenRect.height;
+
+      const spotlight = container.querySelector('.spotlight-row');
+      if (spotlight) {
+        spotlight.style.top = `${Math.max(44, Math.min(screenH - 80, rowTop))}px`;
+      }
+
+      if (variant === 'b') return; // Bottom sheet is anchored to bottom:0
+
+      const menuBox = container.querySelector('[data-menu-box]');
+      if (!menuBox) return;
+
+      const menuH = menuBox.offsetHeight || 220;
+      const gap = 8;
+      const topSafe = 44;
+      const bottomSafe = screenH - 64;
+
+      // For Before: mirror the exact screenshot placement (above row when near middle/bottom)
+      let menuTop;
+      const spaceBelow = bottomSafe - rowBottom - gap;
+      const spaceAbove = rowTop - topSafe - gap;
+
+      if (variant === 'before' && target.id === 'c6') {
+        menuTop = Math.max(topSafe, rowTop - gap - menuH);
+      } else if (spaceBelow >= menuH) {
+        menuTop = rowBottom + gap;
+      } else if (spaceAbove >= menuH) {
+        menuTop = rowTop - gap - menuH;
+      } else {
+        menuTop = spaceBelow >= spaceAbove
+          ? Math.max(topSafe, bottomSafe - menuH)
+          : topSafe;
+      }
+
+      menuBox.style.top = `${Math.round(menuTop)}px`;
+
+      // Adjust callout position on Before
+      const callout = container.querySelector('.callout-badge');
+      if (callout) {
+        callout.style.top = `${Math.round(menuTop + 34)}px`;
+      }
+    }
+
+    function bindRowEvents(container) {
+      const rows = container.querySelectorAll('.conv-row');
+      rows.forEach(row => {
+        let timer = null;
+        let longPressed = false;
+        const id = row.getAttribute('data-id');
+
+        row.addEventListener('pointerdown', () => {
+          longPressed = false;
+          row.classList.add('pressing');
+          timer = setTimeout(() => {
+            longPressed = true;
+            row.classList.remove('pressing');
+            openMenuFor(id);
+          }, 260);
+        });
+
+        const clearPress = () => {
+          row.classList.remove('pressing');
+          if (timer) { clearTimeout(timer); timer = null; }
+        };
+
+        row.addEventListener('pointerup', () => {
+          clearPress();
+          if (!longPressed) {
+            // In prototype, single click also conveniently opens menu so desktop mouse review is effortless
+            openMenuFor(id);
+          }
+        });
+        row.addEventListener('pointerleave', clearPress);
+        row.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          clearPress();
+          openMenuFor(id);
+        });
+      });
+    }
+
+    // =========================================================================
+    // Interactions & State Updates
+    // =========================================================================
+    function openMenuFor(id) {
+      state.openTargetId = id;
+      state.selectedId = id;
+      const item = state.conversations.find(c => c.id === id);
+      if (item) {
+        pushLog(`长按呼出菜单 → 「${item.title}」`);
+      }
+      updateScenarioPillUI();
+      renderAll();
+    }
+
+    function closeMenu() {
+      state.openTargetId = null;
+      updateScenarioPillUI();
+      renderAll();
+    }
+
+    function runAction(action, id) {
+      const idx = state.conversations.findIndex(c => c.id === id);
+      if (idx === -1) return;
+      const item = state.conversations[idx];
+      let toastMsg = '';
+
+      if (action === 'pin') {
+        item.pinned = true;
+        toastMsg = `已置顶「${shortTitle(item.title)}」`;
+        pushLog(`执行置顶 → 「${item.title}」`);
+      } else if (action === 'unpin') {
+        item.pinned = false;
+        toastMsg = `已取消置顶「${shortTitle(item.title)}」`;
+        pushLog(`取消置顶 → 「${item.title}」`);
+      } else if (action === 'mark-read') {
+        item.unread = 0;
+        toastMsg = '已标记为已读';
+        pushLog(`标为已读 → 「${item.title}」`);
+      } else if (action === 'rename') {
+        toastMsg = '打开重命名弹窗';
+        pushLog(`打开重命名弹窗 → 「${item.title}」`);
+      } else if (action === 'share') {
+        toastMsg = '打开分享会话面板';
+        pushLog(`打开分享面板 → 「${item.title}」`);
+      } else if (action === 'archive') {
+        state.conversations.splice(idx, 1);
+        toastMsg = `已归档「${shortTitle(item.title)}」`;
+        pushLog(`已归档并移出当前列表 → 「${item.title}」`);
+      } else if (action === 'delete') {
+        state.conversations.splice(idx, 1);
+        toastMsg = `已删除「${shortTitle(item.title)}」`;
+        pushLog(`确认并删除会话 → 「${item.title}」`);
+      }
+
+      state.openTargetId = null;
+      updateScenarioPillUI();
+      renderAll();
+      if (toastMsg) showToast(toastMsg);
+    }
+
+    function applyScenario(scenario) {
+      state.scenario = scenario;
+      // Restore seed data if target was archived/deleted
+      state.conversations = structuredClone(INITIAL_CONVERSATIONS);
+      const map = {
+        running: 'c6',
+        pinned: 'c1',
+        unread: 'c8',
+        bottom: 'c11',
+        closed: null,
+      };
+      state.openTargetId = map[scenario];
+      if (map[scenario]) {
+        state.selectedId = map[scenario];
+        const item = state.conversations.find(c => c.id === map[scenario]);
+        pushLog(`切换场景：${item.title}`);
+      } else {
+        pushLog('菜单已收起，点击或长按任意会话行体验');
+      }
+      updateScenarioPillUI();
+      renderAll();
+    }
+
+    function updateScenarioPillUI() {
+      const idToScenario = { c6: 'running', c1: 'pinned', c8: 'unread', c11: 'bottom' };
+      const current = state.openTargetId ? (idToScenario[state.openTargetId] || '') : 'closed';
+      document.querySelectorAll('.pill-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.scenario === current);
+      });
+    }
+
+    function setViewMode(mode) {
+      state.viewMode = mode;
+      document.getElementById('modeCompare').classList.toggle('active', mode === 'compare');
+      document.getElementById('modeInteractive').classList.toggle('active', mode === 'interactive');
+      document.getElementById('compareView').classList.toggle('hidden', mode !== 'compare');
+      document.getElementById('interactiveView').classList.toggle('hidden', mode !== 'interactive');
+      renderAll();
+    }
+
+    function setActiveVariant(variant) {
+      state.activeVariant = variant;
+      ['before', 'a', 'b', 'c'].forEach(v => {
+        const el = document.getElementById('pick' + v.charAt(0).toUpperCase() + v.slice(1));
+        if (el) el.classList.toggle('active', v === variant);
+      });
+      renderAll();
+    }
+
+    function setTheme(theme) {
+      state.theme = theme;
+      document.documentElement.setAttribute('data-theme', theme);
+      document.getElementById('themeLight').classList.toggle('active', theme === 'light');
+      document.getElementById('themeDark').classList.toggle('active', theme === 'dark');
+    }
+
+    function setScheme(scheme) {
+      state.scheme = scheme;
+      document.documentElement.setAttribute('data-scheme', scheme);
+      document.getElementById('schemeDefault').classList.toggle('active', scheme === 'default');
+      document.getElementById('schemePorcelain').classList.toggle('active', scheme === 'porcelain');
+    }
+
+    function resetDemoData() {
+      state.conversations = structuredClone(INITIAL_CONVERSATIONS);
+      state.openTargetId = 'c6';
+      state.selectedId = 'c6';
+      state.logs = ['已重置演示数据'];
+      updateScenarioPillUI();
+      renderAll();
+    }
+
+    function renderSpecPanel() {
+      const spec = SPEC_DOCS[state.activeVariant];
+      const panel = document.getElementById('specPanel');
+      if (!panel || !spec) return;
+
+      panel.innerHTML = `
+        <h3>
+          <span>${spec.title}</span>
+          ${spec.badge ? `<span class="tag ${spec.badge.cls}">${spec.badge.text}</span>` : ''}
+        </h3>
+        <p class="lead">${spec.lead}</p>
+        <ul class="spec-list">
+          ${spec.points.map((p, i) => `
+            <li>
+              <span class="spec-bullet ${p.type}">${p.type === 'bad' ? '!' : p.type === 'warn' ? 'i' : i + 1}</span>
+              <div>${p.text}</div>
+            </li>
+          `).join('')}
+        </ul>
+        <div class="action-log">
+          <div class="action-log-title">
+            <span>交互操作记录</span>
+            <button class="reset-link" onclick="resetDemoData()">重置列表数据</button>
+          </div>
+          <div class="action-log-box">
+            ${state.logs.slice(-4).map(l => `<div>› ${escapeHtml(l)}</div>`).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      document.querySelectorAll('.phone-toast').forEach(el => {
+        el.textContent = msg;
+        el.classList.add('show');
+      });
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        document.querySelectorAll('.phone-toast').forEach(el => el.classList.remove('show'));
+      }, 1800);
+    }
+
+    function pushLog(msg) {
+      state.logs.push(msg);
+      if (state.logs.length > 20) state.logs.shift();
+    }
+
+    function shortTitle(str) {
+      return str.length > 10 ? str.slice(0, 10) + '…' : str;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderAll() {
+      if (state.viewMode === 'compare') {
+        renderPhone('phone-before', 'before');
+        renderPhone('phone-a', 'a');
+        renderPhone('phone-b', 'b');
+        renderPhone('phone-c', 'c');
+      } else {
+        renderPhone('phone-single', state.activeVariant);
+        renderSpecPanel();
+      }
+    }
+
+    // Initial render
+    renderAll();
+  </script>
+</body>
+</html>

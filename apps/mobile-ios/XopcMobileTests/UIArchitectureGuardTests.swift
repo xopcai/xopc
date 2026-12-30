@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Foundation
 import SwiftUI
 import Testing
@@ -470,5 +471,37 @@ extension UIArchitectureGuardTests {
         )
         #expect(!assistantView.contains("@State var timelineHeight"),
                 "timelineHeight must live in ChatReadingHistory instead of @State to avoid full timeline rebuilds on keyboard resize")
+    }
+
+    @Test func customFloatingMenusUseUnifiedProposalAChrome() throws {
+        let sheet = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Core/Views/MobileSheet.swift"),
+            encoding: .utf8
+        )
+        #expect(sheet.contains("struct MobileFloatingMenuScrim"), "MobileSheet must define MobileFloatingMenuScrim")
+        #expect(sheet.contains("struct MobileFloatingMenuDangerDivider"), "MobileSheet must define MobileFloatingMenuDangerDivider")
+        #expect(sheet.contains("func mobileFloatingMenuSurface()"), "MobileSheet must define mobileFloatingMenuSurface()")
+
+        let sidebarSections = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("App/ChatSidebarView+Sections.swift"),
+            encoding: .utf8
+        )
+        #expect(sidebarSections.contains("MobileFloatingMenuScrim("), "Sidebar overlays must use MobileFloatingMenuScrim")
+        #expect(sidebarSections.contains(".mobileFloatingMenuSurface()"), "Sidebar menu must use mobileFloatingMenuSurface()")
+        #expect(!sidebarSections.contains("Color.clear.contentShape(Rectangle())"), "Sidebar overlays must not use clear unframed scrims")
+
+        let displayOptions = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("App/ChatSidebarDisplayOptions.swift"),
+            encoding: .utf8
+        )
+        #expect(displayOptions.contains(".mobileFloatingMenuSurface()"), "SidebarDisplayOptionsMenu must use mobileFloatingMenuSurface()")
+
+        let appRoot = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("App/AppRootView.swift"),
+            encoding: .utf8
+        )
+        let moreOverlay = appRoot.components(separatedBy: "private func moreMenuOverlay").dropFirst().first ?? ""
+        #expect(moreOverlay.contains("MobileFloatingMenuScrim("), "moreMenuOverlay must use MobileFloatingMenuScrim")
+        #expect(moreOverlay.contains(".mobileFloatingMenuSurface()"), "moreMenuOverlay must use mobileFloatingMenuSurface()")
     }
 }

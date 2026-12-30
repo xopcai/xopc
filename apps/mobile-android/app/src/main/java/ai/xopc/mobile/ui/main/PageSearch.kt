@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -106,8 +105,7 @@ internal fun <T> PageTitleMenu(options: List<SegmentOption<T>>, selected: T, tag
         ActionIcon(R.drawable.action_chevron_down, size = 16.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
-    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.widthIn(min = 192.dp),
-      shape = RoundedCornerShape(22.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+    XopcDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.widthIn(min = 192.dp)) {
       options.forEach { option ->
         val current = option.value == selected
         val menuLabel = option.count?.let { "${option.label} ($it)" } ?: option.label

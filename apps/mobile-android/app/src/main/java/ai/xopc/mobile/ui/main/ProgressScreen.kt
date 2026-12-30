@@ -2104,7 +2104,7 @@ private fun TaskChoiceField(label: String, selected: String, options: List<Pair<
     Box {
       OutlinedButton(onClick = { expanded = true }, enabled = enabled,
         modifier = Modifier.fillMaxWidth().testTag(tag)) { Text(selected) }
-      androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+      XopcDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
         options.forEach { (id, name) ->
           androidx.compose.material3.DropdownMenuItem(text = { Text(name) },
             onClick = { expanded = false; onChoose(id) })

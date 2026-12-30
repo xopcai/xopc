@@ -156,7 +156,7 @@ internal fun ClarificationHeaderActions(
             modifier = Modifier.size(18.dp),
           )
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+        XopcDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
           DropdownMenuItem(
             text = { Text(stringResource(R.string.voice_agent_decide)) },
             onClick = { menuOpen = false; onAgentDecide() },

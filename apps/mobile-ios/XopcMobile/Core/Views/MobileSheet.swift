@@ -139,3 +139,55 @@ extension MobileSheetHeader where Trailing == EmptyView {
         }
     }
 }
+
+/// Canonical dimmed backdrop scrim for custom floating menus and spotlight overlays (Proposal A).
+struct MobileFloatingMenuScrim: View {
+    @Environment(\.mobileTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var edges: Edge.Set = .vertical
+    let onDismiss: () -> Void
+
+    var body: some View {
+        theme.scrim
+            .opacity(0.72)
+            .ignoresSafeArea(edges: edges)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onDismiss)
+            .accessibilityHidden(true)
+            .transition(reduceMotion ? .identity : .opacity)
+    }
+}
+
+/// Canonical 5pt canvas separation band isolating destructive actions from primary menu actions.
+struct MobileFloatingMenuDangerDivider: View {
+    @Environment(\.mobileTheme) private var theme
+
+    var body: some View {
+        theme.canvas
+            .frame(maxWidth: .infinity)
+            .frame(height: 5)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct MobileFloatingMenuSurfaceModifier: ViewModifier {
+    @Environment(\.mobileTheme) private var theme
+
+    func body(content: Content) -> some View {
+        let corner = theme.corner(MobileDesignTokens.radiusMd)
+        content
+            .background(theme.panel, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .stroke(theme.border, lineWidth: 0.5)
+            )
+    }
+}
+
+extension View {
+    /// Unified floating menu surface: semantic `panel` card with `radiusMd` continuous corners and `0.5pt` hairline `border`.
+    func mobileFloatingMenuSurface() -> some View {
+        modifier(MobileFloatingMenuSurfaceModifier())
+    }
+}

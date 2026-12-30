@@ -136,11 +136,7 @@ struct SidebarDisplayOptionsMenu: View {
             }
             .scrollIndicators(.hidden)
         }
-        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(14)))
-        .overlay {
-            RoundedRectangle(cornerRadius: mobileTheme.corner(14))
-                .stroke(mobileTheme.border, lineWidth: 1)
-        }
+        .mobileFloatingMenuSurface()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-sidebar-display-options-menu")
         .accessibilityAddTraits(.isModal)
