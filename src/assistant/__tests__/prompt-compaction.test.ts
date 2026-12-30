@@ -7,7 +7,7 @@ describe('unified personal assistant prompt section', () => {
   it('only includes guidance for registered personal tools', () => {
     const bare = buildAssistantPromptSection(['read_file', 'exec_command']);
     expect(bare).toContain('## Personal Assistant');
-    expect(bare).toContain('Handle requests directly by default using your full standard capabilities');
+    expect(bare).toContain('Keep the main conversation fast and responsive');
     for (const tool of ['delegate_task', 'read_result', 'follow_up', 'inbox']) {
       expect(bare).not.toContain(tool);
     }

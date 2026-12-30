@@ -32,7 +32,7 @@ import { resolveModel } from '../../providers/index.js';
 import { isAssistantConversation } from '../../assistant/repository.js';
 import { assessContext, recoverContext as recoverContextUntraced } from '../compaction/context-recovery.js';
 import { evaluateContextBudget } from '../compaction/context-budget.js';
-import { resolveCompactionPolicy } from '../compaction/compaction-policy.js';
+import { resolveCompactionModelSelection, resolveCompactionPolicy } from '../compaction/compaction-policy.js';
 import { resolveEffectiveAgentProfileForSession } from '../../config/agent-profile.js';
 import { resolvePromptCachePolicy } from '../../providers/prompt-cache-plan.js';
 import { AgentRunSupervisor } from '../orchestration/agent-run-supervisor.js';
@@ -320,11 +320,19 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
         const generationStartedAt = Date.now();
         const budget = evaluateContextBudget({ messages, contextWindow: model.contextWindow ?? 128_000,
           systemPrompt, tools, reserveTokens: idlePolicy.reserveTokens,
-          triggerThreshold: idlePolicy.assistantIdle.triggerThreshold });
+          triggerThreshold: idlePolicy.assistantIdle.triggerThreshold,
+          maxTriggerTokens: idlePolicy.assistantIdle.maxTriggerTokens });
         if (budget.estimatedTokens <= budget.triggerTokens || messages.length < idlePolicy.minMessagesBeforeCompact) return 'skipped';
-        const summaryModel = idlePolicy.assistantIdle.model ?? idlePolicy.model ?? effective?.models.background?.primary;
+        const summaryModel = resolveCompactionModelSelection({
+          policy: {
+            ...idlePolicy,
+            ...(idlePolicy.assistantIdle.model ? { model: idlePolicy.assistantIdle.model } : {}),
+          },
+          conversationId,
+          activeModel: model,
+        }).summaryModel as typeof model;
         const candidate = await sessionStore.prepareCompaction(conversationId,
-          summaryModel ? resolveModel(summaryModel) as typeof model : model,
+          summaryModel,
           { ...idlePolicy, keepRecentTokens: idlePolicy.assistantIdle.keepRecentTokens,
             summaryMaxTokens: idlePolicy.assistantIdle.summaryMaxTokens,
             summaryRetries: 0, summaryTimeoutMs: idlePolicy.assistantIdle.timeoutMs }, signal);

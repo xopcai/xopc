@@ -133,4 +133,28 @@ describe('context budget', () => {
     expect(JSON.stringify(result.messages[2])).toContain('Earlier image omitted');
     expect(JSON.stringify(messages[2])).toContain('old-image');
   });
+
+  it('caps triggerTokens at maxTriggerTokens on large context windows', () => {
+    const messages = [
+      { role: 'user', content: 'a'.repeat(120_000), timestamp: 1 },
+      assistant(2),
+      { role: 'user', content: 'b'.repeat(80_000), timestamp: 3 },
+    ] as AgentMessage[];
+    const uncapped = evaluateContextBudget({
+      messages,
+      contextWindow: 200_000,
+      triggerThreshold: 0.6,
+    });
+    expect(uncapped.triggerTokens).toBe(120_000);
+    expect(uncapped.route).toBe('fits');
+
+    const capped = evaluateContextBudget({
+      messages,
+      contextWindow: 200_000,
+      triggerThreshold: 0.6,
+      maxTriggerTokens: 45_000,
+    });
+    expect(capped.triggerTokens).toBe(45_000);
+    expect(capped.route).toBe('compact_only');
+  });
 });

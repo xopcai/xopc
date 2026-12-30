@@ -7,9 +7,10 @@ export const DEFAULT_ASSISTANT_IDLE_COMPACTION = {
   enabled: true,
   idleMs: 10_000,
   triggerThreshold: 0.6,
+  maxTriggerTokens: 45_000,
   cooldownMs: 60_000,
   timeoutMs: 30_000,
-  keepRecentTokens: 20_000,
+  keepRecentTokens: 12_000,
   summaryMaxTokens: 16_000,
 };
 
@@ -39,9 +40,10 @@ export const ContextCompactionPolicySchema = z
       enabled: z.boolean().default(true),
       idleMs: z.number().int().min(1000).max(300_000).default(10_000),
       triggerThreshold: z.number().min(0.1).max(0.9).default(0.6),
+      maxTriggerTokens: z.number().int().min(4_000).max(500_000).default(45_000),
       cooldownMs: z.number().int().min(1000).max(600_000).default(60_000),
       timeoutMs: z.number().int().min(1000).max(120_000).default(30_000),
-      keepRecentTokens: z.number().int().min(1000).default(20_000),
+      keepRecentTokens: z.number().int().min(1000).default(12_000),
       summaryMaxTokens: z.number().int().min(256).default(16_000),
       model: z.string().min(1).optional(),
     }).strict().default(DEFAULT_ASSISTANT_IDLE_COMPACTION),

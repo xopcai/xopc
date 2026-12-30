@@ -5,10 +5,6 @@ export const AssistantOrchestrationConfigSchema = z.object({
   externalTaskWorkersEnabled: z.boolean().default(true),
   /** Surface external agent approval & question prompts to Ada's main conversation as unified HITL waits. */
   externalDelegatedHitlEnabled: z.boolean().default(true),
-  /** Enable Ada Voice Relay for delegated task results (falls back deterministically on timeout/error). */
-  resultVoiceRelayEnabled: z.boolean().default(true),
-  /** Timeout budget (ms) for Ada Voice Relay before falling back to deterministic summary. */
-  resultVoiceRelayTimeoutMs: z.number().int().min(1_000).max(30_000).default(6_000),
   /** Automatic Git worktree isolation for concurrent/background coding runs. */
   worktreeIsolation: z.enum(['auto', 'always', 'off']).default('auto'),
   /** Emit a deterministic localized opening acknowledgement when Ada submits a task without visible prose. */

@@ -4,12 +4,16 @@ import {
   beginToolExecutionJournal,
   closeXopcDatabase,
   openXopcDatabase,
+  setSessionConfig,
   settleToolExecutionJournal,
 } from '../../storage/sqlite/index.js';
-import { formatForegroundActionsSection } from '../task-context-assembler.js';
+import { createConversation } from '../../storage/sqlite/conversation-repository.js';
+import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
+import { formatForegroundActionsSection, formatRecentConversationSection } from '../task-context-assembler.js';
 import {
   classifyForegroundAction,
   collectForegroundActionsForRun,
+  collectRecentConversationForHandoff,
 } from '../task-handoff.js';
 
 describe('TaskHandoff foregroundActions', () => {
@@ -240,5 +244,31 @@ describe('TaskHandoff foregroundActions', () => {
       updatedAtMs: 2,
     });
     expect(browserClick?.disposition).toBe('in_flight_do_not_duplicate');
+
+    const recentSection = formatRecentConversationSection([
+      { role: 'user', text: 'Compare Option A and Option B for Q2' },
+      { role: 'assistant', text: 'Sure, Option A is faster and Option B is cheaper.' },
+    ]);
+    expect(recentSection).toContain('Recent conversation before delegation');
+    expect(recentSection).toContain('user: Compare Option A and Option B for Q2');
+    expect(recentSection).toContain('assistant: Sure, Option A is faster and Option B is cheaper.');
+  });
+
+  it('collects bounded recent visible turns while filtering current request, sensitive/secret turns, chat-only notes, and disabled userContextMode', () => {
+    const conv = createConversation({ agentId: 'main', sourceChannel: 'webchat', name: 'Ada' }, '/tmp/ws');
+    appendTranscriptEntry(conv.key, { role: 'user', content: [{ type: 'text', text: 'Keep this only in this chat: private note' }], timestamp: 1 } as never);
+    appendTranscriptEntry(conv.key, { role: 'user', content: [{ type: 'text', text: 'Compare Option A and Option B for Q2' }], timestamp: 2 } as never);
+    appendTranscriptEntry(conv.key, { role: 'assistant', content: [{ type: 'text', text: 'Option A is faster; Bearer secret1234567890' }], timestamp: 3 } as never);
+    appendTranscriptEntry(conv.key, { role: 'assistant', content: [{ type: 'text', text: 'Option A is faster and Option B is cheaper.' }], timestamp: 4 } as never);
+    appendTranscriptEntry(conv.key, { role: 'user', content: [{ type: 'text', text: 'Draft the final comparison report' }], timestamp: 5 } as never);
+
+    const turns = collectRecentConversationForHandoff(conv.key, conv.transcriptId, 'Draft the final comparison report');
+    expect(turns).toEqual([
+      { role: 'user', text: 'Compare Option A and Option B for Q2' },
+      { role: 'assistant', text: 'Option A is faster and Option B is cheaper.' },
+    ]);
+
+    setSessionConfig(conv.key, { userContextMode: 'off' });
+    expect(collectRecentConversationForHandoff(conv.key, conv.transcriptId, 'Draft the final comparison report')).toEqual([]);
   });
 });

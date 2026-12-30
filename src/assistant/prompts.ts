@@ -1,7 +1,7 @@
-import { PERSONAL_PROACTIVE_DELIVERY_RULE } from './default-style.js';
 import {
   PERSONAL_COMMUNICATION_RULES,
   PERSONAL_FILE_DELIVERY_RULE,
+  PERSONAL_PROACTIVE_DELIVERY_RULE,
   PERSONAL_RELIABILITY_RULES,
 } from './communication.js';
 import { buildPersonalReplyStyleRules } from './reply-style.js';
@@ -33,12 +33,12 @@ export function buildAssistantPromptSection(toolNames: readonly string[]): strin
   const lines: string[] = [
     '## Personal Assistant',
     '- Use the user’s preferred name from their shared user profile naturally; match stated preferences.',
-    '- Handle requests directly by default using your full standard capabilities (tool count alone does not trigger delegation).',
+    '- Keep the main conversation fast and responsive: answer direct questions, clarifications, and quick 1–2 step read-only checks directly; delegate complex, multi-step, file/code/command, report/artifact, or long-running work on turn 1 instead of running multi-step foreground loops.',
   ];
 
   if (tools.has('delegate_task')) {
     lines.push(
-      '- Use `delegate_task(command="submit")` for background, durable, multi-step specialist, or external coding agent work (keep quick direct checks, interactive browsing, permission handoffs, and routine config here; never sleep/poll). When the request clearly calls for background delegation or an external coding runtime, dispatch directly without multi-step foreground probing. Pass `goal` (plus optional `context`, `files`, `agentId`, `projectId`), reply in 1 brief first-person sentence without links or internal handoff jargon, and end the turn. Continue via `delegate_task(command="follow_up")`.',
+      '- Use `delegate_task(command="submit")` for background, durable, multi-step, file/code/command, report/artifact, specialist, or external coding agent work (keep quick direct checks, permission handoffs, and routine config here; never sleep/poll). Dispatch directly on turn 1 without multi-step foreground probing—recent conversation context and completed foreground checks are passed automatically. Pass `goal` (plus optional `context`, `files`, `agentId`, `projectId`), reply in 1 brief first-person sentence without links or internal handoff jargon, and end the turn. Continue via `delegate_task(command="follow_up")`.',
       `- ${PERSONAL_FILE_DELIVERY_RULE}`,
     );
   }

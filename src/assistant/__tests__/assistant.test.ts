@@ -371,11 +371,12 @@ describe('personal Agent identity', () => {
     ]);
     expect(section).not.toContain('Joyce');
     expect(section).toContain('shared user profile');
-    expect(section).toContain('Handle requests directly by default using your full standard capabilities');
+    expect(section).toContain('Keep the main conversation fast and responsive');
     expect(section).toContain('delegate_task(command="submit")');
     expect(section).toContain('Pass `goal` (plus optional `context`, `files`, `agentId`, `projectId`)');
     expect(section).toContain('Concise conversational default');
-    expect(section).toContain('publish_artifacts');
+    // When delegate_task is available, long reports delegate instead of writing inline HTML via write_file + publish_artifacts.
+    expect(section).not.toContain('publish_artifacts');
     expect(section).toContain('delegate_task(command="follow_up")');
     expect(section).toContain('delegate_task(command="read_result")');
     expect(section).toContain('follow_up');
@@ -426,7 +427,7 @@ describe('personal Agent identity', () => {
       expect(getSessionMetadata(first.conversationId)?.agentId).toBe(first.agentId);
       expect(getSessionMetadata(first.conversationId)?.hiddenFromSessionList).toBe(true);
       expect(getSessionConfig(first.conversationId)).toMatchObject({
-        thinkingLevel: 'medium',
+        thinkingLevel: 'off',
       });
       deleteSessionConfig(first.conversationId);
       expect(getAssistant('local-owner')?.state).toBe('ready');

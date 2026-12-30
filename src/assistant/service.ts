@@ -6,6 +6,8 @@ import { AgentCatalogService } from '../agent-catalog/service.js';
 import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import { getAvailableModels } from '../providers/index.js';
 import { getModelThinking } from '../providers/model-thinking.js';
+import type { Api, Model } from '@earendil-works/pi-ai';
+import type { ModelThinkingValue } from '@xopcai/gateway-contract';
 import { createConversation } from '../storage/sqlite/conversation-repository.js';
 import { getSessionMetadata, patchSessionMetadata } from '../storage/sqlite/session-repository.js';
 import { setSessionConfig } from '../storage/sqlite/config-repository.js';
@@ -60,6 +62,15 @@ export function createOrResumeAssistant(
   return pending;
 }
 
+/** Prefer zero/minimal reasoning latency for Ada's interactive foreground conversation. */
+export function resolveInitialAssistantThinking(model: Model<Api>): ModelThinkingValue {
+  const caps = getModelThinking(model);
+  if (caps.options.includes('off')) return 'off';
+  if (caps.options.includes('minimal')) return 'minimal';
+  if (caps.options.includes('low')) return 'low';
+  return caps.initialValue;
+}
+
 async function provisionAssistant(
   service: AssistantHost,
   ownerId: string,
@@ -82,7 +93,7 @@ async function provisionAssistant(
     : available.find(model => `${model.provider}/${model.id}` === foregroundModel) ?? available[0];
   if (!chosenModel) throw new Error('Choose a configured model to create your Personal Agent');
   const chosenId = `${chosenModel.provider}/${chosenModel.id}`;
-  const initialThinking = getModelThinking(chosenModel).initialValue;
+  const initialThinking = resolveInitialAssistantThinking(chosenModel);
   const catalog = new AgentCatalogService();
   if (!existing) {
     await catalog.create({

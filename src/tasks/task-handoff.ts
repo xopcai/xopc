@@ -14,6 +14,7 @@ import { resolveMediaReference } from '../media/media-reference.js';
 import { NotesStore } from '../notes/store.js';
 import { getProjectForSession } from '../projects/workspace.js';
 import { forgottenHistoryEntries, projectUnadmittedForgottenFields } from '../memory-store/learning/forgotten-history.js';
+import { inferMemorySensitivity } from '../memory-store/sensitivity.js';
 import { canRecallHistoryEntry } from '../session/history-recall-policy.js';
 import { effectiveWorkspacePathForSession } from '../session/session-workspace.js';
 import { getSessionConfig } from '../storage/sqlite/config-repository.js';
@@ -56,10 +57,16 @@ export interface ForegroundActionRecord {
   recordedAtMs: number;
 }
 
+export interface RecentConversationTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
 interface TaskHandoffContent {
   version: 1;
   inputId?: string;
   originalRequest?: string;
+  recentConversation?: RecentConversationTurn[];
   conversationExcerpts?: ConversationExcerpt[];
   foregroundActions?: ForegroundActionRecord[];
   interpretation: string;
@@ -73,11 +80,10 @@ interface TaskHandoffContent {
 
 const FOREGROUND_SKIP_TOOLS = new Set([
   'delegate_task',
+  'delegate_subagent',
   'xopc_use',
   'tool_search',
-  'tool_manual',
   'request_secret',
-  'session_recall',
   'session_search',
   'device_use',
 ]);
@@ -105,18 +111,14 @@ const SECRET_VALUE_RE = /\b(?:authorization\s*[:=]\s*(?:Bearer|Basic|Token)\s+[^
 const FOREGROUND_REUSABLE_FACT_TOOLS = new Set([
   'read_file',
   'list_dir',
-  'list_directory',
   'find',
   'grep',
-  'repository_search',
-  'memory_get',
+  'memory_read',
   'memory_search',
-  'user_context_get',
-  'user_context_search',
-  'knowledge_get',
-  'knowledge_search',
-  'read_task_result',
+  'product_search',
   'session_status',
+  'skills_list',
+  'skill_view',
 ]);
 
 function redactForegroundText(text: string): string {
@@ -180,6 +182,7 @@ export function classifyForegroundAction(
   if (FOREGROUND_SKIP_TOOLS.has(entry.toolName) || entry.toolName.startsWith('device__')) return undefined;
 
   let disposition: ForegroundActionDisposition;
+  // Legacy journal compatibility: older tool journal entries may record `browser_use`.
   if (entry.toolName === 'browser_use') {
     const action = entry.args && typeof entry.args === 'object' && !Array.isArray(entry.args)
       && typeof (entry.args as Record<string, unknown>).action === 'string'
@@ -357,6 +360,80 @@ export function readTaskConversationExcerpts(handoff: TaskHandoff, config?: Conf
   });
 }
 
+const RECENT_HANDOFF_MAX_TURNS = 6;
+const RECENT_HANDOFF_MAX_TURN_CHARS = 600;
+const RECENT_HANDOFF_MAX_TOTAL_CHARS = 3_600;
+
+/** Capture a bounded, privacy-filtered tail of visible conversation turns so delegated workers resolve references without foreground probing. */
+export function collectRecentConversationForHandoff(
+  conversationId: string,
+  transcriptId: string,
+  currentRequest?: string,
+): RecentConversationTurn[] {
+  if ((getSessionConfig(conversationId)?.userContextMode ?? 'enabled') !== 'enabled') return [];
+  const rows = getSqliteDatabase().prepare(`SELECT e.entry_id, e.payload_json, e.role, t.cwd, s.agent_id, s.project_id
+    FROM sessions s JOIN transcripts t ON t.transcript_id = s.active_transcript_id
+    JOIN transcript_entries e ON e.transcript_id = t.transcript_id
+    WHERE s.conversation_id = ? AND t.transcript_id = ? AND e.role IN ('user', 'assistant')
+      AND json_extract(e.payload_json, '$.type') IS NULL
+      AND json_extract(e.payload_json, '$.customType') IS NULL
+      AND COALESCE(json_extract(e.payload_json, '$.metadata.hiddenFromClient'), 0) != 1
+      AND COALESCE(json_extract(e.payload_json, '$.droppable'), 0) != 1
+    ORDER BY e.seq DESC
+    LIMIT 18`).all(conversationId, transcriptId) as Array<{
+    entry_id: string;
+    payload_json: string;
+    role: 'user' | 'assistant';
+    cwd: string;
+    agent_id: string;
+    project_id: string | null;
+  }>;
+  if (rows.length === 0) return [];
+  const firstRow = rows[0]!;
+  const sessionContext = {
+    conversationId,
+    agentId: firstRow.agent_id,
+    workspaceId: firstRow.cwd,
+    projectId: firstRow.project_id ?? undefined,
+  };
+  const forgotten = forgottenHistoryEntries(sessionContext);
+  if (forgotten.has(`${conversationId}:*`)) return [];
+  const trimmedCurrent = currentRequest?.trim();
+  const collected: RecentConversationTurn[] = [];
+  let totalChars = 0;
+  let skippedCurrent = false;
+  for (const row of rows) {
+    if (collected.length >= RECENT_HANDOFF_MAX_TURNS || totalChars >= RECENT_HANDOFF_MAX_TOTAL_CHARS) break;
+    if (forgotten.has(`${conversationId}:${row.entry_id}`)) continue;
+    let message: TranscriptStoredRow;
+    try {
+      message = JSON.parse(row.payload_json) as TranscriptStoredRow;
+    } catch {
+      continue;
+    }
+    if (isVoiceConversationMessage(message)) continue;
+    const raw = extractFtsContent(message);
+    const content = (row.role === 'user' ? stripRuntimeContextFromUserMessage(raw) : raw).trim();
+    if (!content || content === 'NO_REPLY'
+      || /(?:only|just).{0,20}this (?:chat|conversation|session)/iu.test(content)
+      || inferMemorySensitivity(content) !== 'normal') continue;
+    if (!skippedCurrent && trimmedCurrent && row.role === 'user' && content === trimmedCurrent) {
+      skippedCurrent = true;
+      continue;
+    }
+    if (!canRecallHistoryEntry({ conversationId: '', agentId: '', workspaceId: '' }, conversationId, row.entry_id, content)
+      || projectUnadmittedForgottenFields(content, sessionContext) !== content) continue;
+    const redacted = redactForegroundText(content.replace(/\s+/gu, ' ').trim());
+    const clipped = redacted.length <= RECENT_HANDOFF_MAX_TURN_CHARS
+      ? redacted
+      : `${redacted.slice(0, RECENT_HANDOFF_MAX_TURN_CHARS - 1)}…`;
+    if (totalChars + clipped.length > RECENT_HANDOFF_MAX_TOTAL_CHARS) break;
+    collected.push({ role: row.role, text: clipped });
+    totalChars += clipped.length;
+  }
+  return collected.reverse();
+}
+
 /** Called inside task.create's transaction; no discovery, parsing or remote IO. */
 export function captureTaskHandoff(taskId: string, conversationId: string, interpretation: string, references?: TurnContextRef[]): void {
   const db = getSqliteDatabase();
@@ -396,8 +473,15 @@ export function captureTaskHandoff(taskId: string, conversationId: string, inter
       foregroundActions = [];
     }
   }
+  let recentConversation: RecentConversationTurn[] = [];
+  try {
+    recentConversation = collectRecentConversationForHandoff(conversationId, origin.origin_transcript_id, input?.content);
+  } catch {
+    recentConversation = [];
+  }
   const handoff: TaskHandoff = { version: 1, conversationId, transcriptId: origin.origin_transcript_id,
     inputId: input?.id, originalRequest: input?.content, interpretation, sources, requestedSources,
+    ...(recentConversation.length ? { recentConversation } : {}),
     ...(conversationExcerpts.length ? { conversationExcerpts } : {}),
     ...(foregroundActions.length ? { foregroundActions } : {}),
     baseline: handoffBaseline(taskId), attachments: input?.attachments ?? [],

@@ -4,9 +4,9 @@ import { loadLlmMessagesForSession } from '../storage/sqlite/transcript-reposito
 import type { TaskAggregate } from './task-repository.js';
 
 const READ_TOOLS = new Set([
-  'read_file', 'list_dir', 'list_directory', 'find', 'grep',
-  'web_search', 'web_fetch', 'memory_search', 'knowledge_search', 'knowledge_get',
-  'session_status', 'session_search', 'user_context_search', 'user_context_get',
+  'read_file', 'list_dir', 'find', 'grep',
+  'web_search', 'web_fetch', 'memory_search', 'memory_read', 'product_search',
+  'session_status', 'session_search',
   'skills_list', 'skill_view', 'tool_search',
 ]);
 

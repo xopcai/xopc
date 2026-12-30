@@ -7,6 +7,7 @@ import { ConfigSchema, type Config } from './schema.js';
 const log = createLogger('ConfigFile');
 
 const RETIRED_VOICE_REALTIME_KEYS = ['defaultEngine', 'assistant', 'tts'] as const;
+const RETIRED_ASSISTANT_ORCHESTRATION_KEYS = ['resultVoiceRelayEnabled', 'resultVoiceRelayTimeoutMs'] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -110,6 +111,22 @@ function upgradeConfig(raw: unknown): unknown {
     }
     if (nextBrowser !== browser) {
       current = { ...current, browser: nextBrowser };
+    }
+  }
+
+  const { assistant } = current;
+  if (isRecord(assistant) && isRecord(assistant.orchestration)) {
+    const orchestration = assistant.orchestration;
+    if (RETIRED_ASSISTANT_ORCHESTRATION_KEYS.some((key) => Object.hasOwn(orchestration, key))) {
+      const nextOrchestration = { ...orchestration };
+      for (const key of RETIRED_ASSISTANT_ORCHESTRATION_KEYS) delete nextOrchestration[key];
+      current = {
+        ...current,
+        assistant: {
+          ...assistant,
+          orchestration: nextOrchestration,
+        },
+      };
     }
   }
 

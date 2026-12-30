@@ -21,6 +21,7 @@ export interface ContextBudgetInput {
   tools?: Array<{ name: string; description?: string; parameters?: unknown }>;
   imageCount?: number;
   triggerThreshold?: number;
+  maxTriggerTokens?: number;
   reserveTokens?: number;
   minToolResultKeepChars?: number;
   canCompact?: boolean;
@@ -125,7 +126,11 @@ export function evaluateContextBudget(input: ContextBudgetInput): ContextBudgetE
   );
   const hardLimitTokens = Math.max(1_024, contextWindow - reserveTokens);
   const triggerThreshold = Math.min(0.98, Math.max(0.1, input.triggerThreshold ?? 0.8));
-  const triggerTokens = Math.min(hardLimitTokens, Math.floor(contextWindow * triggerThreshold));
+  const rawTriggerTokens = Math.floor(contextWindow * triggerThreshold);
+  const cappedTriggerTokens = typeof input.maxTriggerTokens === 'number' && input.maxTriggerTokens > 0
+    ? Math.min(rawTriggerTokens, Math.floor(input.maxTriggerTokens))
+    : rawTriggerTokens;
+  const triggerTokens = Math.min(hardLimitTokens, cappedTriggerTokens);
   const transcriptTokens = estimateMessagesTokens(
     input.systemPrompt === undefined
       ? input.messages
