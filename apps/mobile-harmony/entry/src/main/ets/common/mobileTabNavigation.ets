@@ -1,11 +1,11 @@
 import { XopcMobileRoute } from '../model/home';
 import { XopcNotificationRoute } from './notificationRoute';
 
-export type XopcCoreMobileTab = 'ada' | 'conversations' | 'notes' | 'library' | 'more';
+export type XopcCoreMobileTab = 'ada' | 'conversations' | 'notes' | 'automations' | 'library' | 'more';
 export type XopcMobileTab = XopcCoreMobileTab | string;
 
-export const CORE_MOBILE_TABS: XopcCoreMobileTab[] = ['ada', 'conversations', 'notes', 'library'];
-export const PRIMARY_MOBILE_TABS: XopcCoreMobileTab[] = ['conversations', 'ada', 'notes', 'more'];
+export const CORE_MOBILE_TABS: XopcCoreMobileTab[] = ['ada', 'conversations', 'notes', 'automations', 'library'];
+export const PRIMARY_MOBILE_TABS: XopcCoreMobileTab[] = ['conversations', 'ada', 'notes', 'automations', 'more'];
 export const PINNED_SPACE_TAB_PREFIX: string = 'pinnedSpace:';
 
 export const FLOATING_TAB_ITEM_HEIGHT_VP: number = 44;
@@ -115,9 +115,8 @@ export function synthesizeNotificationPlan(
   }
   if (target.kind === 'automation_run' && target.runId) {
     return {
-      tab: 'more',
+      tab: 'automations',
       routes: [
-        { page: 'automations', itemId: target.automationId ?? '' },
         { page: 'automation-run', itemId: target.runId },
       ],
     };

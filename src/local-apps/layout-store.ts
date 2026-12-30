@@ -12,7 +12,7 @@ import {
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/index.js';
 
 const DEFAULT_SCOPE = 'default';
-const DEFAULT_REPLACEMENT_ORDER: ReplaceableMobileTab[] = ['library', 'notes', 'conversations'];
+const DEFAULT_REPLACEMENT_ORDER: ReplaceableMobileTab[] = ['library', 'notes', 'automations', 'conversations'];
 
 type PresentationRow = {
   extension_id: string;
@@ -81,7 +81,7 @@ function parseReplacedTabs(raw: string): ReplaceableMobileTab[] {
       const checked = ReplaceableMobileTabSchema.safeParse(item);
       if (checked.success && !unique.includes(checked.data)) unique.push(checked.data);
     }
-    return unique.slice(0, 3);
+    return unique.slice(0, 4);
   } catch {
     return [];
   }
@@ -127,7 +127,7 @@ export class SpacesLayoutStore {
     const rawReplacedMobileTabs = settings ? parseReplacedTabs(settings.replaced_mobile_tabs_json) : [];
     const replacedMobileTabs = [...rawReplacedMobileTabs];
     const minReplacedCount = mobilePins.length;
-    const maxReplacedCount = Math.min(3, 2 + mobilePins.length);
+    const maxReplacedCount = Math.min(4, 3 + mobilePins.length);
     if (replacedMobileTabs.length < minReplacedCount) {
       for (const candidate of DEFAULT_REPLACEMENT_ORDER) {
         if (replacedMobileTabs.length >= minReplacedCount) break;
@@ -181,13 +181,13 @@ export class SpacesLayoutStore {
 
     let nextReplacedTabs =
       patch.replacedMobileTabs !== undefined
-        ? [...new Set(patch.replacedMobileTabs)].slice(0, 3)
+        ? [...new Set(patch.replacedMobileTabs)].slice(0, 4)
         : [...current.replacedMobileTabs];
 
-    // Keep total visible bottom tabs within [2..4]:
-    // visible = 1 (Ada) + (3 - replaced) + pins => pins <= replaced <= min(3, 2 + pins).
+    // Keep total visible bottom tabs within [2..5]:
+    // visible = 1 (Ada) + (4 - replaced) + pins => pins <= replaced <= min(4, 3 + pins).
     const minReplacedCount = nextMobilePins.length;
-    const maxReplacedCount = Math.min(3, 2 + nextMobilePins.length);
+    const maxReplacedCount = Math.min(4, 3 + nextMobilePins.length);
     if (nextReplacedTabs.length < minReplacedCount) {
       for (const candidate of DEFAULT_REPLACEMENT_ORDER) {
         if (nextReplacedTabs.length >= minReplacedCount) break;

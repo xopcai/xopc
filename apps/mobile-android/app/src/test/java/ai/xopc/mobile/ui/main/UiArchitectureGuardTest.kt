@@ -199,7 +199,8 @@ class UiArchitectureGuardTest {
     assertTrue("ProgressScreen projects must support horizontal swipe tab switching", progress.contains("progress-projects-pager"))
     assertTrue("ProgressScreen tasks must support horizontal swipe tab switching", progress.contains("progress-tasks-pager"))
     val automations = File(uiMainDir(), "AutomationScreens.kt").readText()
-    assertTrue("AutomationScreens must support horizontal swipe tab switching", automations.contains("automations-pager"))
+    assertTrue("AutomationScreens must switch filters via header filter menu without SegmentedTabs or HorizontalPager",
+      automations.contains("automation-filter-button") && !automations.contains("SegmentedTabs(") && !automations.contains("HorizontalPager("))
     val schedule = File(uiMainDir(), "ChatScheduleSheet.kt").readText()
     assertTrue("ChatScheduleSheet must support horizontal swipe tab switching", schedule.contains("chat-schedule-pager"))
     assertTrue("ProgressScreen tasks must use bottom search open tag",

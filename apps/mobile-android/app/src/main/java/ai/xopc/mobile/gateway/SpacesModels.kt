@@ -7,11 +7,13 @@ import java.util.TimeZone
 enum class ReplaceableMobileTab(val wireKey: String) {
   Conversations("conversations"),
   Notes("notes"),
+  Automations("automations"),
   Library("library");
 
   internal fun toMobileTab(): MobileTab = when (this) {
     Conversations -> MobileTab.Conversations
     Notes -> MobileTab.Notes
+    Automations -> MobileTab.Automations
     Library -> MobileTab.Library
   }
 
@@ -251,6 +253,7 @@ object SpaceScheduleResolver {
   private val fallbackReplacementOrder = listOf(
     ReplaceableMobileTab.Library,
     ReplaceableMobileTab.Notes,
+    ReplaceableMobileTab.Automations,
     ReplaceableMobileTab.Conversations,
   )
 

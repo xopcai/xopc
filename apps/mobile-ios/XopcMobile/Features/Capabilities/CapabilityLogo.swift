@@ -96,6 +96,7 @@ struct CapabilityLogo: View {
     let label: String
     let symbol: String
     var extent: CGFloat = 48
+    var cornerRadius: CGFloat?
 
     @Environment(\.mobileTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
@@ -113,6 +114,7 @@ struct CapabilityLogo: View {
 
     var body: some View {
         let source = CapabilityLogoLoader.source(reference, origin: origin)
+        let resolvedCorner = cornerRadius ?? theme.corner(14)
         Group {
             if let artwork {
                 SwiftUI.Image(uiImage: artwork).resizable().scaledToFit()
@@ -126,7 +128,7 @@ struct CapabilityLogo: View {
         .foregroundStyle(theme.action)
         .frame(width: extent, height: extent)
         .background(artwork == nil ? theme.active : (colorScheme == .dark ? MobileTheme().grouped : theme.grouped),
-                    in: .rect(cornerRadius: theme.corner(14)))
+                    in: .rect(cornerRadius: resolvedCorner))
         .accessibilityHidden(true)
         .task(id: source) {
             artwork = source.flatMap { Self.cache.object(forKey: $0 as NSString) }

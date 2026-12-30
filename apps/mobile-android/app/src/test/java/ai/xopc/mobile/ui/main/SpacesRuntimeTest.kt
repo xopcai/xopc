@@ -77,12 +77,13 @@ class SpacesRuntimeTest {
       defaultTimeZone = tz,
     )
 
-    assertEquals(4, resolved.visibleBottomTabs.size)
+    assertEquals(5, resolved.visibleBottomTabs.size)
     assertEquals(MobileTab.Ada, resolved.visibleBottomTabs.first())
     assertEquals(
       listOf(
         MobileTab.Ada,
         MobileTab.Conversations,
+        MobileTab.Automations,
         MobileTab.PinnedSpace("morning-brief"),
         MobileTab.PinnedSpace("work-focus"),
       ),
@@ -302,7 +303,7 @@ class SpacesRuntimeTest {
     val layout = SpacesLayout(
       desktopPins = listOf("local-water"),
       mobilePins = emptyList(),
-      replacedMobileTabs = listOf(ReplaceableMobileTab.Conversations, ReplaceableMobileTab.Notes, ReplaceableMobileTab.Library),
+      replacedMobileTabs = listOf(ReplaceableMobileTab.Conversations, ReplaceableMobileTab.Notes, ReplaceableMobileTab.Automations, ReplaceableMobileTab.Library),
       mobileTabOrder = listOf("workbench", "more"),
       schedules = emptyMap(),
       updatedAtMs = 42L,
@@ -312,7 +313,7 @@ class SpacesRuntimeTest {
       installedExtensionIds = setOf("local-water"),
       preferFourCoreTabs = true,
     )
-    assertEquals(listOf(ReplaceableMobileTab.Conversations, ReplaceableMobileTab.Notes), resolved.relocatedCoreTabs)
+    assertEquals(listOf(ReplaceableMobileTab.Conversations, ReplaceableMobileTab.Notes, ReplaceableMobileTab.Automations), resolved.relocatedCoreTabs)
     assertEquals(listOf(MobileTab.Library, MobileTab.Ada, MobileTab.More), resolved.visibleBottomTabs)
   }
 

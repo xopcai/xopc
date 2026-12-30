@@ -112,6 +112,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   onAutomationRunAction: (String, String) -> Unit = { _, _ -> },
   initialPage: String = "tasks",
   initialItemId: String? = null,
+  startEditingAutomation: Boolean = false,
   onExit: (() -> Unit)? = null,
   chatBusy: Boolean = false,
   initialDeliveryKind: String? = null,
@@ -144,7 +145,9 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   var automationFilter by rememberSaveable(state.gatewayId) {
     mutableStateOf(navigation.selection("automation-filter", listOf("all", "enabled", "paused", "attention"), "all"))
   }
-  var pendingAutomationEditId by rememberSaveable(state.gatewayId) { mutableStateOf<String?>(null) }
+  var pendingAutomationEditId by rememberSaveable(state.gatewayId, initialItemId, startEditingAutomation) {
+    mutableStateOf<String?>(initialItemId.takeIf { initialPage == "automation" && startEditingAutomation })
+  }
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
   fun collapseTaskSearch() {
@@ -464,6 +467,14 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         modifier = Modifier.testTag("progress-header"),
       ) {
         if (page == "automations") {
+          AutomationFilterMenuButton(
+            items = state.automations.items,
+            filter = automationFilter,
+            onFilter = { next ->
+              automationFilter = next
+              navigation.rememberSelection("automation-filter", next)
+            },
+          )
           XopcHeaderIconButton(onClick = { onArrangeAutomation(null, "") }, accent = true,
             modifier = Modifier.testTag("automation-create")) {
             ActionIcon(R.drawable.action_add, contentDescription = stringResource(R.string.automation_new),

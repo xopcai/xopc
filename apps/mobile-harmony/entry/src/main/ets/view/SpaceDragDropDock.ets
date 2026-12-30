@@ -54,6 +54,7 @@ export struct XopcSpaceDragDropDock {
     if (tab === 'ada') return 'Ada';
     if (tab === 'conversations') return '对话';
     if (tab === 'notes') return '笔记';
+    if (tab === 'automations') return '自动化';
     if (tab === 'library') return '资料库';
     if (isPinnedSpaceTab(tab)) {
       const id = pinnedSpaceIdFromTab(tab);
@@ -65,6 +66,7 @@ export struct XopcSpaceDragDropDock {
   private nativeSymbol(tab: XopcMobileTab): Resource {
     if (tab === 'conversations') return $r('sys.symbol.ellipsis_bubble');
     if (tab === 'notes') return $r('sys.symbol.doc_text');
+    if (tab === 'automations') return $r('sys.symbol.clock');
     if (tab === 'library') return $r('sys.symbol.doc');
     return $r('sys.symbol.wand_and_stars');
   }
@@ -154,8 +156,8 @@ export struct XopcSpaceDragDropDock {
                 extent: 20,
                 radius: 6,
               })
-            } else if (tab === 'library') {
-              Image($r('app.media.chat_dock_library'))
+            } else if (tab === 'library' || tab === 'automations') {
+              Image(tab === 'automations' ? $r('app.media.more_automations') : $r('app.media.chat_dock_library'))
                 .width(18).height(18)
                 .fillColor(this.hoveredTab === tab && this.slotAcceptsDrop(tab) ? this.colors.accent : this.colors.secondary)
             } else {

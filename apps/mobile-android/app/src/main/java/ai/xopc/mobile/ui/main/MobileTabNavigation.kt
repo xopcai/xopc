@@ -25,6 +25,10 @@ internal sealed interface MobileTab {
     override val key: String = "notes"
   }
 
+  data object Automations : MobileTab {
+    override val key: String = "automations"
+  }
+
   data object Library : MobileTab {
     override val key: String = "library"
   }
@@ -38,8 +42,8 @@ internal sealed interface MobileTab {
   }
 
   companion object {
-    val primaryTabs: List<MobileTab> = listOf(Conversations, Ada, Notes, More)
-    val coreTabs: List<MobileTab> = listOf(Ada, Conversations, Notes, Library)
+    val primaryTabs: List<MobileTab> = listOf(Conversations, Ada, Notes, Automations, More)
+    val coreTabs: List<MobileTab> = listOf(Ada, Conversations, Notes, Automations, Library)
   }
 }
 
@@ -118,8 +122,8 @@ internal sealed interface MobileRoute {
     override val routeKey: String = "automations"
   }
 
-  data class AutomationDetail(val automationId: String) : MobileRoute {
-    override val routeKey: String get() = "automationDetail:$automationId"
+  data class AutomationDetail(val automationId: String, val startEditing: Boolean = false) : MobileRoute {
+    override val routeKey: String get() = "automationDetail:$automationId:$startEditing"
   }
 
   data class AutomationRun(val runId: String) : MobileRoute {
@@ -583,9 +587,8 @@ internal data class MobileNavSnapshot(
       sidebarOpen = false,
     )
     is PushNavTarget.AutomationRun -> copy(
-      selectedTab = MobileTab.More,
-      stacks = stacks + (MobileTab.More to listOf(
-        MobileRoute.Automations,
+      selectedTab = MobileTab.Automations,
+      stacks = stacks + (MobileTab.Automations to listOf(
         MobileRoute.AutomationRun(target.runId),
       )),
       sidebarOpen = false,
@@ -700,6 +703,7 @@ internal data class MobileNavSnapshot(
       MobileTab.Ada to emptyList(),
       MobileTab.Conversations to emptyList(),
       MobileTab.Notes to emptyList(),
+      MobileTab.Automations to emptyList(),
       MobileTab.Library to emptyList(),
       MobileTab.More to emptyList(),
     )

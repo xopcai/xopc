@@ -101,10 +101,11 @@ enum SpaceScheduleResolver {
     }
 
     private static func relocatedCoreTabs(_ existing: [ReplaceableMobileTab], pinCount: Int) -> [ReplaceableMobileTab] {
-        let fallbackReplacementOrder: [ReplaceableMobileTab] = [.library, .notes, .conversations]
+        let fallbackReplacementOrder: [ReplaceableMobileTab] = [.library, .notes, .automations, .conversations]
         var replaced: [ReplaceableMobileTab] = []
+        let replaceableCount = ReplaceableMobileTab.allCases.count
         let minReplaced = max(0, MobileTab.coreTabs.count + pinCount - BottomTabLayoutEditor.maxBottomTabs)
-        let maxReplaced = min(3, 2 + pinCount)
+        let maxReplaced = min(replaceableCount, (replaceableCount - 1) + pinCount)
         for tab in existing where replaced.count < maxReplaced {
             if !replaced.contains(tab) {
                 replaced.append(tab)

@@ -16,28 +16,29 @@ import org.junit.Test
 class MobileTabNavigationTest {
 
   @Test
-  fun coreTabsContainFourFixedSlotsInCanonicalOrder() {
+  fun coreTabsContainFiveFixedSlotsInCanonicalOrder() {
     assertEquals(
       listOf(
         MobileTab.Ada,
         MobileTab.Conversations,
         MobileTab.Notes,
+        MobileTab.Automations,
         MobileTab.Library,
       ),
       MobileTab.coreTabs,
     )
     val defaults = MobileNavSnapshot.defaultStacks()
-    assertEquals(5, defaults.size)
+    assertEquals(6, defaults.size)
     for (tab in MobileTab.coreTabs) {
       assertTrue("Default stack for ${tab.key} must exist and start empty", defaults[tab]?.isEmpty() == true)
     }
   }
 
   @Test
-  fun coldStartDefaultsToConversationRootWithFourVisibleTabsAndSwipe() {
+  fun coldStartDefaultsToConversationRootWithFiveVisibleTabsAndSwipe() {
     val nav = MobileNavSnapshot()
     assertEquals(MobileTab.Conversations, nav.selectedTab)
-    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Notes, MobileTab.More),
+    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Notes, MobileTab.Automations, MobileTab.More),
       MobileTab.primaryTabs)
     val defaultLayout = SpaceScheduleResolver.resolveMobileTabLayout(
       layout = SpacesLayout.Empty,
@@ -53,26 +54,30 @@ class MobileTabNavigationTest {
   }
 
   @Test
-  fun restoredLegacyOrderUsesFourTabDefault() {
+  fun restoredLegacyOrderUsesFiveTabDefault() {
     val layout = SpacesLayout.Empty.copy(mobileTabOrder = listOf("conversations", "notes", "library"))
 
     val resolved = SpaceScheduleResolver.resolveMobileTabLayout(layout, emptySet(), preferFourCoreTabs = true)
 
-    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Notes, MobileTab.More), resolved.visibleBottomTabs)
+    assertEquals(
+      listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Notes, MobileTab.Automations, MobileTab.More),
+      resolved.visibleBottomTabs,
+    )
     assertEquals(listOf(ReplaceableMobileTab.Library), resolved.relocatedCoreTabs)
   }
 
   @Test
-  fun quickPinReplacesTheShortcutAndKeepsTheFourTabDock() {
+  fun quickPinReplacesTheShortcutAndKeepsTheFiveTabDock() {
     val tabs = MobileTab.primaryTabs
     val library = ReplaceableMobileTab.Library
     val notes = ReplaceableMobileTab.Notes
-    assertEquals(listOf(notes), BottomTabLayoutEditor.shortcutReplacementTargets(tabs, library))
+    val automations = ReplaceableMobileTab.Automations
+    assertEquals(listOf(notes, automations), BottomTabLayoutEditor.shortcutReplacementTargets(tabs, library))
     assertNull(BottomTabLayoutEditor.replaceShortcut(SpacesLayout.Empty, tabs, library, ReplaceableMobileTab.Conversations))
     val layout = requireNotNull(BottomTabLayoutEditor.replaceShortcut(SpacesLayout.Empty, tabs, library, notes))
-    assertEquals(listOf("conversations", "library", "more"), layout.mobileTabOrder)
+    assertEquals(listOf("conversations", "library", "automations", "more"), layout.mobileTabOrder)
     val pinned = SpaceScheduleResolver.resolveMobileTabLayout(layout, emptySet(), preferFourCoreTabs = true).visibleBottomTabs
-    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Library, MobileTab.More), pinned)
+    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Library, MobileTab.Automations, MobileTab.More), pinned)
     val restored = requireNotNull(BottomTabLayoutEditor.replaceShortcut(layout, pinned, notes, library))
     assertEquals(tabs, SpaceScheduleResolver.resolveMobileTabLayout(restored, emptySet(), preferFourCoreTabs = true).visibleBottomTabs)
   }
@@ -340,8 +345,8 @@ class MobileTabNavigationTest {
     assertEquals(MobileTab.More, s3.state.selectedTab)
 
     val autoRun = MobileNavSnapshot().openPushTarget(PushNavTarget.AutomationRun("run-7"))
-    assertEquals(MobileTab.More, autoRun.selectedTab)
-    assertEquals(listOf(MobileRoute.Automations, MobileRoute.AutomationRun("run-7")), autoRun.activeStack)
+    assertEquals(MobileTab.Automations, autoRun.selectedTab)
+    assertEquals(listOf(MobileRoute.AutomationRun("run-7")), autoRun.activeStack)
 
     val note = MobileNavSnapshot().openPushTarget(PushNavTarget.NoteDetail("note-5"))
     assertEquals(MobileTab.Notes, note.selectedTab)
@@ -548,6 +553,7 @@ class MobileTabNavigationTest {
       "floating-tab-ada",
       "floating-tab-conversations",
       "floating-tab-notes",
+      "floating-tab-automations",
       "floating-tab-library",
       "floating-tab-more",
     )) {
@@ -557,17 +563,22 @@ class MobileTabNavigationTest {
     assertFalse("FloatingTabBar must not render removed workbench tab", tabBar.contains("floating-tab-workbench"))
 
     val sidebar = File(uiMainDir, "ChatSidebar.kt").readText()
+    val sidebarDisplay = File(uiMainDir, "ChatSidebarDisplayOptions.kt").readText()
+    val sidebarAll = sidebar + "\n" + sidebarDisplay
     for (removedTag in listOf(
       "chat-sidebar-assistant",
       "chat-sidebar-workbench",
       "chat-sidebar-notes",
       "chat-sidebar-library",
       "chat-sidebar-session-",
+      "chat-sidebar-history",
+      "chat-sidebar-more",
+      "chat-sidebar-close",
     )) {
-      assertFalse("Duplicate/removed sidebar entry $removedTag must not exist", sidebar.contains(removedTag))
+      assertFalse("Duplicate/removed sidebar entry $removedTag must not exist", sidebarAll.contains(removedTag))
     }
-    for (keptTag in listOf("search", "conversation-", "new", "history", "more", "load-more")) {
-      assertTrue("Conversation sidebar must contain $keptTag", sidebar.contains("chat-sidebar-$keptTag"))
+    for (keptTag in listOf("search", "conversation-", "new", "settings", "display-options", "connect-apps", "load-more")) {
+      assertTrue("Conversation sidebar must contain $keptTag", sidebarAll.contains("chat-sidebar-$keptTag"))
     }
     val moreScreen = File(uiMainDir, "MobileMoreScreen.kt").readText()
     for (moreTag in listOf("spaces", "projects", "tasks", "automations", "about-you", "goals", "settings")) {
@@ -694,7 +705,7 @@ class MobileTabNavigationTest {
     assertFalse(popped.state.canHandleBack(isPaired = true, hasTransientUi = false))
 
     // All other tab roots also disable BackHandler so system Back exits.
-    for (tab in listOf(MobileTab.Ada, MobileTab.Notes, MobileTab.Library, MobileTab.More)) {
+    for (tab in listOf(MobileTab.Ada, MobileTab.Notes, MobileTab.Automations, MobileTab.Library, MobileTab.More)) {
       val tabRoot = MobileNavSnapshot(selectedTab = tab)
       assertFalse("Root of ${tab.key} must allow system back", tabRoot.canHandleBack(isPaired = true, hasTransientUi = false))
     }

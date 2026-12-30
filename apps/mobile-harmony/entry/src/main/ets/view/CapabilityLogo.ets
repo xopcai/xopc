@@ -10,6 +10,7 @@ export struct XopcCapabilityLogo {
   @Param iconUrl: string = '';
   @Param label: string = '';
   @Param extent: number = 48;
+  @Param radius: number = -1;
   @Param symbol: Resource | null = null;
   @Local colors: XopcThemeColors = appThemeColors;
   @Local loaded: boolean = false;
@@ -97,7 +98,8 @@ export struct XopcCapabilityLogo {
           .onComplete((event): void => { this.loaded = event?.loadingStatus === 1; })
           .onError((): void => { this.loaded = false; })
       }
-    }.width(this.extent).height(this.extent).borderRadius(this.colors.corner(14))
+    }.width(this.extent).height(this.extent).borderRadius(this.radius >= 0 ? this.radius : this.colors.corner(14))
+      .clip(true)
       .backgroundColor(this.loaded ? (this.colors.light ? this.colors.grouped : $r('app.color.theme_default_grouped_light'))
         : this.colors.accentSoft)
       .accessibilityLevel('no-hide-descendants')

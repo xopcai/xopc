@@ -36,12 +36,14 @@ internal object BottomTabLayoutEditor {
   val defaultReplacementOrder: List<ReplaceableMobileTab> = listOf(
     ReplaceableMobileTab.Library,
     ReplaceableMobileTab.Notes,
+    ReplaceableMobileTab.Automations,
     ReplaceableMobileTab.Conversations,
   )
 
   private val defaultNonAdaCoreOrder: List<String> = listOf(
     "conversations",
     "notes",
+    "automations",
     "library",
   )
 
@@ -49,6 +51,7 @@ internal object BottomTabLayoutEditor {
     MobileTab.Ada -> "ada"
     MobileTab.Conversations -> "conversations"
     MobileTab.Notes -> "notes"
+    MobileTab.Automations -> "automations"
     MobileTab.Library -> "library"
     MobileTab.More -> "more"
     is MobileTab.PinnedSpace -> "pinnedSpace:${tab.spaceId}"
@@ -92,6 +95,7 @@ internal object BottomTabLayoutEditor {
   fun replaceableTab(tab: MobileTab): ReplaceableMobileTab? = when (tab) {
     MobileTab.Conversations -> ReplaceableMobileTab.Conversations
     MobileTab.Notes -> ReplaceableMobileTab.Notes
+    MobileTab.Automations -> ReplaceableMobileTab.Automations
     MobileTab.Library -> ReplaceableMobileTab.Library
     MobileTab.Ada, MobileTab.More, is MobileTab.PinnedSpace -> null
   }
@@ -545,7 +549,7 @@ internal object BottomTabLayoutEditor {
           BottomTabDropOutcome.ReplacePinned(slot = slot, existingExtensionId = hoveredTab.spaceId)
         }
       }
-      MobileTab.Conversations, MobileTab.Notes, MobileTab.Library -> {
+      MobileTab.Conversations, MobileTab.Notes, MobileTab.Automations, MobileTab.Library -> {
         val replaceable = replaceableTab(hoveredTab) ?: return BottomTabDropOutcome.LockedAda
         if (isDraggedPinned) {
           BottomTabDropOutcome.SameSlot

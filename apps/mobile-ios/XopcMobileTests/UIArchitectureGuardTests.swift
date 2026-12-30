@@ -326,7 +326,8 @@ extension UIArchitectureGuardTests {
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Progress/AutomationsView.swift"),
             encoding: .utf8
         )
-        #expect(automations.contains("accessibilityIdentifier(\"automations-pager\")"), "AutomationsView must support horizontal swipe tab switching")
+        #expect(automations.contains("accessibilityIdentifier(\"automation-filter-button\")"), "AutomationsView must switch filters via header filter popover")
+        #expect(!automations.contains("SegmentedTabs(") && !automations.contains("MobilePagePager("), "AutomationsView must not render SegmentedTabs or MobilePagePager")
 
         let schedule = try String(
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/ChatScheduleSheetView.swift"),

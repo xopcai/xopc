@@ -34,44 +34,45 @@ struct MobileTabNavigationTests {
         return try JSONDecoder().decode(AssistantRecord.self, from: Data(json.utf8))
     }
 
-    @Test func coldStartDefaultsToConversationComposerWithFourTabsOrdered() {
+    @Test func coldStartDefaultsToConversationComposerWithFiveTabsOrdered() {
         let state = makeAppState()
         #expect(state.selectedTab == .conversations)
         #expect(state.tabPaths.isEmpty)
         #expect(state.activeSessionConversation?.isDraft == true)
-        #expect(state.visibleBottomTabs == [.conversations, .ada, .notes, .more])
-        #expect(MobileTab.coreTabs == [.ada, .conversations, .notes, .library])
+        #expect(state.visibleBottomTabs == [.conversations, .ada, .notes, .automations, .more])
+        #expect(MobileTab.coreTabs == [.ada, .conversations, .notes, .automations, .library])
         #expect(MobileTab.ada.accessibilityID == "bottom-tab-ada")
         #expect(MobileTab.conversations.accessibilityID == "bottom-tab-conversations")
         #expect(MobileTab.notes.accessibilityID == "bottom-tab-notes")
+        #expect(MobileTab.automations.accessibilityID == "bottom-tab-automations")
         #expect(MobileTab.library.accessibilityID == "bottom-tab-library")
         #expect(MobileTab.pinnedSpace("space-1").accessibilityID == "bottom-tab-space-space-1")
     }
 
-    @Test func restoredLegacyOrderUsesFourTabDefault() {
+    @Test func restoredLegacyOrderUsesFiveTabDefault() {
         let state = makeAppState()
         var layout = SpacesLayout.empty
         layout.mobileTabOrder = ["conversations", "notes", "library"]
 
         state.spacesLayout = layout
 
-        #expect(state.visibleBottomTabs == [.conversations, .ada, .notes, .more])
+        #expect(state.visibleBottomTabs == [.conversations, .ada, .notes, .automations, .more])
         #expect(state.relocatedCoreTabs == [.library])
     }
 
-    @Test func quickPinReplacesTheShortcutAndKeepsTheFourTabDock() throws {
+    @Test func quickPinReplacesTheShortcutAndKeepsTheFiveTabDock() throws {
         let state = makeAppState()
         let tabs = state.visibleBottomTabs
-        #expect(BottomTabLayoutEditor.shortcutReplacementTargets(visibleTabs: tabs, incoming: .library) == [.notes])
+        #expect(BottomTabLayoutEditor.shortcutReplacementTargets(visibleTabs: tabs, incoming: .library) == [.notes, .automations])
         #expect(BottomTabLayoutEditor.replaceShortcut(
             in: .empty, visibleTabs: tabs, incoming: .library, target: .conversations
         ) == nil)
         state.spacesLayout = try #require(BottomTabLayoutEditor.replaceShortcut(
             in: .empty, visibleTabs: tabs, incoming: .library, target: .notes
         ))
-        #expect(state.spacesLayout.mobileTabOrder == ["conversations", "library", "more"])
+        #expect(state.spacesLayout.mobileTabOrder == ["conversations", "library", "automations", "more"])
         let pinned = state.visibleBottomTabs
-        #expect(pinned == [.conversations, .ada, .library, .more])
+        #expect(pinned == [.conversations, .ada, .library, .automations, .more])
         state.spacesLayout = try #require(BottomTabLayoutEditor.replaceShortcut(
             in: state.spacesLayout, visibleTabs: pinned, incoming: .notes, target: .library
         ))
@@ -251,14 +252,18 @@ struct MobileTabNavigationTests {
         state.openSidebarDestination(.capabilities(initialCategory: "channels"))
         #expect(state.path(for: .library) == [.capabilities(initialCategory: "channels")])
 
-        // Workspace & Me flattened entries push cleanly onto active tab.
+        // Workspace & Me flattened entries push cleanly onto active tab; automations switches to its root tab.
         state.popToRoot(in: .library)
         state.openSidebarDestination(.automations)
+        #expect(state.selectedTab == .automations)
+        #expect(state.path(for: .automations).isEmpty)
+
+        state.switchTab(.library)
         state.openSidebarDestination(.shareCenter)
         state.openSidebarDestination(.aboutYou)
         state.openSidebarDestination(.userGoals)
         #expect(state.selectedTab == .library)
-        #expect(state.path(for: .library) == [.automations, .shareCenter, .aboutYou, .userGoals])
+        #expect(state.path(for: .library) == [.shareCenter, .aboutYou, .userGoals])
 
         // All conversations opens history on the active tab without replacing its root.
         state.openSidebarDestination(.conversations)
@@ -334,10 +339,10 @@ extension MobileTabNavigationTests {
         state.openPushTarget(MobilePushTarget(kind: "task_chat", taskId: "task-9"), assistantConversationID: ada.conversationId)
         #expect(state.activeStack == [.taskDetail("task-9"), .taskChat("task-9")])
 
-        // Automation run synthesizes [automations, libraryAutomationRun] on more.
+        // Automation run synthesizes [libraryAutomationRun] on automations tab.
         state.openPushTarget(MobilePushTarget(kind: "automation_run", runId: "run-9"), assistantConversationID: ada.conversationId)
-        #expect(state.selectedTab == .more)
-        #expect(state.path(for: .more) == [.automations, .libraryAutomationRun("run-9")])
+        #expect(state.selectedTab == .automations)
+        #expect(state.path(for: .automations) == [.libraryAutomationRun("run-9")])
 
         // Ordinary chat push synthesizes [sessionChat] on conversations tab.
         state.openPushTarget(MobilePushTarget(kind: "chat", conversationId: "chat-push-1"), assistantConversationID: ada.conversationId)
@@ -408,6 +413,7 @@ extension MobileTabNavigationTests {
         #expect(!composer.contains(".regularMaterial"))
         #expect(tabBar.contains("accessibilityReduceMotion"))
         #expect(tabBar.contains("ChatDockConversations"))
+        #expect(tabBar.contains("MoreAutomations"))
         #expect(tabBar.contains("ChatDockLibrary"))
         #expect(tabBar.contains("ChatDockMore"))
         #expect(tabBar.contains(".accessibilityLabel(Text(verbatim: title))"))

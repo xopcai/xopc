@@ -5,19 +5,21 @@ enum MobileTab: Hashable, Sendable {
     case ada
     case conversations
     case notes
+    case automations
     case library
     case more
     case pinnedSpace(String)
 
-    static let coreTabs: [MobileTab] = [.ada, .conversations, .notes, .library]
+    static let coreTabs: [MobileTab] = [.ada, .conversations, .notes, .automations, .library]
 
-    static let primaryTabs: [MobileTab] = [.conversations, .ada, .notes, .more]
+    static let primaryTabs: [MobileTab] = [.conversations, .ada, .notes, .automations, .more]
 
     var accessibilityID: String {
         switch self {
         case .ada: "bottom-tab-ada"
         case .conversations: "bottom-tab-conversations"
         case .notes: "bottom-tab-notes"
+        case .automations: "bottom-tab-automations"
         case .library: "bottom-tab-library"
         case .more: "bottom-tab-more"
         case let .pinnedSpace(spaceID): "bottom-tab-space-\(spaceID)"
@@ -289,6 +291,9 @@ extension AppState {
         case .notes:
             selectedTab = .notes
             popToRoot(in: .notes)
+        case .automations:
+            selectedTab = .automations
+            popToRoot(in: .automations)
         case .library:
             selectedTab = .library
             popToRoot(in: .library)
@@ -334,8 +339,8 @@ extension AppState {
             }
         case "automation_run":
             if let id = target.runId, MobilePushClick.validID(id) {
-                selectedTab = .more
-                setPath([.automations, .libraryAutomationRun(id)], for: .more)
+                selectedTab = .automations
+                setPath([.libraryAutomationRun(id)], for: .automations)
             }
         case "chat", "browser_takeover":
             if let id = target.conversationId, MobilePushClick.validID(id) {

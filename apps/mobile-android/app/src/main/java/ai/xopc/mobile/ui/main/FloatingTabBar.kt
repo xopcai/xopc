@@ -119,6 +119,7 @@ internal fun FloatingTabBar(
   val barLabel = stringResource(R.string.tab_bar_description)
   val conversationsLabel = stringResource(R.string.tab_conversations)
   val notesLabel = stringResource(R.string.tab_notes)
+  val automationsLabel = stringResource(R.string.progress_automations)
   val libraryLabel = stringResource(R.string.library_title)
   val clearUnreadActionLabel = stringResource(R.string.unread_swipe_a11y_clear)
 
@@ -328,6 +329,36 @@ internal fun FloatingTabBar(
               contentDescription = null,
               tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
               modifier = Modifier.size(18.dp),
+            )
+          }
+
+          MobileTab.Automations -> FloatingTabSlot(
+            label = automationsLabel,
+            isSelected = selectedTab == MobileTab.Automations,
+            tag = "floating-tab-automations",
+            badgeCount = 0,
+            badgeFill = scheme.primary,
+            badgeTextColor = scheme.onPrimary,
+            badgeTag = null,
+            badgeContentDescription = null,
+            showDot = false,
+            dotColor = scheme.primary,
+            dotTag = null,
+            dotDescription = null,
+            onClick = { onSelectTab(MobileTab.Automations) },
+            onLongClick = onLongPressTab?.let { handler ->
+              {
+                haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                handler(MobileTab.Automations)
+              }
+            },
+            modifier = Modifier.weight(1f),
+          ) { selected ->
+            Icon(
+              painter = painterResource(R.drawable.more_automations),
+              contentDescription = null,
+              tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
+              modifier = Modifier.size(21.dp),
             )
           }
 

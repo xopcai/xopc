@@ -145,6 +145,7 @@ internal fun BottomTabEditorSheet(
   fun nativeLabel(tab: ReplaceableMobileTab): String = when (tab) {
     ReplaceableMobileTab.Conversations -> "对话"
     ReplaceableMobileTab.Notes -> "笔记"
+    ReplaceableMobileTab.Automations -> "自动化"
     ReplaceableMobileTab.Library -> "资料库"
   }
 
@@ -152,6 +153,7 @@ internal fun BottomTabEditorSheet(
     MobileTab.Ada -> adaLabel
     MobileTab.Conversations -> "对话"
     MobileTab.Notes -> "笔记"
+    MobileTab.Automations -> "自动化"
     MobileTab.Library -> "资料库"
     MobileTab.More -> "更多"
     is MobileTab.PinnedSpace -> BottomTabLayoutEditor.tabDisplayLabel(
@@ -1286,6 +1288,7 @@ private fun EditorSlotIcon(
     )
     MobileTab.Conversations -> Icon(painterResource(R.drawable.tab_conversations), null, Modifier.size(18.dp), tint = tint)
     MobileTab.Notes -> Icon(painterResource(R.drawable.tab_notes), null, Modifier.size(18.dp), tint = tint)
+    MobileTab.Automations -> Icon(painterResource(R.drawable.more_automations), null, Modifier.size(18.dp), tint = tint)
     MobileTab.Library -> Icon(painterResource(R.drawable.chat_dock_library), null, Modifier.size(19.dp), tint = tint)
     MobileTab.More -> Icon(painterResource(R.drawable.action_capabilities), null, Modifier.size(18.dp), tint = tint)
     is MobileTab.PinnedSpace -> {
@@ -1306,6 +1309,7 @@ private fun NativeTabIcon(tab: ReplaceableMobileTab, tint: Color) {
   val res = when (tab) {
     ReplaceableMobileTab.Conversations -> R.drawable.tab_conversations
     ReplaceableMobileTab.Notes -> R.drawable.tab_notes
+    ReplaceableMobileTab.Automations -> R.drawable.more_automations
     ReplaceableMobileTab.Library -> R.drawable.chat_dock_library
   }
   Icon(painterResource(res), null, Modifier.size(17.dp), tint = tint)

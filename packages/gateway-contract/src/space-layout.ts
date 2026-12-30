@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const ReplaceableMobileTabSchema = z.enum(['conversations', 'notes', 'library']);
+export const ReplaceableMobileTabSchema = z.enum(['conversations', 'notes', 'automations', 'library']);
 
 export const SpaceVisibilityScheduleSchema = z.strictObject({
   id: z.string().trim().min(1).max(64),
@@ -28,7 +28,7 @@ export const MobileTabOrderEntrySchema = z.string().trim().min(1).max(160);
 export const SpacesLayoutSchema = z.strictObject({
   desktopPins: z.array(z.string().min(1)).max(50),
   mobilePins: z.array(SpaceMobilePinEntrySchema).max(2),
-  replacedMobileTabs: z.array(ReplaceableMobileTabSchema).max(3),
+  replacedMobileTabs: z.array(ReplaceableMobileTabSchema).max(4),
   mobileTabOrder: z.array(MobileTabOrderEntrySchema).max(4).default([]),
   dynamicSlotIndex: z.union([z.literal(0), z.literal(1)]).nullable().default(null),
   schedules: z.record(z.string(), z.array(SpaceVisibilityScheduleSchema).max(10)),
@@ -38,7 +38,7 @@ export const SpacesLayoutSchema = z.strictObject({
 export const SpacesLayoutPatchSchema = z.strictObject({
   desktopPins: z.array(z.string().min(1)).max(50).optional(),
   mobilePins: z.array(SpaceMobilePinEntrySchema).max(2).optional(),
-  replacedMobileTabs: z.array(ReplaceableMobileTabSchema).max(3).optional(),
+  replacedMobileTabs: z.array(ReplaceableMobileTabSchema).max(4).optional(),
   mobileTabOrder: z.array(MobileTabOrderEntrySchema).max(4).optional(),
   dynamicSlotIndex: z.union([z.literal(0), z.literal(1)]).nullable().optional(),
   schedules: z.record(z.string(), z.array(SpaceVisibilityScheduleSchema).max(10)).optional(),

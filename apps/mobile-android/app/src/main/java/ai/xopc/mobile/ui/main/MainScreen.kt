@@ -106,6 +106,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -136,6 +137,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.selected
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -166,10 +169,7 @@ internal fun HomeTab.toNavSnapshot(): MobileNavSnapshot = when (this) {
     selectedTab = MobileTab.More,
     stacks = MobileNavSnapshot.defaultStacks() + (MobileTab.More to listOf(MobileRoute.ProjectsBrowse)),
   )
-  HomeTab.Automations -> MobileNavSnapshot(
-    selectedTab = MobileTab.More,
-    stacks = MobileNavSnapshot.defaultStacks() + (MobileTab.More to listOf(MobileRoute.Automations)),
-  )
+  HomeTab.Automations -> MobileNavSnapshot(selectedTab = MobileTab.Automations)
   HomeTab.Notes -> MobileNavSnapshot(selectedTab = MobileTab.Notes)
   HomeTab.Library -> MobileNavSnapshot(selectedTab = MobileTab.Library)
   HomeTab.Capabilities -> MobileNavSnapshot(
@@ -1563,12 +1563,7 @@ private class MainContentScope(
             navState.push(MobileRoute.ProjectsBrowse, MobileTab.More)
           }
         }
-        HomeTab.Automations -> {
-          navState.selectTab(MobileTab.More)
-          if (navState.stackFor(MobileTab.More).lastOrNull() != MobileRoute.Automations) {
-            navState.push(MobileRoute.Automations, MobileTab.More)
-          }
-        }
+        HomeTab.Automations -> navState.selectTab(MobileTab.Automations)
         HomeTab.Notes -> navState.selectTab(MobileTab.Notes)
         HomeTab.Library -> navState.selectTab(MobileTab.Library)
         HomeTab.Capabilities -> navState.openSidebarTool(MobileRoute.Capabilities())
@@ -2020,11 +2015,97 @@ private class MainContentScope(
       }
     }
   }
+  val cloudRuntime by CloudRuntimeStatus.state.collectAsStateWithLifecycle()
+  val sidebarCloudProfile = remember(connection.gatewayProfiles, connection.profile) {
+    connection.gatewayProfiles.firstOrNull { it.isCloud } ?: connection.profile?.takeIf { it.isCloud }
+  }
+  val sidebarUserDisplayName = remember(
+    cloudRuntime.bootstrap?.displayName,
+    sidebarCloudProfile?.cloudEmail,
+    cloudRuntime.bootstrap?.email,
+    connection.profile?.name,
+  ) {
+    resolveSidebarUserDisplayName(
+      bootstrapDisplayName = cloudRuntime.bootstrap?.displayName,
+      cloudProfileEmail = sidebarCloudProfile?.cloudEmail,
+      bootstrapEmail = cloudRuntime.bootstrap?.email,
+      profileName = connection.profile?.name,
+    )
+  }
+  var connectAppsOpen by remember(gatewayScope) { mutableStateOf(false) }
+  var connectAppsSummary by remember(gatewayScope) { mutableStateOf(ConnectAppsSummary()) }
+  var connectAppsRefreshToken by remember(gatewayScope) { mutableIntStateOf(0) }
+  var connectAppsLastLoadedAtMs by remember(gatewayScope) { mutableLongStateOf(0L) }
+  val latestLoadCapabilities by rememberUpdatedState(onLoadCapabilities)
+  val latestLoadCapabilityDevices by rememberUpdatedState(onLoadCapabilityDevices)
+  fun requestConnectAppsRefresh(force: Boolean) {
+    if (!isPaired || gatewayScope == null) return
+    val nowMs = android.os.SystemClock.elapsedRealtime()
+    val stale = !connectAppsSummary.loaded ||
+      connectAppsSummary.failed ||
+      connectAppsSummary.hasAnySourceFailure ||
+      (nowMs - connectAppsLastLoadedAtMs) >= 30_000L
+    if (force || (!connectAppsSummary.loading && stale)) {
+      connectAppsRefreshToken++
+    }
+  }
+  LaunchedEffect(isPaired, gatewayScope, language, connectAppsRefreshToken) {
+    if (!isPaired || gatewayScope == null) {
+      connectAppsSummary = ConnectAppsSummary()
+      connectAppsLastLoadedAtMs = 0L
+      return@LaunchedEffect
+    }
+    connectAppsSummary = connectAppsSummary.copy(
+      loading = true,
+      failed = false,
+      connectorsFailed = false,
+      pluginsFailed = false,
+      devicesFailed = false,
+    )
+    suspend fun <T> safeFetch(block: suspend () -> T): Result<T> = try {
+      Result.success(block())
+    } catch (error: CancellationException) {
+      throw error
+    } catch (error: Exception) {
+      Result.failure(error)
+    }
+    val (connRes, pluginRes, devRes) = coroutineScope {
+      val connectorsDeferred = async { safeFetch { latestLoadCapabilities("connections") } }
+      val pluginsDeferred = async { safeFetch { latestLoadCapabilities("plugins") } }
+      val devicesDeferred = async { safeFetch { latestLoadCapabilityDevices() } }
+      Triple(connectorsDeferred.await(), pluginsDeferred.await(), devicesDeferred.await())
+    }
+    if (latestGatewayScope != gatewayScope) return@LaunchedEffect
+    val connFailed = connRes.isFailure
+    val pluginFailed = pluginRes.isFailure
+    val devFailed = devRes.isFailure
+    val anySuccess = !connFailed || !pluginFailed || !devFailed
+    val connPage = connRes.getOrNull()
+    val pluginPage = pluginRes.getOrNull()
+    val devicesVal = devRes.getOrNull()
+    if (anySuccess) {
+      connectAppsLastLoadedAtMs = android.os.SystemClock.elapsedRealtime()
+    }
+    connectAppsSummary = connectAppsSummary.copy(
+      connectors = connPage?.items ?: connectAppsSummary.connectors,
+      connectorsOrigin = connPage?.origin ?: connectAppsSummary.connectorsOrigin,
+      plugins = pluginPage?.items ?: connectAppsSummary.plugins,
+      pluginsOrigin = pluginPage?.origin ?: connectAppsSummary.pluginsOrigin,
+      devices = devicesVal ?: connectAppsSummary.devices,
+      loading = false,
+      loaded = connectAppsSummary.loaded || anySuccess,
+      failed = !anySuccess && !connectAppsSummary.loaded,
+      connectorsFailed = connFailed,
+      pluginsFailed = pluginFailed,
+      devicesFailed = devFailed,
+    )
+  }
   LaunchedEffect(sidebar.open, gatewayScope) {
     if (isPaired && sidebar.open) {
       // Wait for the drawer settle spring to land so the refresh state update does not stutter mid-slide.
       snapshotFlow { sidebar.progress >= 0.995f && !sidebar.dragging }.first { it }
       onRefreshRecentConversations()
+      requestConnectAppsRefresh(force = false)
     }
   }
 
@@ -2129,10 +2210,12 @@ private class MainContentScope(
         onLoadNotes(connection.notes.search, connection.notes.status)
       }
     }
+    if ((activeTab == MobileTab.Automations && topRoute == null) || topRoute == MobileRoute.Automations) {
+      onLoadAutomations()
+    }
     when (topRoute) {
       MobileRoute.TasksBrowse -> onRefreshProgressTasks()
       MobileRoute.ProjectsBrowse -> onLoadProgressProjects()
-      is MobileRoute.Automations -> onLoadAutomations()
       is MobileRoute.Settings -> {
         if (topRoute.section == "gateways") onOpenGatewayProfiles()
         if (topRoute.section == "sharing") onLoadShares()
@@ -2412,7 +2495,7 @@ private class MainContentScope(
   // 4. Any tab root -> disabled (system exits/backgrounds app)
   val starterOverlayOpen = isChatRoute && starterDeckState.mode != ChatStarterDeckMode.COLLAPSED
   val hasTransientUi = assistantActionsOpen || messageSearchOpen || musicPlayerOpen ||
-    linkedMcp != null || dockSearch.open || starterOverlayOpen
+    linkedMcp != null || dockSearch.open || starterOverlayOpen || connectAppsOpen
   val canHandleBack = navState.canHandleBack(
     isPaired = isPaired,
     hasTransientUi = hasTransientUi,
@@ -2433,6 +2516,7 @@ private class MainContentScope(
     pairingBusy = connection.pairing || pairingScanning,
     onDismissTransientUi = {
       when {
+        connectAppsOpen -> connectAppsOpen = false
         linkedMcp != null -> linkedMcp = null
         musicPlayerOpen -> musicPlayerOpen = false
         dockSearch.open -> dockSearch.close()
@@ -2483,6 +2567,7 @@ private class MainContentScope(
     navState = navState,
     onDismissOverlays = {
       setSidebarOpen(false)
+      connectAppsOpen = false
       dockSearch.close()
       assistantActionsOpen = false
       musicPlayerOpen = false
@@ -3218,6 +3303,7 @@ private class MainContentScope(
                       MobileTab.Ada -> HomeTab.Assistant
                       MobileTab.Conversations -> HomeTab.Conversations
                       MobileTab.Notes -> HomeTab.Notes
+                      MobileTab.Automations -> HomeTab.Automations
                       MobileTab.More -> HomeTab.Tasks
                       MobileTab.Library, is MobileTab.PinnedSpace -> HomeTab.Library
                     }
@@ -3311,6 +3397,29 @@ private class MainContentScope(
                 scrollToTopRevision = navState.scrollToTopRevision(MobileTab.Notes),
                 onNavigateRoute = { nextRoute -> navState.push(nextRoute) },
                 sidebarGesture = sidebarGesture,
+              )
+              MobileTab.Automations -> AutomationsTabScreen(
+                state = connection.progress.takeIf { it.gatewayId == gatewayId }?.automations
+                  ?: AutomationUiState(listLoading = true),
+                gatewayId = gatewayId,
+                insets = tabRootInsets,
+                bottomChromeInset = tabBottomChromeInset,
+                dockSearchQuery = if (isTabActive) dockSearch.query else "",
+                scrollToTopRevision = navState.scrollToTopRevision(MobileTab.Automations),
+                sidebarGesture = sidebarGesture,
+                onOpenSidebar = openSidebar,
+                onRefresh = onLoadAutomations,
+                onOpen = { id ->
+                  onOpenAutomation(id)
+                  navState.push(MobileRoute.AutomationDetail(id))
+                },
+                onEdit = { id ->
+                  onOpenAutomation(id)
+                  navState.push(MobileRoute.AutomationDetail(id, startEditing = true))
+                },
+                onToggle = onAutomationAction,
+                onDelete = onDeleteAutomation,
+                onSchedule = { prompt -> arrangeAutomation(null, false, prompt) },
               )
               MobileTab.More -> MobileMoreScreen(
                 tabRootInsets, tabBottomChromeInset, openSidebar,
@@ -3591,6 +3700,7 @@ private class MainContentScope(
                   chatBusy = connection.creatingConversation || openingProjectChat,
                   initialPage = initialPage,
                   initialItemId = initialItemId,
+                  startEditingAutomation = (route as? MobileRoute.AutomationDetail)?.startEditing == true,
                   onExit = ::popCurrentRoute,
                   onCloseDelivery = ::popCurrentRoute,
                   externalActions = assistantOverviewAccess?.taskExternalActions,
@@ -3959,18 +4069,9 @@ private class MainContentScope(
           setSidebarOpen(false)
           openConversationRoute(id)
         },
-        onHistory = {
-          setSidebarOpen(false)
-          onConversationSearchChange("")
-          navState.openSidebarTool(MobileRoute.ConversationSearch(autoFocusSearch = false))
-        },
         onSettings = {
           setSidebarOpen(false)
           navState.openSidebarTool(MobileRoute.Settings())
-        },
-        onMore = {
-          setSidebarOpen(false)
-          navState.openSidebarTool(MobileRoute.MoreBrowse)
         },
         onClose = { setSidebarOpen(false) },
         onSearch = {
@@ -3980,6 +4081,12 @@ private class MainContentScope(
         onNew = {
           setSidebarOpen(false)
           openNewOrdinaryDraft()
+        },
+        userDisplayName = sidebarUserDisplayName,
+        connectedCapabilities = connectAppsSummary.previewTiles,
+        onConnectApps = {
+          connectAppsOpen = true
+          requestConnectAppsRefresh(force = false)
         },
         canDelete = { row ->
           val live = connection.conversationUnreadById[row.id]
@@ -4015,6 +4122,41 @@ private class MainContentScope(
           },
         ),
       )
+      if (connectAppsOpen) {
+        ConnectAppsSheet(
+          summary = connectAppsSummary,
+          onDismiss = { connectAppsOpen = false },
+          onRefresh = { requestConnectAppsRefresh(force = true) },
+          onRefreshDevices = {
+            val scopeAtStart = gatewayScope
+            try {
+              val refreshed = latestLoadCapabilityDevices()
+              if (latestGatewayScope == scopeAtStart) {
+                connectAppsSummary = connectAppsSummary.copy(
+                  devices = refreshed,
+                  devicesFailed = false,
+                  loaded = true,
+                  failed = false,
+                )
+              }
+            } catch (error: CancellationException) {
+              throw error
+            } catch (_: Exception) {
+              // Keep optimistic device capability state if follow-up refresh fails transiently.
+            }
+          },
+          onCapabilityPanel = onCapabilityPanel,
+          onCapabilitySetupChat = { prompt, isAgent ->
+            connectAppsOpen = false
+            setSidebarOpen(false)
+            onCapabilitySetupChat(prompt, isAgent)
+          },
+          onSetDeviceCapability = { capName, allowed, deviceId ->
+            onSetDeviceCapability(capName, allowed, deviceId)
+            connectAppsSummary = connectAppsSummary.withUpdatedDeviceCapability(deviceId, capName, allowed)
+          },
+        )
+      }
     },
   )
   UnreadSwipeClearOverlay(
@@ -4121,6 +4263,7 @@ private fun MainToolBridgeEffect(
       MobileTab.Ada -> "ada"
       MobileTab.Conversations -> "conversations"
       MobileTab.Notes -> "notes"
+      MobileTab.Automations -> "automations"
       MobileTab.Library -> "library"
       MobileTab.More -> "more"
       is MobileTab.PinnedSpace -> "space:${tab.spaceId}"
@@ -4171,6 +4314,7 @@ private fun MainToolBridgeEffect(
               "ada" -> MobileTab.Ada
               "conversations" -> MobileTab.Conversations
               "notes" -> MobileTab.Notes
+              "automations" -> MobileTab.Automations
               "library" -> MobileTab.Library
               "more" -> MobileTab.More
               else -> null

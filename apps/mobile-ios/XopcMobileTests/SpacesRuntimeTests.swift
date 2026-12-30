@@ -52,9 +52,10 @@ final class SpacesRuntimeTests: XCTestCase {
             calendar: calendar
         )
 
-        XCTAssertEqual(resolved.visibleBottomTabs.count, 4)
+        XCTAssertEqual(resolved.visibleBottomTabs.count, 5)
         XCTAssertEqual(resolved.visibleBottomTabs.first, .ada)
         XCTAssertEqual(resolved.relocatedCoreTabs, [.library, .notes])
+        XCTAssertTrue(resolved.visibleBottomTabs.contains(.automations))
         XCTAssertTrue(resolved.visibleBottomTabs.contains(.pinnedSpace("local-work")))
         XCTAssertTrue(resolved.visibleBottomTabs.contains(.pinnedSpace("local-fitness")))
         XCTAssertFalse(resolved.visibleBottomTabs.contains(.library))
@@ -319,7 +320,7 @@ extension SpacesRuntimeTests {
             installedExtensionIDs: ["local-water"],
             preferFourCoreTabs: true
         )
-        XCTAssertEqual(resolved.relocatedCoreTabs, [.conversations, .notes])
-        XCTAssertEqual(resolved.visibleBottomTabs, [.library, .ada, .more])
+        XCTAssertEqual(resolved.relocatedCoreTabs, [.conversations, .notes, .library])
+        XCTAssertEqual(resolved.visibleBottomTabs, [.automations, .ada, .more])
     }
 }

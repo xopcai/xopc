@@ -474,6 +474,7 @@ extension BottomTabEditorSheet {
         case .ada: agentName.isEmpty ? "Ada" : agentName
         case .conversations: nativeLabel(.conversations)
         case .notes: nativeLabel(.notes)
+        case .automations: nativeLabel(.automations)
         case .library: nativeLabel(.library)
         case .more: "More"
         case let .pinnedSpace(spaceID):

@@ -17,7 +17,7 @@ final class BottomTabLayoutEditorTests: XCTestCase {
             layout: updated,
             installedExtensionIDs: installed
         )
-        XCTAssertEqual(resolved.visibleBottomTabs, [.ada, .conversations, .library, .pinnedSpace("brief")])
+        XCTAssertEqual(resolved.visibleBottomTabs, [.ada, .conversations, .automations, .library, .pinnedSpace("brief")])
         XCTAssertEqual(resolved.relocatedCoreTabs, [.notes])
     }
 
@@ -118,19 +118,24 @@ final class BottomTabLayoutEditorTests: XCTestCase {
         XCTAssertTrue(BottomTabLayoutEditor.hasCustomization(reorderedNative))
         XCTAssertEqual(
             SpaceScheduleResolver.resolveMobileTabLayout(layout: reorderedNative, installedExtensionIDs: installed).visibleBottomTabs,
-            [.ada, .notes, .conversations, .library]
+            [.ada, .notes, .conversations, .automations, .library]
         )
     }
 
     func testDragInAddsAndDragOutShrinksWithinBounds() throws {
-        // Drag out shrinks 4 -> 3 -> 2 and refuses < 2
-        let three = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: .empty, draggedTab: .library, installedExtensionIDs: installed)
-        XCTAssertNotNil(three)
+        // Drag out shrinks 5 -> 4 -> 3 -> 2 and refuses < 2
+        let four = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: .empty, draggedTab: .library, installedExtensionIDs: installed)
+        XCTAssertNotNil(four)
         XCTAssertEqual(
-            try SpaceScheduleResolver.resolveMobileTabLayout(layout: XCTUnwrap(three), installedExtensionIDs: installed).visibleBottomTabs,
+            try SpaceScheduleResolver.resolveMobileTabLayout(layout: XCTUnwrap(four), installedExtensionIDs: installed).visibleBottomTabs,
+            [.ada, .conversations, .notes, .automations]
+        )
+        let three = try XCTUnwrap(BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: XCTUnwrap(four), draggedTab: .automations, installedExtensionIDs: installed))
+        XCTAssertEqual(
+            SpaceScheduleResolver.resolveMobileTabLayout(layout: three, installedExtensionIDs: installed).visibleBottomTabs,
             [.ada, .conversations, .notes]
         )
-        let two = try XCTUnwrap(BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: XCTUnwrap(three), draggedTab: .notes, installedExtensionIDs: installed))
+        let two = try XCTUnwrap(BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: three, draggedTab: .notes, installedExtensionIDs: installed))
         XCTAssertEqual(
             SpaceScheduleResolver.resolveMobileTabLayout(layout: two, installedExtensionIDs: installed).visibleBottomTabs,
             [.ada, .conversations]

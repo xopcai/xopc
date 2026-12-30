@@ -458,7 +458,7 @@ export class XopcGatewaySession {
       this.verifiedUntil.clear();
       registerCloudConnectionAuth(normalizedOrigin, tokens.accessToken);
       cloudRuntimeStatus.reset();
-      cloudRuntimeStatus.email = normalizedEmail;
+      cloudRuntimeStatus.setIdentity(normalizedEmail, (displayName ?? tokens.displayName ?? '').trim());
       let accessAllowed = true;
       try {
         const boot = await this.cloudAuth.bootstrap(tokens.accessToken, normalizedOrigin);
@@ -616,7 +616,12 @@ export class XopcGatewaySession {
         };
         registerCloudConnectionAuth(this.cloudOriginFor(this.profile), savedAccess);
       }
-      if (this.profile.cloudEmail) cloudRuntimeStatus.email = this.profile.cloudEmail;
+      if (this.profile.cloudEmail) {
+        const restoredName = this.profile.name && this.profile.name !== 'XOPC Cloud'
+          ? this.profile.name
+          : cloudRuntimeStatus.displayName;
+        cloudRuntimeStatus.setIdentity(this.profile.cloudEmail, restoredName);
+      }
       void this.prewarmCloudIfNeeded();
     }
     const pending = await this.store.read('pairing');

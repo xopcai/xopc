@@ -165,4 +165,203 @@ final class ChatSidebarModelsTests: XCTestCase {
         XCTAssertEqual(items.filter { $0.matchesSidebarFilter(.chat) }.map(\.key), ["ordinary", "scheduled"])
         XCTAssertEqual(items.filter { $0.matchesSidebarFilter(.automation) }.map(\.key), ["run", "setup", "scheduled"])
     }
+
+    func testSidebarUserIdentityPriorityResolution() {
+        let fromCloud = SidebarUserIdentity.resolve(
+            cloudName: "Alice",
+            accountName: "Account",
+            cloudEmail: "alice@example.com",
+            accountEmail: "acc@example.com",
+            gatewayName: "Mac Mini"
+        )
+        XCTAssertEqual(fromCloud, SidebarUserIdentity(displayName: "Alice", initials: "A"))
+
+        let fromAccount = SidebarUserIdentity.resolve(
+            cloudName: "   ",
+            accountName: "Bob",
+            cloudEmail: "alice@example.com",
+            accountEmail: "bob@example.com",
+            gatewayName: "Mac Mini"
+        )
+        XCTAssertEqual(fromAccount, SidebarUserIdentity(displayName: "Bob", initials: "B"))
+
+        let fromEmail = SidebarUserIdentity.resolve(
+            cloudName: nil,
+            accountName: nil,
+            cloudEmail: "charlie@example.com",
+            accountEmail: "other@example.com",
+            gatewayName: "Mac Mini"
+        )
+        XCTAssertEqual(fromEmail, SidebarUserIdentity(displayName: "charlie@example.com", initials: "C"))
+
+        let fromGateway = SidebarUserIdentity.resolve(
+            cloudName: nil,
+            accountName: nil,
+            cloudEmail: nil,
+            accountEmail: nil,
+            gatewayName: "Studio Mac"
+        )
+        XCTAssertEqual(fromGateway, SidebarUserIdentity(displayName: "Studio Mac", initials: "S"))
+
+        let fallback = SidebarUserIdentity.resolve(
+            cloudName: nil,
+            accountName: nil,
+            cloudEmail: nil,
+            accountEmail: nil,
+            gatewayName: "  "
+        )
+        XCTAssertEqual(fallback, SidebarUserIdentity(displayName: "XOPC", initials: "X"))
+    }
+
+    @MainActor
+    func testSidebarConnectSummaryStoreCountsAndPreviewOrder() {
+        let store = SidebarConnectSummaryStore()
+        store.connections = [
+            CapabilityCatalogItem(id: "c-avail", name: "Linear", description: nil, group: "available", status: "account_missing", avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: nil),
+            CapabilityCatalogItem(id: "c-attn", name: "Slack", description: nil, group: "attention", status: "auth_expired", avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: "/connector-icons/slack.svg"),
+            CapabilityCatalogItem(id: "c-ready", name: "GitHub", description: nil, group: "connected", status: "ready", avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: "/connector-icons/github.svg"),
+            CapabilityCatalogItem(id: "mcp:setup", name: "Add MCP", description: nil, group: "available", status: nil, avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: nil)
+        ]
+        store.plugins = [
+            CapabilityCatalogItem(id: "p-ready", name: "Browser", description: nil, group: "installed", status: "ready", avatar: nil, targetId: "browser", version: nil, issue: nil, iconUrl: nil),
+            CapabilityCatalogItem(id: "p-avail", name: "Jira", description: nil, group: "available", status: "not_installed", avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: nil)
+        ]
+        store.deviceCatalog = DeviceConnectionCatalog(
+            currentDeviceId: "ios-1",
+            devices: [
+                ConnectedDevice(
+                    id: "ios-1",
+                    name: "iPhone",
+                    kind: "mobile",
+                    platform: "ios",
+                    endpointId: nil,
+                    availability: "online",
+                    tools: [],
+                    folders: [],
+                    capabilities: [
+                        ReportedDeviceCapability(name: "mobile.calendar.query_events", title: "Calendar", titleZh: "日历", allowed: true),
+                        ReportedDeviceCapability(name: "mobile.device.get_location", title: "Location", titleZh: "位置", allowed: false)
+                    ]
+                )
+            ]
+        )
+
+        XCTAssertEqual(store.visibleConnections.map(\.id), ["c-avail", "c-attn", "c-ready"])
+        XCTAssertEqual(store.connectedConnectors.map(\.id), ["c-ready", "c-attn"])
+        XCTAssertEqual(store.installedPlugins.map(\.id), ["p-ready"])
+        XCTAssertEqual(store.enabledDeviceCapabilities.map(\.name), ["mobile.calendar.query_events"])
+        XCTAssertTrue(store.hasEnabledDeviceCapability)
+        XCTAssertEqual(store.totalConnectedCount, 4)
+        XCTAssertEqual(store.previewItems.map(\.id), ["conn:c-ready", "plug:p-ready", "dev:mobile.calendar.query_events"])
+        XCTAssertEqual(store.previewItems.last?.symbol, "calendar")
+        XCTAssertEqual(store.previewItems.last?.preferSymbol, true)
+    }
+
+    @MainActor
+    func testSidebarConnectSummaryStoreStrictCurrentDeviceMatching() {
+        let store = SidebarConnectSummaryStore()
+        let otherIOSDevice = ConnectedDevice(
+            id: "ios-other",
+            name: "Other iPhone",
+            kind: "mobile",
+            platform: "ios",
+            endpointId: nil,
+            availability: "online",
+            tools: [],
+            folders: [],
+            capabilities: [
+                ReportedDeviceCapability(name: "mobile.device.get_location", title: "Location", titleZh: "位置", allowed: true)
+            ]
+        )
+
+        // When currentDeviceId is nil, do not fall back to another mobile/iOS device.
+        store.deviceCatalog = DeviceConnectionCatalog(currentDeviceId: nil, devices: [otherIOSDevice])
+        XCTAssertNil(store.currentDevice)
+        XCTAssertTrue(store.deviceCapabilities.isEmpty)
+        XCTAssertFalse(store.hasEnabledDeviceCapability)
+
+        // When currentDeviceId does not match any device in catalog, return nil.
+        store.deviceCatalog = DeviceConnectionCatalog(currentDeviceId: "ios-missing", devices: [otherIOSDevice])
+        XCTAssertNil(store.currentDevice)
+
+        // When currentDeviceId matches exactly, return that device.
+        store.deviceCatalog = DeviceConnectionCatalog(currentDeviceId: "ios-other", devices: [otherIOSDevice])
+        XCTAssertEqual(store.currentDevice?.id, "ios-other")
+        XCTAssertEqual(store.enabledDeviceCapabilities.map(\.name), ["mobile.device.get_location"])
+    }
+
+    @MainActor
+    func testSidebarConnectSummaryStoreDisabledAttentionConfiguredClassification() {
+        let disabledPlugin = CapabilityCatalogItem(
+            id: "p-disabled", name: "Disabled Plugin", description: nil, group: "disabled", status: "disabled",
+            avatar: nil, targetId: "p-disabled", version: nil, issue: nil, iconUrl: nil
+        )
+        let installedButDisabled = CapabilityCatalogItem(
+            id: "p-inst-disabled", name: "Installed Disabled", description: nil, group: "installed", status: "disabled",
+            avatar: nil, targetId: "p-inst-disabled", version: nil, issue: nil, iconUrl: nil
+        )
+        let configuredPlugin = CapabilityCatalogItem(
+            id: "p-configured", name: "Configured Plugin", description: nil, group: "configured", status: "account_missing",
+            avatar: nil, targetId: "p-configured", version: nil, issue: nil, iconUrl: nil
+        )
+        let attentionConnector = CapabilityCatalogItem(
+            id: "c-attention", name: "Attention Connector", description: nil, group: "attention", status: nil,
+            avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: nil
+        )
+        let offlinePlugin = CapabilityCatalogItem(
+            id: "p-offline", name: "Offline Plugin", description: nil, group: "installed", status: "device_offline",
+            avatar: nil, targetId: "p-offline", version: nil, issue: nil, iconUrl: nil
+        )
+        let disabledConnector = CapabilityCatalogItem(
+            id: "c-disabled", name: "Disabled Connector", description: nil, group: "disabled", status: nil,
+            avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: nil
+        )
+
+        XCTAssertEqual(SidebarConnectSummaryStore.classify(disabledPlugin, category: .plugins), .disabled)
+        XCTAssertEqual(SidebarConnectSummaryStore.classify(installedButDisabled, category: .plugins), .disabled)
+        XCTAssertEqual(SidebarConnectSummaryStore.classify(configuredPlugin, category: .plugins), .configured)
+        XCTAssertEqual(SidebarConnectSummaryStore.classify(attentionConnector, category: .connections), .attention)
+        XCTAssertEqual(SidebarConnectSummaryStore.classify(offlinePlugin, category: .plugins), .attention)
+        XCTAssertEqual(SidebarConnectSummaryStore.classify(disabledConnector, category: .connections), .disabled)
+
+        XCTAssertFalse(SidebarConnectSummaryStore.isInstalledPlugin(disabledPlugin))
+        XCTAssertFalse(SidebarConnectSummaryStore.isInstalledPlugin(installedButDisabled))
+        XCTAssertFalse(SidebarConnectSummaryStore.isInstalledPlugin(configuredPlugin))
+        XCTAssertFalse(SidebarConnectSummaryStore.isConnectedConnector(disabledConnector))
+        XCTAssertTrue(SidebarConnectSummaryStore.isConnectedConnector(attentionConnector))
+        XCTAssertTrue(SidebarConnectSummaryStore.isInstalledPlugin(offlinePlugin))
+        XCTAssertTrue(SidebarConnectSummaryStore.isDisabled(disabledPlugin, category: .plugins))
+        XCTAssertTrue(SidebarConnectSummaryStore.isDisabled(disabledConnector, category: .connections))
+    }
+
+    @MainActor
+    func testSidebarConnectSummaryStoreDeviceOnlyPreviewTilesCapAtThree() {
+        let store = SidebarConnectSummaryStore()
+        store.deviceCatalog = DeviceConnectionCatalog(
+            currentDeviceId: "ios-1",
+            devices: [
+                ConnectedDevice(
+                    id: "ios-1",
+                    name: "iPhone",
+                    kind: "mobile",
+                    platform: "ios",
+                    endpointId: nil,
+                    availability: "online",
+                    tools: [],
+                    folders: [],
+                    capabilities: [
+                        ReportedDeviceCapability(name: "mobile.calendar.query_events", title: "Calendar", titleZh: "日历", allowed: true),
+                        ReportedDeviceCapability(name: "mobile.device.get_location", title: "Location", titleZh: "位置", allowed: true),
+                        ReportedDeviceCapability(name: "mobile.camera.capture", title: "Camera", titleZh: "相机", allowed: true),
+                        ReportedDeviceCapability(name: "mobile.contacts.find_by_name", title: "Contacts", titleZh: "通讯录", allowed: true)
+                    ]
+                )
+            ]
+        )
+
+        XCTAssertEqual(store.totalConnectedCount, 4)
+        XCTAssertEqual(store.previewItems.count, 3)
+        XCTAssertEqual(store.previewItems.map(\.symbol), ["calendar", "mappin.and.ellipse", "camera"])
+        XCTAssertTrue(store.previewItems.allSatisfy(\.preferSymbol))
+    }
 }

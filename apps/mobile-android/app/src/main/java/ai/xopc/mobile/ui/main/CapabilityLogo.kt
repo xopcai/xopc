@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -161,7 +162,14 @@ private fun loadLogo(source: String): Bitmap? {
 }
 
 @Composable
-internal fun CapabilityLogo(reference: String?, origin: String?, label: String, fallback: Int, extent: Dp = 48.dp) {
+internal fun CapabilityLogo(
+  reference: String?,
+  origin: String?,
+  label: String,
+  fallback: Int,
+  extent: Dp = 48.dp,
+  shape: Shape? = null,
+) {
   val source = logoSource(reference, origin)
   val bitmap by key(source) {
     produceState(source?.let(logoCache::get)) {
@@ -175,7 +183,7 @@ internal fun CapabilityLogo(reference: String?, origin: String?, label: String, 
   val artwork = bitmap
   val tile = if (artwork == null) colors.primaryContainer
     else if (colors.background.luminance() < 0.5f) Color(0xFFF2F5F9) else colors.surfaceContainerLow
-  Box(Modifier.size(extent).background(tile, themedCorners(14)), contentAlignment = Alignment.Center) {
+  Box(Modifier.size(extent).background(tile, shape ?: themedCorners(14)), contentAlignment = Alignment.Center) {
     if (artwork != null) {
       Image(artwork.asImageBitmap(), null, Modifier.size(extent * 0.65f).testTag("capability-brand-loaded"))
     } else {
