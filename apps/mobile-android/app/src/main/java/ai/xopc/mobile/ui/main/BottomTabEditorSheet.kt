@@ -1287,7 +1287,7 @@ private fun EditorSlotIcon(
       active = selected,
     )
     MobileTab.Conversations -> Icon(painterResource(R.drawable.tab_conversations), null, Modifier.size(18.dp), tint = tint)
-    MobileTab.Notes -> Icon(painterResource(R.drawable.tab_notes), null, Modifier.size(18.dp), tint = tint)
+    MobileTab.Notes -> Icon(painterResource(R.drawable.chat_dock_notes), null, Modifier.size(19.dp), tint = tint)
     MobileTab.Automations -> Icon(painterResource(R.drawable.more_automations), null, Modifier.size(18.dp), tint = tint)
     MobileTab.Library -> Icon(painterResource(R.drawable.chat_dock_library), null, Modifier.size(19.dp), tint = tint)
     MobileTab.More -> Icon(painterResource(R.drawable.action_capabilities), null, Modifier.size(18.dp), tint = tint)
@@ -1308,7 +1308,7 @@ private fun EditorSlotIcon(
 private fun NativeTabIcon(tab: ReplaceableMobileTab, tint: Color) {
   val res = when (tab) {
     ReplaceableMobileTab.Conversations -> R.drawable.tab_conversations
-    ReplaceableMobileTab.Notes -> R.drawable.tab_notes
+    ReplaceableMobileTab.Notes -> R.drawable.chat_dock_notes
     ReplaceableMobileTab.Automations -> R.drawable.more_automations
     ReplaceableMobileTab.Library -> R.drawable.chat_dock_library
   }

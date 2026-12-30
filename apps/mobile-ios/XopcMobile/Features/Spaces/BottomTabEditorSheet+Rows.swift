@@ -52,11 +52,22 @@ extension BottomTabEditorSheet {
                 .contentShape(.rect)
                 .highPriorityGesture(relocatedImmediateDragGesture(nativeTab))
 
-            Image(systemName: nativeSymbol(nativeTab))
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(mobileTheme.secondary)
-                .frame(width: 28, height: 28)
-                .background(mobileTheme.grouped, in: RoundedRectangle(cornerRadius: 8))
+            if nativeTab == .notes {
+                Image("ChatDockNotes")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 17, height: 17)
+                    .foregroundStyle(mobileTheme.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(mobileTheme.grouped, in: RoundedRectangle(cornerRadius: 8))
+            } else {
+                Image(systemName: nativeSymbol(nativeTab))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(mobileTheme.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(mobileTheme.grouped, in: RoundedRectangle(cornerRadius: 8))
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(nativeLabel(nativeTab)).font(.subheadline.weight(.medium)).foregroundStyle(mobileTheme.foreground)
@@ -302,9 +313,18 @@ extension BottomTabEditorSheet {
                     cornerRadius: 7
                 )
             case let .relocatedNative(tab, _):
-                Image(systemName: nativeSymbol(tab))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.action)
+                if tab == .notes {
+                    Image("ChatDockNotes")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 16, height: 16)
+                        .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.action)
+                } else {
+                    Image(systemName: nativeSymbol(tab))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.action)
+                }
             case let .barTab(tab, _, label):
                 if case let .pinnedSpace(extID) = tab {
                     let space = space(forExtensionID: extID)
@@ -317,9 +337,18 @@ extension BottomTabEditorSheet {
                         cornerRadius: 7
                     )
                 } else if let native = BottomTabLayoutEditor.replaceableTab(for: tab) {
-                    Image(systemName: nativeSymbol(native))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.action)
+                    if native == .notes {
+                        Image("ChatDockNotes")
+                            .renderingMode(.template)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 16, height: 16)
+                            .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.action)
+                    } else {
+                        Image(systemName: nativeSymbol(native))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.action)
+                    }
                 }
             }
             Text(source.label)

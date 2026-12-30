@@ -156,8 +156,10 @@ export struct XopcSpaceDragDropDock {
                 extent: 20,
                 radius: 6,
               })
-            } else if (tab === 'library' || tab === 'automations') {
-              Image(tab === 'automations' ? $r('app.media.more_automations') : $r('app.media.chat_dock_library'))
+            } else if (tab === 'notes' || tab === 'library' || tab === 'automations') {
+              Image(tab === 'notes'
+                ? $r('app.media.chat_dock_notes')
+                : (tab === 'automations' ? $r('app.media.more_automations') : $r('app.media.chat_dock_library')))
                 .width(18).height(18)
                 .fillColor(this.hoveredTab === tab && this.slotAcceptsDrop(tab) ? this.colors.accent : this.colors.secondary)
             } else {

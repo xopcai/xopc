@@ -283,9 +283,7 @@ private extension FloatingTabBar {
         case .conversations:
             assetIcon("ChatDockConversations")
         case .notes:
-            Image(systemName: "note.text")
-                .font(.subheadline.weight(selected ? .semibold : .medium))
-                .accessibilityHidden(true)
+            assetIcon("ChatDockNotes")
         case .automations:
             assetIcon("MoreAutomations")
         case .library:
