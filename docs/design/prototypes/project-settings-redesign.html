@@ -1,0 +1,1734 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>xopc 项目设置 · 极简重构前后对比原型 (v2)</title>
+  <style>
+    :root {
+      /* xopc Design System v2.0 — Light Tokens */
+      --surface-base: #F5F5F7;
+      --surface-rail: #FAFAFB;
+      --surface-panel: #FFFFFF;
+      --surface-overlay: #FFFFFF;
+      --surface-grouped: #F9F9FB;
+      --surface-inset: #EAEBEF;
+      --surface-hover: #EFEFF1;
+      --surface-active: #E7E8EC;
+
+      --fg: #141518;
+      --fg-muted: #52555E;
+      --fg-subtle: #666A75;
+      --fg-disabled: #9A9EA8;
+
+      --edge-subtle: #EFEFF1;
+      --edge: #E5E6EA;
+      --edge-strong: #CFD2D9;
+
+      --accent: #2C5FE8;
+      --accent-hover: #2353D6;
+      --accent-soft: #F0F5FF;
+      --accent-fg: #1F4FD1;
+      --on-accent: #FFFFFF;
+
+      --success-fg: #176141;
+      --success-solid: #1E8E5A;
+      --success-soft: #E6F5EC;
+
+      --warning-fg: #734600;
+      --warning-solid: #D9820B;
+      --warning-soft: #FFF2D2;
+      --warning-border: rgba(217, 130, 11, 0.28);
+
+      --danger-fg: #A12632;
+      --danger-solid: #D63B47;
+      --danger-soft: #FDECEC;
+      --danger-border: rgba(214, 59, 71, 0.24);
+
+      --shadow-surface: 0 1px 2px rgba(20, 21, 24, 0.04), 0 0 0 1px rgba(20, 21, 24, 0.04);
+      --shadow-float: 0 16px 40px rgba(20, 21, 24, 0.14), 0 0 0 1px rgba(20, 21, 24, 0.06);
+      --scrim: rgba(20, 21, 24, 0.36);
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Noto Sans SC", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --radius-xl: 14px;
+    }
+
+    [data-theme="dark"] {
+      --surface-base: #141518;
+      --surface-rail: #101114;
+      --surface-panel: #1C1D22;
+      --surface-overlay: #22242A;
+      --surface-grouped: #17181C;
+      --surface-inset: #272930;
+      --surface-hover: #25272D;
+      --surface-active: #2F323A;
+
+      --fg: #F3F4F6;
+      --fg-muted: #A8ACB6;
+      --fg-subtle: #8F94A0;
+      --fg-disabled: #5E636E;
+
+      --edge-subtle: #24262B;
+      --edge: #2F3239;
+      --edge-strong: #434752;
+
+      --accent: #749AFF;
+      --accent-hover: #8DACFF;
+      --accent-soft: #1C2844;
+      --accent-fg: #AEC4FF;
+      --on-accent: #0D1220;
+
+      --success-fg: #66D89A;
+      --success-solid: #2CCB7F;
+      --success-soft: #1A2F24;
+
+      --warning-fg: #FFBC63;
+      --warning-solid: #FFB84D;
+      --warning-soft: #352C22;
+      --warning-border: rgba(255, 184, 77, 0.28);
+
+      --danger-fg: #FF8383;
+      --danger-solid: #FF5D5D;
+      --danger-soft: #382124;
+      --danger-border: rgba(255, 93, 93, 0.26);
+
+      --shadow-surface: 0 0 0 1px rgba(255, 255, 255, 0.05);
+      --shadow-float: 0 20px 50px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      --scrim: rgba(0, 0, 0, 0.58);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: var(--font-sans);
+      background: var(--surface-base);
+      color: var(--fg);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Studio Top Bar */
+    .studio-bar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--surface-panel);
+      border-bottom: 1px solid var(--edge);
+      padding: 10px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .studio-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .studio-logo {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      background: var(--fg);
+      color: var(--surface-panel);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 12px;
+      letter-spacing: -0.04em;
+    }
+    .studio-title { font-weight: 600; font-size: 14px; }
+    .studio-subtitle { font-size: 12px; color: var(--fg-subtle); }
+    .studio-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .segmented {
+      display: inline-flex;
+      padding: 3px;
+      background: var(--surface-inset);
+      border-radius: 9px;
+      gap: 2px;
+    }
+    .segmented button {
+      border: none;
+      background: transparent;
+      color: var(--fg-muted);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 5px 11px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .segmented button.active {
+      background: var(--surface-panel);
+      color: var(--fg);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+    .studio-select {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--edge);
+      background: var(--surface-panel);
+      color: var(--fg);
+      font-family: inherit;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .studio-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--edge);
+      background: var(--surface-panel);
+      color: var(--fg-muted);
+      font-family: inherit;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .studio-toggle.on {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+
+    /* Metrics Strip */
+    .metrics-strip {
+      max-width: 1480px;
+      margin: 16px auto 0;
+      padding: 0 20px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 900px) {
+      .metrics-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .metric-card {
+      background: var(--surface-panel);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-surface);
+      padding: 12px 14px;
+    }
+    .metric-label { font-size: 11.5px; color: var(--fg-subtle); font-weight: 500; }
+    .metric-val {
+      margin-top: 4px;
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      font-size: 14.5px;
+      font-weight: 600;
+      flex-wrap: wrap;
+    }
+    .metric-before { color: var(--fg-subtle); text-decoration: line-through; font-weight: 400; font-size: 12.5px; }
+    .metric-arrow { color: var(--fg-disabled); font-size: 12px; }
+    .metric-after { color: var(--success-fg); }
+    .metric-note { margin-top: 2px; font-size: 11.5px; color: var(--fg-muted); }
+
+    /* Stage */
+    .stage {
+      max-width: 1480px;
+      margin: 16px auto 40px;
+      padding: 0 20px;
+    }
+    .stage.compare-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 1160px) {
+      .stage.compare-grid { grid-template-columns: 1fr; }
+    }
+
+    /* App Frame */
+    .app-frame {
+      background: var(--surface-base);
+      border: 1px solid var(--edge);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: var(--shadow-surface);
+    }
+    .frame-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--edge);
+      background: var(--surface-rail);
+    }
+    .frame-banner-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .tag-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .tag-before { background: var(--danger-soft); color: var(--danger-fg); }
+    .tag-after { background: var(--success-soft); color: var(--success-fg); }
+    .tag-neutral { background: var(--surface-inset); color: var(--fg-muted); }
+    .tag-accent { background: var(--accent-soft); color: var(--accent-fg); }
+    .tag-warning { background: var(--warning-soft); color: var(--warning-fg); }
+
+    /* Simulated Project Header & Tabs */
+    .project-topbar {
+      background: var(--surface-panel);
+      border-bottom: 1px solid var(--edge-subtle);
+      padding: 10px 18px 0;
+    }
+    .project-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 10px;
+    }
+    .project-breadcrumb { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .project-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--surface-hover);
+      color: var(--fg-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+    .project-name-head {
+      font-size: 14.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .project-tabs-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .project-tabs {
+      display: flex;
+      gap: 2px;
+      overflow-x: auto;
+    }
+    .project-tab {
+      border: none;
+      background: transparent;
+      font-family: inherit;
+      padding: 7px 10px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--fg-muted);
+      border-bottom: 2px solid transparent;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .project-tab.clickable {
+      cursor: pointer;
+      border-radius: 6px 6px 0 0;
+      transition: color 0.15s, background 0.15s;
+    }
+    .project-tab.clickable:hover {
+      background: var(--surface-hover);
+      color: var(--fg);
+    }
+    .project-tab.active {
+      color: var(--fg);
+      border-bottom-color: var(--accent);
+    }
+    .project-tab-count {
+      font-size: 10.5px;
+      padding: 0 5px;
+      border-radius: 99px;
+      background: var(--surface-inset);
+      color: var(--fg-subtle);
+      font-weight: 600;
+    }
+    .project-tab-sep {
+      border-left: 1px solid var(--edge);
+      padding-left: 8px;
+      margin-left: 4px;
+      flex-shrink: 0;
+    }
+
+    .frame-body { padding: 18px; }
+
+    /* Common UI Primitives */
+    .panel {
+      background: var(--surface-panel);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-surface);
+      padding: 16px;
+    }
+    .panel-danger {
+      background: var(--danger-soft);
+      border: 1px solid var(--danger-border);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+    }
+    .section-title { font-size: 13.5px; font-weight: 600; color: var(--fg); margin: 0; }
+    .section-hint { font-size: 12px; color: var(--fg-muted); margin: 3px 0 0; line-height: 1.5; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .field-label { font-size: 12.5px; font-weight: 500; color: var(--fg-muted); }
+    .field-hint { font-size: 11.5px; color: var(--fg-subtle); line-height: 1.45; }
+    .input, .textarea, .select {
+      width: 100%;
+      border: 1px solid var(--edge);
+      background: var(--surface-base);
+      color: var(--fg);
+      border-radius: var(--radius-md);
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .input, .select { height: 36px; padding: 0 10px; }
+    .textarea { padding: 8px 10px; min-height: 82px; resize: vertical; line-height: 1.5; }
+    .input:focus, .textarea:focus, .select:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 11px;
+      border-radius: var(--radius-md);
+      border: 1px solid transparent;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+      white-space: nowrap;
+    }
+    .btn-sm { height: 28px; padding: 0 9px; font-size: 12px; }
+    .btn-primary { background: var(--accent); color: var(--on-accent); }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { background: var(--surface-panel); border-color: var(--edge); color: var(--fg); }
+    .btn-secondary:hover { background: var(--surface-hover); }
+    .btn-ghost { background: transparent; color: var(--fg-muted); }
+    .btn-ghost:hover { background: var(--surface-hover); color: var(--fg); }
+    .btn-danger-ghost { background: transparent; color: var(--danger-fg); }
+    .btn-danger-ghost:hover { background: var(--danger-soft); }
+    .btn-danger-solid { background: var(--danger-solid); color: #FFFFFF; }
+
+    .alert {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .alert-danger { background: var(--danger-soft); border: 1px solid var(--danger-border); color: var(--danger-fg); }
+    .alert-warning { background: var(--warning-soft); border: 1px solid var(--warning-border); color: var(--warning-fg); }
+
+    /* Callouts */
+    .callout {
+      margin-top: 8px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+    }
+    .callout-bad { background: var(--danger-soft); border-left: 3px solid var(--danger-solid); color: var(--danger-fg); }
+    .callout-good { background: var(--success-soft); border-left: 3px solid var(--success-solid); color: var(--success-fg); }
+    .callout-info { background: var(--accent-soft); border-left: 3px solid var(--accent); color: var(--accent-fg); }
+    .hide-annotations .callout { display: none !important; }
+
+    /* BEFORE Layout */
+    .before-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 250px;
+      gap: 14px;
+      align-items: start;
+    }
+    .compare-grid .before-grid { grid-template-columns: minmax(0, 1fr) 215px; }
+    @media (max-width: 780px) {
+      .before-grid, .compare-grid .before-grid { grid-template-columns: 1fr; }
+    }
+    .before-2col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 640px) { .before-2col { grid-template-columns: 1fr; } }
+
+    .stack { display: flex; flex-direction: column; gap: 14px; }
+    .stack-sm { display: flex; flex-direction: column; gap: 10px; }
+    .stack-xs { display: flex; flex-direction: column; gap: 6px; }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+    .meta-box { background: var(--surface-base); border-radius: var(--radius-sm); padding: 8px 10px; }
+    .meta-box-label { font-size: 11px; color: var(--fg-subtle); }
+    .meta-box-val { font-size: 12.5px; color: var(--fg); margin-top: 2px; font-weight: 500; }
+
+    .inset-box { border: 1px solid var(--edge); background: var(--surface-base); border-radius: var(--radius-md); padding: 11px; }
+    .mono-path { font-family: var(--font-mono); font-size: 11.5px; color: var(--fg); word-break: break-all; line-height: 1.45; }
+
+    .skills-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 10px; }
+    .skill-card {
+      border: 1px solid var(--edge);
+      background: var(--surface-panel);
+      border-radius: var(--radius-md);
+      padding: 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .skill-card-title { font-size: 12.5px; font-weight: 600; }
+    .skill-card-desc {
+      font-size: 11.5px;
+      color: var(--fg-muted);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    /* AFTER Layout */
+    .after-container {
+      max-width: 720px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .after-group-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+      padding: 0 2px;
+    }
+    .after-group-title { font-size: 12px; font-weight: 600; color: var(--fg-subtle); letter-spacing: 0.02em; }
+    .after-list {
+      background: var(--surface-panel);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-surface);
+      overflow: hidden;
+    }
+    .after-row { padding: 14px 16px; border-bottom: 1px solid var(--edge-subtle); }
+    .after-row:last-child { border-bottom: none; }
+    .after-row-inline { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    .after-row-left { min-width: 0; flex: 1; }
+    .after-row-title { font-size: 13.5px; font-weight: 500; color: var(--fg); }
+    .after-row-desc { font-size: 12px; color: var(--fg-muted); margin-top: 2px; line-height: 1.45; }
+
+    .char-meter { font-size: 11.5px; color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
+    .char-meter.warn { color: var(--warning-fg); font-weight: 500; }
+
+    .quick-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--edge);
+      background: var(--surface-base);
+      color: var(--fg-muted);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .quick-pill:hover { background: var(--surface-hover); color: var(--fg); border-color: var(--edge-strong); }
+
+    .switch {
+      position: relative;
+      width: 36px;
+      height: 20px;
+      border-radius: 99px;
+      background: var(--surface-inset);
+      border: 1px solid var(--edge);
+      cursor: pointer;
+      transition: background 0.15s;
+      flex-shrink: 0;
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--surface-panel);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+      transition: transform 0.15s;
+    }
+    .switch.on { background: var(--accent); border-color: var(--accent); }
+    .switch.on::after { transform: translateX(16px); }
+
+    .collapse-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 11px 16px;
+      border: none;
+      background: var(--surface-grouped);
+      color: var(--fg-muted);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+    }
+    .collapse-btn:hover { background: var(--surface-hover); color: var(--fg); }
+
+    .skill-row-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--edge-subtle);
+    }
+    .skill-row-item:last-child { border-bottom: none; }
+
+    .footer-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 4px 0;
+      font-size: 11.5px;
+      color: var(--fg-subtle);
+    }
+    .copy-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--fg-subtle);
+      cursor: pointer;
+    }
+    .copy-chip:hover { background: var(--surface-hover); color: var(--fg); border-color: var(--edge); }
+
+    /* Audit Table */
+    .audit-section { max-width: 1480px; margin: 24px auto 60px; padding: 0 20px; }
+    .audit-table-wrap {
+      background: var(--surface-panel);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-surface);
+      overflow-x: auto;
+    }
+    table.audit-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    table.audit-table th, table.audit-table td {
+      text-align: left;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--edge-subtle);
+      vertical-align: top;
+    }
+    table.audit-table th { font-size: 11.5px; font-weight: 600; color: var(--fg-subtle); background: var(--surface-grouped); }
+    table.audit-table tr:last-child td { border-bottom: none; }
+    .decision-keep { color: var(--success-fg); background: var(--success-soft); }
+    .decision-merge { color: var(--accent-fg); background: var(--accent-soft); }
+    .decision-remove { color: var(--danger-fg); background: var(--danger-soft); }
+    .decision-move { color: var(--warning-fg); background: var(--warning-soft); }
+
+    /* Modal & Toast */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: var(--scrim);
+      z-index: 90;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: min(480px, 100%);
+      background: var(--surface-overlay);
+      border: 1px solid var(--edge);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-float);
+      overflow: hidden;
+    }
+    .modal-head { padding: 16px 20px; border-bottom: 1px solid var(--edge-subtle); }
+    .modal-body { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+    .modal-foot { padding: 12px 20px; border-top: 1px solid var(--edge-subtle); display: flex; justify-content: flex-end; gap: 8px; }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 100;
+      background: var(--fg);
+      color: var(--surface-panel);
+      padding: 9px 14px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      font-weight: 500;
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    .autosave-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--fg-subtle); min-height: 20px; }
+    .autosave-pill.saving { color: var(--accent-fg); }
+    .autosave-pill.saved { color: var(--success-fg); }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  </style>
+</head>
+<body data-theme="light">
+  <!-- Studio Header -->
+  <header class="studio-bar">
+    <div class="studio-brand">
+      <span class="studio-logo">xo</span>
+      <div>
+        <div class="studio-title">项目设置 · 极简重构前后对比原型 (v2)</div>
+        <div class="studio-subtitle">移除「智能体工作指引」· 合并单一「项目说明」· 「技能」独立为一级 Tab</div>
+      </div>
+    </div>
+
+    <div class="studio-controls">
+      <div class="segmented" role="tablist" aria-label="视图模式">
+        <button id="btnViewCompare" class="active" onclick="setView('compare')">并排对比</button>
+        <button id="btnViewBefore" onclick="setView('before')">仅看改造前</button>
+        <button id="btnViewAfter" onclick="setView('after')">仅看改造后</button>
+      </div>
+
+      <select id="scenarioSelect" class="studio-select" onchange="setScenario(this.value)" aria-label="切换测试场景">
+        <option value="coding">场景 A：编程项目（固定目录 + Codex）</option>
+        <option value="thinking">场景 B：研究项目（未绑定固定目录）</option>
+        <option value="worktree">场景 C：含活跃托管 Worktree</option>
+      </select>
+
+      <button id="btnAnnotations" class="studio-toggle on" onclick="toggleAnnotations()">
+        <span>标注说明：开</span>
+      </button>
+
+      <button id="btnTheme" class="studio-toggle" onclick="toggleTheme()">
+        <span id="themeLabel">浅色模式</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Key Metrics -->
+  <section class="metrics-strip" aria-label="改造收益概览">
+    <div class="metric-card">
+      <div class="metric-label">设置页体量（一屏看完）</div>
+      <div class="metric-val">
+        <span class="metric-before">双栏 8 区块 + 满屏技能</span>
+        <span class="metric-arrow">→</span>
+        <span class="metric-after">单栏 3 分组</span>
+      </div>
+      <div class="metric-note">技能独立成 Tab，设置页高度直降 75%+</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">文本配置项（彻底去重）</div>
+      <div class="metric-val">
+        <span class="metric-before">描述 + 背景 + 指引 + outcome</span>
+        <span class="metric-arrow">→</span>
+        <span class="metric-after">仅 1 个「项目说明」</span>
+      </div>
+      <div class="metric-note">工程规范归 AGENTS.md，流程归技能，不叠床架屋</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">状态与生命周期</div>
+      <div class="metric-val">
+        <span class="metric-before">6 状态 + 左右割裂</span>
+        <span class="metric-arrow">→</span>
+        <span class="metric-after">活跃 ↔ 已归档</span>
+      </div>
+      <div class="metric-note">移除无语义 paused，归档与删除统一收口底部</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">安全与边界体验</div>
+      <div class="metric-val">
+        <span class="metric-before">409 红框 + 单向隐藏信任</span>
+        <span class="metric-arrow">→</span>
+        <span class="metric-after">友好空态 + 双向信任开关</span>
+      </div>
+      <div class="metric-note">信任上移到工作区，托管 worktree 可直接清理</div>
+    </div>
+  </section>
+
+  <!-- Main Stage -->
+  <main id="stage" class="stage compare-grid">
+    <!-- ==================== BEFORE ==================== -->
+    <section id="paneBefore" class="app-frame">
+      <div class="frame-banner">
+        <div class="frame-banner-left">
+          <span class="tag-pill tag-before">改造前 · 现状</span>
+          <span style="font-size:12px;color:var(--fg-muted)">双栏 8 区块 · 3 个重叠文本框 · 技能混在底部</span>
+        </div>
+        <span class="tag-pill tag-neutral">project-settings-tab.tsx</span>
+      </div>
+
+      <div class="project-topbar">
+        <div class="project-header-row">
+          <div class="project-breadcrumb">
+            <span class="project-icon">📁</span>
+            <span class="project-name-head" data-bind="projectName">xopc</span>
+          </div>
+          <div class="row">
+            <span class="btn btn-secondary btn-sm">新建任务</span>
+            <span class="btn btn-primary btn-sm">新建对话</span>
+          </div>
+        </div>
+        <div class="project-tabs">
+          <span class="project-tab">概览</span>
+          <span class="project-tab">任务</span>
+          <span class="project-tab">自动化</span>
+          <span class="project-tab">文件</span>
+          <span class="project-tab">笔记</span>
+          <span class="project-tab">对话</span>
+          <span class="project-tab active">设置</span>
+        </div>
+      </div>
+
+      <div class="frame-body stack">
+        <!-- 1. Redundant Summary Banner -->
+        <div class="panel">
+          <div class="row-between" style="align-items:flex-start">
+            <div>
+              <h2 class="section-title">项目设置</h2>
+              <p class="section-hint">文本输入在编辑完成后自动保存，选择项在变更后立即保存；工作区迁移、置顶和归档是独立操作。</p>
+            </div>
+            <div class="stack-xs" style="align-items:flex-end">
+              <span class="tag-pill tag-accent">活跃</span>
+              <span style="font-size:11px;color:var(--fg-subtle)">已保存</span>
+            </div>
+          </div>
+          <div class="callout callout-bad">
+            <span>❌</span>
+            <span><strong>首屏噪音：</strong>已处于「设置」Tab，再用整张大卡片解释保存机制和重复标题。</span>
+          </div>
+        </div>
+
+        <!-- 2-Column Layout -->
+        <div class="before-grid">
+          <div class="stack">
+            <!-- Card 2: Basic Details -->
+            <div class="panel stack-sm">
+              <div>
+                <h3 class="section-title">基础配置</h3>
+                <p class="section-hint">直接编辑即可，输入完成后系统会自动保存。</p>
+              </div>
+              <div class="before-2col">
+                <div class="field">
+                  <span class="field-label">名称</span>
+                  <input class="input" data-bind-val="projectName" value="xopc" readonly />
+                </div>
+                <div class="field">
+                  <span class="field-label">默认智能体</span>
+                  <select class="select" disabled>
+                    <option data-bind="agentLabel">Codex (外部编程运行时)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <span class="field-label">状态</span>
+                  <select class="select" disabled>
+                    <option>活跃</option>
+                    <option>已暂停</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <span class="field-label">列表描述</span>
+                  <textarea class="textarea" readonly data-bind-text="description">个人 AI 工作站，整合网关、React 控制台与多 Agent 协作。</textarea>
+                  <span class="field-hint">显示在项目列表和搜索结果中。</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Card 3: Guidance -->
+            <div class="panel stack-sm">
+              <div>
+                <h3 class="section-title">项目说明与规则</h3>
+                <p class="section-hint">说明项目背景、意图和处理规则。</p>
+              </div>
+              <div class="field">
+                <span class="field-label">项目背景</span>
+                <textarea class="textarea" readonly data-bind-text="brief">TypeScript + Node.js 26 + React 19 + Tailwind v4。通过 pnpm 管理依赖，核心分为 src/ 与 web/。</textarea>
+              </div>
+              <div class="field">
+                <span class="field-label">智能体工作指引</span>
+                <textarea class="textarea" readonly data-bind-text="instructions">1. 严禁使用 npm，一律使用 pnpm。
+2. 新增认证 API 必须同步更新 lazy-bundles.ts。</textarea>
+              </div>
+              <div class="callout callout-bad">
+                <span>❌</span>
+                <span><strong>过度设计 & 叠床架屋：</strong>①「列表描述 / 项目背景 / 智能体工作指引」三个大框让用户不知填哪；② 代码项目已有 <code>AGENTS.md</code>，智能体已有 Profile 规则，用户已有协作规则；③ 外部 Agent（Codex/Claude）压根不读 <code>project.instructions</code>，内置也会在 1200 字静默截断。</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <!-- Card 4: Workspace -->
+            <div class="panel stack-sm">
+              <div>
+                <h3 class="section-title">项目工作区</h3>
+                <p class="section-hint">工作区迁移会单独确认并立即生效，不受页面保存按钮影响。</p>
+              </div>
+              <div class="inset-box stack-xs">
+                <span class="tag-pill tag-neutral" style="width:fit-content" data-bind="workspaceModeBefore">使用指定项目文件夹</span>
+                <div class="mono-path" data-bind="workspacePathBefore">/Users/micjoyce/develop/github/xopc</div>
+                <div class="row" style="margin-top:4px">
+                  <span class="btn btn-ghost btn-sm">复制路径</span>
+                  <span class="btn btn-secondary btn-sm">迁移工作区</span>
+                </div>
+              </div>
+              <div id="beforeWorktreeBlock" class="alert alert-danger" style="display:none">
+                <span>Delete the project execution environments before changing its workspace</span>
+              </div>
+            </div>
+
+            <!-- Card 5: Redundant Info -->
+            <div class="panel stack-xs">
+              <h3 class="section-title">当前项目信息</h3>
+              <div class="meta-box">
+                <div class="meta-box-label">默认智能体</div>
+                <div class="meta-box-val" data-bind="agentLabel">Codex</div>
+              </div>
+              <div class="meta-box">
+                <div class="meta-box-label">置顶状态</div>
+                <div class="meta-box-val">已置顶</div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <div class="meta-box"><div class="meta-box-label">创建时间</div><div class="meta-box-val">2026/09/12</div></div>
+                <div class="meta-box"><div class="meta-box-label">更新时间</div><div class="meta-box-val">10 分钟前</div></div>
+              </div>
+              <div class="callout callout-bad">
+                <span>❌</span>
+                <span><strong>纯冗余卡片：</strong>重复展示左栏和下栏已有信息，并拖垮 <code>sticky</code>。</span>
+              </div>
+            </div>
+
+            <!-- Card 6: Management -->
+            <div class="panel stack-sm">
+              <h3 class="section-title">项目管理</h3>
+              <div class="inset-box stack-xs">
+                <div style="font-size:12.5px;font-weight:500">项目已置顶</div>
+                <span class="btn btn-ghost btn-sm" style="width:fit-content">取消置顶</span>
+              </div>
+              <div class="inset-box stack-xs">
+                <div style="font-size:12.5px;font-weight:500">归档项目</div>
+                <span class="btn btn-ghost btn-sm" style="width:fit-content">归档项目</span>
+              </div>
+            </div>
+
+            <!-- Card 7: Danger -->
+            <div class="panel-danger stack-xs">
+              <h3 class="section-title" style="color:var(--danger-fg)">危险操作</h3>
+              <p class="section-hint" style="color:var(--danger-fg);opacity:0.85">解除会话、任务和记忆分组；不删本地文件。</p>
+              <span class="btn btn-danger-ghost btn-sm" style="width:fit-content">删除项目</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 8: Skills mixed into Settings -->
+        <div class="stack-sm">
+          <div class="panel row-between">
+            <div>
+              <h3 class="section-title">项目技能（混在设置页底部）</h3>
+              <p class="section-hint">查看当前项目提供的 xopc 技能与 Agents 兼容技能。</p>
+            </div>
+            <span class="btn btn-primary btn-sm">+ 添加技能 ▾</span>
+          </div>
+
+          <div id="beforeSkillsError" class="alert alert-danger" style="display:none">
+            <span>Project workspace is required (HTTP 409)</span>
+          </div>
+
+          <div id="beforeSkillsNormal" class="stack-sm">
+            <div class="alert alert-warning">
+              <div>
+                <div style="font-weight:600">发现 Agents 兼容技能</div>
+                <div>信任项目后才读取 .agents/skills（点完即消失，无法撤销）。</div>
+              </div>
+              <span class="btn btn-secondary btn-sm">信任项目</span>
+            </div>
+            <div class="skills-grid">
+              <div class="skill-card"><div class="skill-card-title">workspace-brief</div><div class="skill-card-desc">快速扫描代码仓结构与构建命令</div><span class="tag-pill tag-neutral" style="width:fit-content">项目技能</span></div>
+              <div class="skill-card"><div class="skill-card-title">release-check</div><div class="skill-card-desc">发布前检查 pnpm lock 与测试</div><span class="tag-pill tag-neutral" style="width:fit-content">项目技能</span></div>
+              <div class="skill-card"><div class="skill-card-title">dingtalk-doc</div><div class="skill-card-desc">钉钉在线文档读写</div><span class="tag-pill tag-neutral" style="width:fit-content">继承 · 全局</span></div>
+              <div class="skill-card" style="opacity:0.65;justify-content:center;align-items:center;text-align:center"><div class="skill-card-desc">…外加 23 张继承技能卡把设置页拉到极长</div></div>
+            </div>
+          </div>
+          <div class="callout callout-bad">
+            <span>❌</span>
+            <span><strong>职责混杂：</strong>技能是完整的资产/能力工作台，混在设置页底部既压垮设置页，又在无目录时直接弹 409 红框。</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== AFTER ==================== -->
+    <section id="paneAfter" class="app-frame">
+      <div class="frame-banner">
+        <div class="frame-banner-left">
+          <span class="tag-pill tag-after">改造后 · 极简方案（可点击切换 Tab）</span>
+          <span style="font-size:12px;color:var(--fg-muted)">设置 3 分组一屏搞定 · 技能独立 Tab</span>
+        </div>
+        <div id="afterAutosave" class="autosave-pill">
+          <span>自动保存</span>
+        </div>
+      </div>
+
+      <div class="project-topbar">
+        <div class="project-header-row">
+          <div class="project-breadcrumb">
+            <span class="project-icon">📁</span>
+            <span class="project-name-head" id="afterHeaderName">xopc</span>
+            <span id="afterArchivedBadge" class="tag-pill tag-neutral" style="display:none">已归档</span>
+          </div>
+          <div class="row">
+            <button class="btn btn-ghost btn-sm" id="afterPinBtn" onclick="toggleAfterPin()" title="在侧边栏置顶此项目">📌 已置顶</button>
+            <span class="btn btn-secondary btn-sm">新建任务</span>
+            <span class="btn btn-primary btn-sm">新建对话</span>
+          </div>
+        </div>
+
+        <!-- Clean Tab Bar: Business Tabs Left + Settings Separated Right -->
+        <div class="project-tabs-bar">
+          <div class="project-tabs">
+            <span class="project-tab">概览</span>
+            <span class="project-tab">任务</span>
+            <span class="project-tab">自动化</span>
+            <span class="project-tab">文件</span>
+            <span class="project-tab">笔记</span>
+            <span class="project-tab">对话</span>
+            <button id="afterTabSkills" class="project-tab clickable" onclick="setAfterTab('skills')">
+              <span>技能</span>
+              <span id="afterSkillsTabCount" class="project-tab-count">2</span>
+            </button>
+          </div>
+          <div class="project-tab-sep">
+            <button id="afterTabSettings" class="project-tab clickable active" onclick="setAfterTab('settings')">
+              <span>⚙ 设置</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="frame-body">
+        <!-- ===== AFTER TAB 1: SETTINGS (Ultra-Clean, 3 Groups, Fits in 1 Screen) ===== -->
+        <div id="afterPanelSettings" class="after-container">
+          <div class="callout callout-info" style="margin-top:0">
+            <span>👆</span>
+            <span><strong>顶栏导航分离：</strong>左侧为 7 个业务与资产 Tab（新增独立的<strong>「技能」</strong>Tab），最右侧用分割线隔开<strong>「⚙ 设置」</strong>，点击上方 Tab 可直接切换对比！</span>
+          </div>
+
+          <!-- Group 1: Basic Info (Name + Single Project Description) -->
+          <section>
+            <div class="after-group-header">
+              <span class="after-group-title">基本信息</span>
+              <span class="tag-pill tag-neutral" style="font-size:11px">编辑后自动保存</span>
+            </div>
+            <div class="after-list">
+              <div class="after-row">
+                <div class="field">
+                  <span class="field-label">项目名称</span>
+                  <input id="afterNameInput" class="input" value="xopc" oninput="onAfterEdit('name', this.value)" />
+                </div>
+              </div>
+              <div class="after-row">
+                <div class="field">
+                  <div class="field-label-row">
+                    <span class="field-label">项目说明</span>
+                    <span id="summaryMeter" class="char-meter">56 / 800 字</span>
+                  </div>
+                  <textarea id="afterSummaryInput" class="textarea" oninput="onAfterEdit('summary', this.value)">个人 AI 工作站（TypeScript + Node.js 26 + React 19 + Tailwind v4），整合网关、控制台与多 Agent 协作。</textarea>
+                  <span class="field-hint">用于项目列表、概览顶部方向，并作为 AI 对话的项目背景摘要。代码仓详细工程规范建议直接维护在目录的 <code style="font-family:var(--font-mono);font-size:11px">AGENTS.md</code> 中。</span>
+                </div>
+                <div class="callout callout-good">
+                  <span>✅</span>
+                  <span><strong>4 合 1 极致减法：</strong>彻底移除「智能体工作指引」，合并「列表描述 / 项目背景 / outcome」为唯一<strong>「项目说明」</strong>，同时注入内置与外部智能体。不再让用户纠结“写哪一个框”。</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Group 2: Execution & Workspace -->
+          <section>
+            <div class="after-group-header">
+              <span class="after-group-title">智能体与工作区</span>
+            </div>
+            <div class="after-list">
+              <!-- Default Agent -->
+              <div class="after-row">
+                <div class="after-row-inline">
+                  <div class="after-row-left">
+                    <div class="after-row-title">默认智能体</div>
+                    <div class="after-row-desc">在此项目下新建对话和任务时默认使用的智能体。</div>
+                  </div>
+                  <select id="afterAgentSelect" class="select" style="width:230px" onchange="onAfterSelectAgent(this.value)">
+                    <option value="">使用全局默认（主助手）</option>
+                    <option value="codex" selected>Codex · 外部编程运行时</option>
+                    <option value="claude">Claude Code · 外部编程运行时</option>
+                    <option value="coder">内置编程助手</option>
+                  </select>
+                </div>
+                <div id="afterQuickConnect" class="row" style="margin-top:10px">
+                  <span style="font-size:11.5px;color:var(--fg-subtle)">本机已检测到：</span>
+                  <button class="quick-pill" onclick="quickConnectDemo('Antigravity')">+ 接入 Antigravity 并设为默认</button>
+                </div>
+              </div>
+
+              <!-- Workspace Path -->
+              <div class="after-row">
+                <div class="after-row-inline" style="align-items:flex-start">
+                  <div class="after-row-left">
+                    <div class="row" style="gap:6px">
+                      <span class="after-row-title">项目工作区</span>
+                      <span id="afterWsBadge" class="tag-pill tag-neutral">固定目录</span>
+                    </div>
+                    <div id="afterWsPath" class="mono-path" style="margin-top:5px">/Users/micjoyce/develop/github/xopc</div>
+                    <div id="afterWsHint" class="field-hint" style="margin-top:3px">项目文件、技能与会话默认工作目录均绑定于此。</div>
+                  </div>
+                  <div class="row">
+                    <button class="btn btn-ghost btn-sm" onclick="copyText(document.getElementById('afterWsPath').textContent, '已复制工作区路径')">复制</button>
+                    <button id="afterOpenFinderBtn" class="btn btn-ghost btn-sm" onclick="showToast('已在访达中打开目录')">打开</button>
+                    <button class="btn btn-secondary btn-sm" onclick="openMigrateModal()">更改…</button>
+                  </div>
+                </div>
+
+                <!-- Scenario C: Managed Worktrees inline cleanup -->
+                <div id="afterWorktreeBox" class="alert alert-warning" style="display:none;margin-top:12px">
+                  <div>
+                    <div style="font-weight:600">存在 2 个活跃的托管 Worktree</div>
+                    <div>更改工作区或删除项目前，需要先清理关联的托管工作树（不影响主仓库已提交代码）。</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" onclick="cleanupWorktreesDemo()">查看并清理 (2)</button>
+                </div>
+              </div>
+
+              <!-- Workspace Trust -->
+              <div id="afterTrustRow" class="after-row">
+                <div class="after-row-inline">
+                  <div class="after-row-left">
+                    <div class="row" style="gap:6px">
+                      <span class="after-row-title">信任此工作区</span>
+                      <span id="afterTrustBadge" class="tag-pill" style="background:var(--success-soft);color:var(--success-fg)">已信任</span>
+                    </div>
+                    <div class="after-row-desc">允许加载目录内的 <code style="font-family:var(--font-mono);font-size:11px">AGENTS.md</code>、<code style="font-family:var(--font-mono);font-size:11px">.xopc/</code> 与 <code style="font-family:var(--font-mono);font-size:11px">.agents/skills</code>。</div>
+                  </div>
+                  <button id="afterTrustSwitch" class="switch on" role="switch" aria-checked="true" aria-label="信任此工作区" onclick="toggleTrust()"></button>
+                </div>
+                <div class="callout callout-good">
+                  <span>✅</span>
+                  <span><strong>安全能力归位：</strong>支持清晰查看与随时撤销工作区信任，不再藏在技能区单向隐藏。</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Group 3: Lifecycle & Danger Zone -->
+          <section>
+            <div class="after-group-header">
+              <span class="after-group-title">项目生命周期</span>
+            </div>
+            <div class="after-list">
+              <div class="after-row">
+                <div class="after-row-inline">
+                  <div class="after-row-left">
+                    <div class="after-row-title" id="afterArchiveTitle">归档此项目</div>
+                    <div class="after-row-desc" id="afterArchiveDesc">从活跃列表与侧边栏收起，历史对话、任务与本地文件均会保留，可随时恢复。</div>
+                  </div>
+                  <button id="afterArchiveBtn" class="btn btn-secondary btn-sm" onclick="toggleAfterArchive()">归档项目</button>
+                </div>
+              </div>
+              <div class="after-row" style="background:var(--danger-soft)">
+                <div class="after-row-inline">
+                  <div class="after-row-left">
+                    <div class="after-row-title" style="color:var(--danger-fg)">删除项目</div>
+                    <div class="after-row-desc" style="color:var(--danger-fg);opacity:0.86">仅解除会话、任务与自动化的项目归属，<strong>不会删除本地文件夹中的任何文件</strong>。</div>
+                  </div>
+                  <button class="btn btn-danger-ghost btn-sm" style="border:1px solid var(--danger-border)" onclick="openDeleteModal()">删除项目…</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Quiet Footer Meta -->
+          <footer class="footer-meta">
+            <div class="row" style="gap:4px">
+              <span>ID：</span>
+              <button class="copy-chip" onclick="copyText('38f73704-9021-4ac0-9ec9-7d605720f547', '已复制项目 ID')">38f73704…f547 ⎘</button>
+              <span>·</span>
+              <button class="copy-chip" onclick="copyText('xopc', '已复制 slug')">xopc ⎘</button>
+            </div>
+            <div>创建于 2026-09-12 · 更新于 10 分钟前</div>
+          </footer>
+        </div>
+
+        <!-- ===== AFTER TAB 2: DEDICATED SKILLS TAB ===== -->
+        <div id="afterPanelSkills" class="after-container" style="display:none">
+          <div class="row-between">
+            <div>
+              <h2 class="section-title" style="font-size:15px">项目技能</h2>
+              <p class="section-hint">管理当前项目专属技能（<code style="font-family:var(--font-mono);font-size:11px">.xopc/skills</code>）并排查会话可用性。</p>
+            </div>
+            <div id="afterSkillsActions" class="row">
+              <select id="afterDiagSelect" class="studio-select" style="height:30px;font-size:12px" onchange="onSessionDiagChange(this.value)">
+                <option value="">按会话排查可用性…</option>
+                <option value="s1">会话：重构项目设置 UI (Codex)</option>
+                <option value="s2">会话：排查网关路由 (主助手)</option>
+              </select>
+              <button class="btn btn-primary btn-sm" onclick="showToast('打开技能安装菜单：技能市场 / Git URL / 上传 ZIP')">+ 添加技能</button>
+            </div>
+          </div>
+
+          <!-- Scenario B: Friendly Empty State -->
+          <div id="afterSkillsNoWs" class="panel" style="display:none">
+            <div class="after-row-inline">
+              <div class="after-row-left">
+                <div class="after-row-title">尚未绑定固定项目目录</div>
+                <div class="after-row-desc">当前项目跟随默认智能体工作区，可正常使用全局与内置技能；如需为本项目安装专属技能，请先绑定本地文件夹。</div>
+              </div>
+              <button class="btn btn-primary btn-sm" onclick="openMigrateModal()">绑定文件夹…</button>
+            </div>
+            <div class="callout callout-good">
+              <span>✅</span>
+              <span><strong>无 409 红框报错：</strong>友好提示 + 一键绑定，同时下方依然可查看继承的全局技能。</span>
+            </div>
+          </div>
+
+          <!-- Local Skills -->
+          <section id="afterLocalSkillsSection">
+            <div class="after-group-header">
+              <span class="after-group-title">项目内技能 (2)</span>
+              <span id="skillsTrustHint" class="field-hint">工作区已信任 · 同时读取 .agents/skills</span>
+            </div>
+            <div class="after-list">
+              <div class="skill-row-item">
+                <div class="after-row-left">
+                  <div class="row" style="gap:6px">
+                    <span class="after-row-title">workspace-brief</span>
+                    <span class="tag-pill tag-neutral" style="font-size:11px">.xopc/skills</span>
+                    <span class="diag-badge tag-pill" style="display:none;background:var(--success-soft);color:var(--success-fg);font-size:11px">此会话可用</span>
+                  </div>
+                  <div class="after-row-desc">快速扫描代码仓结构与构建命令，沉淀项目上下文。</div>
+                </div>
+                <div class="row">
+                  <button class="btn btn-ghost btn-sm" onclick="showToast('预览 workspace-brief/SKILL.md')">查看</button>
+                  <button class="btn btn-danger-ghost btn-sm" onclick="openDeleteSkillModal('workspace-brief')">移除</button>
+                </div>
+              </div>
+
+              <div class="skill-row-item">
+                <div class="after-row-left">
+                  <div class="row" style="gap:6px">
+                    <span class="after-row-title">release-check</span>
+                    <span class="tag-pill tag-neutral" style="font-size:11px">.xopc/skills</span>
+                    <span class="diag-badge-warn tag-pill tag-warning" style="display:none;font-size:11px">依赖未满足</span>
+                  </div>
+                  <div class="after-row-desc">发布前检查 pnpm lock、token 生成与回归测试。</div>
+                </div>
+                <div class="row">
+                  <button class="btn btn-ghost btn-sm" onclick="showToast('预览 release-check/SKILL.md')">查看</button>
+                  <button class="btn btn-danger-ghost btn-sm" onclick="openDeleteSkillModal('release-check')">移除</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Collapsible Inherited Skills -->
+          <section>
+            <div class="after-list">
+              <button class="collapse-btn" onclick="toggleInherited()">
+                <span>继承的全局与内置技能（24 个 · 只读）</span>
+                <span id="inheritedChevron">展开 ▾</span>
+              </button>
+              <div id="inheritedBody" style="display:none;padding:12px 16px;border-top:1px solid var(--edge-subtle);background:var(--surface-grouped)">
+                <div class="row" style="gap:6px">
+                  <span class="tag-pill tag-neutral">dingtalk-doc</span>
+                  <span class="tag-pill tag-neutral">dingtalk-aitable</span>
+                  <span class="tag-pill tag-neutral">stitch-design</span>
+                  <span class="tag-pill tag-neutral">hyperframes</span>
+                  <span class="tag-pill tag-neutral">shadcn-ui</span>
+                  <span class="tag-pill tag-neutral">react-vite-dashboard</span>
+                  <span style="font-size:11.5px;color:var(--fg-subtle)">…其余 18 项</span>
+                </div>
+              </div>
+            </div>
+            <div class="callout callout-good">
+              <span>✅</span>
+              <span><strong>技能归位独立 Tab：</strong>不再污染「设置」页；支持完整安装、预览、按会话排查，继承技能默认折叠保持呼吸感；路由直接复用已有的 <code>/projects/:id/skills</code>。</span>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Complete Field & Module Audit Matrix -->
+  <section class="audit-section">
+    <div style="margin-bottom:10px;display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px">
+      <h2 style="margin:0;font-size:15px;font-weight:600">全量配置项去留清单（已采纳：移除工作指引 + 技能独立 Tab）</h2>
+      <span style="font-size:12px;color:var(--fg-subtle)">与 xopc 现有 AGENTS.md / Agent Profile / 协作规则 / 技能体系零重叠</span>
+    </div>
+    <div class="audit-table-wrap">
+      <table class="audit-table">
+        <thead>
+          <tr>
+            <th style="width:185px">配置项 / 模块</th>
+            <th style="width:110px">当前位置</th>
+            <th style="width:95px">最终决策</th>
+            <th>理由与处理方式</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>项目名称</strong> <code>name</code></td>
+            <td>设置 · 基础配置</td>
+            <td><span class="tag-pill decision-keep">保留</span></td>
+            <td>核心标识，自动保存。</td>
+          </tr>
+          <tr>
+            <td><strong>列表描述</strong> <code>description</code><br><strong>项目背景</strong> <code>brief</code><br><strong>目标结果</strong> <code>outcome</code></td>
+            <td>设置 2 框 + 隐藏字段</td>
+            <td><span class="tag-pill decision-merge">合并为 1 项</span></td>
+            <td>统一为唯一的<strong>「项目说明」</strong>：列表截断展示、概览顶部展示、内置与外部 Agent 统一读取，消除优先级打架。</td>
+          </tr>
+          <tr>
+            <td><strong>智能体工作指引</strong> <code>instructions</code></td>
+            <td>设置 · 说明与规则</td>
+            <td><span class="tag-pill decision-remove">彻底移除</span></td>
+            <td>与仓库 <code>AGENTS.md</code> / <code>CLAUDE.md</code>、Agent Profile 规则、用户协作规则及项目技能严重重叠，且外部 Agent 压根不读。老项目若历史有值，读取时优雅兜底合并。</td>
+          </tr>
+          <tr>
+            <td><strong>项目技能</strong> <code>.xopc/skills</code></td>
+            <td>混在设置页底部</td>
+            <td><span class="tag-pill decision-move">独立 Tab</span></td>
+            <td>拆出为独立一级 Tab（复用 <code>/projects/:id/skills</code>）；把 <code>⚙ 设置</code> 放导航最右侧与业务 Tab 轻量分隔。无目录时不报 409 红框，继承技能默认折叠。</td>
+          </tr>
+          <tr>
+            <td><strong>默认智能体</strong> <code>defaultAgentId</code></td>
+            <td>设置 · 基础配置</td>
+            <td><span class="tag-pill decision-keep">保留</span></td>
+            <td>决定新会话与任务路由；保留本机外部 Agent 一键接入（Cloud 模式隐藏）。</td>
+          </tr>
+          <tr>
+            <td><strong>项目工作区</strong> <code>workspaceRoot</code></td>
+            <td>设置 · 右栏</td>
+            <td><span class="tag-pill decision-keep">保留精简</span></td>
+            <td>紧凑行 + 更改弹窗；修正迁移文案如实告知会重绑空闲历史会话；存在托管 worktree 时内联提供清理入口。</td>
+          </tr>
+          <tr>
+            <td><strong>工作区信任</strong> <code>trust.json</code></td>
+            <td>藏在技能区（单向）</td>
+            <td><span class="tag-pill decision-move">上移补全</span></td>
+            <td>移入「智能体与工作区」分组，改为清晰可见的双向开关（信任 / 撤销）。</td>
+          </tr>
+          <tr>
+            <td><strong>状态</strong> <code>paused</code> 等 4 种多余态</td>
+            <td>设置下拉 + 后端</td>
+            <td><span class="tag-pill decision-remove">精简为 2 态</span></td>
+            <td>收口为<strong>活跃 ↔ 已归档</strong>，去掉表单里的状态下拉框，归档与删除统一放底部「项目生命周期」。</td>
+          </tr>
+          <tr>
+            <td><strong>顶部摘要卡</strong> / <strong>当前项目信息卡</strong> / <strong>置顶大卡片</strong></td>
+            <td>设置顶部与右栏</td>
+            <td><span class="tag-pill decision-remove">移除 / 降级</span></td>
+            <td>取消右栏与 3 张冗余卡片，置顶上移到项目顶栏轻图标，ID / slug / 时间沉到底部单行页脚。</td>
+          </tr>
+          <tr>
+            <td><code>ownerId</code> / <code>targetAt</code> / <code>scope</code> / <code>executionMode</code> / <code>successCriteria</code> / <code>nonGoals</code> / <code>health</code></td>
+            <td>仅后端 Schema</td>
+            <td><span class="tag-pill decision-remove">逐步清理</span></td>
+            <td>重型 PM 过度设计（前 4 项全仓库 0 处运行时消费），不进入项目设置。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Migrate Workspace Modal -->
+  <div id="migrateModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('migrateModal')">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <div class="section-title">更改项目工作区</div>
+        <p class="section-hint">切换固定项目目录，或改为跟随默认智能体的工作区。</p>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <span class="field-label">工作区模式</span>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <label class="inset-box" style="cursor:pointer;display:flex;gap:8px;align-items:flex-start">
+              <input type="radio" name="wsMode" value="fixed" checked onchange="onModalModeChange('fixed')" />
+              <span><strong style="font-size:12.5px;display:block">指定项目文件夹</strong><span class="field-hint">固定绑定，不随智能体切换改变</span></span>
+            </label>
+            <label class="inset-box" style="cursor:pointer;display:flex;gap:8px;align-items:flex-start">
+              <input type="radio" name="wsMode" value="follow" onchange="onModalModeChange('follow')" />
+              <span><strong style="font-size:12.5px;display:block">跟随默认智能体</strong><span class="field-hint">无专属目录，不安装项目技能</span></span>
+            </label>
+          </div>
+        </div>
+        <div id="modalPathField" class="field">
+          <span class="field-label">文件夹路径</span>
+          <input id="modalPathInput" class="input" style="font-family:var(--font-mono);font-size:12px" value="/Users/micjoyce/develop/github/xopc" />
+        </div>
+        <div class="alert alert-warning">
+          <span><strong>影响说明（如实对齐后端）：</strong>不会移动原目录文件。当前项目下<strong>空闲的历史本地会话将自动切换到新目录</strong>；若有运行中的对话或托管 worktree，需先停止或清理。</span>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" onclick="closeModal('migrateModal')">取消</button>
+        <button class="btn btn-primary" onclick="confirmMigrate()">确认更改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Project Modal -->
+  <div id="deleteModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('deleteModal')">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <div class="section-title">删除项目？</div>
+        <p class="section-hint">确定删除项目「<span id="deleteModalName">xopc</span>」？会话、任务和自动化会保留，但不再归属此项目；本地文件不会被删除。</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" onclick="closeModal('deleteModal')">取消</button>
+        <button class="btn btn-danger-solid" onclick="closeModal('deleteModal'); showToast('已模拟删除项目并返回项目列表')">确认删除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Skill Modal -->
+  <div id="deleteSkillModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('deleteSkillModal')">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <div class="section-title">移除项目技能？</div>
+        <p class="section-hint">确定从当前项目的 <code>.xopc/skills</code> 中移除「<span id="deleteSkillName"></span>」？这不会影响全局技能。</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" onclick="closeModal('deleteSkillModal')">取消</button>
+        <button class="btn btn-danger-solid" onclick="closeModal('deleteSkillModal'); showToast('已移除项目技能')">确认移除</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const SCENARIOS = {
+      coding: {
+        name: 'xopc',
+        agentValue: 'codex',
+        agentLabel: 'Codex (外部编程运行时)',
+        hasWorkspace: true,
+        workspacePath: '/Users/micjoyce/develop/github/xopc',
+        hasWorktrees: false,
+        description: '个人 AI 工作站，整合网关、React 控制台与多 Agent 协作。',
+        brief: 'TypeScript + Node.js 26 + React 19 + Tailwind v4。通过 pnpm 管理依赖，核心分为 src/ 与 web/。',
+        summary: '个人 AI 工作站（TypeScript + Node.js 26 + React 19 + Tailwind v4），整合网关、控制台与多 Agent 协作。',
+        instructions: '1. 严禁使用 npm，一律使用 pnpm。\n2. 新增认证 API 必须同步更新 lazy-bundles.ts。',
+      },
+      thinking: {
+        name: '2027 产品战略研究',
+        agentValue: '',
+        agentLabel: '使用全局默认（主助手）',
+        hasWorkspace: false,
+        workspacePath: '~/.xopc/workspace（智能体默认工作区）',
+        hasWorktrees: false,
+        description: '收集竞品动态、访谈笔记与季度路线图推演。',
+        brief: '聚焦一人公司工作台方向，持续沉淀行业洞察与路线决策。',
+        summary: '聚焦一人公司工作台方向，持续沉淀竞品动态、访谈笔记与季度路线决策。',
+        instructions: '输出分析时优先给出结论与反证，标注数据来源。',
+      },
+      worktree: {
+        name: 'xopc',
+        agentValue: 'codex',
+        agentLabel: 'Codex (外部编程运行时)',
+        hasWorkspace: true,
+        workspacePath: '/Users/micjoyce/develop/github/xopc',
+        hasWorktrees: true,
+        description: '个人 AI 工作站，整合网关、React 控制台与多 Agent 协作。',
+        brief: 'TypeScript + Node.js 26 + React 19 + Tailwind v4。当前有 2 个后台任务正在独立 worktree 中并行开发。',
+        summary: '个人 AI 工作站（TypeScript + Node.js 26 + React 19 + Tailwind v4），当前含 2 个并行开发任务。',
+        instructions: '1. 严禁使用 npm，一律使用 pnpm。\n2. 新增认证 API 必须同步更新 lazy-bundles.ts。',
+      }
+    };
+
+    let currentScenario = 'coding';
+    let afterTab = 'settings';
+    let isPinned = true;
+    let isArchived = false;
+    let isTrusted = true;
+    let inheritedOpen = false;
+    let autosaveTimer = null;
+
+    function setView(mode) {
+      const stage = document.getElementById('stage');
+      const before = document.getElementById('paneBefore');
+      const after = document.getElementById('paneAfter');
+      ['btnViewCompare', 'btnViewBefore', 'btnViewAfter'].forEach(id => document.getElementById(id).classList.remove('active'));
+      if (mode === 'compare') {
+        stage.classList.add('compare-grid');
+        before.style.display = '';
+        after.style.display = '';
+        document.getElementById('btnViewCompare').classList.add('active');
+      } else if (mode === 'before') {
+        stage.classList.remove('compare-grid');
+        before.style.display = '';
+        after.style.display = 'none';
+        document.getElementById('btnViewBefore').classList.add('active');
+      } else {
+        stage.classList.remove('compare-grid');
+        before.style.display = 'none';
+        after.style.display = '';
+        document.getElementById('btnViewAfter').classList.add('active');
+      }
+    }
+
+    function setAfterTab(tab) {
+      afterTab = tab;
+      document.getElementById('afterTabSettings').classList.toggle('active', tab === 'settings');
+      document.getElementById('afterTabSkills').classList.toggle('active', tab === 'skills');
+      document.getElementById('afterPanelSettings').style.display = tab === 'settings' ? 'flex' : 'none';
+      document.getElementById('afterPanelSkills').style.display = tab === 'skills' ? 'flex' : 'none';
+    }
+
+    function setScenario(key) {
+      currentScenario = key;
+      const s = SCENARIOS[key];
+
+      // Before
+      document.querySelectorAll('[data-bind="projectName"]').forEach(el => el.textContent = s.name);
+      document.querySelectorAll('[data-bind-val="projectName"]').forEach(el => el.value = s.name);
+      document.querySelectorAll('[data-bind="agentLabel"]').forEach(el => el.textContent = s.agentLabel);
+      document.querySelectorAll('[data-bind-text="description"]').forEach(el => el.value = s.description);
+      document.querySelectorAll('[data-bind-text="brief"]').forEach(el => el.value = s.brief);
+      document.querySelectorAll('[data-bind-text="instructions"]').forEach(el => el.value = s.instructions);
+      document.querySelector('[data-bind="workspaceModeBefore"]').textContent = s.hasWorkspace ? '使用指定项目文件夹' : '跟随当前默认智能体';
+      document.querySelector('[data-bind="workspacePathBefore"]').textContent = s.workspacePath;
+      document.getElementById('beforeSkillsError').style.display = s.hasWorkspace ? 'none' : 'flex';
+      document.getElementById('beforeSkillsNormal').style.display = s.hasWorkspace ? 'flex' : 'none';
+      document.getElementById('beforeWorktreeBlock').style.display = s.hasWorktrees ? 'flex' : 'none';
+
+      // After
+      document.getElementById('afterHeaderName').textContent = s.name;
+      document.getElementById('afterNameInput').value = s.name;
+      document.getElementById('afterSummaryInput').value = s.summary;
+      document.getElementById('afterAgentSelect').value = s.agentValue;
+      document.getElementById('afterWsBadge').textContent = s.hasWorkspace ? '固定目录' : '跟随智能体';
+      document.getElementById('afterWsPath').textContent = s.workspacePath;
+      document.getElementById('afterWsHint').textContent = s.hasWorkspace
+        ? '项目文件、技能与会话默认工作目录均绑定于此。'
+        : '不保存固定路径；切换默认智能体后将使用新智能体的工作区。';
+      document.getElementById('afterOpenFinderBtn').style.display = s.hasWorkspace ? '' : 'none';
+      document.getElementById('afterTrustRow').style.display = s.hasWorkspace ? '' : 'none';
+      document.getElementById('afterWorktreeBox').style.display = s.hasWorktrees ? 'flex' : 'none';
+
+      // After Skills Tab
+      document.getElementById('afterSkillsTabCount').textContent = s.hasWorkspace ? '2' : '0';
+      document.getElementById('afterSkillsNoWs').style.display = s.hasWorkspace ? 'none' : 'block';
+      document.getElementById('afterLocalSkillsSection').style.display = s.hasWorkspace ? 'block' : 'none';
+      document.getElementById('afterSkillsActions').style.display = s.hasWorkspace ? 'flex' : 'none';
+      document.getElementById('modalPathInput').value = s.hasWorkspace ? s.workspacePath : '/Users/micjoyce/projects/strategy-2027';
+
+      updateMeters();
+    }
+
+    function updateMeters() {
+      const sumLen = document.getElementById('afterSummaryInput').value.length;
+      const sumEl = document.getElementById('summaryMeter');
+      sumEl.textContent = `${sumLen} / 800 字`;
+      sumEl.classList.toggle('warn', sumLen > 650);
+    }
+
+    function triggerAutosave() {
+      const el = document.getElementById('afterAutosave');
+      el.className = 'autosave-pill saving';
+      el.innerHTML = '<span class="dot"></span><span>保存中…</span>';
+      clearTimeout(autosaveTimer);
+      autosaveTimer = setTimeout(() => {
+        el.className = 'autosave-pill saved';
+        el.innerHTML = '<span class="dot"></span><span>已自动保存</span>';
+        setTimeout(() => {
+          el.className = 'autosave-pill';
+          el.innerHTML = '<span>自动保存</span>';
+        }, 1800);
+      }, 450);
+    }
+
+    function onAfterEdit(field, val) {
+      if (field === 'name') {
+        document.getElementById('afterHeaderName').textContent = val.trim() || '未命名项目';
+      }
+      updateMeters();
+      triggerAutosave();
+    }
+
+    function onAfterSelectAgent(val) {
+      triggerAutosave();
+      showToast(val ? `已将默认智能体切换为 ${val}` : '已切换为全局默认智能体');
+    }
+
+    function quickConnectDemo(name) {
+      const select = document.getElementById('afterAgentSelect');
+      const opt = document.createElement('option');
+      opt.value = name.toLowerCase();
+      opt.textContent = `${name} · 外部编程运行时`;
+      select.appendChild(opt);
+      select.value = opt.value;
+      document.getElementById('afterQuickConnect').style.display = 'none';
+      triggerAutosave();
+      showToast(`已接入 ${name} 并设为项目默认智能体`);
+    }
+
+    function toggleAfterPin() {
+      isPinned = !isPinned;
+      document.getElementById('afterPinBtn').textContent = isPinned ? '📌 已置顶' : '📌 置顶';
+      showToast(isPinned ? '已在侧边栏置顶此项目' : '已取消置顶');
+    }
+
+    function toggleTrust() {
+      isTrusted = !isTrusted;
+      const sw = document.getElementById('afterTrustSwitch');
+      const badge = document.getElementById('afterTrustBadge');
+      const hint = document.getElementById('skillsTrustHint');
+      sw.classList.toggle('on', isTrusted);
+      sw.setAttribute('aria-checked', String(isTrusted));
+      if (isTrusted) {
+        badge.textContent = '已信任';
+        badge.style.background = 'var(--success-soft)';
+        badge.style.color = 'var(--success-fg)';
+        hint.textContent = '工作区已信任 · 同时读取 .agents/skills';
+      } else {
+        badge.textContent = '未信任';
+        badge.style.background = 'var(--warning-soft)';
+        badge.style.color = 'var(--warning-fg)';
+        hint.textContent = '工作区未信任 · 已跳过 .agents/skills（可在设置中开启）';
+      }
+      showToast(isTrusted ? '已信任此项目工作区' : '已撤销工作区信任');
+    }
+
+    function toggleInherited() {
+      inheritedOpen = !inheritedOpen;
+      document.getElementById('inheritedBody').style.display = inheritedOpen ? 'block' : 'none';
+      document.getElementById('inheritedChevron').textContent = inheritedOpen ? '收起 ▴' : '展开 ▾';
+    }
+
+    function onSessionDiagChange(val) {
+      document.querySelectorAll('.diag-badge, .diag-badge-warn').forEach(el => {
+        el.style.display = val ? 'inline-flex' : 'none';
+      });
+      if (val) showToast('已加载该会话的技能可用性诊断');
+    }
+
+    function toggleAfterArchive() {
+      isArchived = !isArchived;
+      document.getElementById('afterArchivedBadge').style.display = isArchived ? 'inline-flex' : 'none';
+      document.getElementById('afterArchiveTitle').textContent = isArchived ? '恢复归档项目' : '归档此项目';
+      document.getElementById('afterArchiveDesc').textContent = isArchived
+        ? '项目当前已归档。恢复后将重新显示在活跃列表与侧边栏中。'
+        : '从活跃列表与侧边栏收起，历史对话、任务与本地文件均会保留，可随时恢复。';
+      const btn = document.getElementById('afterArchiveBtn');
+      btn.textContent = isArchived ? '恢复项目' : '归档项目';
+      btn.className = isArchived ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+      showToast(isArchived ? '项目已归档' : '项目已恢复为活跃状态');
+    }
+
+    function cleanupWorktreesDemo() {
+      document.getElementById('afterWorktreeBox').style.display = 'none';
+      showToast('已清理 2 个托管 worktree，现在可安全更改工作区或删除项目');
+    }
+
+    function openMigrateModal() { document.getElementById('migrateModal').classList.add('open'); }
+    function openDeleteModal() {
+      document.getElementById('deleteModalName').textContent = document.getElementById('afterNameInput').value || '未命名项目';
+      document.getElementById('deleteModal').classList.add('open');
+    }
+    function openDeleteSkillModal(name) {
+      document.getElementById('deleteSkillName').textContent = name;
+      document.getElementById('deleteSkillModal').classList.add('open');
+    }
+    function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+    function onModalModeChange(mode) {
+      document.getElementById('modalPathField').style.display = mode === 'fixed' ? 'flex' : 'none';
+    }
+    function confirmMigrate() {
+      const mode = document.querySelector('input[name="wsMode"]:checked').value;
+      const path = document.getElementById('modalPathInput').value.trim();
+      if (mode === 'fixed' && path) {
+        SCENARIOS[currentScenario].hasWorkspace = true;
+        SCENARIOS[currentScenario].workspacePath = path;
+      } else {
+        SCENARIOS[currentScenario].hasWorkspace = false;
+        SCENARIOS[currentScenario].workspacePath = '~/.xopc/workspace（智能体默认工作区）';
+      }
+      setScenario(currentScenario);
+      closeModal('migrateModal');
+      showToast('工作区已更新，并已重绑空闲历史会话');
+    }
+
+    function toggleAnnotations() {
+      const btn = document.getElementById('btnAnnotations');
+      const hidden = document.body.classList.toggle('hide-annotations');
+      btn.classList.toggle('on', !hidden);
+      btn.querySelector('span').textContent = hidden ? '标注说明：关' : '标注说明：开';
+    }
+
+    function toggleTheme() {
+      const isDark = document.body.getAttribute('data-theme') === 'dark';
+      document.body.setAttribute('data-theme', isDark ? 'light' : 'dark');
+      document.getElementById('themeLabel').textContent = isDark ? '浅色模式' : '深色模式';
+    }
+
+    function copyText(text, label) {
+      navigator.clipboard?.writeText(text).catch(() => {});
+      showToast(label || '已复制');
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+    }
+
+    setScenario('coding');
+    setAfterTab('settings');
+  </script>
+</body>
+</html>

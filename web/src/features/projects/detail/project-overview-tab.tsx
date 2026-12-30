@@ -98,7 +98,7 @@ export function ProjectOverviewTab({
     return withDetailReturnTo(href, projectTabHref('overview'));
   };
 
-  const hasProjectContext = Boolean(project.outcome?.trim() || project.description?.trim() || project.brief?.trim());
+  const hasProjectContext = Boolean(project.description?.trim() || project.brief?.trim() || project.outcome?.trim());
   const briefProjectHref = (() => {
     const params = new URLSearchParams({
       projectId: project.id,
@@ -129,7 +129,7 @@ export function ProjectOverviewTab({
                   </span>
                 </div>
                 <p className="mt-2 max-w-3xl text-base font-medium leading-7 text-fg">
-                  {project.outcome || project.description || project.brief || pm.overview.directionFallback}
+                  {project.description || project.brief || project.outcome || pm.overview.directionFallback}
                 </p>
                 {!hasProjectContext ? (
                   <div className="mt-3">

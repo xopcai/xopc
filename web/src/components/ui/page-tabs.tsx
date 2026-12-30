@@ -15,6 +15,8 @@ export type PageTabItem<T extends string> = {
   badge?: string;
   suffix?: ReactNode;
   title?: string;
+  separatorBefore?: boolean;
+  pushEnd?: boolean;
 };
 
 export function PageTabs<T extends string>({
@@ -87,9 +89,9 @@ export function PageTabs<T extends string>({
       }}
     >
       <SlidingIndicator bounds={indicator} className={cn('rounded-lg', buttonClassName, selectedClassName)} />
-      {items.map(({ id, icon: Icon, label, count, badge, suffix, title }) => {
+      {items.map(({ id, icon: Icon, label, count, badge, suffix, title, separatorBefore, pushEnd }) => {
         const selected = id === activeTab;
-        return (
+        const button = (
           <button
             key={id}
             type="button"
@@ -104,6 +106,7 @@ export function PageTabs<T extends string>({
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
               interaction.press,
               selected ? selectedClassName : unselectedClassName,
+              !separatorBefore && pushEnd && 'ml-auto',
               buttonClassName,
             )}
             style={selected && indicator ? { backgroundColor: 'transparent', borderColor: 'transparent', boxShadow: 'none' } : undefined}
@@ -123,6 +126,15 @@ export function PageTabs<T extends string>({
             ) : null}
             {suffix}
           </button>
+        );
+        if (!separatorBefore) return button;
+        return (
+          <span
+            key={id}
+            className={cn('inline-flex shrink-0 items-center gap-1 border-l border-edge pl-2', pushEnd && 'ml-auto')}
+          >
+            {button}
+          </span>
         );
       })}
     </nav>

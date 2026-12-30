@@ -115,7 +115,7 @@ export function buildExternalWarmContextBrief(params: {
           ? `, link: ${productReferenceDeepLink({ kind: 'project', id: project.id })}`
           : '';
         const projectLines: string[] = [`Project: ${clip(project.name, 120)} (id: ${project.id}${projectLink})`];
-        const summary = clip(project.brief || project.description, 360);
+        const summary = clip(project.description || project.brief, 800);
         if (summary) projectLines.push(`Summary: ${summary}`);
         const outcome = clip(project.outcome, 200);
         if (outcome) projectLines.push(`Target outcome: ${outcome}`);

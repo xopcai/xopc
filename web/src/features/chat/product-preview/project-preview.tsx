@@ -142,7 +142,7 @@ export function ProjectPreview({
     }).format(new Date(value));
   };
   const updatedAt = dateLabel(project.lastActiveAt || project.updatedAt);
-  const goal = project.outcome || project.description || project.brief;
+  const goal = project.description || project.brief || project.outcome;
   const health = {
     unknown: zh ? '项目健康度尚未评估' : 'Project health not assessed',
     on_track: zh ? '进展正常' : 'On track',

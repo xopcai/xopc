@@ -628,7 +628,7 @@ export function registerSessionTools(
       if (input.projectId && projects && !project) {
         throw new CapabilityError('NOT_FOUND', `Project not found: ${input.projectId}`);
       }
-      if (project && project.status !== undefined && project.status !== 'active') {
+      if (project && project.status === 'archived') {
         throw new CapabilityError('INVALID_INPUT', 'Cannot create a session inside an archived project');
       }
       if (input.workingDirectory && input.projectId) {

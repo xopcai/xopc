@@ -180,6 +180,7 @@ export interface TuiProjectSummary {
   status: TuiProjectStatus;
   defaultAgentId?: string | null;
   workspaceRoot?: string;
+  description?: string;
   brief?: string;
   sessionCount?: number;
   taskCount?: number;

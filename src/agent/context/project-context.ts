@@ -198,19 +198,9 @@ export function formatActiveProjectContextForPrompt(input: {
     }
   }
 
-  const brief = truncateText(input.project.brief ?? input.project.description);
-  if (brief) {
-    lines.push('', '## Brief', brief);
-  }
-
-  const instructions = truncateText(input.project.instructions);
-  if (instructions) {
-    lines.push(
-      '',
-      '## Project Instructions',
-      'Follow these project-level instructions unless they conflict with higher-priority system, developer, safety, or direct user instructions.',
-      instructions,
-    );
+  const summary = truncateText(input.project.description?.trim() || input.project.brief?.trim());
+  if (summary) {
+    lines.push('', '## Brief', summary);
   }
 
   if (input.localApp) {

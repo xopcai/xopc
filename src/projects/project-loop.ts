@@ -154,7 +154,7 @@ export function buildProjectLoopOverview(input: {
     ?? blockedTasks[0]?.attention?.[0]
     ?? staleTasks[0]?.attention?.[0]
     ?? activeTasks[0]?.title
-    ?? (input.project.brief ? 'Open a new chat to continue from the project brief.' : undefined);
+    ?? (input.project.description || input.project.brief ? 'Open a new chat to continue from the project brief.' : undefined);
 
   const digestStatus =
     attentionItems.length > 0 ? 'attention'

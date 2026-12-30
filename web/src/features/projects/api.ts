@@ -196,6 +196,20 @@ export type ProjectActivityResponse = {
   hasMore: boolean;
 };
 
+export type ProjectExecutionEnvironment = {
+  id: string;
+  projectId?: string;
+  kind: ProjectExecutionMode;
+  status: 'creating' | 'ready' | 'error' | 'deleting' | 'deleted';
+  rootPath: string;
+  repositoryRoot?: string;
+  branchName?: string;
+  baseRef?: string;
+  lastError?: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
 export type ProjectListResponse = {
   ok: true;
   items: Project[];
@@ -265,23 +279,13 @@ export async function inferProjectDefaults(input: {
 }
 
 export async function createProject(input: {
-  autoUnderstand?: boolean;
   name?: string;
   description?: string;
   defaultAgentId?: string;
   workspaceRoot?: string;
   createWorkspaceRoot?: boolean;
   projectKind?: ProjectKindSelection;
-  executionMode?: ProjectExecutionMode;
   brief?: string;
-  instructions?: string;
-  outcome?: string;
-  successCriteria?: string[];
-  scope?: Record<string, unknown>;
-  nonGoals?: string[];
-  health?: ProjectHealth;
-  ownerId?: string;
-  targetAt?: number;
 }): Promise<Project> {
   const res = await fetchJson<{ ok: true; project: Project }>(apiUrl('/api/projects'), {
     method: 'POST',
@@ -293,7 +297,13 @@ export async function createProject(input: {
 
 export async function updateProject(
   id: string,
-  input: Partial<Pick<Project, 'name' | 'description' | 'status' | 'defaultAgentId' | 'workspaceRoot' | 'executionMode' | 'brief' | 'instructions' | 'outcome' | 'successCriteria' | 'scope' | 'nonGoals' | 'health' | 'ownerId' | 'targetAt'>> & {
+  input: {
+    name?: string;
+    description?: string | null;
+    status?: ProjectStatus;
+    defaultAgentId?: string | null;
+    workspaceRoot?: string | null;
+    brief?: string | null;
     createWorkspaceRoot?: boolean;
   },
   expectedVersion: number,
@@ -304,6 +314,19 @@ export async function updateProject(
     body: JSON.stringify({ ...input, expectedVersion }),
   });
   return res.project;
+}
+
+export async function fetchProjectEnvironments(projectId: string): Promise<ProjectExecutionEnvironment[]> {
+  const res = await fetchJson<{ ok: true; environments: ProjectExecutionEnvironment[] }>(
+    apiUrl(`/api/projects/${encodeURIComponent(projectId)}/environments`),
+  );
+  return res.environments;
+}
+
+export async function removeExecutionEnvironment(environmentId: string): Promise<void> {
+  await fetchJson(apiUrl(`/api/execution-environments/${encodeURIComponent(environmentId)}`), {
+    method: 'DELETE',
+  });
 }
 
 export async function relocateProjectWorkspace(
