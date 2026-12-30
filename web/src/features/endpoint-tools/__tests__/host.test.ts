@@ -214,7 +214,7 @@ describe('EndpointToolHost', () => {
       blockedReason: 'authentication',
       network: 'online',
     });
-    bindings[0]!.onAuthenticationFailed?.('Realtime endpoint authentication failed');
+    bindings[0].onAuthenticationFailed?.('Realtime endpoint authentication failed');
     await vi.waitFor(() => expect(registrations).toBe(2));
     expect(mocks.retryGatewayRealtime).toHaveBeenCalledOnce();
 

@@ -126,9 +126,13 @@ SectionEnd
 `);
 
       for (const nsi of [installerNsi, uninstallerNsi]) {
-        const compiled = spawnSync(tool.path, ['-WX', '-V2', nsi], {
+        const compiled = spawnSync(tool.path, ['-INPUTCHARSET', 'UTF8', '-WX', '-V2', nsi], {
           encoding: 'utf8',
-          env: { ...process.env, ...tool.env },
+          env: {
+            ...process.env,
+            ...tool.env,
+            LANG: process.env.LANG || 'en_US.UTF-8',
+          },
           timeout: 60_000,
         });
         expect(compiled.error).toBeUndefined();

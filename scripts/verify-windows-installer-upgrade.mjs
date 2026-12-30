@@ -59,7 +59,9 @@ LangString appClosing 1033 "Closing xopc"
 LangString appCannotBeClosed 1033 "Cannot close xopc"
 LangString uninstallFailed 1033 "Uninstall failed"
 ${body}`);
-  const result = run(tool.path, ['-WX', '-V2', source], { env: { ...process.env, ...tool.env } });
+  const result = run(tool.path, ['-INPUTCHARSET', 'UTF8', '-WX', '-V2', source], {
+    env: { ...process.env, ...tool.env, LANG: process.env.LANG || 'en_US.UTF-8' },
+  });
   assert.equal(result.status, 0, result.stdout + result.stderr);
 }
 function powershell(code, extraEnv = {}) {

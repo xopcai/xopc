@@ -288,8 +288,8 @@ describe('gateway realtime topic multiplexing', () => {
 
   it('wires checkHost to /api/health with cache: no-store without throwing on HTTP errors', async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce({ ok: true })
-      .mockResolvedValueOnce({ ok: false })
+      .mockResolvedValueOnce({ ok: true, headers: new Headers() })
+      .mockResolvedValueOnce({ ok: false, headers: new Headers() })
       .mockRejectedValueOnce(new Error('offline'));
     vi.stubGlobal('fetch', fetchMock);
 
