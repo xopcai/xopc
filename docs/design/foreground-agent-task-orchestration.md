@@ -143,7 +143,7 @@ Task contract 和 TaskRun receipt 仍分别是任务书与最终执行结论的�
 - 后台执行：`src/tasks/task-run-dispatcher.ts`、`src/gateway/service.ts`
 - 语音：`src/voice/realtime/agentEngine.ts`、`web/src/features/voice/realtime/`
 - 消息任务引用：`web/src/features/chat/product-delivery/`
-- Context：`src/gateway/session-context-summary.ts`、`web/src/features/chat/context/session-context-panel.tsx`
+- Context：`src/gateway/session-context/session-context-summary.ts`、`web/src/features/chat/context/session-context-panel.tsx`
 
 ## 11. 本次实现记录
 
