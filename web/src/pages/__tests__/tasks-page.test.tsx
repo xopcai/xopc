@@ -133,7 +133,7 @@ it('groups open tasks by status with collapsible sections and flattens single-st
     expect(container.textContent).toContain('Prepare weekly digest');
 
     const groupToggles = [...container.querySelectorAll<HTMLButtonElement>('section button[aria-expanded]')];
-    expect(groupToggles.map((button) => button.textContent)).toEqual(['Waiting for you1', 'Queued1']);
+    expect(groupToggles.map((button) => button.textContent)).toEqual(['Needs attention1', 'In progress1']);
 
     await act(async () => groupToggles[0].click());
     expect(groupToggles[0].getAttribute('aria-expanded')).toBe('false');
@@ -141,7 +141,7 @@ it('groups open tasks by status with collapsible sections and flattens single-st
     expect(container.textContent).toContain('Prepare weekly digest');
 
     const needsTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-      .find((tab) => tab.textContent?.includes('Waiting for you'))!;
+      .find((tab) => tab.textContent?.includes('Needs attention'))!;
     await act(async () => needsTab.click());
     expect(container.querySelectorAll('section button[aria-expanded]')).toHaveLength(0);
     expect(container.textContent).toContain('Review deployment checklist');

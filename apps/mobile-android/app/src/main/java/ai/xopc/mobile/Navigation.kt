@@ -243,6 +243,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onLoadMoreProgressTasks = gateway::loadMoreProgressTasks,
             onOpenProgressTask = gateway::openProgressTask,
             onProgressTaskCommand = gateway::commandProgressTask,
+            onResumeProgressTask = gateway::resumeProgressTask,
             onStartProgressTask = gateway::startProgressTask,
             onCreateTaskWithChat = gateway::createTaskWithChat,
             onLoadProgressProjects = gateway::loadProgressProjects,

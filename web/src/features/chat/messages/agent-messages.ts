@@ -23,6 +23,12 @@ import {
   dedupeAttachments,
   normalizeWireMedia,
 } from '@/features/chat/messages/wire-attachments';
+import type {
+  VoiceCallSummaryApprovalItem,
+  VoiceCallSummaryArtifactItem,
+  VoiceCallSummaryMetadata,
+  VoiceCallSummaryTaskItem,
+} from '@/features/voice/realtime/voice-call-summary-card';
 import { stripUserMessageForDisplay } from '@/features/chat/messages/wire-text-scrub';
 import { dedupeTaskTriggerMessages } from '@/features/chat/messages/task-trigger-messages';
 
@@ -124,6 +130,7 @@ export function mergeConsecutiveAssistantMessages(messages: Message[]): Message[
     // conversation bubble boundary.
     if (previous?.role === 'assistant'
       && !previous.taskResultDelivery && !m.taskResultDelivery
+      && !previous.voiceCallSummary && !m.voiceCallSummary
       && !previous.personalProvenance && !m.personalProvenance
       && !(m.startsNewBubble && previous.turnId !== m.turnId)) {
       const prev = { ...previous, content: mergeAssistantContentFragments(previous.content, m.content) };
@@ -503,6 +510,7 @@ function buildAssistantMessage(m: WireMessage, segmentId: string): Message {
         .map(res => res.data)
     : [];
   const taskResultDelivery = parseTaskResultDelivery(asRecord(m.metadata)?.taskResultDelivery);
+  const voiceCallSummary = parseVoiceCallSummary(asRecord(m.metadata)?.voiceCallSummary);
   const generatedMediaIds = Array.isArray(m.generatedMediaIds)
     ? m.generatedMediaIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
     : [];
@@ -519,6 +527,7 @@ function buildAssistantMessage(m: WireMessage, segmentId: string): Message {
     ...(generatedMediaIds.length > 0 ? { generatedMediaIds } : {}),
     ...(outcome ? { outcome } : {}),
     ...(taskResultDelivery ? { taskResultDelivery } : {}),
+    ...(voiceCallSummary ? { voiceCallSummary } : {}),
     ...(personalProvenance.success ? { personalProvenance: personalProvenance.data, startsNewBubble: true } : {}),
     ...(quickActions.length > 0 ? { quickActions } : {}),
     timestamp: typeof m.timestamp === 'number' ? m.timestamp : parseTs(m.timestamp),
@@ -530,6 +539,75 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null;
+}
+
+const VALID_VOICE_TASK_STATUS = new Set(['running', 'completed', 'failed', 'cancelled', 'suspended']);
+const VALID_VOICE_APPROVAL_DECISION = new Set(['approved', 'rejected', 'expired', 'pending']);
+
+function parseVoiceCallSummary(raw: unknown): VoiceCallSummaryMetadata | undefined {
+  const rec = asRecord(raw);
+  if (!rec || typeof rec.callId !== 'string' || !rec.callId.trim()
+    || typeof rec.durationMs !== 'number' || !Number.isFinite(rec.durationMs) || rec.durationMs < 0) {
+    return undefined;
+  }
+  const tasks: VoiceCallSummaryTaskItem[] = Array.isArray(rec.tasks)
+    ? rec.tasks
+        .map((item) => {
+          const t = asRecord(item);
+          if (!t || typeof t.taskId !== 'string' || !t.taskId.trim()
+            || typeof t.status !== 'string' || !VALID_VOICE_TASK_STATUS.has(t.status)) {
+            return null;
+          }
+          return {
+            taskId: t.taskId.trim(),
+            ...(typeof t.title === 'string' && t.title.trim() ? { title: t.title.trim() } : {}),
+            status: t.status as VoiceCallSummaryTaskItem['status'],
+          };
+        })
+        .filter((item): item is VoiceCallSummaryTaskItem => item !== null)
+    : [];
+  const approvals: VoiceCallSummaryApprovalItem[] = Array.isArray(rec.approvals)
+    ? rec.approvals
+        .map((item) => {
+          const a = asRecord(item);
+          if (!a || typeof a.requestId !== 'string' || !a.requestId.trim() || typeof a.title !== 'string' || !a.title.trim()
+            || typeof a.decision !== 'string' || !VALID_VOICE_APPROVAL_DECISION.has(a.decision)) {
+            return null;
+          }
+          return {
+            requestId: a.requestId.trim(),
+            title: a.title.trim(),
+            decision: a.decision as VoiceCallSummaryApprovalItem['decision'],
+            ...(a.riskLevel === 'low' || a.riskLevel === 'medium' || a.riskLevel === 'high' ? { riskLevel: a.riskLevel } : {}),
+          };
+        })
+        .filter((item): item is VoiceCallSummaryApprovalItem => item !== null)
+    : [];
+  const artifacts: VoiceCallSummaryArtifactItem[] = Array.isArray(rec.artifacts)
+    ? rec.artifacts
+        .map((item) => {
+          const a = asRecord(item);
+          if (!a || typeof a.artifactId !== 'string' || !a.artifactId.trim() || typeof a.title !== 'string' || !a.title.trim()) return null;
+          return {
+            artifactId: a.artifactId.trim(),
+            kind: typeof a.kind === 'string' && a.kind.trim() ? a.kind.trim() : 'summary',
+            title: a.title.trim(),
+          };
+        })
+        .filter((item): item is VoiceCallSummaryArtifactItem => item !== null)
+    : [];
+  const attachmentsCount = typeof rec.attachmentsCount === 'number' && Number.isFinite(rec.attachmentsCount) && rec.attachmentsCount > 0
+    ? Math.floor(rec.attachmentsCount)
+    : 0;
+  return {
+    callId: rec.callId.trim(),
+    durationMs: rec.durationMs,
+    ...(rec.language === 'zh' || rec.language === 'en' ? { language: rec.language } : {}),
+    tasks,
+    approvals,
+    artifacts,
+    attachmentsCount,
+  };
 }
 
 function normalizeReviewBlock(raw: unknown): ReviewContent | null {

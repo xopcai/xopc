@@ -333,8 +333,26 @@ extension GatewayClient {
         guard result.ok else { throw GatewayClientError.server("任务更新未完成") }
     }
 
-    func resolveTaskWait(taskID: String, waitID: String) async throws {
-        let body = try encoder.encode(TaskWaitResolveMutation(idempotencyKey: UUID().uuidString.lowercased()))
+    func followUpTask(id: String, instruction: String, agentID: String? = nil) async throws {
+        let body = try encoder.encode(TaskFollowUpMutation(
+            instruction: instruction, agentId: agentID, idempotencyKey: UUID().uuidString.lowercased()
+        ))
+        let result: TaskCommandAcknowledgement = try await request(
+            path: "/api/tasks/\(id)/follow-up", method: "POST", body: body
+        )
+        guard result.ok else { throw GatewayClientError.server("任务更新未完成") }
+    }
+
+    func resolveTaskWait(taskID: String, waitID: String, decision: String? = nil, note: String? = nil) async throws {
+        let resolution: TaskWaitResolutionPayload? = if decision != nil || note != nil {
+            TaskWaitResolutionPayload(decision: decision, note: note)
+        } else {
+            nil
+        }
+        let body = try encoder.encode(TaskWaitResolveMutation(
+            resolution: resolution,
+            idempotencyKey: UUID().uuidString.lowercased()
+        ))
         let result: TaskCommandAcknowledgement = try await request(
             path: "/api/tasks/\(taskID)/waits/\(waitID)/resolve", method: "POST", body: body
         )
@@ -1176,7 +1194,19 @@ private struct TaskCancelMutation: Encodable {
     let idempotencyKey: String
 }
 
+private struct TaskFollowUpMutation: Encodable {
+    let instruction: String
+    let agentId: String?
+    let idempotencyKey: String
+}
+
+private struct TaskWaitResolutionPayload: Encodable {
+    let decision: String?
+    let note: String?
+}
+
 private struct TaskWaitResolveMutation: Encodable {
+    let resolution: TaskWaitResolutionPayload?
     let idempotencyKey: String
 }
 

@@ -8,6 +8,7 @@ import {
   buildDefineTaskChatHref,
   CreateTaskDialog,
   DEFINE_TASK_SKILL_NAME,
+  deriveTaskTitleFromGoal,
 } from '../create-task-dialog';
 
 vi.mock('@/features/tasks/home-api', () => ({
@@ -25,14 +26,15 @@ function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: str
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-describe('CreateTaskDialog', () => {
+describe('CreateTaskDialog (Goal-First)', () => {
   afterEach(() => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     document.body.innerHTML = '';
   });
 
-  it('submits minimal task contract with start activation mode by default', async () => {
+  it('derives short titles from multi-sentence goals and submits expected output files', async () => {
+    expect(deriveTaskTitleFromGoal('调研 Fly.io 架构。并整理成对比文档')).toBe('调研 Fly.io 架构');
     vi.mocked(createTask).mockResolvedValue({} as never);
     const onOpenChange = vi.fn();
     const onCreated = vi.fn();
@@ -58,11 +60,17 @@ describe('CreateTaskDialog', () => {
       expect(dialog).not.toBeNull();
       expect(dialog?.textContent).toContain('核心产品');
 
-      const titleInput = document.body.querySelector<HTMLInputElement>('#new-task-title')!;
-      const bodyInput = document.body.querySelector<HTMLTextAreaElement>('#new-task-body')!;
+      const goalInput = document.body.querySelector<HTMLTextAreaElement>('#new-task-goal')!;
       await act(async () => {
-        setInputValue(titleInput, '重构新建任务弹窗');
-        setInputValue(bodyInput, '采用 Linear 轻画布风格');
+        setInputValue(goalInput, '重构新建任务弹窗。采用 Goal-First 极简设计');
+      });
+
+      const filesToggle = [...document.body.querySelectorAll('button')]
+        .find((button) => button.textContent?.includes('预期文件'))!;
+      await act(async () => filesToggle.click());
+      const filesInput = document.body.querySelector<HTMLInputElement>('#new-task-files')!;
+      await act(async () => {
+        setInputValue(filesInput, 'docs/spec.md, reports/out.csv');
       });
 
       const submitButton = document.body.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -71,13 +79,13 @@ describe('CreateTaskDialog', () => {
       expect(createTask).toHaveBeenCalledTimes(1);
       expect(createTask).toHaveBeenCalledWith(expect.objectContaining({
         title: '重构新建任务弹窗',
-        body: '采用 Linear 轻画布风格',
+        body: '重构新建任务弹窗。采用 Goal-First 极简设计',
         projectId: 'proj-1',
         priority: 'normal',
         activation: { mode: 'start' },
         contract: {
-          objective: '采用 Linear 轻画布风格',
-          expectedOutputs: [],
+          objective: '重构新建任务弹窗。采用 Goal-First 极简设计',
+          expectedOutputs: ['docs/spec.md', 'reports/out.csv'],
           constraints: [],
           outputDestinations: [],
         },
@@ -111,12 +119,12 @@ describe('CreateTaskDialog', () => {
         />,
       ));
 
-      const titleInput = document.body.querySelector<HTMLInputElement>('#new-task-title')!;
+      const goalInput = document.body.querySelector<HTMLTextAreaElement>('#new-task-goal')!;
       await act(async () => {
-        setInputValue(titleInput, 'Ship light canvas dialog');
+        setInputValue(goalInput, 'Ship light canvas dialog');
       });
       await act(async () => {
-        titleInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
+        goalInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
       });
 
       expect(createTask).toHaveBeenCalledTimes(1);
@@ -159,11 +167,9 @@ describe('CreateTaskDialog', () => {
         />,
       ));
 
-      const titleInput = document.body.querySelector<HTMLInputElement>('#new-task-title')!;
-      const bodyInput = document.body.querySelector<HTMLTextAreaElement>('#new-task-body')!;
+      const goalInput = document.body.querySelector<HTMLTextAreaElement>('#new-task-goal')!;
       await act(async () => {
-        setInputValue(titleInput, '重构认证模块');
-        setInputValue(bodyInput, '需要补齐端到端回归测试');
+        setInputValue(goalInput, '重构认证模块。需要补齐端到端回归测试');
       });
 
       const defineButton = [...document.body.querySelectorAll('button')]
@@ -174,7 +180,7 @@ describe('CreateTaskDialog', () => {
       expect(onOpenChange).toHaveBeenCalledWith(false);
       expect(onDefineInChat).toHaveBeenCalledWith({
         title: '重构认证模块',
-        body: '需要补齐端到端回归测试',
+        body: '重构认证模块。需要补齐端到端回归测试',
         projectId: 'proj-1',
         projectName: '核心产品',
         priority: 'normal',

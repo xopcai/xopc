@@ -16,7 +16,7 @@ export function browserActivityMessageId(rows: XopcChatRow[], runId?: string): s
 
 /** Progress and rich results need a readable container even before answer text exists. */
 export function chatNeedsWideBubble(row: XopcChatRow): boolean {
-  return !!row.executionActivity || (row.blocks || []).some((block: XopcChatBlock): boolean =>
+  return !!row.executionActivity || !!row.voiceCallSummary || (row.blocks || []).some((block: XopcChatBlock): boolean =>
     block.kind !== 'text' || block.presentation === 'narration')
     || (row.deliveries?.length || 0) > 0 || (row.a2uiUpdates?.length || 0) > 0 || (row.media?.length || 0) > 0
     || (row.refs?.length || 0) > 0 || (row.toolCalls?.length || 0) > 0 || !!row.outcome;
@@ -31,6 +31,7 @@ function copyPresentationRow(row: XopcChatRow): XopcChatRow {
     activityUpdatedAtMs: row.activityUpdatedAtMs, activityTools: row.activityTools?.slice(),
     liveStatus: row.liveStatus,
     executionActivity: row.executionActivity, runStatus: row.runStatus,
+    voiceCallSummary: row.voiceCallSummary,
     toolResultId: row.toolResultId, toolResultError: row.toolResultError, toolResultDetails: row.toolResultDetails };
 }
 
@@ -41,7 +42,7 @@ export function chatPresentationRows(history: XopcChatRow[], live: XopcChatRow |
   const sameTurn = !!tail?.turnId && tail.turnId === live?.turnId;
   const distinctTurn = !!tail?.turnId && !!live?.turnId && tail.turnId !== live.turnId;
   const hasGeneratedMedia = (tail?.generatedMediaIds?.length ?? 0) > 0;
-  const unfinishedTail = tail?.role === 'assistant' && !tail.outcome && !hasGeneratedMedia && !chatAnswerText(tail);
+  const unfinishedTail = tail?.role === 'assistant' && !tail.outcome && !tail.voiceCallSummary && !hasGeneratedMedia && !chatAnswerText(tail);
   if (live) {
     if (tail?.role === 'assistant' && !distinctTurn && (sameTurn || unfinishedTail)) {
       const saved = copyPresentationRow(tail);
@@ -68,7 +69,7 @@ export function chatPresentationRows(history: XopcChatRow[], live: XopcChatRow |
     }
     else rows.push({ id: 'live:' + runId, role: 'assistant', text: '', turnId: runId, live: true, executionActivity: true });
   }
-  return rows.filter((row: XopcChatRow): boolean => row.role !== 'assistant' || !!row.live
+  return rows.filter((row: XopcChatRow): boolean => row.role !== 'assistant' || !!row.live || !!row.voiceCallSummary
     || !!chatAnswerText(row) || (row.media || []).length > 0 || (row.deliveries || []).length > 0 || (row.a2uiUpdates?.length || 0) > 0
     || (row.generatedMediaIds?.length ?? 0) > 0
     || (row.outcome?.deliverables || []).length > 0 || !!chatStageStatus(row)

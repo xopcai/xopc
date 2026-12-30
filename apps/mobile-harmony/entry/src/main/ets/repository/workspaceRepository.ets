@@ -4,7 +4,7 @@ import { XopcDeviceCrypto } from '../service/deviceCrypto';
 import {
   XopcSection, XopcWorkspaceItem, XopcWorkspacePage, XopcTaskList, XopcProjectList,
   XopcAutomationList, XopcProjectResult, XopcAutomationResult,
-  XopcProjectWrite, XopcTaskCommandBody, XopcTaskResumeBody, XopcTaskCancelBody,
+  XopcProjectWrite, XopcTaskCommandBody, XopcTaskResumeBody, XopcTaskCancelBody, XopcTaskWaitResolveBody,
   XopcAutomationRuns, XopcAutomationRun, XopcAutomationRunResult, XopcMobileTaskDetailResult
 } from '../model/workspace';
 import { taskItem, taskDetailItem, projectItem, automationItem, newTask, scheduledAutomationPatch } from '../common/workspaceProtocol';
@@ -136,6 +136,12 @@ export class XopcWorkspaceRepository {
         await gatewaySession.request(path + '/cancel', 'POST', JSON.stringify(cancelBody));
         return;
       }
+      if (action.startsWith('resolve_wait:')) {
+        const waitId = action.slice('resolve_wait:'.length).trim();
+        if (!waitId) throw new Error('INVALID_ACTION');
+        await this.resolveTaskWait(item.id, waitId, idempotencyKey);
+        return;
+      }
       const command = taskCommand(item, action, agentId);
       const body: XopcTaskCommandBody = { idempotencyKey, expectedVersion: item.version, command, source: 'mobile' };
       await gatewaySession.request(path + '/commands', 'POST', JSON.stringify(body));
@@ -152,6 +158,17 @@ export class XopcWorkspaceRepository {
       const body = item.version > 0 ? JSON.stringify({ expectedRevision: item.version }) : '{}';
       await gatewaySession.request(path, 'DELETE', body, item.version > 0 ? idempotencyKey : '');
     } else throw new Error('INVALID_ACTION');
+  }
+
+  async resolveTaskWait(taskId: string, waitId: string, idempotencyKey: string, resolution?: Object): Promise<void> {
+    if (!taskId.trim() || !waitId.trim()) throw new Error('INVALID_ACTION');
+    const body: XopcTaskWaitResolveBody = { idempotencyKey };
+    if (resolution !== undefined) body.resolution = resolution;
+    await gatewaySession.request(
+      '/api/tasks/' + encodeURIComponent(taskId) + '/waits/' + encodeURIComponent(waitId) + '/resolve',
+      'POST',
+      JSON.stringify(body),
+    );
   }
 
   async retryTask(id: string): Promise<void> {

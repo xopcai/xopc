@@ -83,6 +83,7 @@ struct MessageBubble: View {
             || !message.scheduleProposals.isEmpty || !message.a2uiSurfaces.isEmpty
             || !message.chatPreviews.isEmpty || !message.mcpAppSurfaces.isEmpty
             || !message.memoryReceipts.isEmpty || message.replyTo != nil
+            || message.voiceCallSummary != nil
         {
             messageContent
         }
@@ -108,7 +109,11 @@ struct MessageBubble: View {
                         if let replyTo = message.replyTo {
                             quotedMessageBlock(replyTo)
                         }
-                        messageText
+                        if let voiceCallSummary = message.voiceCallSummary {
+                            VoiceCallSummaryCard(summary: voiceCallSummary)
+                        } else {
+                            messageText
+                        }
                         references
                         attachments
                         auxiliaryMessageBlocks
@@ -279,7 +284,7 @@ struct MessageBubble: View {
             || !message.resultLinks.isEmpty || !message.productResults.isEmpty
             || !message.scheduleProposals.isEmpty || !message.a2uiSurfaces.isEmpty
             || !message.chatPreviews.isEmpty || !message.mcpAppSurfaces.isEmpty
-            || !message.unavailableOutputs.isEmpty || showsPreview
+            || !message.unavailableOutputs.isEmpty || message.voiceCallSummary != nil || showsPreview
         {
             return maximumWidth
         }
@@ -331,7 +336,8 @@ struct MessageBubble: View {
     }
 
     private var usesDirectInlineSelection: Bool {
-        message.role == "assistant" && !showsPreview && !isActivelyStreamingAssistant && !message.text.isEmpty
+        message.role == "assistant" && !showsPreview && !isActivelyStreamingAssistant
+            && !message.text.isEmpty && message.voiceCallSummary == nil
     }
 
     private var showsAssistantFooterBar: Bool {

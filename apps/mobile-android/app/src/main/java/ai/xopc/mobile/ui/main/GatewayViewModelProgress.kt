@@ -145,6 +145,50 @@ suspend fun GatewayViewModel.resolveTaskConversation(taskId: String): String {
 
 fun GatewayViewModel.commandProgressTask(action: String) = runProgressTaskCommand(action, "")
 
+fun GatewayViewModel.resumeProgressTask(taskId: String) {
+  val current = mutableState.value
+  val gatewayId = current.profile?.gatewayId ?: return
+  if (current.progress.gatewayId != gatewayId || taskId in current.progress.resumingTaskIds) return
+  val task = current.progress.tasks.firstOrNull { it.id == taskId }
+    ?: current.progress.detailTask?.takeIf { it.id == taskId }
+    ?: return
+  val key = UUID.randomUUID().toString()
+  mutableState.update { state ->
+    state.copy(progress = state.progress.copy(
+      resumingTaskIds = state.progress.resumingTaskIds + taskId,
+      commandError = false,
+    ))
+  }
+  viewModelScope.launch {
+    try {
+      val updated = runInterruptible(Dispatchers.IO) { progressRepository.resumeTask(task, key) }
+      if (mutableState.value.profile?.gatewayId == gatewayId) {
+        mutableState.update { state ->
+          val progress = state.progress
+          val selected = if (progress.detailTaskId == updated.id) updated else progress.detailTask
+          state.copy(progress = progress.copy(
+            detailTask = selected,
+            tasks = progress.tasks.map { if (it.id == updated.id) updated else it },
+            resumingTaskIds = progress.resumingTaskIds - taskId,
+          ))
+        }
+      }
+    } catch (error: CancellationException) {
+      throw error
+    } catch (_: Exception) {
+      if (mutableState.value.profile?.gatewayId == gatewayId) {
+        mutableState.update { state ->
+          state.copy(progress = state.progress.copy(
+            resumingTaskIds = state.progress.resumingTaskIds - taskId,
+            commandError = true,
+          ))
+        }
+        refreshProgressTasks()
+      }
+    }
+  }
+}
+
 fun GatewayViewModel.startProgressTask(agentId: String) = runProgressTaskCommand("start", agentId)
 
 fun GatewayViewModel.loadProgressProjects() {

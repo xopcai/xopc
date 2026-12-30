@@ -27,4 +27,26 @@ describe('workspace mobile information architecture', () => {
     expect(workspace).toContain("$r('app.string.workspace_next_run')");
     expect(workspace).toContain("$r('app.string.recent_runs')");
   });
+
+  it('aligns task filters to the 4 mental groups, removes Closed wording, and simplifies detail actions', () => {
+    expect(workspace).toContain("key: 'attention', testId: 'tasks-filter-attention', label: $r('app.string.filter_attention')");
+    expect(workspace).toContain("key: 'in_progress', testId: 'tasks-filter-in_progress', label: $r('app.string.filter_in_progress')");
+    expect(workspace).toContain("key: 'completed', testId: 'tasks-filter-completed', label: $r('app.string.filter_completed')");
+    expect(workspace).toContain("key: 'all', testId: 'tasks-filter-all', label: $r('app.string.filter_all')");
+    expect(workspace).not.toContain("$r('app.string.filter_closed')");
+    expect(workspace).toContain("id('task-quick-resume-' + item.id)");
+    expect(workspace).toContain("id('task-quick-handle-' + item.id)");
+    expect(workspace).not.toContain(".id('task-adjust-status')");
+    expect(workspace).toContain(".id('task-cancel-direct')");
+
+    const taskHeader = readFileSync(new URL('../entry/src/main/ets/view/TaskChatHeader.ets', import.meta.url), 'utf8');
+    expect(taskHeader).toContain("SymbolGlyph($r('sys.symbol.info_circle'))");
+    expect(taskHeader).toContain(".id('task-chat-info')");
+    expect(taskHeader).toContain(".id('task-chat-menu-cancel')");
+    expect(taskHeader).toContain(".id('task-chat-menu-reopen')");
+
+    const collarChips = readFileSync(new URL('../entry/src/main/ets/view/ChatCollarChips.ets', import.meta.url), 'utf8');
+    expect(collarChips).toContain(".id('task-chat-action-tray')");
+    expect(collarChips).toContain(".id('task-chat-tray-action')");
+  });
 });

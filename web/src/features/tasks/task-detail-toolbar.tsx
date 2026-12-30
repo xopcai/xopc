@@ -1,6 +1,6 @@
 import type { TaskCommand } from '@xopcai/gateway-contract';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { CalendarClock, Eye, MessageSquare, MoreHorizontal, Pause, Play, RefreshCw, RotateCcw, SlidersHorizontal, Square, Trash2, XCircle } from 'lucide-react';
+import { CalendarClock, Eye, MessageSquare, MoreHorizontal, Pause, Play, RefreshCw, RotateCcw, SlidersHorizontal, Trash2, XCircle } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import type { Automation } from '@/features/automations/automation-api';
@@ -42,7 +42,6 @@ export interface TaskDetailToolbarProps {
   onDiscussWithPersonal: () => void;
   onOpenSchedule: () => void;
   onToggleInfo: () => void;
-  onCancelActiveRun: () => void;
   onRequestDelete: () => void;
 }
 
@@ -76,7 +75,6 @@ export function TaskDetailToolbar({
   onDiscussWithPersonal,
   onOpenSchedule,
   onToggleInfo,
-  onCancelActiveRun,
   onRequestDelete,
 }: TaskDetailToolbarProps) {
   const zh = language === 'zh';
@@ -253,16 +251,10 @@ export function TaskDetailToolbar({
                 </DropdownMenu.Item>
               ) : null}
               {hasSecondaryOverflowItems ? <DropdownMenu.Separator className="my-1 h-px bg-edge-subtle" /> : null}
-              {activeRun ? (
-                <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-danger outline-none hover:bg-surface-hover focus:bg-surface-hover" onSelect={onCancelActiveRun}>
-                  <Square className="size-3.5 shrink-0" aria-hidden />
-                  {copy.cancelActiveRun}
-                </DropdownMenu.Item>
-              ) : null}
               {!isTerminal ? (
                 <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-danger outline-none hover:bg-surface-hover focus:bg-surface-hover" onSelect={onCancelTask}>
                   <XCircle className="size-3.5 shrink-0" aria-hidden />
-                  {copy.cancelTask}
+                  {activeRun ? (zh ? '停止任务' : 'Stop task') : copy.cancelTask}
                 </DropdownMenu.Item>
               ) : null}
               <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-danger outline-none hover:bg-surface-hover focus:bg-surface-hover" onSelect={onRequestDelete} data-blocked={deleteBlocked || undefined}>

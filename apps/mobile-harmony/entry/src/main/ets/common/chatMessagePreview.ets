@@ -39,6 +39,7 @@ export function chatMessagePreviewLines(row: XopcChatRow): number {
 }
 
 export function chatMessageNeedsPreview(row: XopcChatRow): boolean {
+  if (row.voiceCallSummary) return false;
   if (row.role === 'assistant') {
     return markdownBlocks(chatAnswerText(row))
       .filter((block: XopcMarkdownBlock): boolean => block.kind !== 'image' && block.kind !== 'rule' && !!block.text)

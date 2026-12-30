@@ -176,7 +176,8 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
   onQuickSideChat: (() -> Unit)? = null,
   onQuickReadAloud: (() -> Unit)? = null,
   isReadingAloud: Boolean = false,
-  canReadAloud: Boolean = false) {
+  canReadAloud: Boolean = false,
+  onOpenTaskChat: ((String) -> Unit)? = null) {
   val pauseFollowing by rememberUpdatedState(onReading)
   val isUser = message.role == "user"
   val chat = LocalChatColors.current
@@ -258,7 +259,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       message.chatPreviews.size + message.mcpAppSurfaces.size +
       message.outcome?.artifacts.orEmpty().size
     val hasWideSyntax = remember(isUser, displayText) { !isUser && assistantWideText.containsMatchIn(displayText) }
-    val wideAssistant = !isUser && (showPreview || contentCount > 0 || message.outcome?.status == "failed" || hasWideSyntax)
+    val wideAssistant = !isUser && (showPreview || contentCount > 0 || message.voiceCallSummary != null || message.outcome?.status == "failed" || hasWideSyntax)
     val minimumWidth = if (isUser) when {
       voiceOnly -> 132.dp
       message.replyTo != null -> 200.dp
@@ -330,7 +331,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       else Color.Transparent
     } else bubbleColor
     val usesDirectInlineSelection = !isUser && !showPreview && !activeStreaming && !detailMode &&
-      message.text.isNotBlank() && actionsEnabled
+      message.voiceCallSummary == null && message.text.isNotBlank() && actionsEnabled
     val showsAssistantFooterBar = !isUser && !showPreview && !activeStreaming && !detailMode && actionsEnabled
     val longPressAction = if (actionsEnabled && !selectingText && !usesDirectInlineSelection) onMore else null
     Box(widthModifier.onGloballyPositioned { bubbleCoordinates = it }
@@ -450,7 +451,14 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         )
       }
       if (!isUser) MessageReferences(message.references, onOpenTarget)
-      if (message.text.isNotBlank()) {
+      if (!isUser && message.voiceCallSummary != null) {
+        VoiceCallSummaryCard(
+          summary = message.voiceCallSummary,
+          onOpenTaskChat = { taskId ->
+            onOpenTaskChat?.invoke(taskId) ?: onOpenTarget(ConversationTarget("task", taskId, ""))
+          },
+        )
+      } else if (message.text.isNotBlank()) {
         if (showPreview) MessageTextPreview(message.id, message.text,
           messagePreviewLineLimit(message.role), bubbleColor)
         else {

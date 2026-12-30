@@ -411,9 +411,28 @@ internal fun ChatComposerContextDock(
   chips: @Composable RowScope.() -> Unit,
   composer: @Composable () -> Unit,
   modifier: Modifier = Modifier,
+  showsTopTray: Boolean = false,
+  topTray: (@Composable () -> Unit)? = null,
 ) {
   val motionAllowed = rememberMotionAllowed()
   Column(modifier = modifier.fillMaxWidth()) {
+    if (topTray != null) {
+      AnimatedVisibility(
+        visible = showsTopTray,
+        enter = xopcExpandPanelEnter(motionAllowed, Alignment.Bottom),
+        exit = xopcExpandPanelExit(motionAllowed, Alignment.Bottom),
+        label = "chat-top-action-tray",
+      ) {
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ROOT_DOCK_HORIZONTAL_PADDING)
+            .padding(bottom = ROOT_DOCK_TOP_PADDING),
+        ) {
+          topTray()
+        }
+      }
+    }
     AnimatedVisibility(
       visible = showsCollar,
       enter = xopcExpandPanelEnter(motionAllowed, Alignment.Bottom),

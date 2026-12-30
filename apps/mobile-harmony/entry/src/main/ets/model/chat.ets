@@ -212,7 +212,33 @@ export interface XopcComposerReplyTarget {
   preview: string;
   mediaSummary?: string;
 }
-export interface XopcMessageMetadata { hiddenFromClient?: boolean; clientMessageId?: string; sourceContexts?: XopcHistorySource[]; turnOutcome?: XopcTurnOutcome; review?: XopcContentBlock; replyTo?: XopcMessageReplyTo; }
+export interface XopcVoiceCallSummaryTask {
+  taskId: string;
+  title?: string;
+  status: string;
+  tools?: string[];
+}
+export interface XopcVoiceCallSummaryApproval {
+  requestId: string;
+  title: string;
+  decision: string;
+  riskLevel?: string;
+}
+export interface XopcVoiceCallSummaryArtifact {
+  artifactId: string;
+  kind: string;
+  title: string;
+}
+export interface XopcVoiceCallSummary {
+  callId: string;
+  durationMs: number;
+  language?: string;
+  tasks: XopcVoiceCallSummaryTask[];
+  approvals: XopcVoiceCallSummaryApproval[];
+  artifacts: XopcVoiceCallSummaryArtifact[];
+  attachmentsCount: number;
+}
+export interface XopcMessageMetadata { hiddenFromClient?: boolean; clientMessageId?: string; sourceContexts?: XopcHistorySource[]; turnOutcome?: XopcTurnOutcome; review?: XopcContentBlock; replyTo?: XopcMessageReplyTo; voiceCallSummary?: Object; }
 export interface XopcHistoryToolCall { id?: string; name?: string; args?: Object; result?: Object; isError?: boolean; details?: Object; }
 export interface XopcOpenAiToolCall { id: string; function: XopcToolFunction; }
 export interface XopcToolFunction { name: string; arguments?: string; }
@@ -365,6 +391,7 @@ export interface XopcChatRow { id: string; role: string; text: string; thinking?
   activityTools?: XopcLiveActivityTool[]; activityUpdatedAtMs?: number; executionActivity?: boolean; runStatus?: string;
   liveStatus?: XopcLiveExecutionStatus;
   textSurface?: string;
+  voiceCallSummary?: XopcVoiceCallSummary;
 }
 export interface XopcDrawerProfile { profile?: XopcProfileFields; suggestedCallName?: string; }
 export interface XopcProfileFields { callName?: string; role?: string; }

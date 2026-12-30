@@ -74,6 +74,7 @@ export interface ClientHistoryMessage {
     replyTo?: MessageReplyTo;
     turnOutcome?: TurnOutcome;
     taskResultDelivery?: TaskResultDelivery;
+    voiceCallSummary?: Record<string, unknown>;
     personalProvenance?: ProactiveProvenance;
     quickActions?: SignalQuickAction[];
     clarificationChoice?: ClarificationChoiceReceipt;
@@ -839,9 +840,16 @@ function customRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessag
     const details = r.details as Record<string, unknown> | undefined;
     if (details?.role !== 'user' && details?.role !== 'assistant') return null;
     const content = typeof r.content === 'string' ? r.content : '';
+    const voiceCallSummary = customType === VOICE_CHAT_MESSAGE_TYPE
+      && details.source === 'call_summary'
+      && details.summary
+      && typeof details.summary === 'object'
+      ? (details.summary as Record<string, unknown>)
+      : undefined;
     return { ...entryMeta, role: details.role, kind: 'message', content, rawContent: content,
       ...(customType === VOICE_CHAT_MESSAGE_TYPE ? { startsNewBubble: true,
         turnId: `voice-publication:${String(details.publicationId ?? '')}` } : {}),
+      ...(voiceCallSummary ? { metadata: { voiceCallSummary } } : {}),
       timestamp: parseTimestampValue(typeof r.timestamp === 'string' || typeof r.timestamp === 'number' ? r.timestamp : undefined) };
   }
   const content = Array.isArray(r.content) || typeof r.content === 'string'

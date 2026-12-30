@@ -60,13 +60,12 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         add(attachment)
 
         XCTAssertTrue(app.navigationBars["编辑任务"].waitForNonExistence(timeout: 10))
-        app.buttons["task-chat-status"].tap()
+        let lifecycleMenu = app.buttons["task-detail-lifecycle-menu"]
+        if lifecycleMenu.waitForExistence(timeout: 5) {
+            lifecycleMenu.tap()
+        }
         let close = app.buttons["task-cancel"]
         XCTAssertTrue(close.waitForExistence(timeout: 5))
-        if !close.isHittable {
-            app.swipeUp()
-        }
-        XCTAssertTrue(close.isHittable, app.debugDescription)
         close.tap()
         let confirmClose = app.sheets.buttons["取消任务"]
         XCTAssertTrue(confirmClose.waitForExistence(timeout: 5), app.debugDescription)
@@ -74,7 +73,7 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         let reopen = app.buttons["task-primary-reopen"]
         XCTAssertTrue(reopen.waitForExistence(timeout: 12))
         reopen.tap()
-        XCTAssertTrue(app.buttons["task-chat-status"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["task-chat-edit"].waitForExistence(timeout: 12))
     }
 
     func testProjectNoteCreateAndOpenRoundTrip() {

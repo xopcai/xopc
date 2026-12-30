@@ -299,6 +299,7 @@ internal fun MainScreen(
   onLoadMoreProgressTasks: () -> Unit = {},
   onOpenProgressTask: (String) -> Unit = {},
   onProgressTaskCommand: (String) -> Unit = {},
+  onResumeProgressTask: (String) -> Unit = {},
   onStartProgressTask: (String) -> Unit = {},
   onCreateTaskWithChat: () -> Unit = {},
   onLoadProgressProjects: () -> Unit = {},
@@ -725,6 +726,7 @@ internal fun MainScreen(
     onAutomationRunAction = onAutomationRunAction,
     onOpenProgressTask = onOpenProgressTask, onProgressTaskSearchChange = onProgressTaskSearchChange,
     onProgressTaskCommand = onProgressTaskCommand,
+    onResumeProgressTask = onResumeProgressTask,
     onStartProgressTask = onStartProgressTask,
     onCreateTaskWithChat = onCreateTaskWithChat,
     onLoadProgressProjects = onLoadProgressProjects,
@@ -959,6 +961,7 @@ internal fun MainContent(
   onLoadMoreProgressTasks: () -> Unit = {},
   onOpenProgressTask: (String) -> Unit = {},
   onProgressTaskCommand: (String) -> Unit = {},
+  onResumeProgressTask: (String) -> Unit = {},
   onStartProgressTask: (String) -> Unit = {},
   onCreateTaskWithChat: () -> Unit = {},
   onLoadProgressProjects: () -> Unit = {},
@@ -1187,6 +1190,7 @@ internal fun MainContent(
     onLoadMoreProgressTasks = onLoadMoreProgressTasks,
     onOpenProgressTask = onOpenProgressTask,
     onProgressTaskCommand = onProgressTaskCommand,
+    onResumeProgressTask = onResumeProgressTask,
     onStartProgressTask = onStartProgressTask,
     onCreateTaskWithChat = onCreateTaskWithChat,
     onLoadProgressProjects = onLoadProgressProjects,
@@ -1404,6 +1408,7 @@ private class MainContentScope(
   val onLoadMoreProgressTasks: () -> Unit = {},
   val onOpenProgressTask: (String) -> Unit = {},
   val onProgressTaskCommand: (String) -> Unit = {},
+  val onResumeProgressTask: (String) -> Unit = {},
   val onStartProgressTask: (String) -> Unit = {},
   val onCreateTaskWithChat: () -> Unit = {},
   val onLoadProgressProjects: () -> Unit = {},
@@ -2751,9 +2756,10 @@ private class MainContentScope(
                 activeChatConnection.messages.isEmpty() &&
                 activeChatConnection.activeRunId == null
             }
-            val hasCollarContent = isTaskChatBottom || bottomContextStrip != null || sessionSideChats.isNotEmpty() || bottomDesktopTarget != null || showsDraftCollar || starterContextBinding != null
-            val hasAttentionContext = bottomContextStrip?.needsAttention == true || sideChatAttention || desktopTargetNeedsAttention || taskChatNeedsAttention || starterContextBinding != null
+            val hasCollarContent = (!isTaskChatBottom && (bottomContextStrip != null || showsDraftCollar)) || sessionSideChats.isNotEmpty() || bottomDesktopTarget != null || starterContextBinding != null
+            val hasAttentionContext = bottomContextStrip?.needsAttention == true || sideChatAttention || desktopTargetNeedsAttention || starterContextBinding != null
             val showCollar = hasCollarContent && (!imeVisible || hasAttentionContext)
+            val showTaskTray = isTaskChatBottom && (!imeVisible || taskChatNeedsAttention)
             val canUseChatSchedule = !isTaskChatBottom && !isAutomationBottom &&
               bottomSelectedSummary?.isLocalDraft != true &&
               activeChatConnection.selectedConversationId != null
@@ -2770,43 +2776,20 @@ private class MainContentScope(
             }
             ChatComposerContextDock(
               showsCollar = showCollar,
-              chips = {
-                if (isTaskChatBottom) {
-                  TaskDetailsTip(
-                    onOpen = { closeKeyboard(); taskDetailsOpen = true },
-                    status = activeTaskRecord?.displayStatus ?: activeChatConnection.context?.task?.status,
+              showsTopTray = showTaskTray,
+              topTray = if (isTaskChatBottom) {
+                {
+                  TaskChatActionTray(
+                    task = activeTaskRecord,
+                    fallbackStatus = activeChatConnection.context?.task?.status ?: activeChatConnection.taskWelcome?.status,
+                    busy = activeChatConnection.progress.commandBusy || activeChatConnection.progress.editBusy,
+                    onCommand = onProgressTaskCommand,
+                    onOpenDetails = { closeKeyboard(); taskDetailsOpen = true },
                   )
-                  val taskProjectName = activeChatConnection.context?.project?.title?.takeIf(String::isNotBlank)
-                    ?: activeChatConnection.progress.projects.firstOrNull { it.id == activeTaskRecord?.projectId }?.name?.takeIf(String::isNotBlank)
-                  if (!taskProjectName.isNullOrBlank()) {
-                    Surface(
-                      shape = CircleShape,
-                      color = MaterialTheme.colorScheme.surface,
-                      modifier = Modifier.heightIn(min = 32.dp),
-                    ) {
-                      Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                      ) {
-                        Icon(
-                          painter = painterResource(R.drawable.action_folder),
-                          contentDescription = null,
-                          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                          modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                          text = taskProjectName,
-                          style = MaterialTheme.typography.labelMedium,
-                          fontWeight = FontWeight.Medium,
-                          color = MaterialTheme.colorScheme.onSurface,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                      }
-                    }
-                  }
-                } else {
+                }
+              } else null,
+              chips = {
+                if (!isTaskChatBottom) {
                   if (bottomContextStrip != null) {
                     ChatContextStripBar(model = bottomContextStrip, onClick = {
                       closeKeyboard()
@@ -3346,6 +3329,8 @@ private class MainContentScope(
                         assistantOverviewAccess?.taskExternalActions?.let { TaskExternalActions(it, id, tid) }
                       } },
                       readAloudAction = readAloudAction,
+                      onOpenDetails = { closeKeyboard(); taskDetailsOpen = true },
+                      projectName = chatConn.context?.project?.title?.takeIf(String::isNotBlank),
                     )
                   }
                 },
@@ -3734,6 +3719,7 @@ private class MainContentScope(
                   onExit = ::popCurrentRoute,
                   onCloseDelivery = ::popCurrentRoute,
                   externalActions = assistantOverviewAccess?.taskExternalActions,
+                  onResumeTask = onResumeProgressTask,
                 )
               }
               is MobileRoute.NoteDetail, is MobileRoute.NoteEditor,

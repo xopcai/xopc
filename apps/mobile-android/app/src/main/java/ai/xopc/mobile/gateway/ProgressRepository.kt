@@ -131,6 +131,14 @@ class ProgressRepository(private val gateway: GatewaySession) {
     return parseTaskCreate(gateway.request("/api/tasks", "POST", request.toString()))
   }
 
+  fun resumeTask(task: ProgressTask, idempotencyKey: String): ProgressTask {
+    require(task.id.matches(ENTITY_ID) && task.version > 0) { "INVALID_TASK_COMMAND" }
+    val body = JSONObject().put("idempotencyKey", idempotencyKey).put("reason", "Resumed from mobile")
+    return postAndReloadTask(task.id, task.version, "/api/tasks/${task.id}/resume", body.toString()) { path, method, payload ->
+      gateway.request(path, method, payload)
+    }
+  }
+
   fun command(task: ProgressTask, action: String, idempotencyKey: String, agentId: String = ""): ProgressTask {
     require(task.id.matches(Regex("[A-Za-z0-9_-]{1,128}")) && task.version > 0) { "INVALID_TASK_COMMAND" }
     if (action == "stop_run") {

@@ -76,6 +76,7 @@ export interface XopcExecutor extends XopcTaskExecutorRef { kind: string; }
 export interface XopcTaskCommandBody { source?: string; idempotencyKey: string; expectedVersion: number; command: XopcTaskCommand; }
 export interface XopcTaskResumeBody { idempotencyKey?: string; reason?: string; instruction?: string; }
 export interface XopcTaskCancelBody { idempotencyKey?: string; reason?: string; }
+export interface XopcTaskWaitResolveBody { idempotencyKey?: string; resolution?: Object; }
 export interface XopcProject {
   id: string; name: string; description?: string; status: string; brief?: string; outcome?: string;
   defaultAgentId?: string; workspaceRoot?: string; executionMode?: string;

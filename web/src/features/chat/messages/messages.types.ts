@@ -1,6 +1,8 @@
 import type { AgentStreamRunStatus, AsyncHandleTrigger, ClarificationChoiceReceipt, MessageReplyTo, ProactiveProvenance, SignalQuickAction } from '@xopcai/gateway-contract';
 import type { AppContextEnvelope, TaskResultDelivery, ToolActivity, TurnOutcome, UserTurnDocument } from '@xopcai/gateway-contract';
 
+import type { VoiceCallSummaryMetadata } from '@/features/voice/realtime/voice-call-summary-card';
+
 /** Canonical chat message model for the web UI (gateway chat + embedded agent chat). */
 
 export type TextContent = {
@@ -177,6 +179,7 @@ export interface Message {
   /** Structured completion result for this run. */
   outcome?: TurnOutcome;
   taskResultDelivery?: TaskResultDelivery;
+  voiceCallSummary?: VoiceCallSummaryMetadata;
   personalProvenance?: ProactiveProvenance;
   quickActions?: SignalQuickAction[];
   contextRefs?: MessageContextRef[];

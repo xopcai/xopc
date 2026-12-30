@@ -83,6 +83,7 @@ data class ProgressUiState(
   val taskSearch: String = "",
   val commandBusy: Boolean = false,
   val commandError: Boolean = false,
+  val resumingTaskIds: Set<String> = emptySet(),
   val editBusy: Boolean = false,
   val editError: Boolean = false,
   val editSavedRevision: Int = 0,

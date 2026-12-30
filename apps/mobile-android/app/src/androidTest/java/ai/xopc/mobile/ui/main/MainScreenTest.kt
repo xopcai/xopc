@@ -1543,14 +1543,14 @@ class MainScreenTest {
     }
     composeTestRule.onNodeWithTag("secondary-bottom-surface").assertDoesNotExist()
     composeTestRule.onNodeWithTag("main-tab-dock").assertDoesNotExist()
-    val openTasks = composeTestRule.onNodeWithTag("progress-filter-open")
-    openTasks.performClick()
-    openTasks.assertIsSelected()
+    val attentionTasks = composeTestRule.onNodeWithTag("progress-filter-attention")
+    attentionTasks.performClick()
+    attentionTasks.assertIsSelected()
     val taskFilters = composeTestRule.onNodeWithTag("progress-task-filter-strip")
     taskFilters.performTouchInput { swipeLeft() }
-    composeTestRule.onNodeWithTag("progress-filter-attention").assertIsDisplayed().assertIsSelected()
+    composeTestRule.onNodeWithTag("progress-filter-in-progress").assertIsDisplayed().assertIsSelected()
     taskFilters.performTouchInput { swipeRight() }
-    openTasks.assertIsDisplayed().assertIsSelected()
+    attentionTasks.assertIsDisplayed().assertIsSelected()
   }
 
   @Test fun automationEditKeepsDraftAndRequiresDiscardConfirmation() {
@@ -1620,10 +1620,10 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("floating-tab-more").performClick()
     composeTestRule.onNodeWithTag("more-tasks").performClick()
     composeTestRule.onNodeWithTag("progress-workflows").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("progress-filter-open").performClick()
+    composeTestRule.onNodeWithTag("progress-filter-in-progress").performClick()
     composeTestRule.onNodeWithTag("progress-task-task-open").assertExists()
     composeTestRule.onNodeWithTag("progress-task-task-closed").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("progress-filter-closed").performClick()
+    composeTestRule.onNodeWithTag("progress-filter-completed").performClick()
     composeTestRule.onNodeWithTag("progress-task-task-open").assertDoesNotExist()
     composeTestRule.onNodeWithTag("progress-task-task-closed").assertExists()
     composeTestRule.onNodeWithTag("progress-task-task-closed").performClick()
@@ -1639,7 +1639,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("progress-task-refresh").assertDoesNotExist()
     composeTestRule.onNodeWithTag("progress-open-search-close").performClick()
     composeTestRule.onNodeWithTag("progress-task-search").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("progress-filter-closed").assertIsSelected()
+    composeTestRule.onNodeWithTag("progress-filter-completed").assertIsSelected()
     composeTestRule.waitUntil(5_000) { connection.progress.taskSearchText.isEmpty() && submitted.isEmpty() }
   }
 
