@@ -229,8 +229,11 @@ struct SpaceDragDropDock: View {
             Image(systemName: "bubble.left.and.bubble.right")
                 .font(.caption.weight(.semibold))
         case .notes:
-            Image(systemName: "note.text")
-                .font(.caption.weight(.semibold))
+            Image("ChatDockNotes")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 18, height: 18)
         case .automations:
             Image("MoreAutomations")
                 .renderingMode(.template)

@@ -584,12 +584,14 @@ export struct XopcBottomTabEditorSheet {
             appearance: this.assistant?.appearance ?? 'loopi',
             revision: this.assistant?.revision ?? 0,
           })
-        } else if (tab === 'conversations' || tab === 'automations' || tab === 'library' || tab === 'more') {
+        } else if (tab === 'conversations' || tab === 'notes' || tab === 'automations' || tab === 'library' || tab === 'more') {
           Image(tab === 'conversations'
             ? $r('app.media.chat_dock_conversations')
-            : tab === 'automations'
-              ? $r('app.media.more_automations')
-              : (tab === 'library' ? $r('app.media.chat_dock_library') : $r('app.media.chat_dock_more')))
+            : tab === 'notes'
+              ? $r('app.media.chat_dock_notes')
+              : tab === 'automations'
+                ? $r('app.media.more_automations')
+                : (tab === 'library' ? $r('app.media.chat_dock_library') : $r('app.media.chat_dock_more')))
             .width(20).height(20)
             .fillColor(this.selectedTab === tab || this.isExternalSlotHighlighted(tab)
               ? this.colors.accent
@@ -762,8 +764,8 @@ export struct XopcBottomTabEditorSheet {
           radius: 7,
         })
       } else if (this.dragKind === 'relocated-native' && this.dragNativeTab) {
-        if (this.dragNativeTab === 'library') {
-          Image($r('app.media.chat_dock_library'))
+        if (this.dragNativeTab === 'library' || this.dragNativeTab === 'notes') {
+          Image(this.dragNativeTab === 'notes' ? $r('app.media.chat_dock_notes') : $r('app.media.chat_dock_library'))
             .width(16).height(16)
             .fillColor(this.hoverRemoveZone ? this.colors.danger : this.colors.accent)
         } else {
@@ -772,8 +774,8 @@ export struct XopcBottomTabEditorSheet {
             .fontColor([this.hoverRemoveZone ? this.colors.danger : this.colors.accent])
         }
       } else if (this.dragKind === 'bar-tab' && this.dragBarTab) {
-        if (this.dragBarTab === 'library') {
-          Image($r('app.media.chat_dock_library'))
+        if (this.dragBarTab === 'library' || this.dragBarTab === 'notes') {
+          Image(this.dragBarTab === 'notes' ? $r('app.media.chat_dock_notes') : $r('app.media.chat_dock_library'))
             .width(16).height(16)
             .fillColor(this.hoverRemoveZone ? this.colors.danger : this.colors.accent)
         } else {
@@ -1045,8 +1047,8 @@ export struct XopcBottomTabEditorSheet {
       )
 
       Row() {
-        if (nativeTab === 'library') {
-          Image($r('app.media.chat_dock_library'))
+        if (nativeTab === 'library' || nativeTab === 'notes') {
+          Image(nativeTab === 'notes' ? $r('app.media.chat_dock_notes') : $r('app.media.chat_dock_library'))
             .width(17).height(17)
             .fillColor(this.colors.secondary)
         } else {

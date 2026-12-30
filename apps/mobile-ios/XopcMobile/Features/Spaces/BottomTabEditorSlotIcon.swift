@@ -15,7 +15,11 @@ struct BottomTabEditorSlotIcon: View {
         case .conversations:
             Image(systemName: selected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right").font(.caption.weight(.semibold))
         case .notes:
-            Image(systemName: "note.text").font(.caption.weight(.semibold))
+            Image("ChatDockNotes")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 19, height: 19)
         case .automations:
             Image("MoreAutomations")
                 .renderingMode(.template)
