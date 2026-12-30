@@ -41,6 +41,8 @@ import {
   getDomesticProviderPreset,
   getDomesticProviderPresetIds,
 } from '../../../providers/domestic-presets.js';
+import { clearUnboundCatalog } from '../../../providers/unbound-catalog.js';
+import { UNBOUND_BASE_URL } from '../../../providers/unbound.js';
 import { discoverProviderModels, isProviderApiDiscoverable } from '../../../providers/model-discovery.js';
 import { CredentialResolver } from '../../../auth/credentials.js';
 import { SessionConfigStore } from '../../../session/config-store.js';
@@ -95,6 +97,7 @@ function resolveExtensionIdForProvider(service: GatewayService, providerId: stri
 /** Effective LLM REST base URL for a provider (models.json overrides included). */
 function resolveProviderApiBaseUrl(providerId: string): string | undefined {
   const model = getModelRegistry().getAll().find((m) => m.provider === providerId);
+  if (!model && providerId === 'unbound') return UNBOUND_BASE_URL;
   if (!model?.baseUrl || model.baseUrl === EXTENSION_PROVIDER_BASE_URL) return undefined;
   return model.baseUrl;
 }
@@ -640,6 +643,7 @@ export function registerModelsRoutes(authenticated: Hono, deps: AuthenticatedRou
 
     try {
       await resolver.deleteProviderCredential(normalizedProvider);
+      if (normalizedProvider === 'unbound') clearUnboundCatalog();
       service.emit('provider.auth.changed', { provider: normalizedProvider, connected: false });
       if (loadModelsJson().config.providers?.[normalizedProvider]?.modelDiscovery?.enabled) refreshDiscoveredModels();
       return c.json({ ok: true, payload: { deleted: normalizedProvider } });
