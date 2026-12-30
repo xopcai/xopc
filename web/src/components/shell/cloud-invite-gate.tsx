@@ -6,6 +6,7 @@ import { BrandLogo } from '@/components/shell/brand-logo';
 import { PreferenceSelectFields } from '@/components/shell/preference-select-fields';
 import { Button } from '@/components/ui/button';
 import { messages } from '@/i18n/messages';
+import { localizeCloudAuthError } from '@/lib/cloud-auth-errors';
 import { redeemCloudInviteCode, submitCloudWaitlist } from '@/lib/cloud-mode';
 import { initGatewayFromWindow, useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -46,19 +47,14 @@ export function CloudInviteGate() {
     try {
       const result = await redeemCloudInviteCode(cleaned);
       if (!result.ok) {
-        const localized =
-          result.errorCode === 'invite_not_found'
-            ? (zh ? '邀请码无效或已停用，请核对后重试。' : 'Invalid or inactive invite code.')
-            : result.errorCode === 'invite_expired'
-              ? (zh ? '该邀请码已过期。' : 'This invite code has expired.')
-              : result.errorCode === 'invite_exhausted'
-                ? (zh ? '该邀请码已被使用完毕。' : 'This invite code has already been used.')
-                : result.errorCode === 'invite_email_mismatch'
-                  ? (zh ? '该邀请码已绑定其他邮箱，请切换对应账号。' : 'This invite code is reserved for another email address.')
-                  : result.errorCode === 'invite_rate_limited'
-                    ? (zh ? '尝试次数过多，请稍后再试。' : 'Too many attempts. Please try again later.')
-                    : (result.message || (zh ? '激活失败，请重试。' : 'Failed to redeem invite code.'));
-        setError(localized);
+        setError(
+          localizeCloudAuthError({
+            code: result.errorCode,
+            message: result.message,
+            zh,
+            fallback: { zh: '激活失败，请重试。', en: 'Failed to redeem invite code.' },
+          }),
+        );
         return;
       }
       await initGatewayFromWindow();
@@ -76,7 +72,13 @@ export function CloudInviteGate() {
     try {
       const result = await submitCloudWaitlist(waitlistNote);
       if (!result.ok) {
-        setError(result.message || (zh ? '提交申请失败，请稍后重试。' : 'Failed to submit early-access request.'));
+        setError(
+          localizeCloudAuthError({
+            message: result.message,
+            zh,
+            fallback: { zh: '提交申请失败，请稍后重试。', en: 'Failed to submit early-access request.' },
+          }),
+        );
         return;
       }
       setWaitlistSubmitted(true);

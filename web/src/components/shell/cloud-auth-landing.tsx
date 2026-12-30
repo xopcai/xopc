@@ -6,6 +6,7 @@ import { BrandLogo } from '@/components/shell/brand-logo';
 import { PreferenceSelectFields } from '@/components/shell/preference-select-fields';
 import { Button } from '@/components/ui/button';
 import { messages } from '@/i18n/messages';
+import { extractAuthApiError, localizeCloudAuthError } from '@/lib/cloud-auth-errors';
 import {
   fetchCloudAuthProviders,
   redeemCloudInviteCode,
@@ -32,24 +33,12 @@ function bufferToBase64Url(buf: ArrayBuffer): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function localizeInviteError(code: string | undefined, fallback: string | undefined, zh: boolean): string {
-  if (code === 'invite_not_found' || code === 'invalid_invite_code') {
-    return zh ? '邀请码无效或已停用，请核对后重试。' : 'Invalid or inactive invite code.';
-  }
-  if (code === 'invite_expired') {
-    return zh ? '该邀请码已过期。' : 'This invite code has expired.';
-  }
-  if (code === 'invite_exhausted') {
-    return zh ? '该邀请码已被使用完毕。' : 'This invite code has already been used.';
-  }
-  if (code === 'invite_email_mismatch') {
-    return zh ? '该邀请码已绑定其他邮箱，请使用对应邮箱。' : 'This invite code is reserved for another email address.';
-  }
-  if (code === 'invite_rate_limited' || code === 'rate_limited') {
-    return zh ? '尝试次数过多，请稍后再试。' : 'Too many attempts. Please try again later.';
-  }
-  return fallback || (zh ? '请求失败，请稍后重试。' : 'Request failed. Please try again.');
-}
+type AuthErrorState = {
+  code?: string | null;
+  message?: string | null;
+  status?: number;
+  fallback?: { zh: string; en: string };
+};
 
 function ProviderIcon({ provider }: { provider: CloudSocialProvider }) {
   if (provider === 'apple') {
@@ -111,7 +100,8 @@ export function CloudAuthLanding() {
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(null);
   const [revokedReason, setRevokedReason] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<AuthErrorState | null>(null);
+  const error = errorState ? localizeCloudAuthError({ ...errorState, zh }) : null;
 
   const otpRefs = useRef<Array<HTMLInputElement | null>>([]);
   const inviteInputRef = useRef<HTMLInputElement | null>(null);
@@ -156,7 +146,7 @@ export function CloudAuthLanding() {
 
   const otpCode = otpDigits.join('');
 
-  const sendDirectOtp = async (targetEmail: string): Promise<void> => {
+  const sendDirectOtp = async (targetEmail: string): Promise<AuthErrorState | null> => {
     const res = await fetch('/api/auth/email-otp/send-verification-otp', {
       method: 'POST',
       credentials: 'same-origin',
@@ -164,9 +154,15 @@ export function CloudAuthLanding() {
       body: JSON.stringify({ email: targetEmail, type: 'sign-in' }),
     });
     if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as { message?: string } | null;
-      throw new Error(body?.message || (zh ? '验证码发送失败，请稍后重试' : 'Failed to send verification code'));
+      const parsed = extractAuthApiError(await res.json().catch(() => null));
+      return {
+        code: parsed.code,
+        message: parsed.message,
+        status: res.status,
+        fallback: { zh: '验证码发送失败，请稍后重试。', en: 'Failed to send verification code.' },
+      };
     }
+    return null;
   };
 
   const resetToEmailEntry = () => {
@@ -176,7 +172,7 @@ export function CloudAuthLanding() {
     setInviteExpanded(false);
     setPendingInviteCode(null);
     setRevokedReason(null);
-    setError(null);
+    setErrorState(null);
   };
 
   const handleEmailContinue = async (event: FormEvent) => {
@@ -185,7 +181,7 @@ export function CloudAuthLanding() {
     if (!trimmed) return;
     setEmail(trimmed);
     setBusy('email-entry');
-    setError(null);
+    setErrorState(null);
     setInviteExpanded(false);
     setPendingInviteCode(null);
     try {
@@ -193,13 +189,23 @@ export function CloudAuthLanding() {
       if (!result.ok) {
         // Fallback for older cloud-edge instances that have not yet deployed `/api/cloud/auth/email-entry`.
         if (result.status === 404) {
-          await sendDirectOtp(trimmed);
+          const directErr = await sendDirectOtp(trimmed);
+          if (directErr) {
+            setErrorState(directErr);
+            return;
+          }
           setOtpDigits(['', '', '', '', '', '']);
           setResendCooldown(60);
           setStep('otp');
           return;
         }
-        throw new Error(localizeInviteError(result.errorCode, result.message, zh));
+        setErrorState({
+          code: result.errorCode,
+          message: result.message,
+          status: result.status,
+          fallback: { zh: '请求失败，请稍后重试。', en: 'Request failed. Please try again.' },
+        });
+        return;
       }
 
       if (result.action === 'otp_sent') {
@@ -217,7 +223,10 @@ export function CloudAuthLanding() {
         setStep('request');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : (zh ? '请求失败，请稍后重试' : 'Request failed'));
+      setErrorState({
+        message: err instanceof Error ? err.message : undefined,
+        fallback: { zh: '网络异常，请稍后重试。', en: 'Network error. Please try again.' },
+      });
     } finally {
       setBusy(null);
     }
@@ -226,19 +235,34 @@ export function CloudAuthLanding() {
   const handleResendOtp = async () => {
     if (resendCooldown > 0 || busy !== null) return;
     setBusy('otp-resend');
-    setError(null);
+    setErrorState(null);
     try {
       if (pendingInviteCode) {
         const res = await requestCloudEmailEntry(email.trim(), pendingInviteCode);
-        if (!res.ok) throw new Error(localizeInviteError(res.errorCode, res.message, zh));
+        if (!res.ok) {
+          setErrorState({
+            code: res.errorCode,
+            message: res.message,
+            status: res.status,
+            fallback: { zh: '重新发送失败，请稍后重试。', en: 'Failed to resend code.' },
+          });
+          return;
+        }
       } else {
-        await sendDirectOtp(email.trim());
+        const directErr = await sendDirectOtp(email.trim());
+        if (directErr) {
+          setErrorState(directErr);
+          return;
+        }
       }
       setOtpDigits(['', '', '', '', '', '']);
       setResendCooldown(60);
       otpRefs.current[0]?.focus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : (zh ? '重新发送失败，请稍后重试' : 'Failed to resend code'));
+      setErrorState({
+        message: err instanceof Error ? err.message : undefined,
+        fallback: { zh: '重新发送失败，请稍后重试。', en: 'Failed to resend code.' },
+      });
     } finally {
       setBusy(null);
     }
@@ -249,7 +273,7 @@ export function CloudAuthLanding() {
     const trimmedEmail = email.trim();
     if (!trimmedEmail || otpCode.length < 6) return;
     setBusy('otp-verify');
-    setError(null);
+    setErrorState(null);
     try {
       const res = await fetch('/api/auth/sign-in/email-otp', {
         method: 'POST',
@@ -258,19 +282,42 @@ export function CloudAuthLanding() {
         body: JSON.stringify({ email: trimmedEmail, otp: otpCode }),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(body?.message || (zh ? '验证码无效或已过期' : 'Invalid or expired code'));
+        const parsed = extractAuthApiError(await res.json().catch(() => null));
+        const upperCode = parsed.code?.trim().toUpperCase() ?? '';
+        const lowerMsg = parsed.message?.toLowerCase() ?? '';
+        if (
+          upperCode === 'TOO_MANY_ATTEMPTS'
+          || upperCode === 'OTP_EXPIRED'
+          || lowerMsg.includes('too many attempts')
+          || lowerMsg.includes('otp expired')
+        ) {
+          setOtpDigits(['', '', '', '', '', '']);
+        }
+        setErrorState({
+          code: parsed.code,
+          message: parsed.message,
+          status: res.status,
+          fallback: { zh: '验证码无效或已过期，请核对后重试。', en: 'Invalid or expired verification code.' },
+        });
+        return;
       }
       if (pendingInviteCode) {
         const redeemed = await redeemCloudInviteCode(pendingInviteCode);
         if (!redeemed.ok) {
-          setError(localizeInviteError(redeemed.errorCode, redeemed.message, zh));
+          setErrorState({
+            code: redeemed.errorCode,
+            message: redeemed.message,
+            fallback: { zh: '邀请码激活失败，请重试。', en: 'Failed to redeem invite code.' },
+          });
         }
         setPendingInviteCode(null);
       }
       await initGatewayFromWindow();
     } catch (err) {
-      setError(err instanceof Error ? err.message : (zh ? '登录失败，请重试' : 'Sign-in failed'));
+      setErrorState({
+        message: err instanceof Error ? err.message : undefined,
+        fallback: { zh: '登录失败，请稍后重试。', en: 'Sign-in failed. Please try again.' },
+      });
     } finally {
       setBusy(null);
     }
@@ -281,11 +328,16 @@ export function CloudAuthLanding() {
     const trimmedEmail = email.trim().toLowerCase();
     if (!trimmedEmail) return;
     setBusy('waitlist');
-    setError(null);
+    setErrorState(null);
     try {
       const res = await submitPublicCloudWaitlist(trimmedEmail, waitlistNote);
       if (!res.ok) {
-        throw new Error(localizeInviteError(res.errorCode, res.message, zh));
+        setErrorState({
+          code: res.errorCode,
+          message: res.message,
+          fallback: { zh: '提交申请失败，请稍后重试。', en: 'Failed to submit request.' },
+        });
+        return;
       }
       if (res.status === 'allowed' || res.status === 'approved') {
         const next = await requestCloudEmailEntry(trimmedEmail);
@@ -299,7 +351,10 @@ export function CloudAuthLanding() {
       setInviteExpanded(false);
       setStep(res.status === 'rejected' ? 'rejected' : 'pending');
     } catch (err) {
-      setError(err instanceof Error ? err.message : (zh ? '提交申请失败，请稍后重试' : 'Failed to submit request'));
+      setErrorState({
+        message: err instanceof Error ? err.message : undefined,
+        fallback: { zh: '提交申请失败，请稍后重试。', en: 'Failed to submit request.' },
+      });
     } finally {
       setBusy(null);
     }
@@ -311,11 +366,17 @@ export function CloudAuthLanding() {
     const trimmedEmail = email.trim().toLowerCase();
     if (!cleaned || !trimmedEmail) return;
     setBusy('invite-check');
-    setError(null);
+    setErrorState(null);
     try {
       const res = await requestCloudEmailEntry(trimmedEmail, cleaned);
       if (!res.ok) {
-        throw new Error(localizeInviteError(res.errorCode, res.message, zh));
+        setErrorState({
+          code: res.errorCode,
+          message: res.message,
+          status: res.status,
+          fallback: { zh: '邀请码无效，请核对后重试。', en: 'Invalid invite code.' },
+        });
+        return;
       }
       if (res.action === 'otp_sent') {
         setPendingInviteCode(res.code ?? cleaned);
@@ -325,7 +386,10 @@ export function CloudAuthLanding() {
         setStep('otp');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : (zh ? '邀请码无效，请核对后重试' : 'Invalid invite code'));
+      setErrorState({
+        message: err instanceof Error ? err.message : undefined,
+        fallback: { zh: '邀请码无效，请核对后重试。', en: 'Invalid invite code.' },
+      });
     } finally {
       setBusy(null);
     }
@@ -333,7 +397,7 @@ export function CloudAuthLanding() {
 
   const handleSocialSignIn = async (provider: CloudSocialProvider) => {
     setBusy(`social:${provider}`);
-    setError(null);
+    setErrorState(null);
     try {
       const endpoint = provider === 'oidc' ? '/api/auth/sign-in/oauth2' : '/api/auth/sign-in/social';
       const payload =
@@ -346,13 +410,25 @@ export function CloudAuthLanding() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json().catch(() => null)) as { url?: string; message?: string } | null;
+      const rawData = await res.json().catch(() => null);
+      const data = rawData as { url?: string } | null;
       if (!res.ok || !data?.url) {
-        throw new Error(data?.message || (zh ? '无法启动第三方登录' : 'Unable to start sign-in'));
+        const parsed = extractAuthApiError(rawData);
+        setErrorState({
+          code: parsed.code,
+          message: parsed.message,
+          status: res.status,
+          fallback: { zh: '无法启动第三方登录，请稍后重试。', en: 'Unable to start sign-in.' },
+        });
+        setBusy(null);
+        return;
       }
       window.location.assign(data.url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : (zh ? '登录失败' : 'Sign-in failed'));
+      setErrorState({
+        message: err instanceof Error ? err.message : undefined,
+        fallback: { zh: '登录失败，请稍后重试。', en: 'Sign-in failed.' },
+      });
       setBusy(null);
     }
   };
@@ -360,14 +436,18 @@ export function CloudAuthLanding() {
   const handlePasskeySignIn = async () => {
     if (!canUsePasskey) return;
     setBusy('passkey');
-    setError(null);
+    setErrorState(null);
     try {
       const optRes = await fetch('/api/auth/passkey/generate-authenticate-options', {
         method: 'GET',
         credentials: 'same-origin',
       });
       if (!optRes.ok) {
-        throw new Error(zh ? '无法获取 Passkey 质询' : 'Failed to load passkey options');
+        setErrorState({
+          status: optRes.status,
+          fallback: { zh: '无法获取 Passkey 质询，请稍后重试。', en: 'Failed to load passkey options.' },
+        });
+        return;
       }
       const options = (await optRes.json()) as {
         challenge: string;
@@ -390,7 +470,10 @@ export function CloudAuthLanding() {
       })) as PublicKeyCredential | null;
 
       if (!credential) {
-        throw new Error(zh ? '已取消 Passkey 验证' : 'Passkey authentication cancelled');
+        setErrorState({
+          fallback: { zh: '已取消 Passkey 验证。', en: 'Passkey authentication cancelled.' },
+        });
+        return;
       }
       const assertion = credential.response as AuthenticatorAssertionResponse;
       const verifyRes = await fetch('/api/auth/passkey/verify-authentication', {
@@ -413,12 +496,21 @@ export function CloudAuthLanding() {
         }),
       });
       if (!verifyRes.ok) {
-        const body = (await verifyRes.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(body?.message || (zh ? 'Passkey 验证失败' : 'Passkey verification failed'));
+        const parsed = extractAuthApiError(await verifyRes.json().catch(() => null));
+        setErrorState({
+          code: parsed.code,
+          message: parsed.message,
+          status: verifyRes.status,
+          fallback: { zh: 'Passkey 验证失败，请重试。', en: 'Passkey verification failed.' },
+        });
+        return;
       }
       await initGatewayFromWindow();
     } catch (err) {
-      setError(err instanceof Error ? err.message : (zh ? 'Passkey 登录失败' : 'Passkey sign-in failed'));
+      setErrorState({
+        message: err instanceof Error ? err.message : undefined,
+        fallback: { zh: 'Passkey 登录失败，请重试。', en: 'Passkey sign-in failed.' },
+      });
     } finally {
       setBusy(null);
     }
@@ -495,7 +587,7 @@ export function CloudAuthLanding() {
             value={inviteCode}
             onChange={(e) => {
               setInviteCode(e.target.value.toUpperCase());
-              setError(null);
+              setErrorState(null);
             }}
             disabled={busy !== null}
             className="h-9.5 min-w-0 flex-1 rounded-lg border border-edge bg-surface-grouped px-3 font-mono text-xs tracking-[0.08em] text-fg uppercase placeholder:text-fg-disabled focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
@@ -631,7 +723,7 @@ export function CloudAuthLanding() {
                       value={email}
                       onChange={(e) => {
                         setEmail(e.target.value);
-                        if (error) setError(null);
+                        if (errorState) setErrorState(null);
                       }}
                       disabled={busy !== null}
                       className="block h-[42px] w-full rounded-lg border border-edge bg-surface-grouped px-3.5 text-sm text-fg placeholder:text-fg-disabled transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
@@ -832,7 +924,7 @@ export function CloudAuthLanding() {
                     value={inviteCode}
                     onChange={(e) => {
                       setInviteCode(e.target.value.toUpperCase());
-                      setError(null);
+                      setErrorState(null);
                     }}
                     disabled={busy !== null}
                     className="block h-[42px] w-full rounded-lg border border-edge bg-surface-grouped px-3.5 text-center font-mono text-sm tracking-[0.12em] text-fg uppercase placeholder:text-fg-disabled focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
@@ -875,7 +967,7 @@ export function CloudAuthLanding() {
                 type="button"
                 onClick={() => {
                   setInviteExpanded((prev) => !prev);
-                  setError(null);
+                  setErrorState(null);
                 }}
                 className="font-medium text-accent-fg hover:underline"
               >
