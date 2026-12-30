@@ -16,6 +16,72 @@ import { electronPiCredentialsPlugin } from './electron-pi-credentials.mjs';
 import { electronPiRuntimePlugin } from './electron-pi-runtime.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+export function buildCloudCellLauncherSource() {
+  // Standalone Cloud Cell launcher: enables V8 compile cache and reads chunks.bin on demand
+  // via positioned pread (readSync) so startup only faults in chunks actually imported.
+  return `#!/usr/bin/env node
+import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
+import { enableCompileCache, registerHooks } from 'node:module';
+
+if (
+  !process.env.VITEST &&
+  !process.env.TEST &&
+  !process.env.XOPC_LOG_LEVEL &&
+  !process.argv.includes('--verbose') &&
+  !process.argv.includes('-v')
+) {
+  process.env.XOPC_LOG_LEVEL = 'warn';
+}
+
+enableCompileCache();
+
+const root = new URL('./', import.meta.url);
+const index = JSON.parse(readFileSync(new URL('chunks.json', root), 'utf8'));
+const chunksFd = openSync(new URL('chunks.bin', root), 'r');
+const base = root.href;
+const entry = new URL('gateway.js', root).href;
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    const parent = context.parentURL;
+    if (parent === import.meta.url && specifier === entry) return { url: entry, shortCircuit: true };
+    if (parent?.startsWith(base) && parent.lastIndexOf('/') === base.length - 1 && specifier.startsWith('./')) {
+      const name = specifier.slice(2);
+      if (Object.hasOwn(index, name)) return { url: base + name, shortCircuit: true };
+    }
+    return next(specifier, context);
+  },
+  load(url, context, next) {
+    const name = url.startsWith(base) ? url.slice(base.length) : undefined;
+    if (!name || !Object.hasOwn(index, name)) return next(url, context);
+    const [start, size] = index[name];
+    const source = Buffer.allocUnsafe(size);
+    let offset = 0;
+    while (offset < size) {
+      const bytesRead = readSync(chunksFd, source, offset, size - offset, start + offset);
+      if (bytesRead <= 0) {
+        throw new Error(\`Unexpected EOF reading gateway chunk \${name} (\${offset}/\${size} bytes)\`);
+      }
+      offset += bytesRead;
+    }
+    return { format: 'module', source, shortCircuit: true };
+  },
+});
+
+const filteredArgv = process.argv.filter((arg, i) => arg !== '--' || i < 2);
+let handled = false;
+try {
+  const { runBundledGateway } = await import(entry);
+  handled = await runBundledGateway(filteredArgv);
+} finally {
+  hooks.deregister();
+  closeSync(chunksFd);
+}
+if (handled) {
+  process.exit(typeof process.exitCode === 'number' ? process.exitCode : 0);
+}
+`;
+}
+
 export async function buildGatewayBundle({ cliBuild = false, cloudCell = false } = {}) {
   const selfContained = !cliBuild || cloudCell;
   const serverDir = cliBuild ? 'dist/gateway/server' : 'out/server';
@@ -314,59 +380,7 @@ await import('./gateway.js');
     writeFileSync(`${outfile}.tmp`, launcher, { mode: 0o755 });
     renameSync(`${outfile}.tmp`, outfile);
   } else if (cloudCell) {
-    // Standalone Cloud Cell launcher: enables V8 compile cache before reading chunks.bin,
-    // avoiding the unbundled CLI bootstrap graph entirely.
-    const launcher = `#!/usr/bin/env node
-import { readFileSync } from 'node:fs';
-import { enableCompileCache, registerHooks } from 'node:module';
-
-if (
-  !process.env.VITEST &&
-  !process.env.TEST &&
-  !process.env.XOPC_LOG_LEVEL &&
-  !process.argv.includes('--verbose') &&
-  !process.argv.includes('-v')
-) {
-  process.env.XOPC_LOG_LEVEL = 'warn';
-}
-
-enableCompileCache();
-
-const root = new URL('./', import.meta.url);
-const index = JSON.parse(readFileSync(new URL('chunks.json', root), 'utf8'));
-const bytes = readFileSync(new URL('chunks.bin', root));
-const base = root.href;
-const entry = new URL('gateway.js', root).href;
-const hooks = registerHooks({
-  resolve(specifier, context, next) {
-    const parent = context.parentURL;
-    if (parent === import.meta.url && specifier === entry) return { url: entry, shortCircuit: true };
-    if (parent?.startsWith(base) && parent.lastIndexOf('/') === base.length - 1 && specifier.startsWith('./')) {
-      const name = specifier.slice(2);
-      if (Object.hasOwn(index, name)) return { url: base + name, shortCircuit: true };
-    }
-    return next(specifier, context);
-  },
-  load(url, context, next) {
-    const name = url.startsWith(base) ? url.slice(base.length) : undefined;
-    if (!name || !Object.hasOwn(index, name)) return next(url, context);
-    const [start, size] = index[name];
-    return { format: 'module', source: bytes.subarray(start, start + size), shortCircuit: true };
-  },
-});
-
-const filteredArgv = process.argv.filter((arg, i) => arg !== '--' || i < 2);
-let handled = false;
-try {
-  const { runBundledGateway } = await import(entry);
-  handled = await runBundledGateway(filteredArgv);
-} finally {
-  hooks.deregister();
-}
-if (handled) {
-  process.exit(typeof process.exitCode === 'number' ? process.exitCode : 0);
-}
-`;
+    const launcher = buildCloudCellLauncherSource();
     writeFileSync(`${outfile}.tmp`, launcher, { mode: 0o755 });
     renameSync(`${outfile}.tmp`, outfile);
   }

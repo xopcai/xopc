@@ -1,9 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 
 export async function runGatewayBundle(root: URL, argv: string[]): Promise<boolean> {
   const index = JSON.parse(readFileSync(new URL('chunks.json', root), 'utf8')) as Record<string, [number, number]>;
-  const bytes = readFileSync(new URL('chunks.bin', root));
+  const chunksFd = openSync(new URL('chunks.bin', root), 'r');
   const base = root.href;
   const entry = new URL('gateway.js', root).href;
   const hooks = registerHooks({
@@ -20,7 +20,16 @@ export async function runGatewayBundle(root: URL, argv: string[]): Promise<boole
       const name = url.startsWith(base) ? url.slice(base.length) : undefined;
       if (!name || !Object.hasOwn(index, name)) return next(url, context);
       const [start, size] = index[name]!;
-      return { format: 'module', source: bytes.subarray(start, start + size), shortCircuit: true };
+      const source = Buffer.allocUnsafe(size);
+      let offset = 0;
+      while (offset < size) {
+        const bytesRead = readSync(chunksFd, source, offset, size - offset, start + offset);
+        if (bytesRead <= 0) {
+          throw new Error(`Unexpected EOF reading gateway chunk ${name} (${offset}/${size} bytes)`);
+        }
+        offset += bytesRead;
+      }
+      return { format: 'module', source, shortCircuit: true };
     },
   });
   try {
@@ -28,5 +37,6 @@ export async function runGatewayBundle(root: URL, argv: string[]): Promise<boole
     return await runBundledGateway(argv);
   } finally {
     hooks.deregister();
+    closeSync(chunksFd);
   }
 }
