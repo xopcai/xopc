@@ -16,6 +16,9 @@ data class AssistantRecord(
   val userCallName: String? = null,
   val naturalModel: String? = null,
   val higgsVoice: String? = null,
+  val messageReactionsEnabled: Boolean? = null,
+  val messageReactionsAvailable: Boolean = false,
+  val transcriptId: String? = null,
 )
 
 data class NaturalVoiceModelOption(
@@ -175,11 +178,23 @@ class AssistantRepository(private val gateway: GatewaySession) {
     appearance: String,
     naturalModel: String? = record.naturalModel,
     higgsVoice: String? = record.higgsVoice,
+    messageReactionsEnabled: Boolean? = null,
   ): AssistantRecord {
-    val body = buildProfilePatchBody(record, name, appearance, naturalModel, higgsVoice)
+    val body = buildProfilePatchBody(record, name, appearance, naturalModel, higgsVoice, messageReactionsEnabled)
     return requireNotNull(parse(gateway.request("/api/assistant/profile", "PATCH", body.toString()))) {
       "ASSISTANT_UNAVAILABLE"
     }
+  }
+
+  fun resetConversation(expectedTranscriptId: String? = null): AssistantRecord? {
+    val body = JSONObject().apply {
+      if (!expectedTranscriptId.isNullOrBlank()) put("expectedTranscriptId", expectedTranscriptId)
+    }
+    val response = JSONObject(gateway.request("/api/assistant/conversation/reset", "POST", body.toString()))
+    require(response.optBoolean("ok")) { response.optString("error", "ASSISTANT_RESET_FAILED") }
+    val payload = response.optJSONObject("payload") ?: return null
+    val profile = payload.optJSONObject("profile") ?: return null
+    return parsePayload(profile)
   }
 
   fun bosonVoiceSettings(): BosonVoiceSettings =
@@ -217,6 +232,7 @@ class AssistantRepository(private val gateway: GatewaySession) {
       appearance: String,
       naturalModel: String? = record.naturalModel,
       higgsVoice: String? = record.higgsVoice,
+      messageReactionsEnabled: Boolean? = null,
     ): JSONObject {
       val trimmedName = name.trim()
       require(record.revision > 0 && trimmedName.isNotEmpty() && trimmedName.length <= 60) {
@@ -237,7 +253,10 @@ class AssistantRepository(private val gateway: GatewaySession) {
         .put("revision", record.revision)
         .put("displayName", trimmedName)
         .put("appearance", appearance)
-        .apply { if (callPreferences.length() > 0) put("voiceCallPreferences", callPreferences) }
+        .apply {
+          if (callPreferences.length() > 0) put("voiceCallPreferences", callPreferences)
+          if (messageReactionsEnabled != null) put("messageReactionsEnabled", messageReactionsEnabled)
+        }
     }
 
     fun parseBosonVoiceSettings(raw: String): BosonVoiceSettings {
@@ -277,6 +296,10 @@ class AssistantRepository(private val gateway: GatewaySession) {
       val response = JSONObject(raw)
       require(response.optBoolean("ok")) { response.optString("error", "ASSISTANT_UNAVAILABLE") }
       val payload = response.optJSONObject("payload") ?: return null
+      return parsePayload(payload)
+    }
+
+    private fun parsePayload(payload: JSONObject): AssistantRecord {
       val state = payload.getString("state")
       val agentId = payload.getString("agentId")
       val conversationId = payload.getString("conversationId")
@@ -287,6 +310,12 @@ class AssistantRepository(private val gateway: GatewaySession) {
         ?.takeIf { !call.isNull("naturalModel") && it.isNotBlank() }
       val higgsVoice = call?.optString("higgsVoice")
         ?.takeIf { !call.isNull("higgsVoice") && it in HIGGS_REALTIME_VOICES }
+      val reactionsEnabled = if (payload.has("messageReactionsEnabled") && !payload.isNull("messageReactionsEnabled")) {
+        payload.optBoolean("messageReactionsEnabled")
+      } else null
+      val reactionsAvailable = payload.optBoolean("messageReactionsAvailable", false)
+      val transcriptId = payload.optString("transcriptId")
+        .takeIf { !payload.isNull("transcriptId") && it.isNotBlank() }
       return AssistantRecord(
         agentId = agentId,
         conversationId = conversationId,
@@ -298,6 +327,9 @@ class AssistantRepository(private val gateway: GatewaySession) {
         userCallName = payload.optString("userCallName").takeIf { !payload.isNull("userCallName") && it.isNotBlank() },
         naturalModel = naturalModel,
         higgsVoice = higgsVoice,
+        messageReactionsEnabled = reactionsEnabled,
+        messageReactionsAvailable = reactionsAvailable,
+        transcriptId = transcriptId,
       )
     }
   }

@@ -127,3 +127,13 @@ export interface XopcAssistantProfilePatch {
   displayName: string;
   appearance: string;
 }
+
+export interface XopcAssistantResetPayload {
+  profile?: XopcAssistantRecord | null;
+}
+
+export interface XopcAssistantResetResponse {
+  ok: boolean;
+  payload?: XopcAssistantResetPayload;
+  error?: string;
+}

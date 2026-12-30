@@ -2,6 +2,7 @@
 import SwiftUI
 
 struct AssistantSettingsRow: View {
+    @Environment(\.mobileTheme) private var mobileTheme
     let configuration: GatewayConfiguration
     var assistant: AssistantRecord?
     let busy: Bool
@@ -45,7 +46,7 @@ struct AssistantSettingsRow: View {
                                                        messageCount: 1, projectId: nil, transcriptId: nil)
                 AssistantProfileView(configuration: configuration, record: assistant,
                                      conversation: ConversationSelection(summary: conversation), onSaved: onSaved)
-                    .mobileSheetPreset(.large)
+                    .mobileSheetPreset(.large, background: mobileTheme.canvas)
             }
         }
     }

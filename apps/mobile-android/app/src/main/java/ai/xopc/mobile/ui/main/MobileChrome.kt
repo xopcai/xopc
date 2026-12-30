@@ -474,7 +474,7 @@ internal fun XopcSheetHeaderIconButton(
   }
 }
 
-/** Unified sheet header: left title (+ optional subtitle), right compact circular action buttons. */
+/** Unified sheet header: left title (+ optional subtitle), or centered Apple-style title with optional back/whisper leading slot. */
 @Composable
 internal fun XopcSheetHeader(
   title: String,
@@ -484,8 +484,70 @@ internal fun XopcSheetHeader(
   subtitleTag: String? = null,
   closeTag: String = "sheet-close",
   closeEnabled: Boolean = true,
+  centered: Boolean = false,
+  leadingText: String = "",
+  onBack: (() -> Unit)? = null,
   trailing: @Composable RowScope.() -> Unit = {},
 ) {
+  if (centered) {
+    Box(
+      modifier = modifier
+        .fillMaxWidth()
+        .padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 6.dp)
+        .heightIn(min = XopcDesignTokens.ButtonHeightMd),
+    ) {
+      Row(
+        modifier = Modifier.align(Alignment.CenterStart),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (onBack != null) {
+          XopcSheetHeaderIconButton(
+            iconRes = R.drawable.action_chevron_left,
+            contentDescription = stringResource(R.string.progress_back),
+            onClick = onBack,
+            enabled = closeEnabled,
+            modifier = Modifier.testTag("sheet-back"),
+          )
+        } else if (leadingText.isNotBlank()) {
+          Text(
+            text = leadingText,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 4.dp),
+          )
+        }
+      }
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+          .align(Alignment.Center)
+          .padding(horizontal = 64.dp),
+      )
+      Row(
+        modifier = Modifier.align(Alignment.CenterEnd),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        trailing()
+        XopcSheetHeaderIconButton(
+          iconRes = R.drawable.action_close,
+          contentDescription = stringResource(R.string.assistant_close),
+          onClick = onClose,
+          enabled = closeEnabled,
+          modifier = Modifier.testTag(closeTag),
+        )
+      }
+    }
+    return
+  }
   Row(
     modifier = modifier
       .fillMaxWidth()
