@@ -186,6 +186,13 @@ export class Transport {
   };
 
   private handleMessage = (event: MessageEvent): void => {
+    if (typeof window !== 'undefined') {
+      if (window.parent !== window) {
+        if (event.source !== window.parent) return;
+      } else if (event.source !== null && event.source !== window) {
+        return;
+      }
+    }
     this.dispatchHostMessage(event.data as HostToExtensionMessage | undefined);
   };
 
@@ -195,6 +202,7 @@ export class Transport {
 
     switch (msg.type) {
       case 'init': {
+        if (this.extensionId && msg.extensionId !== this.extensionId) return;
         this.extensionId = msg.extensionId;
         applyEnvironmentToDocument(msg.environment);
         this.initResolve?.(msg);

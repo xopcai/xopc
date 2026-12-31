@@ -95,8 +95,16 @@ RUN --mount=type=cache,id=xopc-bookworm-apt-cache,target=/var/cache/apt,sharing=
     update-ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
     ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
-    curl -fsSL "https://github.com/benbjohnson/litestream/releases/download/v${LITESTREAM_VERSION}/litestream-v${LITESTREAM_VERSION}-linux-${ARCH}.tar.gz" \
-      | tar -xz -C /usr/local/bin litestream && \
+    case "$ARCH" in \
+      amd64) LITESTREAM_SHA256="eb75a3de5cab03875cdae9f5f539e6aedadd66607003d9b1e7a9077948818ba0" ;; \
+      arm64) LITESTREAM_SHA256="9585f5a508516bd66af2b2376bab4de256a5ef8e2b73ec760559e679628f2d59" ;; \
+      *) echo "Unsupported TARGETARCH for litestream: $ARCH" >&2; exit 1 ;; \
+    esac && \
+    LITESTREAM_ASSET="litestream-v${LITESTREAM_VERSION}-linux-${ARCH}.tar.gz" && \
+    curl -fsSL "https://github.com/benbjohnson/litestream/releases/download/v${LITESTREAM_VERSION}/${LITESTREAM_ASSET}" -o "/tmp/${LITESTREAM_ASSET}" && \
+    printf '%s  %s\n' "$LITESTREAM_SHA256" "/tmp/${LITESTREAM_ASSET}" | sha256sum -c - && \
+    tar -xzf "/tmp/${LITESTREAM_ASSET}" -C /usr/local/bin litestream && \
+    rm -f "/tmp/${LITESTREAM_ASSET}" && \
     chmod 755 /usr/local/bin/litestream && \
     RESTIC_ASSET="restic_${RESTIC_VERSION}_linux_${ARCH}.bz2" && \
     curl -fsSL "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/${RESTIC_ASSET}" -o "/tmp/${RESTIC_ASSET}" && \
@@ -162,9 +170,13 @@ if [ "$(id -u)" = "0" ]; then
   CA_MS="$(( $(now_ms) - CA_T0 ))"
   CHOWN_T0="$(now_ms)"
   if [ "$(stat -c '%u' "$STATE_DIR" 2>/dev/null || echo 0)" != "1000" ]; then
-    chown -R node:node "$STATE_DIR" /home/node/.config/xopc
+    chown -hR node:node "$STATE_DIR" /home/node/.config/xopc
   else
-    chown node:node "$STATE_DIR" "${XOPC_WORKSPACE:-${STATE_DIR}/workspace}" "${XOPC_LOG_DIR:-${STATE_DIR}/logs}" /home/node/.config/xopc 2>/dev/null || true
+    for p in "$STATE_DIR" "${XOPC_WORKSPACE:-${STATE_DIR}/workspace}" "${XOPC_LOG_DIR:-${STATE_DIR}/logs}" /home/node/.config/xopc; do
+      if [ -e "$p" ] && [ ! -L "$p" ]; then
+        chown -h node:node "$p" 2>/dev/null || true
+      fi
+    done
   fi
   CHOWN_MS="$(( $(now_ms) - CHOWN_T0 ))"
   # Layer 2 L4 Kernel Egress Lock (runs once as root right before permanently dropping privileges via gosu).
@@ -214,7 +226,9 @@ if [ "$(id -u)" = "0" ]; then
     if nft -f "$NFT_CONF" 2>/dev/null; then
       echo "[cloud-cell] L4 netfilter egress lock enabled (6pn=${ORG_6PN_PREFIX}, ports=${NFT_PROXY_PORTS}, turn=${XOPC_EGRESS_ALLOWED_TURN_IPS:-none})" >&2
     else
-      echo "[cloud-cell] WARN: L4 netfilter egress lock skipped (nftables unsupported in this runtime)" >&2
+      echo "[cloud-cell] ERROR: L4 netfilter egress lock requested (XOPC_EGRESS_L4_LOCK=true) but nftables failed; refusing to boot fail-open." >&2
+      rm -f "$NFT_CONF"
+      exit 1
     fi
     rm -f "$NFT_CONF"
   fi

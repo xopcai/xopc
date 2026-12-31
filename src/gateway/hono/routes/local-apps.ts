@@ -30,7 +30,8 @@ const LOCAL_APP_PREVIEW_CSP =
   "frame-src 'none'; " +
   "base-uri 'none'; " +
   "object-src 'none'; " +
-  "form-action 'none'";
+  "form-action 'none'; " +
+  "sandbox allow-scripts allow-forms";
 
 function servePreviewAsset(
   c: Context,
@@ -39,7 +40,16 @@ function servePreviewAsset(
   cacheControl: string,
 ): Response {
   const origin = c.req.header('origin');
-  const cors = { 'Access-Control-Allow-Origin': origin === 'null' ? 'null' : origin || '*' } as const;
+  let requestOrigin = '';
+  try {
+    requestOrigin = new URL(c.req.url).origin;
+  } catch {
+    requestOrigin = '';
+  }
+  const allowedOrigin = origin === 'null' ? 'null' : (origin && origin === requestOrigin ? origin : undefined);
+  const cors: Record<string, string> = allowedOrigin
+    ? { 'Access-Control-Allow-Origin': allowedOrigin, Vary: 'Origin' }
+    : { Vary: 'Origin' };
   let assetPath = c.req.path.startsWith(prefix) ? c.req.path.slice(prefix.length) : '';
   try {
     assetPath = decodeURIComponent(assetPath);

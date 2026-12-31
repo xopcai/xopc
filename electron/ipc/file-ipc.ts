@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -576,9 +577,24 @@ async function validateOpenWithTargetPath(targetPath: string): Promise<ShellOpen
   }
 }
 
-async function validateOpenPath(filePath: string): Promise<ShellOpenResult> {
-  if (typeof filePath !== 'string' || !isAbsolute(filePath)) {
+const BLOCKED_OPEN_PATH_EXTENSIONS = new Set([
+  '.app', '.bat', '.cmd', '.com', '.command', '.csh', '.exe', '.hta', '.jar',
+  '.jse', '.lnk', '.msi', '.msp', '.pif', '.ps1', '.reg', '.scr', '.sh',
+  '.vb', '.vbe', '.vbs', '.wsf', '.wsh', '.zsh',
+]);
+
+async function validateOpenPath(filePath: string, options?: { allowExecutables?: boolean }): Promise<ShellOpenResult> {
+  if (typeof filePath !== 'string' || !isAbsolute(filePath) || filePath.includes('\0')) {
     return { ok: false, code: 'INVALID_PATH', error: 'Path must be absolute.' };
+  }
+  if (filePath.startsWith('\\\\') || filePath.startsWith('//')) {
+    return { ok: false, code: 'INVALID_PATH', error: 'Network UNC paths are not allowed.' };
+  }
+  if (!options?.allowExecutables) {
+    const ext = extname(filePath).toLowerCase();
+    if (ext && BLOCKED_OPEN_PATH_EXTENSIONS.has(ext)) {
+      return { ok: false, code: 'INVALID_PATH', error: `Opening executable file type "${ext}" is blocked.` };
+    }
   }
   try {
     await stat(filePath);
@@ -588,18 +604,38 @@ async function validateOpenPath(filePath: string): Promise<ShellOpenResult> {
   }
 }
 
+function canonicalizeForBoundaryCheck(target: string): string {
+  const resolved = resolve(target);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    // For not-yet-created write targets, canonicalize the deepest existing ancestor.
+    let cursor = dirname(resolved);
+    const tail: string[] = [basename(resolved)];
+    while (cursor !== dirname(cursor)) {
+      try {
+        return join(realpathSync(cursor), ...tail.reverse());
+      } catch {
+        tail.push(basename(cursor));
+        cursor = dirname(cursor);
+      }
+    }
+    return resolved;
+  }
+}
+
 function isPathInsideRoot(candidate: string, root: string): boolean {
-  const resolvedCandidate = resolve(candidate);
-  const resolvedRoot = resolve(root);
+  const resolvedCandidate = canonicalizeForBoundaryCheck(candidate);
+  const resolvedRoot = canonicalizeForBoundaryCheck(root);
   const rel = relative(resolvedRoot, resolvedCandidate);
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
 function validateManagedPath(filePath: string, allowedRoots: string[]): ShellOpenResult {
-  if (typeof filePath !== 'string' || !isAbsolute(filePath)) {
+  if (typeof filePath !== 'string' || !isAbsolute(filePath) || filePath.includes('\0')) {
     return { ok: false, code: 'INVALID_PATH', error: 'Path must be absolute.' };
   }
-  if (allowedRoots.length === 0 || allowedRoots.some((root) => isPathInsideRoot(filePath, root))) {
+  if (allowedRoots.length > 0 && allowedRoots.some((root) => isPathInsideRoot(filePath, root))) {
     return { ok: true };
   }
   return { ok: false, code: 'INVALID_PATH', error: 'Path is outside the Electron-managed workspace.' };
@@ -769,6 +805,8 @@ export function registerFileIpc(ipcMain: IpcMain, options: FileIpcOptions = {}):
 
   ipcMain.handle('shell:open-path', async (event, filePath: string) => {
     assertTrustedRenderer(event);
+    const managed = validateManagedPath(filePath, allowedRoots);
+    if (managed.ok === false) return managed;
     const validation = await validateOpenPath(filePath);
     if (validation.ok === false) return validation;
     const err = await shell.openPath(filePath);
@@ -894,6 +932,19 @@ export function registerFileIpc(ipcMain: IpcMain, options: FileIpcOptions = {}):
       assertTrustedRenderer(event);
       const resolved = await resolveFileResourceHostPath(fileResourceId);
       if (resolved.ok === false) return resolved;
+      const [recommended, recent] = await Promise.all([
+        getRecommendedOpenWithAppsForPath(resolved.path),
+        readRecentOpenWithApps(),
+      ]);
+      const normalizedTarget = resolve(appPath);
+      const approved = [...recommended, ...recent].some((entry) => resolve(entry.path) === normalizedTarget);
+      if (!approved) {
+        return {
+          ok: false,
+          code: 'INVALID_APP',
+          error: 'Application is not in the recommended or user-selected allowlist.',
+        };
+      }
       return spawnOpenWithApp(resolved.path, appPath);
     },
   );

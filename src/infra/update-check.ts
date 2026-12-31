@@ -83,11 +83,12 @@ export async function fetchNpmTagVersion(params: {
           continue;
         }
         const json = (await response.json()) as { version?: unknown };
-        const version = typeof json?.version === 'string' ? json.version : null;
+        const rawVersion = typeof json?.version === 'string' ? json.version.trim() : '';
+        const version = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(rawVersion) ? rawVersion : null;
         return {
           tag: params.tag,
           version,
-          ...(version ? {} : { error: 'Registry response did not include a version' }),
+          ...(version ? {} : { error: rawVersion ? 'Registry returned an invalid semver version' : 'Registry response did not include a version' }),
         };
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);

@@ -434,12 +434,23 @@ function buildToolResult(tracked: TrackedTool, update: AcpRecord, cwd: string): 
   };
 }
 
-function selectAutoOption(options: ReadonlyArray<AcpRecord>, allow: boolean): AcpRecord {
+function selectAutoOption(
+  options: ReadonlyArray<AcpRecord>,
+  allow: boolean,
+  persist = false,
+): AcpRecord {
   if (allow) {
-    const preferred =
-      options.find(opt => opt.kind === 'allow_always' && str(opt.optionId).trim())
-      ?? options.find(opt => opt.kind === 'allow_once' && str(opt.optionId).trim())
-      ?? options.find(opt => str(opt.optionId).trim());
+    const preferred = persist
+      ? (
+        options.find(opt => opt.kind === 'allow_always' && str(opt.optionId).trim())
+        ?? options.find(opt => opt.kind === 'allow_once' && str(opt.optionId).trim())
+        ?? options.find(opt => str(opt.optionId).trim())
+      )
+      : (
+        options.find(opt => opt.kind === 'allow_once' && str(opt.optionId).trim())
+        ?? options.find(opt => opt.kind === 'allow_always' && str(opt.optionId).trim())
+        ?? options.find(opt => str(opt.optionId).trim())
+      );
     if (preferred) return { outcome: { outcome: 'selected', optionId: str(preferred.optionId) } };
   } else {
     const reject =
@@ -491,12 +502,23 @@ async function handleAcpPermissionRequest(input: {
   }
 
   const readOnly = sessionPolicy.mode === 'plan' || sessionPolicy.access === 'read-only';
-  const isReadTool = kind === 'read' || kind === 'search' || kind === 'fetch';
+  const isLocalReadTool = kind === 'read' || kind === 'search';
+  const isFetchTool = kind === 'fetch';
   const isEditTool = kind === 'edit' || kind === 'delete' || kind === 'move';
+  const isMutatingTool = isEditTool || kind === 'execute';
 
-  if (isReadTool) return selectAutoOption(options, true);
-  if (!readOnly && permissionMode === 'full_access') return selectAutoOption(options, true);
-  if (!readOnly && permissionMode === 'auto_edit' && isEditTool) return selectAutoOption(options, true);
+  if (isFetchTool && sessionPolicy.network === false) {
+    return selectAutoOption(options, false);
+  }
+  if (readOnly && isMutatingTool) {
+    return selectAutoOption(options, false);
+  }
+  if (isLocalReadTool) return selectAutoOption(options, true, false);
+  if (isFetchTool && permissionMode !== 'ask' && sessionPolicy.network !== false) {
+    return selectAutoOption(options, true, false);
+  }
+  if (!readOnly && permissionMode === 'full_access') return selectAutoOption(options, true, true);
+  if (!readOnly && permissionMode === 'auto_edit' && isEditTool) return selectAutoOption(options, true, true);
 
   const rawInput = asRecord(toolCall?.rawInput);
   const command = firstNonEmpty(rawInput?.CommandLine, rawInput?.command_line, rawInput?.commandLine, rawInput?.command);

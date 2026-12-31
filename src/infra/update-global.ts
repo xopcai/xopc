@@ -196,14 +196,26 @@ export async function createGlobalInstallEnv(
   return merged;
 }
 
+const SAFE_PACKAGE_SPEC_RE = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+@[0-9A-Za-z._+-]+$/;
+const SAFE_SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
 export function resolveGlobalInstallSpec(params: {
   version: string;
   env?: NodeJS.ProcessEnv;
 }): string {
   const override =
     params.env?.XOPC_UPDATE_PACKAGE_SPEC?.trim() || process.env.XOPC_UPDATE_PACKAGE_SPEC?.trim();
-  if (override) return override;
-  return `${XOPC_PACKAGE_NAME}@${params.version}`;
+  if (override) {
+    if (!SAFE_PACKAGE_SPEC_RE.test(override) || /[\s;&|`$<>\\'"\r\n\0]/.test(override)) {
+      throw new Error(`Invalid XOPC_UPDATE_PACKAGE_SPEC: ${override}`);
+    }
+    return override;
+  }
+  const version = params.version.trim();
+  if (!SAFE_SEMVER_RE.test(version)) {
+    throw new Error(`Invalid release version for update: ${params.version}`);
+  }
+  return `${XOPC_PACKAGE_NAME}@${version}`;
 }
 
 export function resolveExpectedInstalledVersionFromSpec(spec: string): string | null {

@@ -18,7 +18,7 @@ import { loadTunnelState } from '../tunnel/tunnel-state.js';
 import { getP2pLinkService } from '../p2p-link/p2p-link-service.js';
 import { isLegacyTunnelHost, markP2pUpgrade, markTunnelUpgrade, P2P_INGRESS, TUNNEL_INGRESS } from './security/tunnel-ingress.js';
 import { CloudCellControlServer } from './cloud-cell/cloud-cell-control.js';
-import { isCloudCellMode } from './security/cloud-edge-assertion.js';
+import { EDGE_ASSERTION_HEADER, isCloudCellMode, verifyCloudEdgeAssertion } from './security/cloud-edge-assertion.js';
 
 export interface GatewayServerConfig {
   port: number;
@@ -117,6 +117,21 @@ export class GatewayServer {
       });
       inner.on('upgrade', (req, socket, head) => {
         try {
+          const cloudEdge = this.service.getResolvedAuth().cloudEdge;
+          if (cloudEdge) {
+            const rawHeader = req.headers[EDGE_ASSERTION_HEADER];
+            const token = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+            const verified = verifyCloudEdgeAssertion({
+              token,
+              remoteAddress: req.socket?.remoteAddress,
+              config: cloudEdge,
+            });
+            if (verified.ok === false) {
+              socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+              socket.destroy();
+              return;
+            }
+          }
           if (ingressMode === 'p2p') {
             markP2pUpgrade(req);
           } else if (ingressMode === 'tunnel') {
@@ -130,8 +145,7 @@ export class GatewayServer {
           if (this.service.tuiTerminalWs?.handleUpgrade(req, socket, head)) return;
           if (this.service.realtime.handleUpgrade(req, socket, head)) return;
           if (
-            ingressMode !== 'p2p'
-            && (ingressMode !== 'tunnel' || !isLegacyTunnelHost(req.headers.host, loadTunnelState()?.publicUrl))
+            ingressMode === 'local'
             && handleSiteShareUpgrade(this.service, req, socket, head)
           ) {
             return;

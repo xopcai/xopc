@@ -484,7 +484,18 @@ async function runGlobalUpdate(params: {
   }
 
   const comparison = compareSemver(beforeVersion ?? '0.0.0', resolved.version);
-  if (comparison !== null && comparison >= 0) {
+  if (comparison === null) {
+    return {
+      status: 'error',
+      mode: params.globalManager,
+      root: params.pkgRoot,
+      reason: 'invalid-version',
+      before: { version: beforeVersion },
+      steps: [],
+      durationMs: Date.now() - startedAt,
+    };
+  }
+  if (comparison >= 0) {
     return {
       status: 'skipped',
       mode: params.globalManager,

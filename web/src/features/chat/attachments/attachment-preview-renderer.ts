@@ -235,7 +235,33 @@ export async function renderDocxInContainer(
     renderFooters: true,
     renderFootnotes: true,
     renderEndnotes: true,
+    renderAltChunks: false,
   });
+
+  // Defense-in-depth: strip any unsafe elements, event handlers, or non-http(s) links from rendered DOCX HTML.
+  const { default: DOMPurify } = await import('dompurify');
+  wrapper.innerHTML = DOMPurify.sanitize(wrapper.innerHTML, {
+    USE_PROFILES: { html: true },
+    ADD_TAGS: ['style'],
+    FORBID_TAGS: ['iframe', 'script', 'object', 'embed', 'form', 'base', 'link', 'meta'],
+    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'srcdoc'],
+  });
+  for (const anchor of wrapper.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    const rawHref = anchor.getAttribute('href')?.trim() ?? '';
+    let safe = false;
+    try {
+      const parsed = new URL(rawHref, window.location.href);
+      safe = (parsed.protocol === 'http:' || parsed.protocol === 'https:') && !parsed.username && !parsed.password;
+    } catch {
+      safe = false;
+    }
+    if (!safe) {
+      anchor.removeAttribute('href');
+    } else {
+      anchor.setAttribute('target', '_blank');
+      anchor.setAttribute('rel', 'noopener noreferrer');
+    }
+  }
 
   const style = document.createElement('style');
   style.textContent = `

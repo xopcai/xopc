@@ -53,10 +53,30 @@ interface CdpRpcMessage {
 
 const READ_ONLY_BLOCKED_PREFIXES = [
   'Input.',
-  'DOM.setFileInputFiles',
-  'DOM.setAttributeValue',
-  'DOM.setNodeValue',
-  'DOM.removeNode',
+  'DOM.set',
+  'DOM.remove',
+  'DOM.moveTo',
+  'DOM.copyTo',
+  'DOM.focus',
+  'Network.setCookie',
+  'Network.setCookies',
+  'Network.deleteCookies',
+  'Network.clearBrowserCookies',
+  'Network.getAllCookies',
+  'Network.getCookies',
+  'Storage.setCookies',
+  'Storage.clearCookies',
+  'Storage.getCookies',
+  'Storage.clearDataForOrigin',
+  'DOMStorage.setDOMStorageItem',
+  'DOMStorage.removeDOMStorageItem',
+  'DOMStorage.clear',
+  'Fetch.',
+  'Page.addScriptToEvaluateOnNewDocument',
+  'Page.setDocumentContent',
+  'Page.navigateToHistoryEntry',
+  'Page.reload',
+  'Browser.setDownloadBehavior',
 ];
 
 /** High-frequency CDP events that Playwright ignores; drop before WebSocket JSON serialization. */
@@ -436,6 +456,9 @@ export class VirtualCdpServer {
         if (navUrl && safeOrigin(navUrl) !== this.constraint.allowedOrigin) {
           throw new Error(`Navigation to "${navUrl}" is outside attached tab origin ${this.constraint.allowedOrigin}.`);
         }
+      }
+      if (method === 'Page.navigateToHistoryEntry' && this.constraint.allowedOrigin) {
+        throw new Error(`History navigation is blocked on origin-pinned attached tab (${this.constraint.allowedOrigin}).`);
       }
     }
 

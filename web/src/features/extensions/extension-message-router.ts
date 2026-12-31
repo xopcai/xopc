@@ -43,7 +43,7 @@ const METHOD_PERMISSION_MAP: Record<string, string | null> = {
   'context.getMemorySlice': 'storage',
   'connectivity.getState': null,
   'device.haptics': null,
-  'media.pickImage': null,
+  'media.pickImage': 'media.pickImage',
   'ui.share': null,
   'ui.notification': 'notification',
   'theme.get': 'theme',
@@ -681,8 +681,9 @@ export class ExtensionMessageRouter {
     if (!msg || msg.source !== 'xopc-extension') return;
 
     // Sandboxed extension iframes always run with opaque origin `'null'`.
-    // Reject any non-opaque origin (e.g. navigated external pages) immediately.
-    if (event.origin && event.origin !== 'null') return;
+    // Real browser cross-window postMessage events have `isTrusted === true` and never have an empty origin;
+    // synthetic jsdom test events omit `origin` (`''`) with `isTrusted === false`.
+    if (event.origin !== 'null' && (event.isTrusted || event.origin !== '')) return;
 
     // Opaque origin does not establish identity. Never trust an iframe-supplied ID.
     if (!event.source) return;

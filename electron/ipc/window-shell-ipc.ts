@@ -397,6 +397,19 @@ export function registerWindowShellIpc(ipcMain: IpcMain, deps: WindowShellIpcDep
     });
     spacePopoutWindows.set(extensionId, popout);
     attachWindowHistoryNavigation(popout);
+    popout.webContents.on('will-attach-webview', (e) => e.preventDefault());
+    popout.webContents.on('will-navigate', (e, navUrl) => {
+      if (!isTrustedElectronRendererUrl(navUrl)) {
+        e.preventDefault();
+        const external = normalizeExternalHttpUrl(navUrl);
+        if (external) void shell.openExternal(external);
+      }
+    });
+    popout.webContents.setWindowOpenHandler(({ url: openUrl }) => {
+      const external = normalizeExternalHttpUrl(openUrl);
+      if (external) void shell.openExternal(external);
+      return { action: 'deny' };
+    });
     popout.on('closed', () => {
       if (spacePopoutWindows.get(extensionId) === popout) {
         spacePopoutWindows.delete(extensionId);
@@ -450,6 +463,19 @@ export function registerWindowShellIpc(ipcMain: IpcMain, deps: WindowShellIpcDep
     });
     sessionWindows.set(conversationId, sessionWin);
     attachWindowHistoryNavigation(sessionWin);
+    sessionWin.webContents.on('will-attach-webview', (e) => e.preventDefault());
+    sessionWin.webContents.on('will-navigate', (e, navUrl) => {
+      if (!isTrustedElectronRendererUrl(navUrl)) {
+        e.preventDefault();
+        const external = normalizeExternalHttpUrl(navUrl);
+        if (external) void shell.openExternal(external);
+      }
+    });
+    sessionWin.webContents.setWindowOpenHandler(({ url: openUrl }) => {
+      const external = normalizeExternalHttpUrl(openUrl);
+      if (external) void shell.openExternal(external);
+      return { action: 'deny' };
+    });
     sessionWin.on('closed', () => {
       if (sessionWindows.get(conversationId) === sessionWin) {
         sessionWindows.delete(conversationId);
