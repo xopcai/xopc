@@ -25,7 +25,14 @@ function printRootHelp(): void {
 
 const rootArgs = process.argv.slice(2).filter((arg) => arg !== '--');
 if (rootArgs.length === 1 && (rootArgs[0] === '--version' || rootArgs[0] === '-V')) {
-  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
+  const pkgUrl = [
+    new URL('../../package.json', import.meta.url),
+    new URL('../../../package.json', import.meta.url),
+  ].find((candidate) => existsSync(candidate));
+  if (!pkgUrl) {
+    throw new Error('Unable to locate package.json for version lookup');
+  }
+  const pkg = JSON.parse(readFileSync(pkgUrl, 'utf8')) as {
     version: string;
   };
   console.log(pkg.version);

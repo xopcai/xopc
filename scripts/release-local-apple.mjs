@@ -291,6 +291,14 @@ async function stapleWithRetry(dmgPath, env) {
   }
 }
 
+export function isExpectedMacosUploadFile(rel, version) {
+  return (
+    rel === 'latest-mac.yml' ||
+    /^dependency-inventory-darwin-(?:arm64|x64)\.json$/.test(rel) ||
+    rel.includes(`-${version}-`)
+  );
+}
+
 async function prepareMacosElectron({ root, env, cacheDir, stageDir, sha, npmVersion }) {
   console.log(`\n==> [macOS Electron] Building & notarizing v${npmVersion} (${sha.slice(0, 10)})...`);
   const electronCache = join(cacheDir, 'electron-cache');
@@ -406,7 +414,7 @@ async function prepareMacosElectron({ root, env, cacheDir, stageDir, sha, npmVer
   const stagedRelative = [];
   for (const file of uploadFiles) {
     const rel = relative(join(root, 'dist/release'), resolve(root, file));
-    if (rel !== 'latest-mac.yml' && !rel.includes(`-${npmVersion}-`)) {
+    if (!isExpectedMacosUploadFile(rel, npmVersion)) {
       throw new Error(`Unexpected Electron artifact version in dist/release: ${rel} (expected version ${npmVersion})`);
     }
     const dest = join(macStageDir, rel);

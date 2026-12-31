@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  isExpectedMacosUploadFile,
   nextLocalIosBuildNumber,
   sanitizeDirectEnv,
   selectProvisioningProfile,
@@ -130,5 +131,14 @@ describe('release-local-apple helpers', () => {
     expect(() => verifyStagingChecksums(dir, { expectedSha: 'b'.repeat(40) })).toThrow('does not match current HEAD');
     writeFileSync(join(dir, 'xopc-ios.ipa'), 'tampered');
     expect(() => verifyStagingChecksums(dir, { expectedSha: sha })).toThrow('SHA-256 mismatch');
+  });
+
+  it('allows versioned macOS artifacts, latest-mac.yml, and darwin dependency inventories', () => {
+    expect(isExpectedMacosUploadFile('latest-mac.yml', '0.0.613')).toBe(true);
+    expect(isExpectedMacosUploadFile('dependency-inventory-darwin-arm64.json', '0.0.613')).toBe(true);
+    expect(isExpectedMacosUploadFile('dependency-inventory-darwin-x64.json', '0.0.613')).toBe(true);
+    expect(isExpectedMacosUploadFile('xopc-0.0.613-arm64.dmg', '0.0.613')).toBe(true);
+    expect(isExpectedMacosUploadFile('xopc-0.0.612-arm64.dmg', '0.0.613')).toBe(false);
+    expect(isExpectedMacosUploadFile('dependency-inventory-linux-x64.json', '0.0.613')).toBe(false);
   });
 });
