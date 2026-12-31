@@ -154,12 +154,13 @@ export function buildWelcomeSpotlight(
   options: WelcomeSuggestionBuildOptions = {},
 ): WelcomeSpotlightModel {
   const contextStatus = options.contextStatus ?? 'ready';
+  const recommendation = contextStatus === 'ready' ? buildRecommendation(context, copy) : undefined;
   return {
     headline: context.kind === 'project' && copy.projectHeadline
       ? fillTemplate(copy.projectHeadline, { projectName: context.projectName })
       : copy.headline,
     contextKind: context.kind,
     contextStatus,
-    recommendation: contextStatus === 'ready' ? buildRecommendation(context, copy) : undefined,
+    ...(recommendation ? { recommendation } : {}),
   };
 }

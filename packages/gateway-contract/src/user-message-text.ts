@@ -66,13 +66,12 @@ export function collapseExpandedSkillBlockForDisplay(text: string): string {
     return text;
   }
   const argMatches = [...skillSection.matchAll(/\*\*Arguments\*\*:\s*([^\r\n]+)/g)];
-  const args =
-    argMatches.length > 0 ? (argMatches[argMatches.length - 1]?.[1] ?? '').trim() : '';
+  const lastArgument = argMatches.at(-1);
+  const args = lastArgument?.[1]?.trim() ?? '';
   const wireToken = args ? `/skill:${name} ${args}` : `/skill:${name}`;
 
   let blockEnd = skillSection.length;
-  if (argMatches.length > 0) {
-    const lastArgument = argMatches[argMatches.length - 1];
+  if (lastArgument) {
     blockEnd = (lastArgument.index ?? 0) + lastArgument[0].length;
   }
   const suffix = skillSection.slice(blockEnd).replace(/^\s+/, '');

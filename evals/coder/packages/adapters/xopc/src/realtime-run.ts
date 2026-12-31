@@ -4,6 +4,8 @@ import { endpointHelloSigningPayload, type EndpointHelloPayload, type EndpointTu
 import { RealtimeClient, type RealtimeTicket, type RealtimeWebSocket } from '@xopcai/realtime-client';
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 
+import adapterPackage from '../package.json' with { type: 'json' };
+
 async function retrySessionInputOnReset<T>(request: () => Promise<T>, signal: AbortSignal): Promise<T> {
   try {
     return await request();
@@ -67,7 +69,6 @@ export async function runRealtimeInput(input: {
     issueTicket: async signal => {
       const response = await json<RealtimeTicket>('/api/realtime/tickets', {
         clientId,
-        clientKind: 'web',
         protocolVersion: REALTIME_PROTOCOL_VERSION,
       }, signal);
       return response.payload;
@@ -89,7 +90,7 @@ export async function runRealtimeInput(input: {
   client.setEndpoint({
     createHello: async () => {
       const hello: EndpointHelloPayload = {
-        ...identity, endpointId, connectionInstanceId: randomUUID(), appVersion: '1',
+        ...identity, endpointId, connectionInstanceId: randomUUID(), appVersion: adapterPackage.version,
         availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(), signature: 'pending', tools: [],
       };
       hello.signature = sign('sha256', Buffer.from(endpointHelloSigningPayload(hello)), {

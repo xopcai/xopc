@@ -154,7 +154,7 @@ function asciiText(bytes: Uint8Array): string {
 export function formatMobilePairingInvitation(input: MobilePairingInvitation): string {
   const invitation = mobilePairingInvitationSchema.parse(input);
   const token = MOBILE_PAIRING_TOKEN.exec(invitation.pairingToken);
-  if (!token) throw new Error('Mobile pairing token is malformed');
+  if (!token?.[1] || !token[2]) throw new Error('Mobile pairing token is malformed');
   const secret = decodeBase64Url(token[2]);
   const publicKey = decodeBase64Url(invitation.gatewayPublicKey);
   if (secret.length !== 32 || publicKey.length !== 32) throw new Error('Mobile pairing key is malformed');
@@ -194,7 +194,7 @@ export function readMobilePairingInvitation(value: string): MobilePairingInvitat
   const gatewayId = bytesToUuid(bytes.slice(offset, offset + 16)); offset += 16;
   const gatewayPublicKey = encodeBase64Url(bytes.slice(offset, offset + 32)); offset += 32;
   const expiresAt = view.getUint32(offset) * 1_000; offset += 4;
-  const routeCount = bytes[offset++];
+  const routeCount = view.getUint8(offset++);
   if (routeCount < 1 || routeCount > 8) throw new Error('Mobile pairing invitation route count is invalid');
   const origins: string[] = [];
   for (let index = 0; index < routeCount; index += 1) {
@@ -228,7 +228,7 @@ const V5_FLAG_HAS_DISCOVERY_URL = 1 << 1;
 export function formatMobilePairingInvitationV5(input: MobilePairingInvitationV5): string {
   const invitation = mobilePairingInvitationV5Schema.parse(input);
   const token = MOBILE_PAIRING_TOKEN.exec(invitation.pairingToken);
-  if (!token) throw new Error('Mobile pairing token is malformed');
+  if (!token?.[1] || !token[2]) throw new Error('Mobile pairing token is malformed');
   const secret = decodeBase64Url(token[2]);
   const publicKey = decodeBase64Url(invitation.gatewayPublicKey);
   if (secret.length !== 32 || publicKey.length !== 32) throw new Error('Mobile pairing key is malformed');
@@ -304,7 +304,7 @@ export function readMobilePairingInvitationV5(value: string): MobilePairingInvit
   const gatewayId = bytesToUuid(bytes.slice(offset, offset + 16)); offset += 16;
   const gatewayPublicKey = encodeBase64Url(bytes.slice(offset, offset + 32)); offset += 32;
   const expiresAt = view.getUint32(offset) * 1_000; offset += 4;
-  const flags = bytes[offset++];
+  const flags = view.getUint8(offset++);
   if ((flags & ~(V5_FLAG_HAS_P2P_LINK | V5_FLAG_HAS_DISCOVERY_URL)) !== 0) {
     throw new Error('Mobile pairing invitation has unsupported flags');
   }
@@ -329,7 +329,7 @@ export function readMobilePairingInvitationV5(value: string): MobilePairingInvit
   }
 
   if (offset + 1 > bytes.length) throw new Error('Mobile pairing invitation is truncated');
-  const routeCount = bytes[offset++];
+  const routeCount = view.getUint8(offset++);
   if (routeCount > 8) throw new Error('Mobile pairing invitation route count is invalid');
   const origins: string[] = [];
   for (let index = 0; index < routeCount; index += 1) {

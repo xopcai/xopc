@@ -92,6 +92,13 @@ describe('sessions contract', () => {
     expect(tryParseSessionListItem(parsed.items[0])?.name).toBe('Chat');
   });
 
+  it('accepts omitted session fields but rejects explicit undefined', () => {
+    const row = { key: 'chat', messageCount: 0, updatedAt: '2026-07-09T00:00:00.000Z' };
+    expect(tryParseSessionListItem(row)).toEqual(row);
+    expect(tryParseSessionListItem({ ...row, agentId: undefined })).toBeNull();
+    expect(tryParseSessionListItem({ ...row, routing: { peerId: undefined } })).toBeNull();
+  });
+
   it('builds detail, history, run, and create paths', () => {
     const key = "c0f12290-5df2-4203-8bfd-5d5f34467d20";
     expect(buildSessionDetailPath(key, { includeTranscript: true, includeTranscriptRows: true })).toBe(

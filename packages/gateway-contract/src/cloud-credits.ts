@@ -50,6 +50,6 @@ export function creditDecimal(micro: string): string {
 
 export function parseCreditDecimal(credits: string): string {
   if (!/^\d{1,12}(\.\d{1,4})?$/.test(credits)) throw new Error('Enter Credits with up to four decimal places');
-  const [whole, fraction = ''] = credits.split('.');
+  const [whole = '', fraction = ''] = credits.split('.');
   return creditMicroSchema.parse(String(BigInt(whole) * 10000n + BigInt(fraction.padEnd(4, '0'))));
 }
