@@ -15,7 +15,7 @@ describe('web compliance config & label helpers', () => {
         overrides: {},
         locked: true,
         source: 'env_locked',
-        availableProfiles: [{ id: 'cn-gb45438', label: 'China GB 45438-2025', description: 'Full' }],
+        availableProfiles: [{ id: 'cn-gb45438', label: 'Full', description: 'Full' }],
         effective: {
           ...DEFAULT_COMPLIANCE_POLICY,
           profile: 'cn-gb45438',

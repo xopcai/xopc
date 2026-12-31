@@ -226,7 +226,7 @@ export const COMPLIANCE_PROFILE_DESCRIPTORS: readonly ComplianceProfileDescripto
   {
     id: 'auto',
     label: 'Auto',
-    description: 'Off by default for local installs; xopc Cloud deployments auto-select by region (GB 45438 in China, Minimal elsewhere).',
+    description: 'Off by default for local installs; xopc Cloud deployments auto-select Full or Minimal by region.',
   },
   {
     id: 'off',
@@ -240,7 +240,7 @@ export const COMPLIANCE_PROFILE_DESCRIPTORS: readonly ComplianceProfileDescripto
   },
   {
     id: 'cn-gb45438',
-    label: 'China GB 45438-2025',
+    label: 'Full',
     description: 'Enables full explicit labels, implicit AIGC file metadata, background notification tags, and audio-only cues.',
   },
 ] as const;

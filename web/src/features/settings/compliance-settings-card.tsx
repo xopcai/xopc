@@ -9,6 +9,7 @@ import {
   saveComplianceConfigPatch,
   useComplianceConfig,
   type ComplianceProfileId,
+  type ResolvedComplianceProfileId,
 } from '@/features/compliance/compliance-api';
 import { SettingsGroup } from '@/features/settings/settings-group';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -16,21 +17,26 @@ import { useLocaleStore } from '@/stores/locale-store';
 const PROFILE_COPY = {
   zh: {
     title: 'AIGC 内容标识与合规策略',
-    description: '按区域法规（如 GB 45438—2025 与 TC260 实践指南）统一控制对话提示、媒体显隐式元数据、公开分享声明与后台任务标。',
+    description: '按合规要求统一控制对话提示、媒体显隐式元数据、公开分享声明与后台任务标。',
     profileLabel: '合规配置档',
     effectiveLabel: '当前生效',
     lockedHint: '当前策略已由部署环境变量（XOPC_COMPLIANCE_LOCKED）锁定，无法在控制台降级。',
-    identityToggle: 'GB 45438 身份标识（可选）',
+    identityToggle: 'AIGC 身份标识（可选）',
     producerLabel: '生成服务提供者（ContentProducer）',
     propagatorLabel: '传播服务提供者（ContentPropagator）',
-    save: '保存合规设置',
+    saveIdentity: '保存身份标识',
     saving: '保存中…',
     saved: '已保存并热生效',
+    profileNames: {
+      off: '关闭',
+      minimal: '精简',
+      'cn-gb45438': '完整',
+    } as Record<ResolvedComplianceProfileId, string>,
     options: {
       auto: '自动（本地默认关闭；Cloud 按区域匹配）',
       off: '关闭（不显示提醒与隐式元数据）',
       minimal: '精简（保留上游水印与轻量提示）',
-      'cn-gb45438': '中国 GB 45438—2025（完整显隐式标识）',
+      'cn-gb45438': '完整（全量显隐式标识）',
     } as Record<ComplianceProfileId, string>,
     sources: {
       env_locked: '环境变量锁定',
@@ -50,21 +56,26 @@ const PROFILE_COPY = {
   },
   en: {
     title: 'AIGC Labeling & Compliance Profile',
-    description: 'Control chat notices, implicit media metadata (GB 45438-2025), public share disclosures, and background task tags from one profile.',
+    description: 'Control chat notices, implicit media metadata, public share disclosures, and background task tags from one profile.',
     profileLabel: 'Compliance profile',
     effectiveLabel: 'Effective policy',
     lockedHint: 'Locked by deployment environment (XOPC_COMPLIANCE_LOCKED). Runtime changes are disabled.',
-    identityToggle: 'GB 45438 identity fields (optional)',
+    identityToggle: 'AIGC identity fields (optional)',
     producerLabel: 'Content producer (ContentProducer)',
     propagatorLabel: 'Content propagator (ContentPropagator)',
-    save: 'Save compliance settings',
+    saveIdentity: 'Save identity fields',
     saving: 'Saving…',
     saved: 'Saved and applied live',
+    profileNames: {
+      off: 'Off',
+      minimal: 'Minimal',
+      'cn-gb45438': 'Full',
+    } as Record<ResolvedComplianceProfileId, string>,
     options: {
       auto: 'Auto (off locally; Cloud selects by region)',
       off: 'Off (disable notices and implicit metadata)',
       minimal: 'Minimal (upstream watermarks + subtle hints)',
-      'cn-gb45438': 'China GB 45438-2025 (full explicit + implicit labeling)',
+      'cn-gb45438': 'Full (explicit + implicit labeling)',
     } as Record<ComplianceProfileId, string>,
     sources: {
       env_locked: 'Environment locked',
@@ -84,6 +95,8 @@ const PROFILE_COPY = {
   },
 } as const;
 
+type FeedbackState = { kind: 'ok' | 'error'; text: string } | null;
+
 export function ComplianceSettingsCard() {
   const language = useLocaleStore((s) => s.language);
   const t = language === 'zh' ? PROFILE_COPY.zh : PROFILE_COPY.en;
@@ -92,10 +105,13 @@ export function ComplianceSettingsCard() {
   const [profile, setProfile] = useState<ComplianceProfileId>('auto');
   const [contentProducer, setContentProducer] = useState('');
   const [contentPropagator, setContentPropagator] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [savingIdentity, setSavingIdentity] = useState(false);
   const [playingCue, setPlayingCue] = useState(false);
-  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
-  const syncedServerKeyRef = useRef<string | null>(null);
+  const [profileFeedback, setProfileFeedback] = useState<FeedbackState>(null);
+  const [identityFeedback, setIdentityFeedback] = useState<FeedbackState>(null);
+  const syncedProfileRef = useRef<ComplianceProfileId | null>(null);
+  const syncedIdentityKeyRef = useRef<string | null>(null);
   const cueAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => {
@@ -104,47 +120,88 @@ export function ComplianceSettingsCard() {
 
   useEffect(() => {
     if (!compliance) return;
-    const serverKey = JSON.stringify([
-      compliance.profile,
+    if (syncedProfileRef.current === compliance.profile) return;
+    syncedProfileRef.current = compliance.profile;
+    setProfile(compliance.profile);
+  }, [compliance?.profile]);
+
+  useEffect(() => {
+    if (!compliance) return;
+    const identityKey = JSON.stringify([
       compliance.identity.contentProducer ?? '',
       compliance.identity.contentPropagator ?? '',
     ]);
-    if (syncedServerKeyRef.current === serverKey) return;
-    syncedServerKeyRef.current = serverKey;
-    setProfile(compliance.profile);
+    if (syncedIdentityKeyRef.current === identityKey) return;
+    syncedIdentityKeyRef.current = identityKey;
     setContentProducer(compliance.identity.contentProducer ?? '');
     setContentPropagator(compliance.identity.contentPropagator ?? '');
-  }, [compliance]);
+  }, [compliance?.identity.contentProducer, compliance?.identity.contentPropagator]);
+
+  useEffect(() => {
+    if (profileFeedback?.kind !== 'ok') return;
+    const timer = window.setTimeout(() => setProfileFeedback(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [profileFeedback]);
+
+  useEffect(() => {
+    if (identityFeedback?.kind !== 'ok') return;
+    const timer = window.setTimeout(() => setIdentityFeedback(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [identityFeedback]);
 
   const locked = compliance?.locked === true;
-  const dirty = Boolean(
+  const identityDirty = Boolean(
     compliance && (
-      profile !== compliance.profile
-      || contentProducer.trim() !== (compliance.identity.contentProducer ?? '')
+      contentProducer.trim() !== (compliance.identity.contentProducer ?? '')
       || contentPropagator.trim() !== (compliance.identity.contentPropagator ?? '')
     ),
   );
 
-  const handleSave = async () => {
-    if (locked || saving) return;
-    setSaving(true);
-    setFeedback(null);
+  const handleProfileChange = async (nextProfile: ComplianceProfileId) => {
+    if (locked || savingProfile || nextProfile === profile) return;
+    const previous = profile;
+    setProfile(nextProfile);
+    setSavingProfile(true);
+    setProfileFeedback(null);
     try {
-      await saveComplianceConfigPatch({
-        profile,
-        identity: {
-          contentProducer: contentProducer.trim() || null,
-          contentPropagator: contentPropagator.trim() || null,
-        },
-      });
-      setFeedback({ kind: 'ok', text: t.saved });
+      await saveComplianceConfigPatch({ profile: nextProfile });
+      syncedProfileRef.current = nextProfile;
+      setProfileFeedback({ kind: 'ok', text: t.saved });
     } catch (err) {
-      setFeedback({
+      setProfile(previous);
+      setProfileFeedback({
         kind: 'error',
         text: err instanceof Error ? err.message : String(err),
       });
     } finally {
-      setSaving(false);
+      setSavingProfile(false);
+    }
+  };
+
+  const handleSaveIdentity = async () => {
+    if (locked || savingIdentity || !identityDirty) return;
+    setSavingIdentity(true);
+    setIdentityFeedback(null);
+    try {
+      const nextProducer = contentProducer.trim();
+      const nextPropagator = contentPropagator.trim();
+      await saveComplianceConfigPatch({
+        identity: {
+          contentProducer: nextProducer || null,
+          contentPropagator: nextPropagator || null,
+        },
+      });
+      syncedIdentityKeyRef.current = JSON.stringify([nextProducer, nextPropagator]);
+      setContentProducer(nextProducer);
+      setContentPropagator(nextPropagator);
+      setIdentityFeedback({ kind: 'ok', text: t.saved });
+    } catch (err) {
+      setIdentityFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSavingIdentity(false);
     }
   };
 
@@ -164,7 +221,7 @@ export function ComplianceSettingsCard() {
       title={t.title}
       headerTrailing={(
         <span className="rounded-full bg-surface-hover px-2.5 py-0.5 text-[11px] font-medium text-fg-muted">
-          {t.effectiveLabel}: <strong className="font-medium text-fg">{policy.profile}</strong> · {t.sources[policy.source]}
+          {t.effectiveLabel}: <strong className="font-medium text-fg">{t.profileNames[policy.profile]}</strong> · {t.sources[policy.source]}
         </span>
       )}
     >
@@ -178,21 +235,20 @@ export function ComplianceSettingsCard() {
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5">
+      <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4 sm:px-5">
         <div className="min-w-0 flex-1">
           <label htmlFor="compliance-profile-select" className="block text-sm font-medium text-fg">
             {t.profileLabel}
           </label>
           <p className="mt-0.5 text-xs leading-5 text-fg-muted">{t.description}</p>
         </div>
-        <div className="w-full shrink-0 sm:w-64">
+        <div className="w-full shrink-0 sm:w-72">
           <Select
             id="compliance-profile-select"
             value={profile}
-            disabled={locked || saving}
+            disabled={locked || savingProfile}
             onChange={(event) => {
-              setProfile(event.target.value as ComplianceProfileId);
-              setFeedback(null);
+              void handleProfileChange(event.target.value as ComplianceProfileId);
             }}
           >
             <SelectOption value="auto">{t.options.auto}</SelectOption>
@@ -200,6 +256,20 @@ export function ComplianceSettingsCard() {
             <SelectOption value="cn-gb45438">{t.options['cn-gb45438']}</SelectOption>
             <SelectOption value="off">{t.options.off}</SelectOption>
           </Select>
+          {savingProfile || profileFeedback ? (
+            <p
+              className={
+                savingProfile
+                  ? 'mt-1.5 text-xs text-fg-muted'
+                  : profileFeedback?.kind === 'error'
+                    ? 'mt-1.5 text-xs text-danger-fg'
+                    : 'mt-1.5 text-xs text-success-fg'
+              }
+              role={profileFeedback?.kind === 'error' ? 'alert' : 'status'}
+            >
+              {savingProfile ? t.saving : profileFeedback?.text}
+            </p>
+          ) : null}
         </div>
       </div>
 
@@ -249,11 +319,11 @@ export function ComplianceSettingsCard() {
                 type="text"
                 maxLength={128}
                 value={contentProducer}
-                disabled={locked || saving}
+                disabled={locked || savingIdentity}
                 placeholder={policy.identity.contentProducer}
                 onChange={(event) => {
                   setContentProducer(event.target.value);
-                  setFeedback(null);
+                  setIdentityFeedback(null);
                 }}
                 className="w-full rounded-lg border border-edge bg-surface-panel px-2.5 py-1.5 text-xs text-fg focus-visible:border-accent focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-60"
               />
@@ -264,37 +334,41 @@ export function ComplianceSettingsCard() {
                 type="text"
                 maxLength={128}
                 value={contentPropagator}
-                disabled={locked || saving}
+                disabled={locked || savingIdentity}
                 placeholder={policy.identity.contentPropagator}
                 onChange={(event) => {
                   setContentPropagator(event.target.value);
-                  setFeedback(null);
+                  setIdentityFeedback(null);
                 }}
                 className="w-full rounded-lg border border-edge bg-surface-panel px-2.5 py-1.5 text-xs text-fg focus-visible:border-accent focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-60"
               />
             </label>
           </div>
+          {!locked && (identityDirty || savingIdentity || identityFeedback) ? (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              {identityDirty || savingIdentity ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={!identityDirty || savingIdentity}
+                  onClick={() => void handleSaveIdentity()}
+                  className="h-8 px-3 text-xs"
+                >
+                  {savingIdentity ? <RefreshCw className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : null}
+                  {savingIdentity ? t.saving : t.saveIdentity}
+                </Button>
+              ) : null}
+              {identityFeedback ? (
+                <span
+                  className={identityFeedback.kind === 'error' ? 'text-xs text-danger-fg' : 'text-xs text-success-fg'}
+                  role={identityFeedback.kind === 'error' ? 'alert' : 'status'}
+                >
+                  {identityFeedback.text}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
         </details>
-
-        {!locked && (dirty || saving || feedback) ? (
-          <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-edge-subtle pt-3">
-            <Button
-              type="button"
-              variant="primary"
-              disabled={!dirty || saving}
-              onClick={() => void handleSave()}
-              className="h-8 px-3 text-xs"
-            >
-              {saving ? <RefreshCw className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : null}
-              {saving ? t.saving : t.save}
-            </Button>
-            {feedback ? (
-              <span className={feedback.kind === 'error' ? 'text-xs text-danger-fg' : 'text-xs text-success-fg'} role="status">
-                {feedback.text}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
       </div>
     </SettingsGroup>
   );
