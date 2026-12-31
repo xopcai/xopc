@@ -10,7 +10,6 @@ import {
   reopenRecurringTask,
   takeoverRecurringTask,
 } from '../../proactive-hub/recurring-task-repository.js';
-import { parseLocalCheckTime } from '../../proactive-hub/proactivity/follow-up-request.js';
 import {
   getAttention,
   getProactivitySettings,
@@ -214,9 +213,6 @@ export function createFollowUpTool(
       if (!source) throw new Error('An explicit user source is required');
       const sourceText = userText(JSON.parse(source.payloadJson));
       const settings = getProactivitySettings(personal.ownerId);
-      const nextCheckAt = input.nextCheckLocal
-        ? parseLocalCheckTime(input.nextCheckLocal, settings.timezone)
-        : input.nextCheckAt;
 
       if (input.command === 'settings') {
         const patterns = {
@@ -242,7 +238,6 @@ export function createFollowUpTool(
           input,
           source,
           sourceText,
-          nextCheckAt,
           timezone: settings.timezone,
           deps,
         });
@@ -279,7 +274,6 @@ export function createFollowUpTool(
         input,
         source,
         sourceText,
-        nextCheckAt,
         timezone: settings.timezone,
         targetAttentionThread,
         deps,

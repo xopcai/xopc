@@ -4,6 +4,7 @@ import type { Config } from '../../../config/schema.js';
 import {
   isExplicitOneShotFollowUp,
   isExplicitStopFollowUp,
+  parseLocalCheckTime,
 } from '../../../proactive-hub/proactivity/follow-up-request.js';
 import {
   createOrReuseOneShotFollowUp,
@@ -340,6 +341,10 @@ export function handleUnifiedStop(params: {
   };
 }
 
+function modelCheckTime(input: FollowUpInput, timezone: string): number | undefined {
+  return input.nextCheckLocal ? parseLocalCheckTime(input.nextCheckLocal, timezone) : input.nextCheckAt;
+}
+
 export function handleFollowAttention(params: {
   ownerId: string;
   conversationId: string;
@@ -347,11 +352,10 @@ export function handleFollowAttention(params: {
   input: FollowUpInput;
   source: UserTurnSource;
   sourceText: string;
-  nextCheckAt: number | undefined;
   timezone: string;
   deps: FollowUpToolDeps;
 }) {
-  const { conversationId, config, input, source, sourceText, nextCheckAt, timezone, deps } = params;
+  const { conversationId, config, input, source, sourceText, timezone, deps } = params;
   const linkedWaitingTasks = linkedConversationWaitingTaskIds(conversationId);
   const wantsOneShot = input.oneShot === true
     || Boolean(input.waitId)
@@ -500,7 +504,8 @@ export function handleFollowAttention(params: {
         subject: input.subject,
         summary: input.summary,
         destination: input.destination,
-        checkAt: nextCheckAt,
+        // One-shot reminders parse the original request before consulting model fallbacks.
+        checkAt: input.nextCheckAt,
         checkAtLocal: input.nextCheckLocal,
         validUntil: input.validUntil,
         validUntilLocal: input.validUntilLocal,
@@ -588,7 +593,7 @@ export function handleFollowAttention(params: {
     kind: 'outcome',
     entryIds: [source.entryId],
     explicit: true,
-    nextCheckAt: nextCheckAt ?? Date.now() + 86_400_000,
+    nextCheckAt: modelCheckTime(input, timezone) ?? Date.now() + 86_400_000,
     taskId: input.taskId,
     projectId: input.projectId,
   });
@@ -618,12 +623,12 @@ export function handleUpdateAttention(params: {
   input: FollowUpInput;
   source: UserTurnSource;
   sourceText: string;
-  nextCheckAt: number | undefined;
   timezone: string;
   targetAttentionThread: AttentionThread | undefined;
   deps: FollowUpToolDeps;
 }) {
-  const { ownerId, conversationId, input, source, sourceText, nextCheckAt, timezone, deps } = params;
+  const { ownerId, conversationId, input, source, sourceText, timezone, deps } = params;
+  const nextCheckAt = modelCheckTime(input, timezone);
   const current = params.targetAttentionThread ?? (input.id ? getAttention(input.id, ownerId) : undefined);
   if (!current || current.conversation_id !== conversationId) throw new Error('Attention is unavailable');
 

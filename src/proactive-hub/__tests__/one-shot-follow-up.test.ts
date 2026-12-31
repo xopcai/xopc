@@ -225,6 +225,26 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('anchors a stamped five-minute request to receipt even if the model supplies a malformed fallback', async () => {
+    const fixture = createPendingTaskFixture({ title: '试点发布', waitReason: '确认发布范围' });
+    const turn = submitUserUtterance('[2026-11-27 15:40 GMT+8] 这个待确认事项如果 5 分钟后我还没处理，提醒我一下。', {
+      taskRefId: fixture.task.id,
+    });
+    vi.setSystemTime(DELEGATED_AT + 12_000);
+    const tool = createFollowUpTool({
+      getConversationId: () => conversationId,
+      getConfig: () => config,
+      canReadTask: () => canReadTask,
+    });
+    const result = await tool.execute('stamped', {
+      command: 'follow', oneShot: true, nextCheckLocal: '2026-11-27 15:45',
+    });
+    completeForegroundTurn(turn.inputId, turn.runId);
+    expect(parseToolPayload(result).payload).toMatchObject({
+      saved: true, waitId: fixture.wait.id, checkAt: DELEGATED_AT + 5 * 60_000,
+    });
+  });
+
   describe('Three core acceptance branches (destination=assistant)', () => {
     const destination = 'assistant' as const;
     it('Branch 1 (到点命中): delivers exactly once to the chosen surface, survives notify failure + restart + replay', async () => {
@@ -642,7 +662,12 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
       completeForegroundTurn(badTurn.inputId, badTurn.runId);
     }
 
-    const pastTurn = submitUserUtterance('今天 15:00 如果还缺评审材料就告诉我', { taskRefId: fixture.task.id });
+    const missingTurn = submitUserUtterance('[2026-11-27 15:40 GMT+8] 如果还缺评审材料就告诉我', { taskRefId: fixture.task.id });
+    const missingRes = parseToolPayload(await tool.execute('missing', { command: 'follow', oneShot: true }));
+    completeForegroundTurn(missingTurn.inputId, missingTurn.runId);
+    expect(missingRes.payload).toMatchObject({ saved: false, status: 'missing_check_time' });
+
+    const pastTurn = submitUserUtterance('[2026-11-27 15:40 GMT+8] 今天 15:00 如果还缺评审材料就告诉我', { taskRefId: fixture.task.id });
     const pastRes = parseToolPayload(await tool.execute('past', { command: 'follow', oneShot: true }));
     completeForegroundTurn(pastTurn.inputId, pastTurn.runId);
     expect(pastRes.payload).toMatchObject({ saved: false, status: 'past_check_time' });

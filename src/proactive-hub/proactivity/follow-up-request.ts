@@ -1,5 +1,7 @@
 import { DateTime } from 'luxon';
 
+import { stripEnvelopeTimestampPrefix } from '../../channels/envelope-timestamp.js';
+
 const QUOTED_EXAMPLE_RE = /(?:比如|例如|譬如|举例|示例|引用|像.*说|for example|e\.g\.|such as)[^。！？!?\n;]*?(?:「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"|'[^']*')/giu;
 const NEGATION_RE = /(?:不要|不用|不需要|别|无需|不能|无法|先别|并非|不是).*(?:提醒|跟进|关注|检查|主动|联系|告诉|通知|盯)|(?:don't|do not|no need|never|cannot|can't).*(?:remind|follow|watch|check|contact|notify|tell|alert)/iu;
 const HYPOTHETICAL_RE = /(?:如果|假如|假设|要是)\s*(?:我|用户|有人).*(?:要求|说|让你|叫你)|(?:if|suppose|assuming|what if)\s+(?:i|the user|someone)\b.*\b(?:ask|asked|request|say|said|tell)\b/iu;
@@ -60,7 +62,8 @@ function resolveHourMinute(
 }
 
 /** Resolve common relative, weekday, or same-day times from the user's statement, avoiding model epoch arithmetic. */
-export function requestedCheckTime(text: string, observedAt: number, timezone: string): number | undefined {
+export function requestedCheckTime(message: string, observedAt: number, timezone: string): number | undefined {
+  const text = stripEnvelopeTimestampPrefix(message.trimStart());
   const base = DateTime.fromMillis(observedAt, { zone: timezone });
   if (!base.isValid) throw new Error('Invalid timezone');
 
@@ -77,6 +80,17 @@ export function requestedCheckTime(text: string, observedAt: number, timezone: s
     }, { zone: timezone });
     if (!dt.isValid) throw new Error('Requested follow-up time does not exist in this timezone');
     return dt.toMillis();
+  }
+
+  // Anchor delays to the original message even if the model retries later.
+  const delay = /(?<![\d.+-])(?:(\d{1,9})\s*天|(\d{1,9}|半)\s*(?:个\s*)?小时(?:\s*(\d{1,2})\s*分钟)?|(\d{1,9})\s*分钟)\s*[之以]?后/u.exec(text);
+  if (delay) {
+    const [, days, hours, extraMinutes, minutes] = delay;
+    return base.plus({
+      days: Number(days ?? 0),
+      hours: hours === '半' ? 0.5 : Number(hours ?? 0),
+      minutes: Number(minutes ?? extraMinutes ?? 0),
+    }).toMillis();
   }
 
   const relMatch = /(今天|今日|明天|明日|后天)\s*(凌晨|早上|上午|中午|下午|傍晚|晚上)?(?:\s*([0-9]{1,2})(?:[:：]([0-9]{2})|点(?:([0-9]{1,2})分|(半))?))?/u.exec(text);
