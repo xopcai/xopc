@@ -915,7 +915,7 @@ export function SideChatConversation({
                   </ComposerFrame>
               </form>
             )}
-            <ChatComplianceNotice compact />
+            <ChatComplianceNotice />
           </div>
         </div>
       </div>

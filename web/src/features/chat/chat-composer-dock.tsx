@@ -248,7 +248,7 @@ export function ChatComposerDock({
               schedule={activeSchedulesList[0] ?? activeDraftsList[0] ?? undefined}
             />
           </div>
-          {!readOnly ? <ChatComplianceNotice compact={embedded && !personal} /> : null}
+          {!readOnly ? <ChatComplianceNotice /> : null}
           {scheduleEnabled && conversationId && scheduleDialogOpen !== null ? (
             <ChatScheduleDialog
               open={scheduleDialogOpen}
