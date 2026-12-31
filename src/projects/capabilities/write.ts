@@ -4,7 +4,7 @@ import { ProjectResolveWorkspaceInputSchema, ProjectResolveWorkspaceOutputSchema
 
 import { CapabilityError, defineAtomicCapability, type CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
 import { ProjectContextRepository } from '../project-context-repository.js';
-import { ProjectDeletionBlockedError, ProjectWorkspaceInvalidError, ProjectWorkspaceInUseError, type ProjectService } from '../project-service.js';
+import { ProjectDeletionActiveRunsError, ProjectDeletionBlockedError, ProjectWorkspaceInvalidError, ProjectWorkspaceInUseError, type ProjectService } from '../project-service.js';
 import type { Config } from '../../config/schema.js';
 import { isValidProjectAgentId, normalizeProjectAgentId } from '../project-agent.js';
 import { inferSuggestedProjectDefaultAgentId } from '../project-agent-suggestion.js';
@@ -14,6 +14,7 @@ import { LocalAppProjectOutputSchema, LocalAppMilestoneOutputSchema, LocalAppPro
 
 export interface ProjectWriteCapabilityDeps {
   getConfig?: () => Config | undefined;
+  isConversationActive?: (conversationId: string) => boolean;
 }
 
 function projectMutation<T>(execute: () => T): T {
@@ -114,9 +115,9 @@ export function registerProjectWriteCapabilities(dispatcher: CapabilityDispatche
     input: ProjectDeleteInputSchema, output: ProjectDeleteOutputSchema,
     execute({ id, expectedVersion }) {
       if (requireProject(id).version !== expectedVersion) throw new CapabilityError('REVISION_CONFLICT', 'Project changed');
-      try { service.delete(id); }
+      try { service.delete(id, { isConversationActive: deps.isConversationActive }); }
       catch (error) {
-        if (error instanceof ProjectDeletionBlockedError) {
+        if (error instanceof ProjectDeletionBlockedError || error instanceof ProjectDeletionActiveRunsError) {
           const conflict = new CapabilityError('REVISION_CONFLICT', error.message);
           conflict.cause = error;
           throw conflict;

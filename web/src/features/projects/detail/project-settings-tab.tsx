@@ -61,7 +61,9 @@ import { useLocaleStore } from '@/stores/locale-store';
 
 import {
   formatDate,
+  formatProjectDeleteError,
   getMissingWorkspaceRoot,
+  getProjectDeleteErrorCode,
   inputClass,
   interpolate,
   type WorkspaceMigrationMode,
@@ -326,7 +328,11 @@ export function ProjectSettingsTab({
       setDeleteConfirmOpen(false);
       navigate('/projects');
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      setDeleteConfirmOpen(false);
+      if (getProjectDeleteErrorCode(err) === 'worktrees') {
+        void revalidateEnvironments();
+      }
+      onError(formatProjectDeleteError(err, pm.settings));
     } finally {
       setDeletingProject(false);
     }

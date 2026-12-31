@@ -8,6 +8,7 @@ import { sidebarSectionLabelClass } from '@/components/shell/sidebar-create-sect
 import { Button } from '@/components/ui/button';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
+import { formatProjectDeleteError } from '@/features/projects/detail/project-detail-shared';
 import { newChatHrefForProject } from '@/features/chat/session/composer-handoff-params';
 import { navigateToNewChat } from '@/features/chat/session/new-chat-navigation';
 import { noteSidebarScroll } from '@/features/chat/session/session-prefetch';
@@ -515,8 +516,13 @@ const SidebarTaskListContent = memo(function SidebarTaskListContent({
       if (pathname === projectBasePath || pathname.startsWith(`${projectBasePath}/`)) {
         navigate('/projects');
       }
-    } catch {
-      // Preserve the current sidebar state when the action fails.
+    } catch (err) {
+      showComposerNotification(
+        'warning',
+        formatProjectDeleteError(err, m.projectDetailPage.settings),
+        undefined,
+        { duration: 4000 },
+      );
     }
   };
 

@@ -5,6 +5,7 @@ import { CapabilityError, type CapabilityDispatcher } from '../../../capabilitie
 import { capabilityHttpContext, capabilityHttpError } from '../../../capabilities/adapters/http.js';
 
 import { ActivityService } from '../../../activity/index.js';
+import { hasActiveExternalTurn } from '../../../agent/external/index.js';
 import { resolveEffectiveAgentProfile } from '../../../config/agent-profile.js';
 import {
   buildProjectLoopOverview,
@@ -28,7 +29,7 @@ import { getSessionMetadata, isXopcDatabaseOpen, loadTranscriptRowsForSession } 
 import { buildNewDocMarkdown, formatMemoryEntryLine, getMemoryFileStore, listIndexedMemoryEntries } from '../../../memory-store/index.js';
 import { parseActivityIncludeRelated, parseActivityQuery } from './activity.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
-import { ProjectDeletionBlockedError, ProjectWorkspaceInUseError } from '../../../projects/project-service.js';
+import { ProjectDeletionActiveRunsError, ProjectDeletionBlockedError, ProjectWorkspaceInUseError } from '../../../projects/project-service.js';
 
 function projectWriteError(c: Context, error: unknown): Response {
   const cause = error instanceof CapabilityError ? error.cause : error;
@@ -40,6 +41,9 @@ function projectWriteError(c: Context, error: unknown): Response {
   }
   if (cause instanceof ProjectWorkspaceInUseError || cause instanceof ProjectDeletionBlockedError) {
     return c.json({ ok: false, code: 'execution_environments_exist', error: cause.message }, 409);
+  }
+  if (cause instanceof ProjectDeletionActiveRunsError) {
+    return c.json({ ok: false, code: 'active_session_runs', error: cause.message }, 409);
   }
   return capabilityHttpError(c, error);
 }
@@ -150,7 +154,10 @@ export function registerProjectsRoutes(authenticated: Hono, deps: AuthenticatedR
   let dispatcher: Promise<CapabilityDispatcher> | undefined;
   const getCapabilities = () => dispatcher ??= import('../../../capabilities/runtime/product.js')
     .then(({ createProductDispatcher }) => createProductDispatcher(undefined, {
-      getProjects: () => service.projects, getConfig: () => service.currentConfig,
+      getProjects: () => service.projects,
+      getConfig: () => service.currentConfig,
+      isConversationActive: (conversationId) =>
+        hasActiveExternalTurn(conversationId) || Boolean(service.getActiveWebchatRunId?.(conversationId)),
     }));
   const invokeWrite = async (c: Context, operation: string, input: unknown) => {
     const caller = capabilityHttpContext(c);
@@ -489,10 +496,7 @@ export function registerProjectsRoutes(authenticated: Hono, deps: AuthenticatedR
       }));
       return c.json(result);
     } catch (error) {
-      if (error instanceof CapabilityError && error.cause instanceof ProjectDeletionBlockedError) {
-        return c.json({ ok: false, code: 'execution_environments_exist', error: error.message }, 409);
-      }
-      return capabilityHttpError(c, error);
+      return projectWriteError(c, error);
     }
   });
 

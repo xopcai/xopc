@@ -401,6 +401,8 @@
       "deleteConfirmTitle": "Delete project?",
       "deleteConfirm": "Delete project \"{{name}}\"? Linked chats, tasks, and automations stay intact but unassigned. Local files are not deleted.",
       "deleteConfirmAction": "Delete project",
+      "deleteBlockedWorktrees": "Clean up active managed worktrees in the Workspace section above before deleting this project.",
+      "deleteBlockedActiveRuns": "Stop active runs in this project's sessions before deleting this project.",
       "projectIdLabel": "ID",
       "idCopied": "Project ID copied",
       "slugCopied": "Project slug copied",

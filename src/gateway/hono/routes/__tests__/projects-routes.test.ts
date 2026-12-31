@@ -143,15 +143,17 @@ describe('project association routes', () => {
     expect((await app.request('/api/projects/missing/pin', { method: 'POST' })).status).toBe(404);
   });
 
-  it('does not delete a project while it still owns an execution environment', async () => {
+  it('does not delete a project while it still owns a managed worktree', async () => {
     const projects = new ProjectService();
     const workspaceRoot = join(stateDir, 'protected-project');
     mkdirSync(workspaceRoot, { recursive: true });
     const project = projects.create({ workspaceRoot });
     new ExecutionEnvironmentStore().create({
       projectId: project.id,
-      kind: 'local_checkout',
-      rootPath: workspaceRoot,
+      kind: 'managed_worktree',
+      rootPath: join(stateDir, 'protected-project-wt'),
+      repositoryRoot: workspaceRoot,
+      gitCommonDir: join(workspaceRoot, '.git'),
     });
     const app = registerProjectRouteApp({ projects });
 
@@ -160,6 +162,40 @@ describe('project association routes', () => {
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ ok: false, code: 'execution_environments_exist' });
     expect(projects.get(project.id)).not.toBeNull();
+  });
+
+  it('retires idle local_checkout environments on delete and returns 409 when a bound session is active', async () => {
+    const projects = new ProjectService();
+    const workspaceRoot = join(stateDir, 'local-checkout-project');
+    mkdirSync(workspaceRoot, { recursive: true });
+    const project = projects.create({ workspaceRoot });
+    const envStore = new ExecutionEnvironmentStore();
+    const created = envStore.create({
+      projectId: project.id,
+      kind: 'local_checkout',
+      rootPath: workspaceRoot,
+    });
+    const provisioning = envStore.transition({ environmentId: created.id, expectedVersion: created.version, toStatus: 'provisioning', reason: 'test' });
+    const ready = envStore.transition({ environmentId: created.id, expectedVersion: provisioning.version, toStatus: 'ready', reason: 'test' });
+    envStore.bind({ conversationId: 'conv-active', environmentId: ready.id });
+
+    let active = true;
+    const app = registerProjectRouteApp({
+      projects,
+      getActiveWebchatRunId: (conversationId) => (active && conversationId === 'conv-active' ? 'run-1' : undefined),
+    });
+
+    const blocked = await app.request(`/api/projects/${project.id}`, { method: 'DELETE' });
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ ok: false, code: 'active_session_runs' });
+    expect(projects.get(project.id)).not.toBeNull();
+
+    active = false;
+    const deleted = await app.request(`/api/projects/${project.id}`, { method: 'DELETE' });
+    expect(deleted.status).toBe(200);
+    expect(projects.get(project.id)).toBeNull();
+    expect(envStore.get(ready.id)?.status).toBe('deleted');
+    expect(envStore.listBindings(ready.id)).toHaveLength(0);
   });
 
   it('rejects stale or malformed deletions and replays a keyed deletion after the project is gone', async () => {

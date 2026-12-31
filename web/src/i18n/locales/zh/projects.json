@@ -401,6 +401,8 @@
       "deleteConfirmTitle": "删除项目？",
       "deleteConfirm": "确定删除项目「{{name}}」？会话、任务和自动化会保留，但不再归属此项目；本地文件不会被删除。",
       "deleteConfirmAction": "删除项目",
+      "deleteBlockedWorktrees": "请先在上方「工作区」中清理关联的托管工作树，再删除此项目。",
+      "deleteBlockedActiveRuns": "请先停止此项目会话中正在运行的任务，再删除此项目。",
       "projectIdLabel": "ID",
       "idCopied": "已复制项目 ID",
       "slugCopied": "已复制项目标识",

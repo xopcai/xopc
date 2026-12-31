@@ -1,4 +1,5 @@
 import { changedFieldsFromPatch, emitActivity, systemActivityActor, systemActivitySource } from '../activity/emitter.js';
+import { clearStaleExternalSessionBinding } from '../agent/external/session-binding.js';
 import { getSessionMetadata } from '../storage/sqlite/index.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { ProjectStore } from './project-store.js';
@@ -29,8 +30,15 @@ export type ProjectSuggestion = {
 
 export class ProjectDeletionBlockedError extends Error {
   constructor() {
-    super('Delete the project execution environments before deleting the project');
+    super('Remove active managed worktrees before deleting the project');
     this.name = 'ProjectDeletionBlockedError';
+  }
+}
+
+export class ProjectDeletionActiveRunsError extends Error {
+  constructor() {
+    super('Stop active session runs before deleting the project');
+    this.name = 'ProjectDeletionActiveRunsError';
   }
 }
 
@@ -215,11 +223,46 @@ export class ProjectService {
     return this.update(id, { pinnedAt: null });
   }
 
-  delete(id: string): void {
+  delete(id: string, options: { isConversationActive?: (conversationId: string) => boolean } = {}): void {
     runSqliteWriteTransaction(() => {
       const project = this.store.get(id);
       if (!project) return;
-      if (new ExecutionEnvironmentStore().list({ projectId: id, limit: 1 }).length) throw new ProjectDeletionBlockedError();
+      const envStore = new ExecutionEnvironmentStore();
+      const projectEnvs = envStore.list({ projectId: id, limit: 500 });
+      if (projectEnvs.some((env) => env.kind === 'managed_worktree')) {
+        throw new ProjectDeletionBlockedError();
+      }
+      const localEnvs = projectEnvs.filter((env) => env.kind === 'local_checkout');
+      const boundConversationIds = Array.from(
+        new Set(localEnvs.flatMap((env) => envStore.listBindings(env.id).map((binding) => binding.conversationId))),
+      );
+      if (boundConversationIds.some((conversationId) => options.isConversationActive?.(conversationId))) {
+        throw new ProjectDeletionActiveRunsError();
+      }
+      for (const env of localEnvs) {
+        for (const binding of envStore.listBindings(env.id)) {
+          envStore.releaseBinding(binding.conversationId, env.id);
+        }
+        if (env.status !== 'deleted') {
+          const deleting = env.status === 'deleting'
+            ? env
+            : envStore.transition({
+                environmentId: env.id,
+                expectedVersion: env.version,
+                toStatus: 'deleting',
+                reason: 'project deleted',
+              });
+          envStore.transition({
+            environmentId: env.id,
+            expectedVersion: deleting.version,
+            toStatus: 'deleted',
+            reason: 'project deleted',
+          });
+        }
+      }
+      for (const conversationId of boundConversationIds) {
+        clearStaleExternalSessionBinding(conversationId);
+      }
       this.store.delete(id);
       enqueueProjectChanged({ ...project, version: project.version + 1, updatedAt: Math.max(Date.now(), project.updatedAt + 1) }, [], 'deleted', []);
     });

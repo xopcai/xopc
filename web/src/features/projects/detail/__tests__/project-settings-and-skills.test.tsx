@@ -156,7 +156,10 @@ describe('ProjectSettingsTab & ProjectSkillsPanel redesign', () => {
     vi.clearAllMocks();
   });
 
-  async function renderSettings(project: ProjectWithDetails = baseProject) {
+  async function renderSettings(
+    project: ProjectWithDetails = baseProject,
+    options: { onError?: (msg: string | null) => void } = {},
+  ) {
     const msg = messages('zh');
     await act(async () => {
       root.render(
@@ -177,7 +180,7 @@ describe('ProjectSettingsTab & ProjectSkillsPanel redesign', () => {
               onFlushSave={vi.fn()}
               onUpdateDraft={vi.fn()}
               onProjectUpdated={vi.fn()}
-              onError={vi.fn()}
+              onError={options.onError ?? vi.fn()}
               msg={msg}
               pm={msg.projectDetailPage}
               wd={msg.chat.workingDirectory}
@@ -260,6 +263,40 @@ describe('ProjectSettingsTab & ProjectSkillsPanel redesign', () => {
       expect(container.textContent).toContain('当前绑定的目录已不存在或无法访问');
     });
     expect(container.querySelector('[role="switch"]')).toBeNull();
+  });
+
+  it('maps blocked project deletion error codes to localized messages and refreshes worktrees', async () => {
+    const msg = messages('zh');
+    const onError = vi.fn();
+    await renderSettings(baseProject, { onError });
+    const initialEnvCalls = mocks.fetchProjectEnvironments.mock.calls.length;
+
+    const triggerDelete = async () => {
+      const openBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => b.textContent?.includes(msg.projectDetailPage.settings.deleteConfirmAction));
+      expect(openBtn).not.toBeNull();
+      await act(async () => { openBtn!.click(); });
+      const confirmBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+        .find((b) => b.textContent?.includes(msg.projectDetailPage.settings.deleteConfirmAction));
+      expect(confirmBtn).not.toBeNull();
+      await act(async () => {
+        confirmBtn!.click();
+        await Promise.resolve();
+      });
+    };
+
+    mocks.deleteProject.mockRejectedValueOnce(Object.assign(new Error('blocked'), {
+      body: { code: 'execution_environments_exist' },
+    }));
+    await triggerDelete();
+    expect(onError).toHaveBeenLastCalledWith(msg.projectDetailPage.settings.deleteBlockedWorktrees);
+    expect(mocks.fetchProjectEnvironments.mock.calls.length).toBeGreaterThan(initialEnvCalls);
+
+    mocks.deleteProject.mockRejectedValueOnce(Object.assign(new Error('running'), {
+      body: { code: 'active_session_runs' },
+    }));
+    await triggerDelete();
+    expect(onError).toHaveBeenLastCalledWith(msg.projectDetailPage.settings.deleteBlockedActiveRuns);
   });
 
   it('renders friendly empty guidance in ProjectSkillsPanel without calling API when project has no fixed workspace', async () => {

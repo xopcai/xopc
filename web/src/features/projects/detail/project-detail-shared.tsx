@@ -150,6 +150,23 @@ export function getMissingWorkspaceRoot(err: unknown): string | null {
   return body?.code === 'workspace_root_missing' && body.workspaceRoot ? body.workspaceRoot : null;
 }
 
+export function getProjectDeleteErrorCode(err: unknown): 'worktrees' | 'active_runs' | null {
+  const code = (err as { body?: { code?: string } } | null)?.body?.code;
+  if (code === 'execution_environments_exist' || code === 'managed_worktrees_exist') return 'worktrees';
+  if (code === 'active_session_runs') return 'active_runs';
+  return null;
+}
+
+export function formatProjectDeleteError(
+  err: unknown,
+  labels: { deleteBlockedWorktrees: string; deleteBlockedActiveRuns: string },
+): string {
+  const kind = getProjectDeleteErrorCode(err);
+  if (kind === 'worktrees') return labels.deleteBlockedWorktrees;
+  if (kind === 'active_runs') return labels.deleteBlockedActiveRuns;
+  return err instanceof Error ? err.message : String(err);
+}
+
 export function activityActorLabel(activity: ProjectActivityEvent): string {
   const actor = activity.actor;
   if (actor.name) return actor.name;

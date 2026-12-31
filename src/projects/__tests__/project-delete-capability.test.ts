@@ -65,14 +65,44 @@ describe('project deletion capability', () => {
     expect(await call()).toMatchObject({ deleted: true });
   });
 
-  it('does not delete when the project version is stale or an execution environment exists', async () => {
+  it('does not delete when the project version is stale or a managed worktree exists', async () => {
     const project = projects.create({ name: 'Protected' });
     projects.update(project.id, { name: 'Newer' });
     await expect(fixture(project.id).call()).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
-    new ExecutionEnvironmentStore().create({ projectId: project.id, kind: 'local_checkout', rootPath: directory });
+    new ExecutionEnvironmentStore().create({
+      projectId: project.id,
+      kind: 'managed_worktree',
+      rootPath: join(directory, 'wt'),
+      repositoryRoot: directory,
+      gitCommonDir: join(directory, '.git'),
+    });
     await expect(fixture(project.id, 2).call()).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
-    expect(() => projects.delete(project.id)).toThrow('execution environments');
+    expect(() => projects.delete(project.id)).toThrow('managed worktrees');
     expect(projects.get(project.id)?.version).toBe(2);
+  });
+
+  it('retires idle local_checkout environments and releases bindings on delete, while blocking active runs', async () => {
+    const project = projects.create({ name: 'With local checkout', workspaceRoot: directory });
+    const envStore = new ExecutionEnvironmentStore();
+    const created = envStore.create({ projectId: project.id, kind: 'local_checkout', rootPath: directory });
+    const provisioning = envStore.transition({ environmentId: created.id, expectedVersion: created.version, toStatus: 'provisioning', reason: 'test' });
+    const ready = envStore.transition({ environmentId: created.id, expectedVersion: provisioning.version, toStatus: 'ready', reason: 'test' });
+    envStore.bind({ conversationId: 'conv-1', environmentId: ready.id });
+
+    const activeDispatcher = createProductDispatcher(undefined, {
+      getProjects: () => projects,
+      isConversationActive: (conversationId) => conversationId === 'conv-1',
+    });
+    const activeOpts = { ...activeDispatcher.describe(operation, writer), idempotencyKey: 'delete-active' };
+    await expect(activeDispatcher.call(operation, { id: project.id, expectedVersion: 1 }, writer, activeOpts))
+      .rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect(projects.get(project.id)).not.toBeNull();
+
+    expect(await fixture(project.id, 1).call()).toMatchObject({ ok: true, deleted: true });
+    expect(projects.get(project.id)).toBeNull();
+    expect(envStore.get(ready.id)?.status).toBe('deleted');
+    expect(envStore.listBindings(ready.id)).toHaveLength(0);
+    expect(existsSync(directory)).toBe(true);
   });
 
   it('replays after reopening the database without recreating the deleted project', async () => {
