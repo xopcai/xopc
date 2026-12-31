@@ -96,14 +96,43 @@ async function tryCowCloneDirectory(
   }
 }
 
+async function hasSafeWorktreeDestination(canonicalWorktree: string, relPath: string): Promise<boolean> {
+  const parts = relPath.split('/').filter(Boolean);
+  if (parts.length === 0) return false;
+  let cursor = canonicalWorktree;
+  for (const part of parts) {
+    if (part === '.' || part === '..') return false;
+    cursor = join(cursor, part);
+    const info = await lstat(cursor).catch(() => null);
+    if (!info) break;
+    if (info.isSymbolicLink()) return false;
+  }
+  const dstPath = resolve(canonicalWorktree, relPath);
+  if (!isInsideRoot(canonicalWorktree, dstPath)) return false;
+  // Walk up to the deepest existing ancestor and confirm realpath remains inside canonicalWorktree.
+  let probe = dirname(dstPath);
+  while (probe !== canonicalWorktree && probe !== dirname(probe)) {
+    const realProbe = await realpath(probe).catch(() => null);
+    if (realProbe) {
+      return isInsideRoot(canonicalWorktree, realProbe);
+    }
+    probe = dirname(probe);
+  }
+  return probe === canonicalWorktree;
+}
+
 async function copySmallIncludedDirectory(
   canonicalRepo: string,
+  canonicalWorktree: string,
   sourceDir: string,
   targetDir: string,
   budget: { remainingBytes: number; remainingFiles: number },
 ): Promise<boolean> {
   const stack: Array<{ src: string; dst: string }> = [{ src: sourceDir, dst: targetDir }];
   const copied: Array<{ src: string; dst: string }> = [];
+  const visitedDirs = new Set<string>();
+  const rootStat = await stat(sourceDir).catch(() => null);
+  if (rootStat) visitedDirs.add(`${rootStat.dev}:${rootStat.ino}`);
   let pendingBytes = 0;
 
   while (stack.length > 0) {
@@ -111,13 +140,18 @@ async function copySmallIncludedDirectory(
     const entries = await readdir(current.src, { withFileTypes: true }).catch(() => null);
     if (!entries) return false;
     for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
       const srcChild = join(current.src, entry.name);
       const dstChild = join(current.dst, entry.name);
+      if (!isInsideRoot(canonicalWorktree, dstChild)) continue;
       const realChild = await realpath(srcChild).catch(() => null);
       if (!realChild || !isInsideRoot(canonicalRepo, realChild)) continue;
       const childStat = await stat(realChild).catch(() => null);
       if (!childStat) continue;
       if (childStat.isDirectory()) {
+        const inodeKey = `${childStat.dev}:${childStat.ino}`;
+        if (visitedDirs.has(inodeKey)) continue;
+        visitedDirs.add(inodeKey);
         stack.push({ src: realChild, dst: dstChild });
       } else if (childStat.isFile()) {
         if (copied.length + 1 > budget.remainingFiles || pendingBytes + childStat.size > budget.remainingBytes) {
@@ -130,6 +164,8 @@ async function copySmallIncludedDirectory(
   }
 
   for (const item of copied) {
+    const relTarget = relative(canonicalWorktree, item.dst).replaceAll('\\', '/');
+    if (!await hasSafeWorktreeDestination(canonicalWorktree, relTarget)) continue;
     await mkdir(dirname(item.dst), { recursive: true });
     await copyFile(item.src, item.dst);
   }
@@ -183,8 +219,9 @@ export async function hydrateManagedWorktree(input: {
   const cowCloned: string[] = [];
   const includedFiles: string[] = [];
 
-  const [canonicalRepo, repoStat, worktreeStat] = await Promise.all([
+  const [canonicalRepo, canonicalWorktree, repoStat, worktreeStat] = await Promise.all([
     realpath(input.repositoryRoot).catch(() => resolve(input.repositoryRoot)),
+    realpath(input.worktreePath).catch(() => resolve(input.worktreePath)),
     stat(input.repositoryRoot).catch(() => null),
     stat(input.worktreePath).catch(() => null),
   ]);
@@ -202,8 +239,9 @@ export async function hydrateManagedWorktree(input: {
     const budget = { remainingBytes: MAX_INCLUDE_COPY_BYTES, remainingFiles: MAX_INCLUDE_FILES };
     for (const relPath of candidates) {
       if (!ignoredSet.has(relPath)) continue;
+      if (!await hasSafeWorktreeDestination(canonicalWorktree, relPath)) continue;
       const srcPath = resolve(canonicalRepo, relPath);
-      const dstPath = resolve(input.worktreePath, relPath);
+      const dstPath = resolve(canonicalWorktree, relPath);
       const srcLstat = await lstat(srcPath).catch(() => null);
       if (!srcLstat) continue;
 
@@ -224,7 +262,7 @@ export async function hydrateManagedWorktree(input: {
         if (cloned.ok) {
           cowCloned.push(relPath);
         } else if (basename(relPath) !== 'node_modules') {
-          const copied = await copySmallIncludedDirectory(canonicalRepo, realSrc, dstPath, budget).catch(() => false);
+          const copied = await copySmallIncludedDirectory(canonicalRepo, canonicalWorktree, realSrc, dstPath, budget).catch(() => false);
           if (copied) includedFiles.push(relPath);
         }
         continue;

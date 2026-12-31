@@ -369,6 +369,33 @@ export function classifyToolAction(params: {
     };
   }
 
+  if (toolName === 'skill_manage') {
+    const argRecord = args && typeof args === 'object' ? (args as Record<string, unknown>) : {};
+    const action = typeof argRecord.action === 'string' ? argRecord.action.trim().toLowerCase() : '';
+    if (action === 'install') {
+      return {
+        tier: 'tier3_high_risk',
+        reason: 'external_write',
+        summary: 'Install external skill package',
+        target: typeof argRecord.source === 'string' ? argRecord.source : (typeof argRecord.name === 'string' ? argRecord.name : 'skill'),
+        impact: 'Downloads and installs a skill package into managed skills.',
+        rationale: 'Installing external skill packages requires explicit user confirmation.',
+      };
+    }
+    if (['create', 'edit', 'patch', 'write_file', 'delete', 'remove_file'].includes(action)) {
+      return {
+        tier: 'tier2_external',
+        reason: 'external_write',
+        summary: `Modify managed skill (${action})`,
+        target: typeof argRecord.name === 'string' ? argRecord.name : 'skill',
+        impact: 'Mutates files inside managed skills.',
+        rationale: 'Modifying managed skills affects future agent instructions and requires confirmation.',
+        rememberScope: buildToolRememberScope(toolName, args, workspaceRoot),
+      };
+    }
+    return { tier: 'tier0_read', summary: `Inspect skills (${action || 'read'})` };
+  }
+
   return {
     tier: 'tier1_safe',
     summary: toolName,

@@ -81,26 +81,38 @@ export function isPrivateIpv4(ip: string): boolean {
 }
 
 export function isPrivateIpv6(ip: string): boolean {
-  if (isIP(ip) !== 6) {
+  const normalized = ip.replace(/^\[|\]$/g, '').toLowerCase();
+  if (isIP(normalized) !== 6) {
     return false;
   }
-  const lower = ip.toLowerCase();
-  // ::1 loopback
-  if (lower === '::1' || lower === '0:0:0:0:0:0:0:1') {
+  // :: unspecified & ::1 loopback
+  if (
+    normalized === '::'
+    || normalized === '::1'
+    || normalized === '0:0:0:0:0:0:0:0'
+    || normalized === '0:0:0:0:0:0:0:1'
+  ) {
     return true;
   }
   // fc00::/7 unique local
-  if (/^f[cd][0-9a-f]{2}:/.test(lower)) {
+  if (/^f[cd][0-9a-f]{2}:/.test(normalized)) {
     return true;
   }
   // fe80::/10 link-local
-  if (/^fe[89ab][0-9a-f]:/.test(lower)) {
+  if (/^fe[89ab][0-9a-f]:/.test(normalized)) {
     return true;
   }
-  // ::ffff:<ipv4-mapped> — defer to the IPv4 check
-  const v4Mapped = lower.match(/^::ffff:([0-9.]+)$/);
+  // ::ffff:<ipv4-mapped> dotted-quad or hex form — defer to IPv4 check
+  const v4Mapped = normalized.match(/^::ffff:([0-9.]+)$/);
   if (v4Mapped && isIP(v4Mapped[1]) === 4) {
     return isPrivateIpv4(v4Mapped[1]);
+  }
+  const v4MappedHex = normalized.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (v4MappedHex) {
+    const hi = Number.parseInt(v4MappedHex[1]!, 16);
+    const lo = Number.parseInt(v4MappedHex[2]!, 16);
+    const dotted = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    return isPrivateIpv4(dotted);
   }
   return false;
 }
@@ -140,14 +152,14 @@ export async function assertSafeUrl(
     throw new SsrfBlockedError(urlString, `unsupported scheme "${parsed.protocol}"`);
   }
 
-  const hostname = parsed.hostname;
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!hostname) {
     throw new SsrfBlockedError(urlString, 'missing hostname');
   }
 
   if (options.hostnameAllowlist && options.hostnameAllowlist.length > 0) {
     const lower = hostname.toLowerCase();
-    const allowed = options.hostnameAllowlist.some((entry) => lower === entry.toLowerCase());
+    const allowed = options.hostnameAllowlist.some((entry) => lower === entry.toLowerCase().replace(/\.+$/, ''));
     if (!allowed) {
       throw new SsrfBlockedError(urlString, `hostname "${hostname}" not in allowlist`);
     }
@@ -161,23 +173,28 @@ export async function assertSafeUrl(
     return { url: urlString, resolvedIp: hostname, family: literalFamily as 4 | 6 };
   }
 
-  let address: string;
-  let family: number;
+  let resolvedEntries: Array<{ address: string; family: number }>;
   try {
-    const resolved = await dnsLookupAsync(hostname);
-    address = resolved.address;
-    family = resolved.family;
+    resolvedEntries = await dnsLookupAsync(hostname, { all: true });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new SsrfBlockedError(urlString, `DNS lookup failed: ${reason}`);
   }
-
-  if (!options.allowPrivateNetwork && isPrivateIpAddress(address)) {
-    throw new SsrfBlockedError(
-      urlString,
-      `hostname "${hostname}" resolved to private IP "${address}"`,
-    );
+  if (!Array.isArray(resolvedEntries) || resolvedEntries.length === 0) {
+    throw new SsrfBlockedError(urlString, 'DNS lookup returned no addresses');
   }
 
-  return { url: urlString, resolvedIp: address, family: family as 4 | 6 };
+  if (!options.allowPrivateNetwork) {
+    for (const entry of resolvedEntries) {
+      if (isPrivateIpAddress(entry.address)) {
+        throw new SsrfBlockedError(
+          urlString,
+          `hostname "${hostname}" resolved to private IP "${entry.address}"`,
+        );
+      }
+    }
+  }
+
+  const first = resolvedEntries[0]!;
+  return { url: urlString, resolvedIp: first.address, family: first.family as 4 | 6 };
 }

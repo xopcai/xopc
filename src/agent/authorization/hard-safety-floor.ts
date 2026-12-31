@@ -264,7 +264,8 @@ export function evaluateHardSafetyFloor(input: HardSafetyFloorInput): HardSafety
   // 4. Sandbox network egress floor when session network is explicitly disabled
   if (networkAllowed === false) {
     const isBrowserNonClose = toolName === 'browser' && record.action !== 'close' && record.action !== 'status';
-    if (NETWORK_EGRESS_TOOLS.has(toolName) || isBrowserNonClose || toolName.startsWith('mcp__')) {
+    const isSkillInstall = toolName === 'skill_manage' && typeof record.action === 'string' && record.action.trim().toLowerCase() === 'install';
+    if (NETWORK_EGRESS_TOOLS.has(toolName) || isBrowserNonClose || isSkillInstall || toolName.startsWith('mcp__')) {
       return {
         blocked: true,
         policy: HardSafetyFloorPolicy.SandboxNetworkEgress,

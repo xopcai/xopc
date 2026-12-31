@@ -1,5 +1,7 @@
 import { mkdir, realpath, stat } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { isAbsolute, relative, resolve } from 'node:path';
+import { resolveStateDir } from '../config/paths.js';
 
 import { clearStaleExternalSessionBinding } from '../agent/external/session-binding.js';
 import type { ProjectService } from '../projects/project-service.js';
@@ -279,6 +281,36 @@ export class SessionEnvironmentService {
     return result;
   }
 
+  private isSensitiveWorkspaceRoot(candidate: string): boolean {
+    const normalized = resolve(candidate);
+    const home = resolve(homedir());
+    const stateDir = resolve(resolveStateDir());
+    const blocked = [
+      stateDir,
+      resolve(home, '.ssh'),
+      resolve(home, '.aws'),
+      resolve(home, '.gnupg'),
+      resolve(home, '.kube'),
+      '/',
+      '/etc',
+      '/private/etc',
+      '/usr',
+      '/bin',
+      '/sbin',
+      '/System',
+      '/var/db',
+      '/var/log',
+    ];
+    for (const root of blocked) {
+      if (normalized === root) return true;
+      if (root !== '/') {
+        const rel = relative(root, normalized);
+        if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Relocate a standalone (non-project) session's `local_checkout` binding to a
    * new accessible directory.
@@ -289,7 +321,7 @@ export class SessionEnvironmentService {
     createWorkspaceRoot?: boolean;
   }): Promise<ExecutionEnvironment> {
     const canonical = canonicalWorkspacePath(input.workspaceRoot.trim());
-    if (!canonical) {
+    if (!canonical || this.isSensitiveWorkspaceRoot(canonical)) {
       throw new ProjectWorkspaceInvalidError();
     }
     await this.ensureAccessibleDirectory(canonical, input.createWorkspaceRoot === true);
@@ -328,6 +360,9 @@ export class SessionEnvironmentService {
   }
 
   private async ensureAccessibleDirectory(canonicalPath: string, createIfMissing: boolean): Promise<void> {
+    if (this.isSensitiveWorkspaceRoot(canonicalPath)) {
+      throw new ProjectWorkspaceInvalidError();
+    }
     try {
       const entry = await stat(canonicalPath);
       if (!entry.isDirectory()) {

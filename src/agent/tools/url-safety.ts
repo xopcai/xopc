@@ -136,8 +136,12 @@ export function checkUrlSafety(rawUrl: string): UrlSafetyResult {
     return { safe: false, reason: 'Missing hostname' };
   }
 
-  // URL API keeps brackets for IPv6 (e.g. "[::1]") — strip for checks
-  const host = rawHost.replace(/^\[|\]$/g, '');
+  // URL API keeps brackets for IPv6 (e.g. "[::1]") and may preserve trailing FQDN dots
+  // (e.g. "localhost." or "metadata.google.internal.") — normalize both before checks.
+  const host = rawHost.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!host) {
+    return { safe: false, reason: 'Missing hostname' };
+  }
 
   // Always block cloud metadata hostnames
   if (BLOCKED_HOSTNAMES.has(host)) {

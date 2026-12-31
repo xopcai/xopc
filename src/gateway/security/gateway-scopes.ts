@@ -119,6 +119,9 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (method === 'GET' && /^\/api\/music-generation\/sessions\/[^/]+\/jobs(?:\/[a-f0-9]{64}\/audio)?$/.test(path)) {
     return 'sessions.read';
   }
+  if (/^\/api\/sessions\/[^/]+\/environment(?:\/recover)?$/.test(path)) {
+    return methodScope(method, 'sessions.read', 'workspace.write');
+  }
   if (path.startsWith('/api/sessions') || path.startsWith('/api/side-chats') || path.startsWith('/api/sidebar/')) {
     return methodScope(method, 'sessions.read', 'sessions.write');
   }

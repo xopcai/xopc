@@ -7,10 +7,33 @@ import type { FileCapability, FileResource, FileSpace, FileSpaceBinding } from '
 
 import { listAgentEntries, resolveAgentWorkspaceDir, resolveDefaultAgentId } from '../agent/agent-scope.js';
 import type { Config } from '../config/schema.js';
+import { isCloudCellMode } from '../infra/cloud-cell-mode.js';
 import { resolveProjectAgentId, type ProjectService } from '../projects/index.js';
 import { resolveSpaceVersionForFilePreview, type SpaceFilePreviewEntry } from '../space/repository.js';
 
 const SKIPPED_NAMES = new Set(['.DS_Store', '.git', 'node_modules']);
+const MAX_GRANTED_HOST_RESOURCES = 512;
+const GRANTED_HOST_RESOURCES = new Map<string, string>();
+const BLOCKED_HOST_FILE_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.kube']);
+const BLOCKED_HOST_FILE_NAMES = new Set(['xopc.json', 'xopc.db', 'xopc.db-wal', 'xopc.db-shm', '.netrc', '.npmrc']);
+
+function isSensitiveHostFile(absolutePath: string): boolean {
+  const normalized = absolutePath.replaceAll('\\', '/');
+  const segments = normalized.split('/').filter(Boolean);
+  for (const seg of segments) {
+    if (BLOCKED_HOST_FILE_SEGMENTS.has(seg.toLowerCase())) return true;
+  }
+  const leaf = (segments[segments.length - 1] ?? '').toLowerCase();
+  return BLOCKED_HOST_FILE_NAMES.has(leaf) || leaf === '.env' || leaf.startsWith('.env.');
+}
+
+function rememberGrantedHostResource(resourceId: string, absolutePath: string): void {
+  if (GRANTED_HOST_RESOURCES.size >= MAX_GRANTED_HOST_RESOURCES && !GRANTED_HOST_RESOURCES.has(resourceId)) {
+    const oldest = GRANTED_HOST_RESOURCES.keys().next().value;
+    if (oldest !== undefined) GRANTED_HOST_RESOURCES.delete(oldest);
+  }
+  GRANTED_HOST_RESOURCES.set(resourceId, absolutePath);
+}
 const TEXT_SNIFF_BYTES = 8 * 1024;
 const TEXT_EXTENSIONS = new Set([
   'astro', 'bash', 'bat', 'c', 'cc', 'cfg', 'clj', 'cljs', 'cljc', 'cmd', 'conf', 'cpp', 'cs', 'css', 'csv', 'cts', 'cxx',
@@ -418,8 +441,16 @@ export class FileSpaceService {
     if (space && spaceRoot && isWithin(spaceRoot, absolutePath)) {
       return { resource: await fileResourceFromPath(space, absolutePath) };
     }
+    if (isCloudCellMode()) {
+      throw new FileServiceError(403, 'Host files outside workspace are not accessible in XOPC Cloud');
+    }
+    if (isSensitiveHostFile(absolutePath)) {
+      throw new FileServiceError(403, 'Sensitive host files cannot be previewed');
+    }
     const host = await this.hostSpace(absolutePath);
-    return { resource: await fileResourceFromPath(host, absolutePath), absolutePath };
+    const resource = await fileResourceFromPath(host, absolutePath);
+    rememberGrantedHostResource(resource.id, absolutePath);
+    return { resource, absolutePath };
   }
 
   resolveSpaceVersionResource(entry: SpaceFilePreviewEntry): { resource: FileResource } {
@@ -431,10 +462,7 @@ export class FileSpaceService {
       return SPACE_LIBRARY_SPACE;
     }
     if (id.startsWith('host-')) {
-      const root = Buffer.from(id.slice(5), 'base64url').toString('utf8');
-      const space = await this.hostSpace(root);
-      if (space.id !== id || space.root !== root) throw new FileServiceError(400, 'Invalid host file space');
-      return space;
+      throw new FileServiceError(403, 'Direct host filesystem spaces are not traversable');
     }
     const hadCache = this.cache !== null;
     let space = (await this.list()).find((item) => item.id === id);
@@ -453,6 +481,25 @@ export class FileSpaceService {
     spaceVersion?: { itemId: string; versionId: string };
   }> {
     const locator = parseFileResourceId(id);
+    if (locator.spaceId.startsWith('host-')) {
+      if (isCloudCellMode()) {
+        throw new FileServiceError(403, 'Host files outside workspace are not accessible in XOPC Cloud');
+      }
+      const grantedPath = GRANTED_HOST_RESOURCES.get(id);
+      if (!grantedPath) {
+        throw new FileServiceError(403, 'Host file resource has not been granted');
+      }
+      const host = await this.hostSpace(grantedPath);
+      const absolutePath = await realpath(grantedPath).catch(() => {
+        throw new FileServiceError(404, 'File not found');
+      });
+      if (absolutePath !== grantedPath) {
+        throw new FileServiceError(403, 'Host file target changed');
+      }
+      const info = await stat(absolutePath);
+      if (!info.isFile()) throw new FileServiceError(400, 'Host resource is not a file');
+      return { space: host, resource: await fileResourceFromPath(host, absolutePath), absolutePath };
+    }
     const space = await this.get(locator.spaceId);
     if (space.id === SPACE_LIBRARY_SPACE_ID) {
       const parsed = parseSpaceLibraryRelativePath(locator.relativePath);

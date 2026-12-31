@@ -5,8 +5,9 @@
 import { execFileSync } from 'node:child_process';
 import AdmZip from 'adm-zip';
 import {
-  cpSync,
+  copyFileSync,
   existsSync,
+  lstatSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -20,6 +21,9 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 import { fetch } from 'undici';
+
+import { fetchPublicResponse } from '../tools/fetch-text.js';
+import { assertUrlSafe } from '../tools/url-safety.js';
 
 import { parseFrontmatter } from '../../markdown/frontmatter.js';
 import { computeSkillTreeHashSync } from './hub-hash.js';
@@ -250,10 +254,76 @@ function inferSkillIdFromSkillMd(skillRoot: string): string {
   return '';
 }
 
+const MAX_SKILL_ARCHIVE_BYTES = 50 * 1024 * 1024;
+const SAFE_GIT_CONFIG_ARGS = [
+  '-c', 'core.fsmonitor=false',
+  '-c', 'core.hooksPath=/dev/null',
+  '-c', 'protocol.ext.allow=never',
+  '-c', 'protocol.file.allow=never',
+] as const;
+
+function assertSafeGitArg(label: string, value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.startsWith('-') || /[\0\r\n]/.test(trimmed)) {
+    throw new Error(`Invalid git ${label}: "${value}"`);
+  }
+  return trimmed;
+}
+
+function assertSafeRemoteGitUrl(rawUrl: string): string {
+  const trimmed = assertSafeGitArg('repository URL', rawUrl);
+  if (/^(?:https?):\/\//i.test(trimmed)) {
+    assertUrlSafe(trimmed);
+    return trimmed;
+  }
+  throw new Error('Only public http(s) git URLs are allowed for skill installation');
+}
+
+function copyDirectoryWithoutSymlinks(srcDir: string, dstDir: string): void {
+  mkdirSync(dstDir, { recursive: true });
+  for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+    if (entry.name === '.git') continue;
+    const srcPath = join(srcDir, entry.name);
+    const dstPath = join(dstDir, entry.name);
+    const info = lstatSync(srcPath);
+    if (info.isSymbolicLink()) {
+      throw new Error(`Skill archive/repository contains disallowed symlink: ${entry.name}`);
+    }
+    if (info.isDirectory()) {
+      copyDirectoryWithoutSymlinks(srcPath, dstPath);
+    } else if (info.isFile()) {
+      copyFileSync(srcPath, dstPath);
+    }
+  }
+}
+
+function assertSafeTarArchive(archivePath: string): void {
+  const listing = execFileSync('tar', ['-tvzf', archivePath], {
+    stdio: 'pipe',
+    encoding: 'utf-8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  for (const line of listing.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const typeChar = trimmed[0];
+    if (typeChar === 'l' || typeChar === 'h') {
+      throw new Error(`Tar archive contains disallowed link entry: ${trimmed}`);
+    }
+    // Extract member path from tar -tvzf output (after date/time fields or -> target).
+    const parts = trimmed.split(/\s+/);
+    const name = parts.slice(5).join(' ');
+    if (name && !isSafeArchivePath(name)) {
+      throw new Error(`Unsafe tar archive path: ${name}`);
+    }
+  }
+}
+
 async function runScan(dir: string, strict: boolean | undefined): Promise<void> {
   const summary = await scanSkillDirectory(dir);
   const label = basename(dir);
-  if (summary.critical > 0 && strict) {
+  const enforceStrict = strict ?? true;
+  if (summary.critical > 0 && enforceStrict) {
     throw new Error(
       `Security scan reported ${summary.critical} critical finding(s). ${formatScanSummary(summary, label)}`,
     );
@@ -281,7 +351,7 @@ async function copySkillTreeToManaged(
       throw new Error(`Skill "${targetId}" already exists. Use --force to replace.`);
     }
 
-    cpSync(skillRoot, tempDir, { recursive: true });
+    copyDirectoryWithoutSymlinks(skillRoot, tempDir);
 
     if (!existsSync(join(tempDir, 'SKILL.md'))) {
       throw new Error('Installed tree is missing SKILL.md');
@@ -330,9 +400,14 @@ async function pullSkillFromZipBuffer(
     overwrite: options.force ?? false,
     rootDir: options.installRoot,
   });
+  try {
+    await runScan(r.path, options.strictScan);
+  } catch (err) {
+    rmSync(r.path, { recursive: true, force: true });
+    throw err;
+  }
   const hash = computeSkillTreeHashSync(r.path);
   recordSkillsHubInstall(r.skillId, { kind: 'archive', source: sourceLabel }, hash, options.lockPath);
-  await runScan(r.path, options.strictScan);
   return {
     skillId: r.skillId,
     path: r.path,
@@ -349,6 +424,7 @@ async function pullSkillFromTarFile(
 ): Promise<HubPullResult> {
   const tmpRoot = mkdtempSync(join(tmpdir(), 'xopc-tar-'));
   try {
+    assertSafeTarArchive(archivePath);
     execFileSync('tar', ['-xzf', archivePath, '-C', tmpRoot], {
       stdio: 'pipe',
       encoding: 'utf-8',
@@ -500,28 +576,32 @@ async function pullSkillFromGitHubSparse(
 
   const tmpRoot = mkdtempSync(join(tmpdir(), 'xopc-github-sparse-'));
   const cloneDir = join(tmpRoot, 'clone');
-  let clonedRef = options.ref?.trim() || undefined;
+  const safeCloneUrl = assertSafeRemoteGitUrl(source.cloneUrl);
+  const safeSubpath = assertSafeGitArg('subpath', subpath);
+  let clonedRef = options.ref?.trim() ? assertSafeGitArg('ref', options.ref) : undefined;
+  const gitEnv = { ...process.env, GIT_ALLOW_PROTOCOL: 'https:http' };
   try {
-    const args = ['clone', '--depth', '1', '--filter=blob:none', '--sparse'];
+    const args = [...SAFE_GIT_CONFIG_ARGS, 'clone', '--depth', '1', '--filter=blob:none', '--sparse'];
     if (clonedRef) {
       args.push('--branch', clonedRef);
     }
-    args.push(source.cloneUrl, cloneDir);
+    args.push('--', safeCloneUrl, cloneDir);
     try {
-      execFileSync('git', args, { stdio: 'pipe', encoding: 'utf-8' });
+      execFileSync('git', args, { stdio: 'pipe', encoding: 'utf-8', env: gitEnv });
     } catch {
-      if (!clonedRef) throw new Error(`git clone failed for ${source.cloneUrl}`);
+      if (!clonedRef) throw new Error(`git clone failed for ${safeCloneUrl}`);
       clonedRef = undefined;
       execFileSync(
         'git',
-        ['clone', '--depth', '1', '--filter=blob:none', '--sparse', source.cloneUrl, cloneDir],
-        { stdio: 'pipe', encoding: 'utf-8' },
+        [...SAFE_GIT_CONFIG_ARGS, 'clone', '--depth', '1', '--filter=blob:none', '--sparse', '--', safeCloneUrl, cloneDir],
+        { stdio: 'pipe', encoding: 'utf-8', env: gitEnv },
       );
     }
 
-    execFileSync('git', ['-C', cloneDir, 'sparse-checkout', 'set', '--no-cone', subpath], {
+    execFileSync('git', [...SAFE_GIT_CONFIG_ARGS, '-C', cloneDir, 'sparse-checkout', 'set', '--no-cone', '--', safeSubpath], {
       stdio: 'pipe',
       encoding: 'utf-8',
+      env: gitEnv,
     });
     const effectiveOptions = { ...options, subpath, ref: clonedRef };
     const skillRoot = findSkillRoot(cloneDir, subpath);
@@ -593,24 +673,27 @@ async function pullSkillFromGit(
 ): Promise<HubPullResult> {
   const tmpRoot = mkdtempSync(join(tmpdir(), 'xopc-hub-'));
   const cloneDir = join(tmpRoot, 'clone');
-  let clonedRef = options.ref?.trim() || undefined;
+  const safeUrl = assertSafeRemoteGitUrl(url);
+  let clonedRef = options.ref?.trim() ? assertSafeGitArg('ref', options.ref) : undefined;
+  const gitEnv = { ...process.env, GIT_ALLOW_PROTOCOL: 'https:http' };
   try {
-    const args = ['clone', '--depth', '1'];
+    const args = [...SAFE_GIT_CONFIG_ARGS, 'clone', '--depth', '1'];
     if (clonedRef) {
       args.push('--branch', clonedRef);
     }
-    args.push(url, cloneDir);
+    args.push('--', safeUrl, cloneDir);
     try {
-      execFileSync('git', args, { stdio: 'pipe', encoding: 'utf-8' });
+      execFileSync('git', args, { stdio: 'pipe', encoding: 'utf-8', env: gitEnv });
     } catch {
       if (clonedRef) {
         clonedRef = undefined;
-        execFileSync('git', ['clone', '--depth', '1', url, cloneDir], {
+        execFileSync('git', [...SAFE_GIT_CONFIG_ARGS, 'clone', '--depth', '1', '--', safeUrl, cloneDir], {
           stdio: 'pipe',
           encoding: 'utf-8',
+          env: gitEnv,
         });
       } else {
-        throw new Error(`git clone failed for ${url}`);
+        throw new Error(`git clone failed for ${safeUrl}`);
       }
     }
     const skillRoot = findSkillRoot(cloneDir, options.subpath);
@@ -660,11 +743,8 @@ export async function pullSkillFromSource(
 
   const kind = classifyHubSource(trimmed);
   if (kind === 'archive') {
-    const res = await fetch(trimmed);
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} while fetching archive`);
-    }
-    const buf = Buffer.from(await res.arrayBuffer());
+    const fetched = await fetchPublicResponse(trimmed, undefined, undefined, MAX_SKILL_ARCHIVE_BYTES);
+    const buf = fetched.buffer;
     const lower = trimmed.toLowerCase();
     if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
       const tmpRoot = mkdtempSync(join(tmpdir(), 'xopc-fetch-tar-'));

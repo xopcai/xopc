@@ -398,9 +398,18 @@ function runReadSyncedItem(
     ? args.sourceItemId.trim()
     : (typeof ctx.signal.payload.sourceItemId === 'string' ? ctx.signal.payload.sourceItemId.trim() : '');
 
+  const candidateAgentIds = [...new Set([ctx.agentId, ...(ctx.connectorAgentId ? [ctx.connectorAgentId] : [])])];
+
   if (requestedId) {
     const item = getKnowledgeSourceItem(requestedId);
-    if (!item || item.deletedAt || item.sensitivity === 'secret' || item.sensitivity === 'regulated') {
+    const itemAgentId = typeof item?.metadata?.agentId === 'string' ? item.metadata.agentId.trim() : '';
+    if (
+      !item
+      || item.deletedAt
+      || item.sensitivity === 'secret'
+      || item.sensitivity === 'regulated'
+      || (itemAgentId && !candidateAgentIds.includes(itemAgentId))
+    ) {
       return { ok: false, content: 'Synced item not found or restricted.', error: 'item_unavailable' };
     }
     const body = item.normalizedText?.slice(0, MAX_SCOUT_TOOL_RESULT_CHARS) ?? '';
@@ -417,7 +426,6 @@ function runReadSyncedItem(
   }
 
   const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
-  const candidateAgentIds = [...new Set([ctx.agentId, ...(ctx.connectorAgentId ? [ctx.connectorAgentId] : [])])];
   const items = candidateAgentIds
     .flatMap(agentId => listKnowledgeSourceItems({ agentId, includeDeleted: false, limit: 30 }))
     .filter((item, index, arr) => arr.findIndex(other => other.id === item.id) === index)
@@ -474,13 +482,17 @@ const CONNECTOR_READ_RECIPES: Record<FactScoutConnectorRecipe, {
 };
 
 function inferSignalToolkit(signal: CoalescedSignal): string | undefined {
-  const fromPayload = typeof signal.payload.toolkit === 'string'
-    ? signal.payload.toolkit.trim().toLowerCase()
-    : (typeof signal.payload.providerPreset === 'string' && signal.payload.providerPreset !== 'generic'
-      ? signal.payload.providerPreset.trim().toLowerCase()
-      : undefined);
-  if (fromPayload) return fromPayload;
-  if (signal.source.startsWith('composio:')) return signal.source.slice('composio:'.length).trim().toLowerCase();
+  // Prefer trusted server-stamped signal.source over untrusted external payload fields.
+  if (signal.source.startsWith('composio:')) {
+    const fromSource = signal.source.slice('composio:'.length).trim().toLowerCase();
+    if (fromSource) return fromSource;
+  }
+  const preset = typeof signal.payload.providerPreset === 'string'
+    ? signal.payload.providerPreset.trim().toLowerCase()
+    : '';
+  if (preset && preset !== 'generic') {
+    return preset;
+  }
   return undefined;
 }
 
@@ -505,12 +517,14 @@ async function runFetchSourceDetail(
     return { ok: false, content: 'Blocked non-read-only connector action.', error: 'write_action_blocked' };
   }
 
-  // Guard 2: Same-source isolation — do not let a signal from toolkit A probe toolkit B.
+  // Guard 2: Same-source isolation — fail closed when signal toolkit is unknown or differs.
   const signalToolkit = inferSignalToolkit(ctx.signal);
-  if (signalToolkit && signalToolkit !== recipe.toolkit) {
+  if (!signalToolkit || signalToolkit !== recipe.toolkit) {
     return {
       ok: false,
-      content: `Cross-source connector read blocked: signal belongs to "${signalToolkit}", cannot probe "${recipe.toolkit}".`,
+      content: signalToolkit
+        ? `Cross-source connector read blocked: signal belongs to "${signalToolkit}", cannot probe "${recipe.toolkit}".`
+        : `Connector read blocked: signal source "${ctx.signal.source}" is not bound to "${recipe.toolkit}".`,
       error: 'cross_source_blocked',
     };
   }

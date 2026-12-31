@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -114,8 +114,37 @@ function resolveContentType(relativePath: string): string {
   return MIME_TYPES[ext] || 'application/octet-stream';
 }
 
+const MAX_STATIC_CACHE_ENTRIES = 512;
+let cachedCanonicalStaticRoot: string | null = null;
+
+function resolveContainedStaticPath(relativePath: string): string | null {
+  if (!relativePath || relativePath.includes('\0') || relativePath.includes('\\') || relativePath.startsWith('/')) {
+    return null;
+  }
+  const segments = relativePath.split('/');
+  if (segments.some((seg) => seg === '..' || seg === '.')) {
+    return null;
+  }
+  const candidate = resolve(UI_STATIC_ROOT, relativePath);
+  try {
+    const canonicalRoot = cachedCanonicalStaticRoot ?? realpathSync(UI_STATIC_ROOT);
+    cachedCanonicalStaticRoot = canonicalRoot;
+    const canonicalFile = realpathSync(candidate);
+    const rel = relative(canonicalRoot, canonicalFile);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+      return null;
+    }
+    return canonicalFile;
+  } catch {
+    return null;
+  }
+}
+
 function readStaticFile(relativePath: string, cache: boolean): CachedStaticFile | null {
-  const filePath = resolve(UI_STATIC_ROOT, relativePath);
+  const filePath = resolveContainedStaticPath(relativePath);
+  if (!filePath) {
+    return null;
+  }
   try {
     const content = readFileSync(filePath);
     const cached: CachedStaticFile = {
@@ -125,6 +154,12 @@ function readStaticFile(relativePath: string, cache: boolean): CachedStaticFile 
       cacheControl: resolveCacheControl(relativePath),
     };
     if (cache) {
+      if (fileCache.size >= MAX_STATIC_CACHE_ENTRIES && !fileCache.has(relativePath)) {
+        const oldestKey = fileCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          fileCache.delete(oldestKey);
+        }
+      }
       fileCache.set(relativePath, cached);
       stats.entries = fileCache.size;
     }
@@ -155,6 +190,7 @@ export function getStaticUiCacheStats(): StaticUiCacheStats {
 export function clearStaticUiCacheForTests(): void {
   fileCache.clear();
   cachedIndexBuild = null;
+  cachedCanonicalStaticRoot = null;
   stats.hits = 0;
   stats.misses = 0;
   stats.entries = 0;

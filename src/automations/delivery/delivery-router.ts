@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { assertLocalAppDelivery } from '../../local-apps/execution-authority.js';
 
 import { assertUrlSafe } from '../../agent/tools/url-safety.js';
+import { assertSafeUrl } from '../../infra/http/ssrf-guard.js';
 import { afterSqliteCommit, getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import { createLogger } from '../../utils/logger.js';
 import type {
@@ -390,6 +391,9 @@ export class AutomationDeliveryRouter {
     const endpoint = String(input.config.endpoint ?? '');
     const secretId = String(input.config.secretId ?? '');
     assertUrlSafe(endpoint);
+    if (!this.options.fetch) {
+      await assertSafeUrl(endpoint);
+    }
     const secret = resolveAutomationWebhookSecret(secretId);
     if (!secret) throw new Error(`Automation webhook secret is unavailable: ${secretId}`);
     const timestamp = String(Date.now());

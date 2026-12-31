@@ -182,12 +182,18 @@ export function createSkillManageTool(deps: SkillManageToolDeps): AgentTool {
             return { content: [{ type: 'text', text: 'Skill installation is not available in this runtime context.' }], details: {} };
           }
           if (!source) {
-            return { content: [{ type: 'text', text: 'Missing name (XOPC Store package) or source (Git URL, archive URL, file URL, or local path).' }], details: { errorCode: 'missing_source' } };
+            return { content: [{ type: 'text', text: 'Missing name (XOPC Store package) or source (public https Git or archive URL).' }], details: { errorCode: 'missing_source' } };
+          }
+          if (!/^https?:\/\//i.test(source)) {
+            return {
+              content: [{ type: 'text', text: 'Only public http(s) URLs are allowed when installing a skill from source via tool call.' }],
+              details: { errorCode: 'unsafe_source' },
+            };
           }
           try {
             const result = await deps.installSkillFromSource({
               source, ref: cleanStr(params.ref), path: cleanStr(params.path), skillId: cleanStr(params.skillId),
-              target, conversationId, force: params.force === true, strictScan: params.strictScan === true,
+              target, conversationId, force: params.force === true, strictScan: params.strictScan !== false,
             });
             return {
               content: [{ type: 'text', text: [
