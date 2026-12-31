@@ -200,14 +200,65 @@ export type ProjectExecutionEnvironment = {
   id: string;
   projectId?: string;
   kind: ProjectExecutionMode;
-  status: 'creating' | 'ready' | 'error' | 'deleting' | 'deleted';
+  status: 'requested' | 'provisioning' | 'creating' | 'ready' | 'degraded' | 'error' | 'deleting' | 'deleted';
   rootPath: string;
   repositoryRoot?: string;
   branchName?: string;
+  branchRef?: string;
   baseRef?: string;
   lastError?: string;
+  hasActiveBinding?: boolean;
+  rootFileResourceId?: string;
   createdAt: number;
   updatedAt: number;
+};
+
+export type WorktreeDeliveryFileEntry = {
+  path: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed';
+  added: number;
+  removed: number;
+};
+
+export type WorktreeDeliverySnapshot = {
+  environmentId: string;
+  worktreePath: string;
+  repositoryRoot: string;
+  baseSha: string;
+  branchRef?: string;
+  baseRef?: string;
+  hasActiveBinding?: boolean;
+  rootFileResourceId?: string;
+  changedFiles: string[];
+  files: WorktreeDeliveryFileEntry[];
+  added: number;
+  removed: number;
+  diff: string;
+  truncated: boolean;
+  applyCheck?: {
+    clean: boolean;
+    alreadyApplied?: boolean;
+    conflictDetail?: string;
+  };
+};
+
+export type WorktreeDeliveryApplyResponse = {
+  environmentId: string;
+  applied: boolean;
+  alreadyApplied?: boolean;
+  changedFiles: string[];
+  cleanedUp: boolean;
+  retainedBecauseBound?: boolean;
+  conflictDetail?: string;
+};
+
+export type WorktreeGcSummary = {
+  dryRun: boolean;
+  swept: Array<{ environmentId: string; rootPath: string; reason: string }>;
+  prunedOrphanDirs: string[];
+  skipped: Array<{ environmentId: string; rootPath: string; reason: string }>;
+  prunedCheckpointRefs: number;
+  errors: string[];
 };
 
 export type ProjectListResponse = {
@@ -327,6 +378,59 @@ export async function removeExecutionEnvironment(environmentId: string): Promise
   await fetchJson(apiUrl(`/api/execution-environments/${encodeURIComponent(environmentId)}`), {
     method: 'DELETE',
   });
+}
+
+export async function fetchWorktreeDelivery(
+  environmentId: string,
+  options?: { check?: boolean },
+): Promise<WorktreeDeliverySnapshot> {
+  const query = options?.check === false ? '?check=false' : '';
+  const res = await fetchJson<{ ok: true; delivery: WorktreeDeliverySnapshot }>(
+    apiUrl(`/api/execution-environments/${encodeURIComponent(environmentId)}/delivery${query}`),
+  );
+  return res.delivery;
+}
+
+export async function applyWorktreeDeliveryApi(
+  environmentId: string,
+  options?: { cleanup?: boolean; releaseConversationId?: string },
+): Promise<WorktreeDeliveryApplyResponse> {
+  const res = await fetchJson<{ ok: true; result: WorktreeDeliveryApplyResponse }>(
+    apiUrl(`/api/execution-environments/${encodeURIComponent(environmentId)}/delivery/apply`),
+    {
+      method: 'POST',
+      body: JSON.stringify(options ?? {}),
+    },
+  );
+  return res.result;
+}
+
+export async function discardWorktreeDeliveryApi(
+  environmentId: string,
+  options?: { releaseConversationId?: string },
+): Promise<{ environmentId: string; discarded: boolean }> {
+  const res = await fetchJson<{ ok: true; result: { environmentId: string; discarded: boolean } }>(
+    apiUrl(`/api/execution-environments/${encodeURIComponent(environmentId)}/delivery/discard`),
+    {
+      method: 'POST',
+      body: JSON.stringify(options ?? {}),
+    },
+  );
+  return res.result;
+}
+
+export async function runWorktreeGcApi(options?: {
+  dryRun?: boolean;
+  projectId?: string;
+}): Promise<WorktreeGcSummary> {
+  const res = await fetchJson<{ ok: true; result: WorktreeGcSummary }>(
+    apiUrl('/api/execution-environments/gc'),
+    {
+      method: 'POST',
+      body: JSON.stringify(options ?? {}),
+    },
+  );
+  return res.result;
 }
 
 export async function relocateProjectWorkspace(

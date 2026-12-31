@@ -5,6 +5,9 @@ import { Check, ChevronRight, CircleAlert, CircleX, ListChecks, Loader2, RotateC
 import { AssistantCapsuleContent, assistantCapsuleClassName, assistantCapsuleDetailClassName } from './assistant-capsule';
 import { ChatHeightMotion } from './chat-height-motion';
 
+import { UnifiedDiffView } from '@/components/ui/unified-diff-view';
+import { useSessionContext } from '@/features/chat/context/use-session-context';
+import { WorkspaceOpenLocationMenu } from '@/features/workspace/workspace-open-location-menu';
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { messages } from '@/i18n/messages';
@@ -21,6 +24,8 @@ export function TurnOutcomeDetails({ outcome }: { outcome: TurnOutcome }) {
   const [confirmRestore, setConfirmRestore] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [restoreStatus, setRestoreStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const sessionContext = useSessionContext(expanded ? (feedback.conversationId ?? null) : null, false);
+  const rootFileResourceId = sessionContext.data?.environment?.rootFileResourceId;
   const latest = Boolean(feedback.turnId && feedback.turnId === outcome.turnId);
   const canRestoreCheckpoint = Boolean(
     feedback.conversationId
@@ -131,6 +136,13 @@ export function TurnOutcomeDetails({ outcome }: { outcome: TurnOutcome }) {
                     .replace('{{added}}', String(outcome.changeSet.added))
                     .replace('{{removed}}', String(outcome.changeSet.removed))}
                 </span>
+                {rootFileResourceId ? (
+                  <WorkspaceOpenLocationMenu
+                    resourceId={rootFileResourceId}
+                    displayName={zh ? '打开' : 'Open'}
+                    className="h-6 px-1.5 py-0 text-[11px]"
+                  />
+                ) : null}
                 {canRestoreCheckpoint ? (
                   confirmRestore ? (
                     <span className="inline-flex items-center gap-1">
@@ -196,9 +208,7 @@ export function TurnOutcomeDetails({ outcome }: { outcome: TurnOutcome }) {
                 {outcome.changeSet.diffTruncated ? (
                   <p className="mt-2 text-xs text-warning">{t.diffTruncated}</p>
                 ) : null}
-                <pre className="mt-2 max-h-72 overflow-auto rounded-lg bg-surface-inset p-3 text-xs leading-5 text-fg-muted">
-                  <code>{outcome.changeSet.diff}</code>
-                </pre>
+                <UnifiedDiffView diff={outcome.changeSet.diff} className="mt-2" />
               </details>
             ) : null}
           </section>

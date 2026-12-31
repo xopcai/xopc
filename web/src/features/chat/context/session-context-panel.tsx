@@ -19,6 +19,7 @@ import { formatTaskRawStatus } from '@/features/tasks/task-status';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { noteDetailHref } from '@/features/notes/note-detail-route';
 import { chatProductHref } from '@/features/chat/product-preview/product-preview-route';
+import { WorkspaceOpenLocationMenu } from '@/features/workspace/workspace-open-location-menu';
 import { useResolvedPopoverPortalContainer } from '@/lib/settings-shell-layer-context';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -270,8 +271,15 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
                     <span className="min-w-0 flex-1 truncate">{environment.kind === 'managed_worktree' ? copy.worktree : copy.local}</span>
                     {environment.branch || environment.headSha ? <span className="inline-flex min-w-0 max-w-44 items-center gap-1 text-xs text-fg-muted"><GitBranch className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{environment.branch || (environment.detached ? `${copy.detached} · ${environment.headSha?.slice(0, 8)}` : environment.headSha?.slice(0, 8))}</span></span> : null}
                   </div>
-                  <div className="flex min-w-0 items-center gap-2 pl-8 pr-1">
+                  <div className="flex min-w-0 items-center gap-1.5 pl-8 pr-1">
                     <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-muted" title={environment.rootPath}>{displayEnvironmentPath}</span>
+                    {environment.rootFileResourceId ? (
+                      <WorkspaceOpenLocationMenu
+                        resourceId={environment.rootFileResourceId}
+                        displayName={language === 'zh' ? '打开' : 'Open'}
+                        className="h-6 px-1.5 py-0 text-[11px]"
+                      />
+                    ) : null}
                     <button type="button" className={actionClass} aria-label={environmentPathCopied ? copy.copied : copy.copyEnvironmentPath} title={environmentPathCopied ? copy.copied : copy.copyEnvironmentPath} onClick={copyEnvironmentPath}>
                       {environmentPathCopied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
                     </button>

@@ -77,8 +77,10 @@ export interface SessionContextSummary {
   sourcesHasMore: boolean;
   contextItems?: SessionContextItem[];
   environment?: {
+    id?: string;
     kind: 'local_checkout' | 'managed_worktree';
     rootPath: string;
+    rootFileResourceId?: string;
     available: boolean;
     branch?: string;
     headSha?: string;

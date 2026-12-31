@@ -42,6 +42,7 @@ State changes append diagnostic events. There are no busy, snapshotting, handoff
 - Session inspection shows the effective directory and locks working-directory editing.
 - Environment APIs list, inspect, reconcile, release, and delete local environments.
 - Releasing a session can retain its worktree with `keepManaged=true`. Otherwise cleanup is attempted conservatively; failure preserves the worktree for inspection and later cleanup.
-- Ignored dependencies and local setup files are not copied into new worktrees; setup remains an explicit local development step.
+- Git-ignored files explicitly listed in `.worktreeinclude` are copied into new worktrees (size-capped and strictly confined to the repository root), and Git-ignored root `node_modules` is hydrated via same-volume Copy-on-Write (`cp -cRP` on macOS APFS / `cp -a --reflink=always` on Linux) when supported, never falling back to a full byte-copy.
+- Background GC conservatively reclaims only unbound, clean managed worktrees without unmerged commits after an idle TTL, plus stale `refs/xopc/checkpoints/*` Git refs; worktrees with uncommitted or unmerged work are always retained for review.
 
 Remote execution and moving an existing session between hosts are out of scope. They are not retained behind feature flags or compatibility paths.

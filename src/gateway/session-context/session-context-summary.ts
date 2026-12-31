@@ -5,6 +5,7 @@ import type { SessionContextItem, SessionContextSummary } from '@xopcai/gateway-
 import { isSessionSourceBinding } from '../../agent/source-context/types.js';
 import type { Config } from '../../config/schema.js';
 import { getExecutionEnvironmentForSession } from '../../execution-environments/subject.js';
+import { fileResourceId, fileSpaceId } from '../../files/file-service.js';
 import { runExec } from '../../infra/exec.js';
 import { extractExternalLinksFromMessages, parseGitRemoteToHttpsUrl } from '../../projects/context-link-parser.js';
 import { ProjectContextRepository } from '../../projects/project-context-repository.js';
@@ -237,9 +238,14 @@ async function readEnvironment(config: Config, conversationId: string, projectId
   const available = (!bound || bound.status === 'ready')
     && await stat(rootPath).then((info) => info.isDirectory(), () => false);
   const environment: NonNullable<SessionContextSummary['environment']> = {
+    ...(bound?.id ? { id: bound.id } : {}),
     kind: bound?.kind ?? 'local_checkout', rootPath, available,
   };
   if (!available) return environment;
+  const canonicalRootPath = await realpath(rootPath).catch(() => undefined);
+  if (canonicalRootPath) {
+    environment.rootFileResourceId = fileResourceId(fileSpaceId(canonicalRootPath), '');
+  }
   // No status scan, hooks, shell interpolation, or repository writes on this read path.
   const git = (args: string[]) => runExec('git', args, {
     cwd: rootPath, timeoutMs: 2_000, maxBuffer: 16_384,
@@ -267,6 +273,7 @@ async function readEnvironment(config: Config, conversationId: string, projectId
       delete environment.headSha;
       delete environment.detached;
       delete environment.repoUrl;
+      delete environment.rootFileResourceId;
     }
   }
   return environment;

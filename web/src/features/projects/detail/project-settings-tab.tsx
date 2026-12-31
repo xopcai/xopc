@@ -37,6 +37,7 @@ import {
   relocateProjectWorkspace,
   removeExecutionEnvironment,
   restoreProject,
+  runWorktreeGcApi,
   type Project,
   type ProjectRootFileResource,
   type ProjectWithDetails,
@@ -56,6 +57,7 @@ import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import type { AutosaveStatus as AutosaveState } from '@/lib/use-autosave';
+import { useLocaleStore } from '@/stores/locale-store';
 
 import {
   formatDate,
@@ -101,6 +103,7 @@ export function ProjectSettingsTab({
   wd: ReturnType<typeof messages>['chat']['workingDirectory'];
 }) {
   const navigate = useNavigate();
+  const zh = useLocaleStore((state) => state.language) === 'zh';
   const cloudMode = isCloudModeEnabled();
   const [saving, setSaving] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -108,6 +111,7 @@ export function ProjectSettingsTab({
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [trustBusy, setTrustBusy] = useState(false);
   const [removingEnvId, setRemovingEnvId] = useState<string | null>(null);
+  const [gcBusy, setGcBusy] = useState(false);
   const [missingWorkspaceRoot, setMissingWorkspaceRoot] = useState<string | null>(null);
   const [workspaceMigrationOpen, setWorkspaceMigrationOpen] = useState(false);
   const [workspaceMigrationMode, setWorkspaceMigrationMode] = useState<WorkspaceMigrationMode>('fixed');
@@ -272,6 +276,29 @@ export function ProjectSettingsTab({
       onError(err instanceof Error ? err.message : String(err));
     } finally {
       setRemovingEnvId(null);
+    }
+  }
+
+  async function cleanIdleWorktrees() {
+    if (gcBusy) return;
+    setGcBusy(true);
+    onError(null);
+    try {
+      const result = await runWorktreeGcApi({ projectId: project.id });
+      await revalidateEnvironments();
+      const cleaned = result.swept.length + result.prunedOrphanDirs.length;
+      showComposerNotification(
+        'success',
+        cleaned > 0
+          ? (zh ? `已清理 ${cleaned} 个空闲工作树` : `Cleaned ${cleaned} idle worktree(s)`)
+          : (zh ? '没有可清理的空闲工作树' : 'No clean idle worktrees to remove'),
+        undefined,
+        { duration: 2500 },
+      );
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGcBusy(false);
     }
   }
 
@@ -515,21 +542,49 @@ export function ProjectSettingsTab({
                           <div className="flex min-w-0 items-center gap-2">
                             <GitBranch className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
                             <span className="truncate font-mono text-[11px]" title={env.rootPath}>
-                              {env.branchName || env.rootPath}
+                              {env.branchRef || env.branchName || env.rootPath}
                             </span>
+                            {env.hasActiveBinding !== undefined ? (
+                              <span className="shrink-0 rounded-full bg-surface-inset px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
+                                {env.hasActiveBinding ? (zh ? '活跃' : 'Active') : (zh ? '空闲' : 'Idle')}
+                              </span>
+                            ) : null}
                           </div>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            className="h-7 shrink-0 px-2 text-xs text-danger-fg hover:bg-danger-soft"
-                            disabled={removingEnvId === env.id}
-                            onClick={() => void removeWorktree(env.id)}
-                          >
-                            {removingEnvId === env.id ? pm.settings.worktreesRemoving : pm.settings.worktreesRemove}
-                          </Button>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {env.rootFileResourceId ? (
+                              <WorkspaceOpenLocationMenu
+                                resourceId={env.rootFileResourceId}
+                                displayName={zh ? '打开' : 'Open'}
+                                className="h-7 px-2 py-0 text-xs"
+                              />
+                            ) : null}
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              className="h-7 shrink-0 px-2 text-xs text-danger-fg hover:bg-danger-soft"
+                              disabled={removingEnvId === env.id}
+                              onClick={() => void removeWorktree(env.id)}
+                            >
+                              {removingEnvId === env.id ? pm.settings.worktreesRemoving : pm.settings.worktreesRemove}
+                            </Button>
+                          </div>
                         </div>
                       ))}
                     </div>
+                    {managedWorktrees.some((env) => env.hasActiveBinding === false) ? (
+                      <div className="flex justify-end pt-0.5">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="h-7 shrink-0 rounded-md bg-surface-panel/75 px-2.5 text-xs text-fg hover:bg-surface-panel"
+                          disabled={gcBusy}
+                          onClick={() => void cleanIdleWorktrees()}
+                        >
+                          {gcBusy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
+                          {zh ? '清理空闲工作树' : 'Clean idle worktrees'}
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </div>

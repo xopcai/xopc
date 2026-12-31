@@ -14,6 +14,7 @@ import {
 } from './git.js';
 import { resolveManagedWorktreePath } from './paths.js';
 import { ExecutionEnvironmentStore } from './store.js';
+import { hydrateManagedWorktree, type WorktreeHydrationResult } from './worktree-hydration.js';
 import {
   ExecutionEnvironmentConflictError,
   type ExecutionEnvironment,
@@ -36,6 +37,8 @@ export interface ProvisionManagedWorktreeInput {
   branchRef?: string;
   /** When true, allow branching a fresh worktree from baseRef even if the primary checkout has uncommitted changes. */
   allowDirtyBase?: boolean;
+  /** Skip `.worktreeinclude` and zero-copy dependency hydration after provisioning. */
+  skipHydration?: boolean;
 }
 
 export interface LocalWorktreeInspection {
@@ -177,12 +180,31 @@ export class LocalWorktreeManager {
         const registered = await findGitWorktree(repository.repositoryRoot, rootPath);
         if (!registered) throw new Error(`Git did not register worktree ${rootPath}`);
       });
+      let hydration: WorktreeHydrationResult | undefined;
+      if (!input.skipHydration) {
+        hydration = await hydrateManagedWorktree({
+          repositoryRoot: repository.repositoryRoot,
+          worktreePath: rootPath,
+        }).catch((hydrationError) => {
+          log.warn(
+            { err: hydrationError, environmentId: environment.id, path: rootPath },
+            'Managed worktree hydration failed; continuing with clean worktree',
+          );
+          return undefined;
+        });
+      }
       const ready = this.store.transition({
         environmentId: environment.id,
         expectedVersion: provisioning.version,
         toStatus: 'ready',
         reason: 'managed worktree provisioned',
-        metadata: { baseSha, ...(repository.dirty ? { dirtyBase: true } : {}) },
+        metadata: {
+          baseSha,
+          ...(repository.dirty ? { dirtyBase: true } : {}),
+          ...(hydration && (hydration.cowCloned.length > 0 || hydration.includedFiles.length > 0)
+            ? { hydration }
+            : {}),
+        },
       });
       log.info({ environmentId: ready.id, projectId: ready.projectId, path: ready.rootPath }, 'Managed worktree ready');
       return ready;

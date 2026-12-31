@@ -1,4 +1,4 @@
-import { FolderOpen, GitBranch, Globe, Laptop, RefreshCw, Shuffle, X } from 'lucide-react';
+import { FolderOpen, GitBranch, Globe, Laptop, RefreshCw, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import useSWR from 'swr';
 import { useDebounce } from 'use-debounce';
@@ -16,6 +16,7 @@ import { cn } from '@/lib/cn';
 import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
+import { WorktreeDeliveryControl } from './worktree-delivery-control';
 
 export interface ComposerContextBarProps {
   conversationId: string | null;
@@ -88,10 +89,21 @@ export function ComposerContextBar({ conversationId, project, workspacePath, can
           />
         </div>
         {project ? directoryStatus : null}
-        {project && conversationId && environment && (environment.headSha || environment.branch) ? <span className="inline-flex h-8 min-w-0 items-center gap-1.5 rounded-full bg-surface-hover px-2.5 text-sm text-fg" title={environment.rootPath}>
-          {environment.kind === 'managed_worktree' ? <Shuffle className="size-4 shrink-0" strokeWidth={1.75} aria-hidden /> : <Laptop className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />}
-          {environment.kind === 'managed_worktree' ? 'Worktree' : 'Local'}
-        </span> : null}
+        {project && conversationId && environment && (environment.headSha || environment.branch) ? (
+          environment.kind === 'managed_worktree' ? (
+            <WorktreeDeliveryControl
+              environment={environment}
+              conversationId={conversationId}
+              disabled={disabled}
+              onEnvironmentChanged={() => void context.mutate()}
+            />
+          ) : (
+            <span className="inline-flex h-8 min-w-0 items-center gap-1.5 rounded-full bg-surface-hover px-2.5 text-sm text-fg" title={environment.rootPath}>
+              <Laptop className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+              Local
+            </span>
+          )
+        ) : null}
         {projects.error ? <button type="button" className={cn(controlClass, 'size-7 px-0')} aria-label={copy.retryProjects} onClick={() => void projects.mutate()}><RefreshCw className="size-3.5" aria-hidden /></button> : null}
         {!project && !isCloudModeEnabled() ? <button type="button" className={cn(controlClass, 'max-w-52')} disabled={disabled || !canChangeWorkspace || picker.picking} title={workspaceTitle} aria-label={copy.chooseFolder} onClick={picker.pick}>
           <FolderOpen className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />

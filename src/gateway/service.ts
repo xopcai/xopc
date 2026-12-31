@@ -148,6 +148,7 @@ import {
   type ResolvedGatewayAuth,
 } from './auth.js';
 import { registerClarificationChannelRuntime } from './clarify-runtime.js';
+import { sweepStaleWorktrees } from '../execution-environments/worktree-gc.js';
 import { getGatewayFileSpaceService } from './files/file-space-service.js';
 import { resolveEffectiveGatewayPort } from './host.js';
 import { resolveReverseProxyPublicUrl } from './public-url.js';
@@ -2163,6 +2164,12 @@ export class GatewayService {
           const em = err instanceof Error ? err.message : String(err);
           log.warn({ err, phase: 'gateway.logs.maintenance', errorMessage: em }, `Log maintenance failed: ${em}`);
         });
+      void sweepStaleWorktrees({
+        isConversationActive: (conversationId) => Boolean(this.getActiveWebchatRunId(conversationId)),
+      }).catch((err) => {
+        const em = err instanceof Error ? err.message : String(err);
+        log.warn({ err, phase: 'gateway.worktree.gc', errorMessage: em }, `Worktree GC failed: ${em}`);
+      });
     };
 
     // Defer initial maintenance slightly so gateway boot latency is unaffected.

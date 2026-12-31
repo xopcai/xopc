@@ -115,4 +115,56 @@ describe('worktree_delivery end-to-end loop', () => {
     expect(discarded.discarded).toBe(true);
     expect(existsSync(env.rootPath)).toBe(false);
   });
+
+  it('retains an actively bound session worktree by default on apply and exposes structured file stats + applyCheck', async () => {
+    const repo = await makeTempDir('xopc-wt-bound-');
+    const stateDir = await makeTempDir('xopc-wt-state3-');
+    await initGitRepo(repo);
+
+    const projectId = new ProjectStore().create({ name: 'Bound Delivery', workspaceRoot: repo }).id;
+    const store = new ExecutionEnvironmentStore();
+    const manager = new LocalWorktreeManager({ store, stateDir });
+    const env = await manager.provisionManagedWorktree({
+      projectId,
+      repositoryPath: repo,
+      allowDirtyBase: true,
+    });
+    store.bind({ conversationId: 'conv-bound', environmentId: env.id });
+
+    await writeFile(join(env.rootPath, 'a.ts'), 'export const a = 555;\nexport const extra = 1;\n');
+    await writeFile(join(env.rootPath, 'new-file.ts'), 'export const created = true;\n');
+
+    const inspected = await inspectWorktreeDelivery(repo, env.id, {
+      store,
+      stateDir,
+      includeApplyCheck: true,
+    });
+    expect(inspected.applyCheck).toEqual({ clean: true });
+    expect(inspected.added).toBeGreaterThan(0);
+    expect(inspected.files).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: 'a.ts', status: 'modified' }),
+      expect.objectContaining({ path: 'new-file.ts', status: 'added' }),
+    ]));
+
+    // Applying without explicit releaseConversationId preserves the bound session worktree instead of throwing 409.
+    const applied = await applyWorktreeDelivery(repo, env.id, { store, stateDir });
+    expect(applied.applied).toBe(true);
+    expect(applied.cleanedUp).toBe(false);
+    expect(applied.retainedBecauseBound).toBe(true);
+    expect(existsSync(env.rootPath)).toBe(true);
+    expect(await readFile(join(repo, 'a.ts'), 'utf8')).toContain('555');
+
+    // Re-inspecting and re-applying after apply reports alreadyApplied (never a false conflict).
+    const reinspected = await inspectWorktreeDelivery(repo, env.id, {
+      store,
+      stateDir,
+      includeApplyCheck: true,
+    });
+    expect(reinspected.applyCheck).toEqual({ clean: true, alreadyApplied: true });
+
+    const reapplied = await applyWorktreeDelivery(repo, env.id, { store, stateDir });
+    expect(reapplied.applied).toBe(false);
+    expect(reapplied.alreadyApplied).toBe(true);
+    expect(reapplied.conflictDetail).toBeUndefined();
+  });
 });

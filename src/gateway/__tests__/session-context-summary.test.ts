@@ -81,7 +81,8 @@ describe('session context summary', () => {
       delegatedTaskCount: 0,
     });
     expect(result?.sources).toEqual([{ kind: 'note', id: 'note-a', title: 'Title note-a', origins: [{ kind: 'session' }, { kind: 'task' }] }]);
-    expect(result?.environment).toEqual({ kind: 'local_checkout', rootPath: directory, available: true });
+    expect(result?.environment).toMatchObject({ kind: 'local_checkout', rootPath: directory, available: true });
+    expect(result?.environment?.rootFileResourceId).toBeTruthy();
     expect(result?.unavailableSections).toEqual([]);
     expect(JSON.stringify(result)).not.toMatch(/PRIVATE|Unrelated/);
   });
@@ -212,7 +213,7 @@ describe('session context summary', () => {
     });
     rmSync(join(environment.rootPath, '.git'));
     expect((await getSessionContextSummary(config, conversationId, owner))?.environment).toEqual({
-      kind: 'managed_worktree', rootPath: environment.rootPath, available: false,
+      id: environment.id, kind: 'managed_worktree', rootPath: environment.rootPath, available: false,
     });
   });
 

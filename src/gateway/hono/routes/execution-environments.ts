@@ -1,12 +1,18 @@
-import { stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 
 import type { ProjectEnvironmentOptions } from '@xopcai/gateway-contract';
 import type { Context, Hono } from 'hono';
 
+import {
+  applyWorktreeDelivery,
+  discardWorktreeDelivery,
+  inspectWorktreeDelivery,
+} from '../../../agent/coding/worktree-delivery.js';
 import { evictEmbeddedSessionRunner } from '../../../agent/embedded/session-runner.js';
 import {
   clearStaleExternalSessionBinding,
   disposePooledExternalSession,
+  hasActiveExternalTurn,
 } from '../../../agent/external/index.js';
 import { resolveEffectiveAgentProfile } from '../../../config/agent-profile.js';
 import { inspectGitRepository } from '../../../execution-environments/git.js';
@@ -17,6 +23,10 @@ import {
   SessionEnvironmentService,
 } from '../../../execution-environments/session-environment-service.js';
 import { ExecutionEnvironmentStore } from '../../../execution-environments/store.js';
+import { sweepStaleWorktrees } from '../../../execution-environments/worktree-gc.js';
+import { fileResourceId, fileSpaceId } from '../../../files/file-service.js';
+import { getGatewayPrincipal } from '../../security/gateway-principal.js';
+import { hasGatewayScope } from '../../security/gateway-scopes.js';
 import { ProjectWorkspaceInvalidError } from '../../../projects/project-service.js';
 import { resolveProjectAgentId } from '../../../projects/project-agent.js';
 import type { Project, ProjectExecutionMode } from '../../../projects/types.js';
@@ -116,12 +126,24 @@ export function registerExecutionEnvironmentRoutes(
     return c.json({ ok: true, options });
   });
 
-  authenticated.get('/api/projects/:projectId/environments', (c) => {
+  authenticated.get('/api/projects/:projectId/environments', async (c) => {
     const projectId = c.req.param('projectId');
     if (!deps.service.projects.get(projectId)) {
       return c.json({ ok: false, error: 'Project not found' }, 404);
     }
-    return c.json({ ok: true, environments: store.list({ projectId, includeDeleted: c.req.query('includeDeleted') === 'true' }) });
+    const items = store.list({ projectId, includeDeleted: c.req.query('includeDeleted') === 'true' });
+    const environments = await Promise.all(items.map(async (env) => {
+      const bindings = store.listBindings(env.id);
+      const canonicalRoot = env.status !== 'deleted'
+        ? await realpath(env.rootPath).catch(() => undefined)
+        : undefined;
+      return {
+        ...env,
+        hasActiveBinding: bindings.length > 0,
+        ...(canonicalRoot ? { rootFileResourceId: fileResourceId(fileSpaceId(canonicalRoot), '') } : {}),
+      };
+    }));
+    return c.json({ ok: true, environments });
   });
 
   authenticated.post('/api/projects/:projectId/workspace/relocate', async (c) => {
@@ -291,6 +313,139 @@ export function registerExecutionEnvironmentRoutes(
       return c.json({ ok: true, action, environment });
     } catch (error) {
       return relocateErrorResponse(c, error);
+    }
+  });
+
+  authenticated.post('/api/execution-environments/gc', async (c) => {
+    if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'workspace.write')) {
+      return c.json({ ok: false, error: 'Cleaning execution environments requires workspace write access' }, 403);
+    }
+    const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+    const dryRun = body.dryRun === true;
+    const projectId = typeof body.projectId === 'string' && body.projectId.trim() ? body.projectId.trim() : undefined;
+    if (projectId && !deps.service.projects.get(projectId)) {
+      return c.json({ ok: false, error: 'Project not found' }, 404);
+    }
+    try {
+      const result = await sweepStaleWorktrees({
+        store,
+        manager: worktrees,
+        dryRun,
+        projectId,
+        isConversationActive: (conversationId) =>
+          hasActiveExternalTurn(conversationId) || Boolean(deps.service.getActiveWebchatRunId?.(conversationId)),
+      });
+      return c.json({ ok: true, result });
+    } catch (error) {
+      return c.json(errorResponse(error), 409);
+    }
+  });
+
+  authenticated.get('/api/execution-environments/:environmentId/delivery', async (c) => {
+    if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'workspace.read')) {
+      return c.json({ ok: false, error: 'Inspecting worktree delivery requires workspace read access' }, 403);
+    }
+    const environment = store.get(c.req.param('environmentId'));
+    if (!environment) return c.json({ ok: false, error: 'Execution environment not found' }, 404);
+    if (environment.kind !== 'managed_worktree' || !environment.repositoryRoot) {
+      return c.json({ ok: false, error: 'Execution environment is not a managed worktree' }, 409);
+    }
+    if (environment.status !== 'ready') {
+      return c.json({ ok: false, error: `Worktree is ${environment.status}; inspect is unavailable` }, 409);
+    }
+    try {
+      const delivery = await inspectWorktreeDelivery(environment.repositoryRoot, environment.id, {
+        store,
+        includeApplyCheck: c.req.query('check') !== 'false',
+      });
+      const bindings = store.listBindings(environment.id);
+      const canonicalRoot = await realpath(environment.rootPath).catch(() => undefined);
+      return c.json({
+        ok: true,
+        delivery: {
+          ...delivery,
+          branchRef: environment.branchRef,
+          baseRef: environment.baseRef,
+          hasActiveBinding: bindings.length > 0,
+          ...(canonicalRoot ? { rootFileResourceId: fileResourceId(fileSpaceId(canonicalRoot), '') } : {}),
+        },
+      });
+    } catch (error) {
+      return c.json(errorResponse(error), 409);
+    }
+  });
+
+  authenticated.post('/api/execution-environments/:environmentId/delivery/apply', async (c) => {
+    if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'workspace.write')) {
+      return c.json({ ok: false, error: 'Applying worktree changes requires workspace write access' }, 403);
+    }
+    const environment = store.get(c.req.param('environmentId'));
+    if (!environment) return c.json({ ok: false, error: 'Execution environment not found' }, 404);
+    if (environment.kind !== 'managed_worktree' || !environment.repositoryRoot) {
+      return c.json({ ok: false, error: 'Execution environment is not a managed worktree' }, 409);
+    }
+    if (environment.status !== 'ready') {
+      return c.json({ ok: false, error: `Worktree is ${environment.status}; apply is unavailable` }, 409);
+    }
+    const bindings = store.listBindings(environment.id);
+    if (bindings.some((binding) =>
+      hasActiveExternalTurn(binding.conversationId) || Boolean(deps.service.getActiveWebchatRunId?.(binding.conversationId)))) {
+      return c.json({ ok: false, error: 'Stop the active session run before applying worktree changes' }, 409);
+    }
+    const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+    const cleanup = typeof body.cleanup === 'boolean' ? body.cleanup : undefined;
+    const releaseConversationId = typeof body.releaseConversationId === 'string' && body.releaseConversationId.trim()
+      ? body.releaseConversationId.trim()
+      : undefined;
+    try {
+      const result = await applyWorktreeDelivery(environment.repositoryRoot, environment.id, {
+        store,
+        ...(cleanup !== undefined ? { cleanup } : {}),
+        ...(releaseConversationId ? { releaseConversationId } : {}),
+      });
+      if (result.cleanedUp && releaseConversationId) {
+        clearStaleExternalSessionBinding(releaseConversationId);
+        await invalidateSessionRuntimeCaches(deps.service, [releaseConversationId], 'worktree_delivered');
+      }
+      if (result.conflictDetail) {
+        return c.json({ ok: false, error: result.conflictDetail, result }, 409);
+      }
+      return c.json({ ok: true, result });
+    } catch (error) {
+      return c.json(errorResponse(error), 409);
+    }
+  });
+
+  authenticated.post('/api/execution-environments/:environmentId/delivery/discard', async (c) => {
+    if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'workspace.write')) {
+      return c.json({ ok: false, error: 'Discarding worktree changes requires workspace write access' }, 403);
+    }
+    const environment = store.get(c.req.param('environmentId'));
+    if (!environment) return c.json({ ok: false, error: 'Execution environment not found' }, 404);
+    if (environment.kind !== 'managed_worktree' || !environment.repositoryRoot) {
+      return c.json({ ok: false, error: 'Execution environment is not a managed worktree' }, 409);
+    }
+    const bindings = store.listBindings(environment.id);
+    if (bindings.some((binding) =>
+      hasActiveExternalTurn(binding.conversationId) || Boolean(deps.service.getActiveWebchatRunId?.(binding.conversationId)))) {
+      return c.json({ ok: false, error: 'Stop the active session run before discarding this worktree' }, 409);
+    }
+    const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+    const releaseConversationId = typeof body.releaseConversationId === 'string' && body.releaseConversationId.trim()
+      ? body.releaseConversationId.trim()
+      : bindings.length === 1 ? bindings[0]!.conversationId : undefined;
+    try {
+      const result = await discardWorktreeDelivery(environment.repositoryRoot, environment.id, {
+        store,
+        ...(releaseConversationId ? { releaseConversationId } : {}),
+      });
+      if (releaseConversationId) {
+        clearStaleExternalSessionBinding(releaseConversationId);
+        await invalidateSessionRuntimeCaches(deps.service, [releaseConversationId], 'worktree_discarded');
+      }
+      return c.json({ ok: true, result });
+    } catch (error) {
+      return c.json(errorResponse(error), 409);
     }
   });
 
