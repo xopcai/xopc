@@ -39,7 +39,6 @@ export interface BrowserPreviewStatus {
   assistanceId?: string;
   assistanceStatus?: 'open' | 'queued' | 'resuming';
   assistanceCategory?: BrowserAssistanceCategory;
-  assistanceVaultAvailable?: boolean;
   assistanceFormHints?: BrowserLoginFormHints;
   reason?: string;
   actionLabel?: string;

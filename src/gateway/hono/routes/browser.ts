@@ -308,16 +308,11 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     const wait = browserAssistance(conversationId);
     if (wait?.status === 'open' && wait.checkpoint.extensionTab) {
       const target = wait.checkpoint.extensionTab;
-      const assistanceVaultAvailable = Boolean(
-        browserVaultOrigin(target.origin)
-        && service.endpointTools.registry.getTool?.(target.endpointId, BROWSER_CONTROL_ENDPOINT_TOOL_NAME),
-      );
       return c.json({
         available: true, mode: 'extension' as const, status: 'needs_user' as const,
         runId: wait.originRunId,
         browserSessionId: wait.checkpoint.browserSessionId, assistanceId: wait.id,
         ...(wait.checkpoint.category ? { assistanceCategory: wait.checkpoint.category } : {}),
-        ...(assistanceVaultAvailable ? { assistanceVaultAvailable } : {}),
         ...(wait.checkpoint.formHints ? { assistanceFormHints: wait.checkpoint.formHints } : {}),
         url: target.origin, reason: wait.checkpoint.reason, sourceDevice: service.endpointTools.registry.get(target.endpointId)?.displayName,
       });

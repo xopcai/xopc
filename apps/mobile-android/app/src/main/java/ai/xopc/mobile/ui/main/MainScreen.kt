@@ -619,6 +619,46 @@ internal fun MainScreen(
       else R.string.assistant_save_note_error)
     onMessageNoteFeedbackHandled(feedback)
   }
+  val browserInteractionActions = remember(gatewayVm) {
+    gatewayVm?.let { vm ->
+      object : BrowserInteractionActions {
+        override suspend fun peekInputForm(formId: String) = vm.peekBrowserInputForm(formId)
+        override suspend fun startInputForm(formId: String) = vm.startBrowserInputForm(formId)
+        override suspend fun stageInputFormPage(
+          formId: String,
+          pageId: String,
+          values: Map<String, String>,
+          saveToVault: Boolean,
+        ) = vm.stageBrowserInputFormPage(formId, pageId, values, saveToVault)
+        override suspend fun submitInputForm(
+          formId: String,
+          payload: ai.xopc.mobile.gateway.BrowserInputSubmitPayload,
+          idempotencyKey: String,
+        ) = vm.submitBrowserInputForm(formId, payload, idempotencyKey)
+        override suspend fun openTakeover(
+          assistanceId: String,
+          conversationId: String,
+          autoAcquireControl: Boolean,
+        ) = vm.openBrowserTakeover(assistanceId, conversationId, autoAcquireControl = autoAcquireControl)
+        override suspend fun dismissTakeover(
+          assistanceId: String,
+          conversationId: String,
+          clientId: String?,
+        ) = vm.dismissBrowserTakeover(assistanceId, conversationId, clientId)
+        override suspend fun completeTakeover(
+          assistanceId: String,
+          conversationId: String,
+          clientId: String?,
+        ) = vm.completeBrowserTakeover(assistanceId, conversationId, clientId)
+        override fun refreshInteractions() {
+          vm.refreshBrowserInteractions()
+        }
+      }
+    }
+  }
+  androidx.compose.runtime.CompositionLocalProvider(
+    LocalBrowserInteractionActions provides browserInteractionActions,
+  ) {
   BrowserPreviewHost(browserPreviewAccess, connection) {
   androidx.compose.runtime.CompositionLocalProvider(
     LocalSideChatController provides gatewayVm?.sideChats,
@@ -812,6 +852,7 @@ internal fun MainScreen(
     onRememberChatTab = { gatewayVm?.rememberChatTab(it) },
     gatewaySession = gatewaySession,
     modifier = modifier)
+  }
   }
   }
   if (pairingScannerOpen) PairingQrScannerDialog(

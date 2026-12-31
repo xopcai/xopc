@@ -146,12 +146,10 @@ export function toBrowserTakeoverView(wait: BrowserAssistance, nowMs = Date.now(
           : 'other');
   const expiresAt = wait.pinDeadlineAt ?? (wait.createdAt + resolveBrowserAssistancePinTtlMs());
   let phase: BrowserTakeoverPhase;
-  if (wait.status === 'completed') {
+  if (wait.status === 'completed' || wait.status === 'queued' || wait.status === 'resuming') {
     phase = 'completed';
   } else if (wait.status === 'cancelled' || (wait.status === 'open' && nowMs >= expiresAt)) {
     phase = 'expired';
-  } else if (wait.status === 'queued' || wait.status === 'resuming') {
-    phase = 'controlling';
   } else {
     phase = wait.phase ?? 'pending';
   }

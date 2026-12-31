@@ -267,15 +267,26 @@ describe('gateway scopes', () => {
     expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'gateway.admin')).toBe(false);
   });
 
-  it('allows paired mobile clients to use in-chat browser assistance vault login and OTP endpoints', () => {
+  it('allows paired mobile clients to use two-tool browser interactions and unified Vault items endpoints', () => {
     expect(requiredGatewayScope('GET', '/api/browser/preview/conv-1/outcome-thumbnail')).toBe('sessions.read');
-    expect(requiredGatewayScope('GET', '/api/browser/assistance/conv-1/vault')).toBe('sessions.read');
-    expect(requiredGatewayScope('POST', '/api/browser/assistance/conv-1/vault-login')).toBe('agents.run');
-    expect(requiredGatewayScope('POST', '/api/browser/assistance/conv-1/vault-otp')).toBe('agents.run');
-    expect(requiredGatewayScope('POST', '/api/browser/assistance/conv-1/vault')).toBe('gateway.admin');
-    expect(requiredGatewayScope('GET', '/api/browser/assistance/conv-1/vault-login')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/browser/conversations/conv-1/interactions')).toBe('sessions.read');
+    expect(requiredGatewayScope('POST', '/api/browser/input-forms/bform_1/peek')).toBe('agents.run');
+    expect(requiredGatewayScope('POST', '/api/browser/input-forms/bform_1/start')).toBe('agents.run');
+    expect(requiredGatewayScope('POST', '/api/browser/input-forms/bform_1/stage')).toBe('agents.run');
+    expect(requiredGatewayScope('POST', '/api/browser/input-forms/bform_1/submit')).toBe('agents.run');
+    expect(requiredGatewayScope('POST', '/api/browser/takeover/wait-1/open')).toBe('agents.run');
+    expect(requiredGatewayScope('POST', '/api/browser/takeover/wait-1/dismiss')).toBe('agents.run');
+    expect(requiredGatewayScope('POST', '/api/browser/takeover/wait-1/complete')).toBe('agents.run');
+    expect(requiredGatewayScope('GET', '/api/browser/vault/items')).toBe('vault.manage');
+    expect(requiredGatewayScope('POST', '/api/browser/vault/items')).toBe('vault.manage');
+    expect(requiredGatewayScope('GET', '/api/browser/vault/items/credential/cred-1')).toBe('vault.manage');
+    expect(requiredGatewayScope('PUT', '/api/browser/vault/items/personal_info/pi-1')).toBe('vault.manage');
+    expect(requiredGatewayScope('DELETE', '/api/browser/vault/items/login/login-1')).toBe('vault.manage');
+    expect(requiredGatewayScope('POST', '/api/browser/conversations/conv-1/interactions')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/browser/input-forms/bform_1/submit')).toBe('gateway.admin');
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'sessions.read')).toBe(true);
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'agents.run')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'vault.manage')).toBe(false);
   });
 
   it('allows paired mobile clients to manage hosted publications and Space sharing without admin access', () => {

@@ -193,76 +193,6 @@ export interface SaveManagedVaultPayload {
   notes?: string;
 }
 
-export interface AssistanceBrowserVaultContext {
-  origin: string;
-  assistanceId: string;
-  mode: 'managed' | 'extension';
-  category: 'login' | 'form' | 'captcha' | 'mfa' | 'payment' | 'confirmation' | 'other';
-  sensitiveOrigin: boolean;
-  canFill: boolean;
-  canSave: boolean;
-  formHints?: {
-    hasPasswordInput: boolean;
-    hasOtpInput: boolean;
-    hasQrLoginCue: boolean;
-  };
-  entries: BrowserVaultEntry[];
-}
-
-export type AssistanceVaultLoginPayload =
-  | {
-      mode: 'saved';
-      assistanceId: string;
-      credentialId: string;
-      autoResume?: boolean;
-    }
-  | {
-      mode: 'direct';
-      assistanceId: string;
-      username: string;
-      password: string;
-      label?: string;
-      totpSecret?: string;
-      saveToVault?: boolean;
-      deferSaveUntilVerified?: boolean;
-      policy?: BrowserVaultPolicy;
-      autoResume?: boolean;
-    };
-
-export interface AssistanceVaultLoginResult {
-  origin: string;
-  credentialId?: string;
-  filledUsername: boolean;
-  filledPassword: boolean;
-  resumed: boolean;
-  savedEntry?: BrowserVaultEntry;
-  stagedSave?: boolean;
-  saveWarning?: string;
-}
-
-export type AssistanceVaultOtpPayload =
-  | {
-      mode: 'totp';
-      assistanceId: string;
-      credentialId: string;
-      autoResume?: boolean;
-    }
-  | {
-      mode: 'code';
-      assistanceId: string;
-      code: string;
-      autoResume?: boolean;
-    };
-
-export interface AssistanceVaultOtpResult {
-  origin: string;
-  credentialId?: string;
-  filled: boolean;
-  resumed: boolean;
-  remainingSeconds?: number;
-  period?: number;
-}
-
 export { browserVaultOrigin as extractVaultOrigin } from '@xopcai/gateway-contract';
 
 export function vaultErrorText(error: unknown, zh: boolean): string {
@@ -421,47 +351,6 @@ export async function fetchExternalVaultProviders(): Promise<ExternalVaultProvid
     apiUrl('/api/browser/vault/providers'),
   );
   return data.payload.providers;
-}
-
-export async function fetchAssistanceBrowserVault(
-  conversationId: string,
-  assistanceId: string,
-): Promise<AssistanceBrowserVaultContext> {
-  const query = new URLSearchParams({ assistanceId });
-  const data = await fetchJson<{ ok: boolean; payload: AssistanceBrowserVaultContext }>(
-    apiUrl(`/api/browser/assistance/${encodeURIComponent(conversationId)}/vault?${query}`),
-  );
-  return data.payload;
-}
-
-export async function submitAssistanceVaultLogin(
-  conversationId: string,
-  payload: AssistanceVaultLoginPayload,
-): Promise<AssistanceVaultLoginResult> {
-  const data = await fetchJson<{ ok: boolean; payload: AssistanceVaultLoginResult }>(
-    apiUrl(`/api/browser/assistance/${encodeURIComponent(conversationId)}/vault-login`),
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    },
-  );
-  return data.payload;
-}
-
-export async function submitAssistanceVaultOtp(
-  conversationId: string,
-  payload: AssistanceVaultOtpPayload,
-): Promise<AssistanceVaultOtpResult> {
-  const data = await fetchJson<{ ok: boolean; payload: AssistanceVaultOtpResult }>(
-    apiUrl(`/api/browser/assistance/${encodeURIComponent(conversationId)}/vault-otp`),
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    },
-  );
-  return data.payload;
 }
 
 export async function listBrowserVaultItems(): Promise<BrowserVaultItemsPayload> {

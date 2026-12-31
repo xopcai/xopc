@@ -342,6 +342,7 @@ internal fun GatewayViewModel.handleSessionsTopicEvent(eventName: String, data: 
         }
         refreshSelectedHistory(cid)
         refreshSecretRequests()
+        refreshBrowserInteractions()
       } else if (current.activeRunId == null && !current.sending) {
         if (active) refreshRunState(cid) else refreshSelectedHistory(cid)
       }

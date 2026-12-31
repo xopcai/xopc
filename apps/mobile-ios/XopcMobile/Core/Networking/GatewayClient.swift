@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Foundation
 
 enum ConversationHistoryScope: Equatable, Hashable, Sendable {
@@ -50,6 +51,39 @@ protocol GatewayServing: Sendable {
     func respondToClarification(_ clarification: ClarificationRequest, command: ClarificationResponseCommand) async throws
     func fetchSecretRequests(conversationID: String) async throws -> [SecretRequestView]
     func respondToSecretRequest(requestID: String, submission: SecretSubmissionPayload) async throws -> SecretRequestView
+    func fetchBrowserInteractions(conversationID: String) async throws -> ConversationBrowserInteractionsPayload
+    func peekBrowserInputForm(formID: String) async throws -> BrowserInputFormStartData
+    func startBrowserInputForm(formID: String) async throws -> BrowserInputFormStartData
+    func stageBrowserInputFormPage(
+        formID: String,
+        pageID: String,
+        values: [String: String],
+        saveToVault: Bool?
+    ) async throws -> BrowserInputStageResponse
+    func submitBrowserInputForm(
+        formID: String,
+        payload: BrowserInputSubmitPayload,
+        idempotencyKey: UUID
+    ) async throws -> BrowserInputSubmitResponse
+    func openBrowserTakeover(
+        assistanceID: String,
+        conversationID: String,
+        clientID: String?,
+        autoAcquireControl: Bool
+    ) async throws -> BrowserTakeoverOpenResponse
+    @discardableResult
+    func dismissBrowserTakeover(
+        assistanceID: String,
+        conversationID: String,
+        clientID: String?
+    ) async throws -> BrowserTakeoverView?
+    @discardableResult
+    func completeBrowserTakeover(
+        assistanceID: String,
+        conversationID: String,
+        clientID: String?
+    ) async throws -> BrowserTakeoverView?
+    func streamBrowserInteractions(conversationID: String) -> AsyncThrowingStream<RunStreamEvent, Error>
     func fetchChatScheduleState(conversationID: String, limit: Int) async throws -> ChatScheduleStatePayload
     func createChatSchedule(conversationID: String, input: CreateChatScheduleInput) async throws -> ChatScheduleMutationPayload
     func updateChatSchedule(conversationID: String, scheduleID: String, patch: UpdateChatScheduleInput) async throws -> ChatScheduleMutationPayload
@@ -117,6 +151,66 @@ extension GatewayServing {
 
     func respondToSecretRequest(requestID _: String, submission _: SecretSubmissionPayload) async throws -> SecretRequestView {
         throw GatewayClientError.invalidResponse
+    }
+
+    func fetchBrowserInteractions(conversationID _: String) async throws -> ConversationBrowserInteractionsPayload {
+        .empty
+    }
+
+    func peekBrowserInputForm(formID _: String) async throws -> BrowserInputFormStartData {
+        throw GatewayClientError.invalidResponse
+    }
+
+    func startBrowserInputForm(formID _: String) async throws -> BrowserInputFormStartData {
+        throw GatewayClientError.invalidResponse
+    }
+
+    func stageBrowserInputFormPage(
+        formID _: String,
+        pageID _: String,
+        values _: [String: String],
+        saveToVault _: Bool?
+    ) async throws -> BrowserInputStageResponse {
+        throw GatewayClientError.invalidResponse
+    }
+
+    func submitBrowserInputForm(
+        formID _: String,
+        payload _: BrowserInputSubmitPayload,
+        idempotencyKey _: UUID
+    ) async throws -> BrowserInputSubmitResponse {
+        throw GatewayClientError.invalidResponse
+    }
+
+    func openBrowserTakeover(
+        assistanceID _: String,
+        conversationID _: String,
+        clientID _: String?,
+        autoAcquireControl _: Bool
+    ) async throws -> BrowserTakeoverOpenResponse {
+        throw GatewayClientError.invalidResponse
+    }
+
+    @discardableResult
+    func dismissBrowserTakeover(
+        assistanceID _: String,
+        conversationID _: String,
+        clientID _: String?
+    ) async throws -> BrowserTakeoverView? {
+        nil
+    }
+
+    @discardableResult
+    func completeBrowserTakeover(
+        assistanceID _: String,
+        conversationID _: String,
+        clientID _: String?
+    ) async throws -> BrowserTakeoverView? {
+        nil
+    }
+
+    func streamBrowserInteractions(conversationID _: String) -> AsyncThrowingStream<RunStreamEvent, Error> {
+        AsyncThrowingStream { $0.finish() }
     }
 
     func updateAgentServiceTier(conversationID: String, serviceTier: String) async throws -> SessionAgentConfiguration {

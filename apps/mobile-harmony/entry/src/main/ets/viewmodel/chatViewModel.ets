@@ -8,6 +8,17 @@ import {
   XopcSecretStreamPayload, XopcComposerReplyTarget, extractSecretRequestErrorMessage, sanitizeSecretRequestView, upsertSecretRequest,
   streamErrorMessage, streamUserMessage, streamUserMessageText, streamUserMessageRawMedia
 } from '../model/chat';
+import {
+  XopcBrowserInputFormStartData,
+  XopcBrowserInputFormView,
+  XopcBrowserInputStageResponse,
+  XopcBrowserInputSubmitPayload,
+  XopcBrowserInputSubmitResponse,
+  XopcBrowserTakeoverView,
+  isActiveBrowserTakeoverPhase,
+  upsertBrowserInputForm,
+  upsertBrowserTakeover,
+} from '../model/browserInteraction';
 import { normalizeMessageReplyTo, toOptimisticReplyTo, toWireReplyTo } from '../common/swipeToReply';
 import { dedupeChatHistory, chatHistoryOverlap } from '../common/chatHistory';
 import { XopcEvent } from '../model/realtime';
@@ -80,6 +91,8 @@ export class XopcChatViewModel {
   @Trace secretRequests: XopcSecretRequestView[] = [];
   @Trace secretRequestBusy: boolean = false;
   @Trace secretRequestError: string = '';
+  @Trace browserInputForms: XopcBrowserInputFormView[] = [];
+  @Trace browserTakeovers: XopcBrowserTakeoverView[] = [];
   @Trace hasOlder: boolean = false;
   @Trace auxiliaryRevision: number = 0;
   @Trace suggestionRevision: number = 0;
@@ -102,6 +115,7 @@ export class XopcChatViewModel {
   private historyRequest: number = 0;
   private secretSessionTopic: string = '';
   private secretRefreshRequest: number = 0;
+  private browserInteractionsRefreshRequest: number = 0;
 
   get activeSecretRequest(): XopcSecretRequestView | undefined {
     return this.secretRequests.find((item: XopcSecretRequestView): boolean => item.status === 'pending');
@@ -167,6 +181,7 @@ export class XopcChatViewModel {
       }
       if (this.selectedId && topic === 'session:' + this.selectedId) {
         void this.refreshSecretRequests();
+        void this.refreshBrowserInteractions();
       }
       if (!this.loading) this.recover(topic === 'run:' + this.runId);
     };
@@ -417,6 +432,7 @@ export class XopcChatViewModel {
     this.subscriptionSyncState = 'empty';
     this.handoffFrom = undefined; this.handoffs = [];
     this.secretRequests = []; this.secretRequestBusy = false; this.secretRequestError = ''; this.secretRefreshRequest++;
+    this.browserInputForms = []; this.browserTakeovers = []; this.browserInteractionsRefreshRequest++;
     this.transcriptId = undefined; this.historyLastSeq = 0; this.historySyncToken = '';
     this.title = ''; this.agentId = ''; this.projectId = ''; this.status = ''; this.hasOlder = false;
     this.before = ''; this.error = ''; this.connectionError = ''; this.loading = true;
@@ -479,6 +495,7 @@ export class XopcChatViewModel {
       if (!this.localDraft) {
         this.trackSession(id);
         void this.refreshSecretRequests();
+        void this.refreshBrowserInteractions();
       }
       const run = await this.repository.activeRun(id);
       if (request !== this.recoveryRequest || selection !== this.selection || this.disposed) return;
@@ -571,10 +588,16 @@ export class XopcChatViewModel {
           if (this.error === previousError) this.error = '';
           this.connectionError = '';
         }
+        const wasLocalDraft = this.localDraft;
         this.localDraft = result.localDraft === true;
         this.hasNetworkHistory = !this.localDraft;
         this.cachedHistory = false;
         this.subscriptionSyncState = 'live';
+        if (wasLocalDraft && !this.localDraft && this.selectedId) {
+          this.trackSession(this.selectedId);
+          void this.refreshSecretRequests();
+          void this.refreshBrowserInteractions();
+        }
         if (this.hasNetworkHistory && this.connection === 'unauthorized') {
           realtimeClient.notifyCredentialsChanged();
         }
@@ -588,6 +611,9 @@ export class XopcChatViewModel {
         if (this.completedActivityRunId && !this.runId) this.completedActivityRunId = '';
         this.secretRequests = [];
         void this.refreshSecretRequests();
+        this.browserInputForms = [];
+        this.browserTakeovers = [];
+        void this.refreshBrowserInteractions();
       }
       if (result.session.transcriptId) {
         this.outbox.forEach((input: XopcPendingChatSend, id: string): void => {
@@ -770,6 +796,215 @@ export class XopcChatViewModel {
       this.secretRequests = items.map((item: XopcSecretRequestView): XopcSecretRequestView => sanitizeSecretRequestView(item));
     } catch (_error) {
       // Transient fetch failures or gateways without secret-request support must not break chat sync.
+    }
+  }
+
+  async refreshBrowserInteractions(): Promise<void> {
+    const id = this.selectedId;
+    if (!id || this.localDraft || this.disposed) return;
+    if (typeof this.repository.listBrowserInteractions !== 'function') return;
+    const selection = this.selection;
+    const request = ++this.browserInteractionsRefreshRequest;
+    try {
+      const payload = await this.repository.listBrowserInteractions(id);
+      if (
+        this.disposed
+        || selection !== this.selection
+        || request !== this.browserInteractionsRefreshRequest
+        || id !== this.selectedId
+      ) {
+        return;
+      }
+      let nextForms = this.browserInputForms;
+      for (let i = 0; i < payload.inputForms.length; i++) {
+        nextForms = upsertBrowserInputForm(nextForms, payload.inputForms[i]);
+      }
+      nextForms = nextForms.slice().sort(
+        (a: XopcBrowserInputFormView, b: XopcBrowserInputFormView): number => a.createdAt - b.createdAt,
+      );
+      this.browserInputForms = nextForms;
+
+      const serverTakeoverIds: Set<string> = new Set<string>();
+      for (let i = 0; i < payload.takeovers.length; i++) {
+        const tk = payload.takeovers[i];
+        if (tk && tk.assistanceId) serverTakeoverIds.add(tk.assistanceId);
+      }
+      let nextTakeovers: XopcBrowserTakeoverView[] = this.browserTakeovers.map(
+        (item: XopcBrowserTakeoverView): XopcBrowserTakeoverView => {
+          if (isActiveBrowserTakeoverPhase(item.phase) && !serverTakeoverIds.has(item.assistanceId)) {
+            return {
+              assistanceId: item.assistanceId,
+              conversationId: item.conversationId,
+              runId: item.runId,
+              toolCallId: item.toolCallId,
+              revision: item.revision,
+              kind: item.kind,
+              title: item.title,
+              message: item.message,
+              amountText: item.amountText,
+              phase: 'expired',
+              site: item.site,
+              url: item.url,
+              driver: item.driver,
+              browserSessionId: item.browserSessionId,
+              expiresAt: item.expiresAt,
+              createdAt: item.createdAt,
+              updatedAt: Date.now(),
+            };
+          }
+          return item;
+        },
+      );
+      for (let i = 0; i < payload.takeovers.length; i++) {
+        nextTakeovers = upsertBrowserTakeover(nextTakeovers, payload.takeovers[i]);
+      }
+      nextTakeovers = nextTakeovers.slice().sort(
+        (a: XopcBrowserTakeoverView, b: XopcBrowserTakeoverView): number => a.createdAt - b.createdAt,
+      );
+      this.browserTakeovers = nextTakeovers;
+    } catch (_error) {
+      // Best-effort hydration; realtime updates continue independently.
+    }
+  }
+
+  async peekBrowserInputForm(formId: string): Promise<XopcBrowserInputFormStartData> {
+    return this.repository.peekBrowserInputForm(formId);
+  }
+
+  async startBrowserInputForm(formId: string): Promise<XopcBrowserInputFormStartData> {
+    return this.repository.startBrowserInputForm(formId);
+  }
+
+  async stageBrowserInputFormPage(
+    formId: string,
+    pageId: string,
+    values: Record<string, string>,
+    saveToVault?: boolean,
+  ): Promise<XopcBrowserInputStageResponse> {
+    return this.repository.stageBrowserInputFormPage(formId, pageId, values, saveToVault);
+  }
+
+  async submitBrowserInputForm(
+    formId: string,
+    payload: XopcBrowserInputSubmitPayload,
+    idempotencyKey?: string,
+  ): Promise<XopcBrowserInputSubmitResponse> {
+    const selection = this.selection;
+    const conversationId = this.selectedId;
+    const res = await this.repository.submitBrowserInputForm(formId, payload, idempotencyKey);
+    if (!this.disposed && selection === this.selection && conversationId === this.selectedId && res.view) {
+      this.browserInputForms = upsertBrowserInputForm(this.browserInputForms, res.view);
+      this.auxiliaryRevision++;
+    }
+    return res;
+  }
+
+  markBrowserInputFormExpired(formId: string): void {
+    const existing = this.browserInputForms.find((item: XopcBrowserInputFormView): boolean => item.formId === formId);
+    if (!existing) return;
+    const expired: XopcBrowserInputFormView = {
+      formId: existing.formId,
+      conversationId: existing.conversationId,
+      runId: existing.runId,
+      toolCallId: existing.toolCallId,
+      revision: existing.revision,
+      title: existing.title,
+      message: existing.message,
+      siteOrigin: existing.siteOrigin,
+      siteHost: existing.siteHost,
+      category: existing.category,
+      mode: existing.mode,
+      status: 'expired',
+      outcome: existing.outcome,
+      saveOffered: existing.saveOffered,
+      pickedSummary: existing.pickedSummary,
+      expiresAt: existing.expiresAt,
+      createdAt: existing.createdAt,
+      updatedAt: Date.now(),
+    };
+    this.browserInputForms = upsertBrowserInputForm(this.browserInputForms, expired);
+    this.auxiliaryRevision++;
+    void this.refreshBrowserInteractions();
+  }
+
+  async openBrowserTakeover(
+    assistanceId: string,
+    conversationId: string = this.selectedId,
+    clientId?: string,
+    autoAcquireControl: boolean = false,
+  ): Promise<XopcBrowserTakeoverView> {
+    const selection = this.selection;
+    const res = await this.repository.openBrowserTakeover(assistanceId, conversationId, clientId, autoAcquireControl);
+    if (!this.disposed && selection === this.selection && conversationId === this.selectedId && res.takeover) {
+      this.browserTakeovers = upsertBrowserTakeover(this.browserTakeovers, res.takeover);
+      this.auxiliaryRevision++;
+    }
+    return res.takeover;
+  }
+
+  async dismissBrowserTakeover(
+    assistanceId: string,
+    conversationId: string = this.selectedId,
+    clientId?: string,
+  ): Promise<XopcBrowserTakeoverView | null> {
+    const selection = this.selection;
+    const res = await this.repository.dismissBrowserTakeover(assistanceId, conversationId, clientId);
+    if (!this.disposed && selection === this.selection && conversationId === this.selectedId && res.takeover) {
+      this.browserTakeovers = upsertBrowserTakeover(this.browserTakeovers, res.takeover);
+      this.auxiliaryRevision++;
+    }
+    return res.takeover;
+  }
+
+  async completeBrowserTakeover(
+    assistanceId: string,
+    conversationId: string = this.selectedId,
+    clientId?: string,
+  ): Promise<XopcBrowserTakeoverView> {
+    const selection = this.selection;
+    const res = await this.repository.completeBrowserTakeover(assistanceId, conversationId, clientId);
+    if (!this.disposed && selection === this.selection && conversationId === this.selectedId && res.takeover) {
+      this.browserTakeovers = upsertBrowserTakeover(this.browserTakeovers, res.takeover);
+      this.auxiliaryRevision++;
+    }
+    return res.takeover;
+  }
+
+  private findActiveTakeoverForSync(assistanceId?: string): XopcBrowserTakeoverView | undefined {
+    if (assistanceId) {
+      const exact = this.browserTakeovers.find((item: XopcBrowserTakeoverView): boolean =>
+        item.assistanceId === assistanceId && isActiveBrowserTakeoverPhase(item.phase));
+      if (exact) return exact;
+    }
+    return this.browserTakeovers.find((item: XopcBrowserTakeoverView): boolean =>
+      isActiveBrowserTakeoverPhase(item.phase));
+  }
+
+  applySyncedBrowserTakeover(takeover: XopcBrowserTakeoverView): void {
+    if (this.disposed || !takeover || takeover.conversationId !== this.selectedId) return;
+    this.browserTakeovers = upsertBrowserTakeover(this.browserTakeovers, takeover);
+    this.auxiliaryRevision++;
+  }
+
+  async notifyTakeoverPaused(conversationId: string, clientId?: string, assistanceId?: string): Promise<void> {
+    if (this.disposed || !conversationId || conversationId !== this.selectedId) return;
+    const active = this.findActiveTakeoverForSync(assistanceId);
+    if (!active) return;
+    try {
+      await this.dismissBrowserTakeover(active.assistanceId, conversationId, clientId);
+    } catch (_error) {
+      // Best-effort sync; gateway realtime event remains authoritative.
+    }
+  }
+
+  async notifyTakeoverCompleted(conversationId: string, clientId?: string, assistanceId?: string): Promise<void> {
+    if (this.disposed || !conversationId || conversationId !== this.selectedId) return;
+    const active = this.findActiveTakeoverForSync(assistanceId);
+    if (!active) return;
+    try {
+      await this.completeBrowserTakeover(active.assistanceId, conversationId, clientId);
+    } catch (_error) {
+      // Best-effort sync; gateway realtime event remains authoritative.
     }
   }
 
@@ -1208,6 +1443,10 @@ export class XopcChatViewModel {
       if (selection !== this.selection) return false;
       // In-flight reads predate this acceptance and must not roll back the visible input or run.
       this.historyRequest++; this.recoveryRequest++; this.olderPending = false;
+      if (this.localDraft) {
+        this.localDraft = false;
+        this.trackSession(input.conversationId);
+      }
       this.hasNetworkHistory = true;
       this.updateSendState(input, 'sent');
       if (!alreadyRunning) { this.snapshotMode = false; this.streaming = ''; this.thinking = ''; this.tool = '';
@@ -1307,6 +1546,7 @@ export class XopcChatViewModel {
           this.snapshotMode = true;
           void this.refreshCompletedHistory(finishedRunId);
           void this.refreshSecretRequests();
+          void this.refreshBrowserInteractions();
           return true;
         }
       }
@@ -1341,6 +1581,22 @@ export class XopcChatViewModel {
           this.secretRequests = upsertSecretRequest(this.secretRequests, view, true);
           this.auxiliaryRevision++;
           void this.refreshSecretRequests();
+        }
+        return true;
+      }
+      if (event.event === 'browser_input_form') {
+        const form = event.data as XopcBrowserInputFormView;
+        if (form && form.formId && form.conversationId === this.selectedId && typeof form.revision === 'number' && form.revision > 0) {
+          this.browserInputForms = upsertBrowserInputForm(this.browserInputForms, form);
+          this.auxiliaryRevision++;
+        }
+        return true;
+      }
+      if (event.event === 'browser_takeover') {
+        const takeover = event.data as XopcBrowserTakeoverView;
+        if (takeover && takeover.assistanceId && takeover.conversationId === this.selectedId && typeof takeover.revision === 'number' && takeover.revision > 0) {
+          this.browserTakeovers = upsertBrowserTakeover(this.browserTakeovers, takeover);
+          this.auxiliaryRevision++;
         }
         return true;
       }
@@ -1455,6 +1711,7 @@ export class XopcChatViewModel {
       this.snapshotMode = true;
       void this.refreshCompletedHistory(this.completedActivityRunId);
       void this.refreshSecretRequests();
+      void this.refreshBrowserInteractions();
     } else if (event.event === 'error') {
       this.settledRunStatus = 'error';
       this.error = streamErrorMessage(payload) || 'RUN_FAILED';
@@ -1540,6 +1797,7 @@ export class XopcChatViewModel {
         this.snapshotMode = true;
         void this.refreshCompletedHistory(targetRunId);
         void this.refreshSecretRequests();
+        void this.refreshBrowserInteractions();
       } else {
         // Poll active run briefly in case the realtime terminal event is delayed or dropped.
         const selectedId = this.selectedId;
@@ -1557,6 +1815,7 @@ export class XopcChatViewModel {
               this.snapshotMode = true;
               void this.refreshCompletedHistory(targetRunId);
               void this.refreshSecretRequests();
+              void this.refreshBrowserInteractions();
               return;
             }
           } catch (_) {

@@ -2,18 +2,6 @@ import { XopcChatRow, XopcChatBlock } from '../model/chat';
 import { mergeAssistantRows, chatAnswerText, chatIsAnswerBlock, refreshChatRow } from './chatRichContent';
 import { chatStageStatus } from './chatLiveActivity';
 
-export function browserActivityMessageId(rows: XopcChatRow[], runId?: string): string | undefined {
-  if (!runId) return undefined;
-  let userId: string | undefined;
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const row = rows[i];
-    if (row.turnId !== runId && row.outcome?.runId !== runId) continue;
-    if (row.role === 'assistant') return row.id;
-    if (row.role === 'user' && !userId) userId = row.id;
-  }
-  return userId;
-}
-
 /** Progress and rich results need a readable container even before answer text exists. */
 export function chatNeedsWideBubble(row: XopcChatRow): boolean {
   return !!row.executionActivity || !!row.voiceCallSummary || (row.blocks || []).some((block: XopcChatBlock): boolean =>

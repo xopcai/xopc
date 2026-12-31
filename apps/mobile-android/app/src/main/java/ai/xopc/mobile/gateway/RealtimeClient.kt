@@ -422,6 +422,8 @@ internal class RealtimeClient internal constructor(
   private var browserManagedSupported = false
   val browserPreviewMessages = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64)
   val browserLiveUpdates = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+  val browserInputFormEvents = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+  val browserTakeoverEvents = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
   val sideChatEvents = MutableSharedFlow<SideChatRealtimeEvent>(extraBufferCapacity = 128, onBufferOverflow = BufferOverflow.DROP_OLDEST)
   private val extraTopics = mutableSetOf<String>()
 
@@ -1361,6 +1363,10 @@ internal class RealtimeClient internal constructor(
                         // Handled directly by onTopicEventApplied without full list invalidation spam.
                       } else if (eventName == "browser.live.updated") {
                         if (dataObj != null) browserLiveUpdates.tryEmit(dataObj)
+                      } else if (eventName == "browser_input_form") {
+                        if (dataObj != null) browserInputFormEvents.tryEmit(dataObj)
+                      } else if (eventName == "browser_takeover") {
+                        if (dataObj != null) browserTakeoverEvents.tryEmit(dataObj)
                       } else if (
                         eventName == "spaces.layout.updated" ||
                         eventName.startsWith("local_app.") ||
@@ -1383,7 +1389,13 @@ internal class RealtimeClient internal constructor(
                       }
                     }
                   } else if (topic in synchronized(this@RealtimeClient) { extraTopics.toSet() } && topic != watchedRunTopic) {
-                    sideChatEvents.tryEmit(SideChatRealtimeEvent(topic = topic, event = eventName, data = dataObj))
+                    if (eventName == "browser_input_form" && dataObj != null) {
+                      browserInputFormEvents.tryEmit(dataObj)
+                    } else if (eventName == "browser_takeover" && dataObj != null) {
+                      browserTakeoverEvents.tryEmit(dataObj)
+                    } else {
+                      sideChatEvents.tryEmit(SideChatRealtimeEvent(topic = topic, event = eventName, data = dataObj))
+                    }
                     if (seq > 0L && attemptGen == currentGeneration) {
                       synchronized(this@RealtimeClient) {
                         cursorRegistry.commit(topic, seq, snapshot.ownerGeneration)

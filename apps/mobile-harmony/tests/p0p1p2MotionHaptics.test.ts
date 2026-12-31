@@ -9,7 +9,7 @@ const chatSteps = readFileSync(new URL('../entry/src/main/ets/view/ChatStepsView
 const floatingTabBar = readFileSync(new URL('../entry/src/main/ets/view/FloatingTabBar.ets', import.meta.url), 'utf8');
 const mobileComponents = readFileSync(new URL('../entry/src/main/ets/view/MobileComponents.ets', import.meta.url), 'utf8');
 const browserWorkbench = readFileSync(new URL('../entry/src/main/ets/view/BrowserTakeoverWorkbench.ets', import.meta.url), 'utf8');
-const browserBanner = readFileSync(new URL('../entry/src/main/ets/view/BrowserTakeoverBanner.ets', import.meta.url), 'utf8');
+const browserInteractionCards = readFileSync(new URL('../entry/src/main/ets/view/BrowserInteractionCards.ets', import.meta.url), 'utf8');
 const baseStrings = JSON.parse(readFileSync(new URL('../entry/src/main/resources/base/element/string.json', import.meta.url), 'utf8')) as {
   string: Array<{ name: string; value: string }>;
 };
@@ -26,7 +26,7 @@ describe('mobile P0-P2 motion, haptics, composer, and browser polish contracts',
     expect(chatView).not.toContain("onSend: (): void => { xopcHaptic(");
     expect(chatSteps).not.toContain('xopcHaptic(');
     expect(browserWorkbench).not.toContain('xopcHaptic(');
-    expect(browserBanner).not.toContain('xopcHaptic(');
+    expect(browserInteractionCards).not.toContain('xopcHaptic(');
   });
 
   it('exposes composer spring and pop transition motion primitives', () => {
@@ -67,8 +67,6 @@ describe('mobile P0-P2 motion, haptics, composer, and browser polish contracts',
     }
     expect(browserWorkbench).toContain("$r('app.string.browser_takeover_handback')");
     expect(browserWorkbench).toContain("$r('app.string.browser_takeover_handing_back')");
-    expect(browserBanner).toContain("$r('app.string.browser_takeover_handback')");
-    expect(browserBanner).toContain("$r('app.string.browser_takeover_view')");
   });
 
   it('implements Wave 2-A search highlight, image lightbox dismiss, markdown syntax/table tools, and voice waveform contracts', async () => {

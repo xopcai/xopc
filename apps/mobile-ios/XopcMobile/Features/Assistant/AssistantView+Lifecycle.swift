@@ -454,27 +454,6 @@ extension AssistantView {
                         GeneratedMusicDock(playback: music, sticky: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stickyMusicHeight = $0 }
                     }
-                    if pinsActiveBrowser, let status = activeBrowserLiveStatus, let conversation {
-                        ChatFloatingBrowserBar(
-                            status: status,
-                            isBusy: browserLive?.isBusy == true,
-                            onOpen: {
-                                composerFocused = false
-                                browserLive?.openViewer(conversationID: conversation.id, preferMiniPiP: false)
-                            },
-                            onTakeover: {
-                                composerFocused = false
-                                browserLive?.openTakeoverDirectly(conversationID: conversation.id, target: status)
-                            },
-                            onStop: {
-                                Task { await browserLive?.stopTask(conversationID: conversation.id, target: status) }
-                            },
-                            onHandback: {
-                                Task { await browserLive?.handbackFromNeedsUser(for: conversation.id) }
-                            }
-                        )
-                        .padding(.horizontal, 12)
-                    }
                 }
                 .padding(.top, 8)
                 .padding(.bottom, isAssistantConversation ? 6 : 8)
@@ -495,13 +474,6 @@ extension AssistantView {
         guard isActive, music.phase == .playing, let track = music.track,
               track.conversationID == conversation?.id, !visibleMusicCardIDs.contains(track.id) else { return false }
         return mediaCards.contains { $0.kind == .music && $0.id == track.id }
-    }
-
-    var pinsActiveBrowser: Bool {
-        guard isActive, !isStarterDeckOverlayActive, let conversation, !conversation.isDraft,
-              let status = activeBrowserLiveStatus, status.available, status.resolvedStatus != .ended,
-              !browserActivityCardVisible else { return false }
-        return true
     }
 
     var chatLifecycle: AnyView {
@@ -830,7 +802,16 @@ extension AssistantView {
             {
                 guard isActive, !conversationSuspendedInBackground, configuration.isUsableForNetwork,
                       let conversation, !conversation.isDraft else { return }
-                await state.observeTaskResults(in: conversation, using: GatewayClient(configuration: configuration))
+                let gateway = GatewayClient(configuration: configuration)
+                let assistantState = state
+                await withTaskGroup(of: Void.self) { group in
+                    group.addTask {
+                        await assistantState.observeTaskResults(in: conversation, using: gateway)
+                    }
+                    group.addTask {
+                        await assistantState.observeBrowserInteractions(in: conversation, using: gateway)
+                    }
+                }
             }
             .onChange(of: starterObservationKey, initial: true) { _, key in
                 guard key.eligible else { return }

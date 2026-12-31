@@ -63,6 +63,23 @@ extension GatewayClient {
         }
     }
 
+    func streamBrowserInteractions(conversationID: String) -> AsyncThrowingStream<RunStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                let host = await DeviceEndpointPool.shared.host(for: self)
+                do {
+                    try await Self.followBrowserInteractions(conversationID: conversationID, on: host, into: continuation)
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     func streamSessionUnreadUpdates() -> AsyncThrowingStream<RunStreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -134,6 +151,25 @@ extension GatewayClient {
             let (_, connectedGeneration) = try await host.awaitConnectedOrigin(afterGeneration: failedGeneration)
             do {
                 for try await event in try await host.subscribeToTaskResults(conversationID: conversationID) {
+                    guard !Task.isCancelled, case .enqueued = continuation.yield(event) else { return }
+                }
+                return
+            } catch where error is DeviceRunStreamError || error is URLError || (error as? GatewayClientError) == .transport {
+                failedGeneration = connectedGeneration
+            }
+        }
+    }
+
+    private static func followBrowserInteractions(
+        conversationID: String,
+        on host: DeviceEndpointHost,
+        into continuation: DeviceRunSubscriptions.Continuation
+    ) async throws {
+        var failedGeneration: Int?
+        while !Task.isCancelled {
+            let (_, connectedGeneration) = try await host.awaitConnectedOrigin(afterGeneration: failedGeneration)
+            do {
+                for try await event in try await host.subscribeToBrowserInteractions(conversationID: conversationID) {
                     guard !Task.isCancelled, case .enqueued = continuation.yield(event) else { return }
                 }
                 return

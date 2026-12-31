@@ -75,7 +75,6 @@ export interface BrowserLiveStatus {
   assistanceId?: string;
   assistanceStatus?: BrowserAssistanceStatus;
   assistanceCategory?: BrowserAssistanceCategory;
-  assistanceVaultAvailable?: boolean;
   assistanceFormHints?: BrowserLoginFormHints;
   approvalPending?: boolean;
   takeoverPending?: boolean;
@@ -505,7 +504,6 @@ export function parseBrowserLiveStatus(raw: Object | undefined | null): BrowserL
     assistanceId: readString(rec, 'assistanceId'),
     assistanceStatus,
     assistanceCategory,
-    assistanceVaultAvailable: readBoolean(rec, 'assistanceVaultAvailable'),
     assistanceFormHints: parseLoginFormHints(rec['assistanceFormHints']),
     approvalPending: readBoolean(rec, 'approvalPending'),
     takeoverPending: readBoolean(rec, 'takeoverPending'),

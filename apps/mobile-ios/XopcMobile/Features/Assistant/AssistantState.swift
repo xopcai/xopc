@@ -45,6 +45,8 @@ final class AssistantState {
     private(set) var secretRequests: [SecretRequestView] = []
     private(set) var secretRequestErrors: [String: String] = [:]
     private(set) var submittingSecretRequestIDs: Set<String> = []
+    private(set) var browserInputForms: [BrowserInputFormView] = []
+    private(set) var browserTakeovers: [BrowserTakeoverView] = []
     var chatScheduleState: ChatScheduleStatePayload?
     var chatScheduleBusy = false
     var chatScheduleNotice: String?
@@ -82,6 +84,22 @@ final class AssistantState {
 
     var answeredSecretRequests: [SecretRequestView] {
         secretRequests.filter { !$0.isPending }
+    }
+
+    var activeBrowserInputForms: [BrowserInputFormView] {
+        browserInputForms.filter(\.isActive)
+    }
+
+    var activeBrowserTakeovers: [BrowserTakeoverView] {
+        browserTakeovers.filter(\.isOpen)
+    }
+
+    var hasActiveBrowserInteraction: Bool {
+        !activeBrowserInputForms.isEmpty || !activeBrowserTakeovers.isEmpty
+    }
+
+    var hasBrowserInteractions: Bool {
+        !browserInputForms.isEmpty || !browserTakeovers.isEmpty
     }
 
     private struct SendDraft: Equatable {
@@ -137,6 +155,11 @@ final class AssistantState {
     @ObservationIgnored private nonisolated(unsafe) var secretRequestReconcileTask: Task<Void, Never>?
     @ObservationIgnored private var secretRequestReconcileNonce = 0
     @ObservationIgnored var secretRequestPollInterval: Duration = .milliseconds(3500)
+    @ObservationIgnored private var browserInteractionGeneration = 0
+    @ObservationIgnored private nonisolated(unsafe) var browserInteractionPollTask: Task<Void, Never>?
+    @ObservationIgnored private var browserInteractionPollConversationID: String?
+    @ObservationIgnored private var browserInteractionPollNonce = 0
+    @ObservationIgnored var browserInteractionPollInterval: Duration = .seconds(4)
     private var runObservation: Task<Void, Never>?
     private var runGeneration = 0
     private var isForeground = true
@@ -147,6 +170,7 @@ final class AssistantState {
     deinit {
         secretRequestPollTask?.cancel()
         secretRequestReconcileTask?.cancel()
+        browserInteractionPollTask?.cancel()
     }
 
     func load(using gateway: any GatewayServing) async {
@@ -252,6 +276,10 @@ final class AssistantState {
         secretRequests = []
         secretRequestErrors = [:]
         submittingSecretRequestIDs = []
+        cancelBrowserInteractionPolling()
+        browserInteractionGeneration += 1
+        browserInputForms = []
+        browserTakeovers = []
         chatScheduleGeneration += 1
         chatScheduleState = nil
         chatScheduleBusy = false
@@ -364,6 +392,7 @@ final class AssistantState {
             group.addTask {
                 await self.refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
             }
+            group.addTask { await self.refreshBrowserInteractions(for: conversation, using: gateway) }
             group.addTask { await self.refreshChatSchedule(for: conversation, using: gateway) }
         }
     }
@@ -575,6 +604,7 @@ final class AssistantState {
         isForeground = false
         cancelSecretRequestPolling()
         cancelSecretRequestReconciliation()
+        cancelBrowserInteractionPolling()
         cancelRunObservation()
     }
 
@@ -695,6 +725,28 @@ final class AssistantState {
             }
             if event.name == "secret_request" {
                 await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
+            }
+            if event.name == "browser_input_form" {
+                if let form = event.browserInputForm {
+                    upsertBrowserInputForm(form)
+                    syncBrowserInteractionPolling(for: conversation, using: gateway)
+                } else {
+                    await refreshBrowserInteractions(for: conversation, using: gateway)
+                }
+            }
+            if event.name == "browser_takeover" {
+                if let takeover = event.browserTakeover {
+                    upsertBrowserTakeover(takeover)
+                    syncBrowserInteractionPolling(for: conversation, using: gateway)
+                } else {
+                    await refreshBrowserInteractions(for: conversation, using: gateway)
+                }
+            }
+            if event.name == "tool_end",
+               let toolName = event.toolName?.lowercased(),
+               toolName.contains("browser_request_input") || toolName.contains("browser_takeover")
+            {
+                await refreshBrowserInteractions(for: conversation, using: gateway)
             }
             if event.isTerminal {
                 await reload(conversation, using: gateway); return true
@@ -1512,6 +1564,230 @@ extension AssistantState {
             secretRequests[index] = updated
         } else {
             secretRequests.append(updated)
+        }
+    }
+
+    // MARK: - Browser Interactions (Two-Tool Protocol)
+
+    func upsertBrowserInputForm(_ incoming: BrowserInputFormView) {
+        if let loaded = loadedConversationID, !loaded.isEmpty, incoming.conversationId != loaded {
+            return
+        }
+        if let index = browserInputForms.firstIndex(where: { $0.formId == incoming.formId }) {
+            if browserInputForms[index].revision > incoming.revision {
+                return
+            }
+            browserInputForms[index] = incoming
+        } else {
+            browserInputForms.append(incoming)
+            browserInputForms.sort { lhs, rhs in
+                if lhs.createdAt != rhs.createdAt {
+                    return lhs.createdAt < rhs.createdAt
+                }
+                return lhs.formId < rhs.formId
+            }
+        }
+    }
+
+    func upsertBrowserTakeover(_ incoming: BrowserTakeoverView) {
+        if let loaded = loadedConversationID, !loaded.isEmpty, incoming.conversationId != loaded {
+            return
+        }
+        if let index = browserTakeovers.firstIndex(where: { $0.assistanceId == incoming.assistanceId }) {
+            let prev = browserTakeovers[index]
+            if prev.revision > incoming.revision {
+                return
+            }
+            if prev.phase == .completed && !incoming.isTerminal {
+                return
+            }
+            browserTakeovers[index] = incoming
+        } else {
+            browserTakeovers.append(incoming)
+        }
+        browserTakeovers.sort { lhs, rhs in
+            if lhs.createdAt != rhs.createdAt {
+                return lhs.createdAt < rhs.createdAt
+            }
+            return lhs.assistanceId < rhs.assistanceId
+        }
+    }
+
+    func refreshBrowserInteractions(
+        for conversation: ConversationSelection,
+        using gateway: any GatewayServing
+    ) async {
+        guard !conversation.isDraft else {
+            cancelBrowserInteractionPolling()
+            browserInputForms = []
+            browserTakeovers = []
+            return
+        }
+        guard loadedConversationID == conversation.id else { return }
+        let generation = browserInteractionGeneration
+        do {
+            let payload = try await gateway.fetchBrowserInteractions(conversationID: conversation.id)
+            guard loadedConversationID == conversation.id,
+                  generation == browserInteractionGeneration,
+                  !Task.isCancelled else { return }
+            for form in payload.inputForms {
+                upsertBrowserInputForm(form)
+            }
+            browserInputForms.sort { lhs, rhs in
+                if lhs.createdAt != rhs.createdAt {
+                    return lhs.createdAt < rhs.createdAt
+                }
+                return lhs.formId < rhs.formId
+            }
+            for takeover in payload.takeovers {
+                upsertBrowserTakeover(takeover)
+            }
+            let serverTakeoverIDs = Set(payload.takeovers.map(\.assistanceId))
+            for index in browserTakeovers.indices {
+                let existing = browserTakeovers[index]
+                if existing.isOpen && !serverTakeoverIDs.contains(existing.assistanceId) {
+                    browserTakeovers[index] = existing.withPhase(.expired, revision: existing.revision + 1)
+                }
+            }
+            syncBrowserInteractionPolling(for: conversation, using: gateway)
+        } catch is CancellationError {
+            return
+        } catch {
+            // Preserve existing interaction views on transient refresh failure.
+        }
+    }
+
+    func peekBrowserInputForm(
+        formID: String,
+        using gateway: any GatewayServing
+    ) async throws -> BrowserInputFormStartData {
+        try await gateway.peekBrowserInputForm(formID: formID)
+    }
+
+    func startBrowserInputForm(
+        formID: String,
+        using gateway: any GatewayServing
+    ) async throws -> BrowserInputFormStartData {
+        try await gateway.startBrowserInputForm(formID: formID)
+    }
+
+    func stageBrowserInputFormPage(
+        formID: String,
+        pageID: String,
+        values: [String: String],
+        saveToVault: Bool?,
+        using gateway: any GatewayServing
+    ) async throws -> BrowserInputStageResponse {
+        try await gateway.stageBrowserInputFormPage(
+            formID: formID,
+            pageID: pageID,
+            values: values,
+            saveToVault: saveToVault
+        )
+    }
+
+    func submitBrowserInputForm(
+        formID: String,
+        payload: BrowserInputSubmitPayload,
+        idempotencyKey: UUID = UUID(),
+        in conversation: ConversationSelection,
+        using gateway: any GatewayServing
+    ) async throws -> BrowserInputSubmitResponse {
+        let generation = browserInteractionGeneration
+        let response = try await gateway.submitBrowserInputForm(
+            formID: formID,
+            payload: payload,
+            idempotencyKey: idempotencyKey
+        )
+        guard loadedConversationID == conversation.id, generation == browserInteractionGeneration else {
+            return response
+        }
+        upsertBrowserInputForm(response.view)
+        syncBrowserInteractionPolling(for: conversation, using: gateway)
+        if response.state == "submitted", runID == nil, isForeground {
+            Task { [weak self] in
+                guard let self else { return }
+                let activeRunID = await self.findActiveRun(in: conversation, using: gateway)
+                guard self.loadedConversationID == conversation.id,
+                      self.browserInteractionGeneration == generation,
+                      self.runID == nil,
+                      self.isForeground,
+                      let activeRunID else { return }
+                self.runID = activeRunID
+                self.startFollowing(conversation, using: gateway)
+            }
+        }
+        return response
+    }
+
+    func openBrowserTakeover(
+        _ takeover: BrowserTakeoverView,
+        clientID: String?,
+        using gateway: any GatewayServing
+    ) async throws -> BrowserTakeoverOpenResponse {
+        let response = try await gateway.openBrowserTakeover(
+            assistanceID: takeover.assistanceId,
+            conversationID: takeover.conversationId,
+            clientID: clientID,
+            autoAcquireControl: false
+        )
+        upsertBrowserTakeover(response.takeover)
+        return response
+    }
+
+    private func cancelBrowserInteractionPolling() {
+        browserInteractionPollNonce += 1
+        browserInteractionPollTask?.cancel()
+        browserInteractionPollTask = nil
+        browserInteractionPollConversationID = nil
+    }
+
+    private func shouldPollBrowserInteractions(for conversationID: String) -> Bool {
+        isForeground
+            && loadedConversationID == conversationID
+            && hasActiveBrowserInteraction
+    }
+
+    func syncBrowserInteractionPolling(
+        for conversation: ConversationSelection,
+        using gateway: any GatewayServing
+    ) {
+        guard !conversation.isDraft, shouldPollBrowserInteractions(for: conversation.id) else {
+            cancelBrowserInteractionPolling()
+            return
+        }
+        if browserInteractionPollTask != nil,
+           browserInteractionPollConversationID == conversation.id
+        {
+            return
+        }
+        cancelBrowserInteractionPolling()
+        let generation = browserInteractionGeneration
+        let interval = browserInteractionPollInterval
+        let nonce = browserInteractionPollNonce
+        browserInteractionPollConversationID = conversation.id
+        browserInteractionPollTask = Task { [weak self] in
+            defer {
+                if let self, self.browserInteractionPollNonce == nonce {
+                    self.browserInteractionPollTask = nil
+                    self.browserInteractionPollConversationID = nil
+                }
+            }
+            for _ in 0 ..< Self.maxSecretRequestPollIterations {
+                do {
+                    try await Task.sleep(for: interval)
+                } catch {
+                    return
+                }
+                guard let self,
+                      !Task.isCancelled,
+                      browserInteractionGeneration == generation,
+                      shouldPollBrowserInteractions(for: conversation.id)
+                else {
+                    return
+                }
+                await refreshBrowserInteractions(for: conversation, using: gateway)
+            }
         }
     }
 }

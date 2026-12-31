@@ -21,7 +21,6 @@ import { XopcMusicPlayerView } from '../view/MusicPlaybackView';
 import { browserLiveController, XopcBrowserLiveController } from '../service/browserLiveAccess';
 import { realtimeClient } from '../service/realtimeClient';
 import { XopcBrowserLiveHost } from '../view/BrowserLiveHost';
-import { BrowserAssistanceVaultSheet } from '../view/BrowserAssistanceVaultSheet';
 
 @Entry
 @ComponentV2
@@ -755,7 +754,6 @@ struct XopcIndex {
     }
     XopcVoiceCallView({ call: this.call, viewportWidth: this.viewportWidth, viewportHeight: this.viewportHeight })
     XopcBrowserLiveHost({ live: this.browserLive, viewportWidth: this.viewportWidth, viewportHeight: this.viewportHeight })
-    BrowserAssistanceVaultSheet({ live: this.browserLive })
     }.width('100%').height('100%').backgroundColor(this.colors.surface)
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .bindContentCover(this.connection.gatewayPage !== 'hidden', this.gatewayFlow, {

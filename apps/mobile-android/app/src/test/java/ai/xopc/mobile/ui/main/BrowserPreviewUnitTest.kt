@@ -1,7 +1,6 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.gateway.BrowserManagedInputEvents
-import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.NormalizedRect
 import ai.xopc.mobile.gateway.RemoteFocusInfo
 import ai.xopc.mobile.gateway.browserTakeoverChannelId
@@ -32,28 +31,17 @@ class BrowserPreviewUnitTest {
     assertNull(status.copy(ownControl = false).vaultLease("qa", "phone"))
   }
 
-  @Test fun parsesAssistanceVaultAvailabilityAndFormHintsForChatFirstLogin() {
-    val status = parseBrowserPreviewStatus(JSONObject(
-      """{"available":true,"mode":"extension","status":"needs_user","assistanceId":"wait-12306","assistanceCategory":"login","assistanceVaultAvailable":true,"assistanceFormHints":{"hasPasswordInput":true,"hasOtpInput":false,"hasQrLoginCue":true},"url":"https://kyfw.12306.cn/otn/leftTicket/init"}""",
-    ))
-    assertTrue(status.assistanceVaultAvailable)
-    assertEquals(true, status.assistanceFormHints?.hasPasswordInput)
-    assertEquals(false, status.assistanceFormHints?.hasOtpInput)
-    assertEquals(true, status.assistanceFormHints?.hasQrLoginCue)
-    assertEquals("需要你登录 kyfw.12306.cn", resolveBrowserCardHeading(status, "kyfw.12306.cn"))
-    assertTrue(resolveBrowserCardSubtitle(status, "kyfw.12306.cn", "").contains("密码本"))
-  }
-
-
   @Test
-  fun browserOutcomeStaysWithItsOriginalTurnAfterAnotherMessage() {
-    val status = parseBrowserPreviewStatus(JSONObject("""{"available":false,"outcome":"completed","runId":"browser-run"}"""))
-    val prompt = ConversationMessage("prompt", "user", "Read the fixture page", turnId = "browser-run")
-    val reply = ConversationMessage("reply", "assistant", "Done", turnId = "browser-run", renderId = "original-reply")
-    val followUp = ConversationMessage("follow-up", "user", "Summarize this", turnId = "new-run")
-    assertEquals(reply.renderId, browserActivityMessageId(listOf(prompt, reply, followUp), status.runId))
-    assertEquals(prompt.renderId, browserActivityMessageId(listOf(prompt, followUp), status.runId))
-    assertNull(browserActivityMessageId(listOf(followUp), status.runId))
+  fun parsesAssistanceFormHintsAndTakeoverPrimaryLabel() {
+    val status = parseBrowserPreviewStatus(JSONObject(
+      """{"available":true,"mode":"managed","status":"needs_user","assistanceId":"wait-12306","assistanceCategory":"login","assistanceFormHints":{"hasPasswordInput":true,"hasOtpInput":true,"hasQrLoginCue":false},"url":"https://kyfw.12306.cn/otn/leftTicket/init"}""",
+    ))
+    assertEquals(true, status.assistanceFormHints?.hasPasswordInput)
+    assertEquals(true, status.assistanceFormHints?.hasOtpInput)
+    assertEquals(false, status.assistanceFormHints?.hasQrLoginCue)
+    assertEquals("去登录", resolveBrowserTakeoverPrimaryLabel(status))
+    assertEquals("去填写", resolveBrowserTakeoverPrimaryLabel(status.copy(assistanceCategory = "form")))
+    assertEquals("去核对支付", resolveBrowserTakeoverPrimaryLabel(status.copy(assistanceCategory = "payment")))
   }
 
   @Test
@@ -61,15 +49,6 @@ class BrowserPreviewUnitTest {
     assertTrue(JSONObject("""{"kind":"chat","conversationId":"conv-1","browserWaitId":"wait-1"}""").isBrowserTakeoverTarget())
     assertTrue(JSONObject("""{"kind":"browser_takeover","conversationId":"conv-1"}""").isBrowserTakeoverTarget())
     assertFalse(JSONObject("""{"kind":"chat","conversationId":"conv-1"}""").isBrowserTakeoverTarget())
-  }
-
-  @Test
-  fun chromeWaitingShowsSourceDeviceHintWithoutManagedActions() {
-    val chromeWaiting = parseBrowserPreviewStatus(JSONObject("""{"available":true,"mode":"extension","status":"needs_user"}"""))
-    assertTrue(shouldShowBrowserTakeoverBanner(chromeWaiting, hasManagedActions = false))
-    assertFalse(shouldShowBrowserTakeoverBanner(chromeWaiting.copy(status = "running"), hasManagedActions = false))
-    assertFalse(shouldShowBrowserTakeoverBanner(chromeWaiting.copy(mode = "managed"), hasManagedActions = false))
-    assertTrue(shouldShowBrowserTakeoverBanner(chromeWaiting.copy(mode = "managed"), hasManagedActions = true))
   }
 
   @Test
@@ -322,37 +301,6 @@ class BrowserPreviewUnitTest {
     assertTrue(isSensitiveFinancialOrigin("https://auth.alipay.com"))
     assertTrue(isSensitiveFinancialOrigin("https://ebank.xinghe.cn"))
     assertFalse(isSensitiveFinancialOrigin("https://drive.beichen.cn"))
-  }
-
-  @Test
-  fun playbookBrowserCardHeadingsAndLabelsMatchScenarios() {
-    val running = parseBrowserPreviewStatus(JSONObject("""{"available":true,"mode":"managed","status":"running","url":"https://drive.beichen.cn/billing"}"""))
-    assertEquals("正在处理 drive.beichen.cn", resolveBrowserCardHeading(running, "drive.beichen.cn"))
-
-    val needsLogin = running.copy(status = "needs_user", assistanceCategory = "login")
-    assertEquals("需要你登录 drive.beichen.cn", resolveBrowserCardHeading(needsLogin, "drive.beichen.cn"))
-    assertEquals("去登录", resolveBrowserTakeoverPrimaryLabel(needsLogin))
-
-    val needsForm = running.copy(status = "needs_user", assistanceCategory = "form")
-    assertEquals("需要你补充填写 drive.beichen.cn", resolveBrowserCardHeading(needsForm, "drive.beichen.cn"))
-    assertEquals("去填写", resolveBrowserTakeoverPrimaryLabel(needsForm))
-
-    val chromeLogin = running.copy(mode = "extension", status = "needs_user", assistanceCategory = "login")
-    assertEquals("请在电脑 Chrome 中登录 drive.beichen.cn", resolveBrowserCardHeading(chromeLogin, "drive.beichen.cn"))
-    assertEquals(
-      "任务运行在你电脑的 Chrome 中，在电脑登录后这里会自动同步",
-      resolveBrowserCardSubtitle(chromeLogin, "drive.beichen.cn", ""),
-    )
-
-    val human = running.copy(status = "human")
-    assertEquals("你正在操作 drive.beichen.cn", resolveBrowserCardHeading(human, "drive.beichen.cn"))
-
-    val privacy = running.copy(privacyPaused = true)
-    assertEquals("画面已自动隐藏", resolveBrowserCardHeading(privacy, "drive.beichen.cn"))
-    assertEquals("另一台设备正在操作 drive.beichen.cn", resolveBrowserCardSubtitle(privacy, "drive.beichen.cn", ""))
-
-    assertEquals("已停止任务", resolveBrowserCardHeading(running.copy(outcome = "stopped"), "drive.beichen.cn"))
-    assertEquals("已完成", resolveBrowserCardHeading(running.copy(outcome = "completed"), "drive.beichen.cn"))
   }
 
   @Test

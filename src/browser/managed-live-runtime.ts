@@ -126,7 +126,6 @@ export interface ManagedBrowserLiveSnapshot {
   assistanceId?: string;
   assistanceStatus?: 'open' | 'queued' | 'resuming';
   assistanceCategory?: BrowserAssistanceCategory;
-  assistanceVaultAvailable?: boolean;
   assistanceFormHints?: BrowserLoginFormHints;
   reason?: string;
   actionLabel?: string;
@@ -625,16 +624,6 @@ export class ManagedBrowserLiveRuntime {
     const url = privacyPaused ? '' : entry.handle.getUrl() || '';
     const vaultOrigin = ownControl && entry.handle.fillCredentials ? browserVaultOrigin(url) : undefined;
     const approvalWait = entry.runId ? activeBrowserApproval(conversationId, entry.runId) : undefined;
-    const assistanceVaultAvailable = Boolean(
-      openWait?.status === 'open'
-      && !owner
-      && !entry.takeoverPending
-      && !approvalWait
-      && !privacyPaused
-      && !entry.stopped
-      && entry.handle.fillCredentials
-      && browserVaultOrigin(url || entry.url),
-    );
     const state: ManagedBrowserLiveSnapshot['status'] = owner
       ? 'human'
       : openWait?.status === 'open'
@@ -682,7 +671,6 @@ export class ManagedBrowserLiveRuntime {
       assistanceId: openWait?.id,
       assistanceStatus: openWait?.status as ManagedBrowserLiveSnapshot['assistanceStatus'],
       ...(openWait?.checkpoint.category ? { assistanceCategory: openWait.checkpoint.category } : {}),
-      ...(assistanceVaultAvailable ? { assistanceVaultAvailable } : {}),
       ...(openWait?.checkpoint.formHints ? { assistanceFormHints: openWait.checkpoint.formHints } : {}),
       reason: openWait?.checkpoint.reason,
       ...(entry.actionLabel && state === 'running' ? { actionLabel: entry.actionLabel } : {}),
@@ -1097,126 +1085,6 @@ export class ManagedBrowserLiveRuntime {
         this.deps.markProtectedValues?.(conversationId, [code]);
       }
       return { ...res, origin: expectedOrigin };
-    });
-  }
-
-  /**
-   * Inject credentials directly from an in-chat Vault login prompt while the browser
-   * is paused on an open assistance wait (without requiring manual browser takeover).
-   */
-  async fillAssistanceVaultCredentials(
-    conversationId: string,
-    assistanceId: string,
-    expectedOrigin: string,
-    credentials: { username: string; password: string },
-  ): Promise<{ filledUsername: boolean; filledPassword: boolean; origin: string }> {
-    return this.queueAssistanceVaultInput(conversationId, assistanceId, expectedOrigin, async handle => {
-      if (!handle.fillCredentials) throw new ManagedBrowserLiveError('VAULT_FILL_UNSUPPORTED', 'Autofill is unavailable.', 409);
-      const res = await handle.fillCredentials(expectedOrigin, credentials);
-      const protectedVals = [
-        ...(res.filledPassword ? [credentials.password] : []),
-        ...(res.filledUsername ? [credentials.username] : []),
-      ];
-      if (protectedVals.length > 0) {
-        this.deps.markProtectedValues?.(conversationId, protectedVals);
-      }
-      return { ...res, origin: expectedOrigin };
-    });
-  }
-
-  /**
-   * Inject a TOTP or one-time verification code directly from an in-chat Vault prompt
-   * while the browser is paused on an open assistance wait.
-   */
-  async fillAssistanceVaultTotp(
-    conversationId: string,
-    assistanceId: string,
-    expectedOrigin: string,
-    code: string,
-  ): Promise<{ filled: boolean; origin: string }> {
-    return this.queueAssistanceVaultInput(conversationId, assistanceId, expectedOrigin, async handle => {
-      if (!handle.fillTotpCode) throw new ManagedBrowserLiveError('VAULT_FILL_UNSUPPORTED', 'Autofill is unavailable.', 409);
-      const res = await handle.fillTotpCode(expectedOrigin, code);
-      if (res.filled) {
-        this.deps.markProtectedValues?.(conversationId, [code]);
-      }
-      return { ...res, origin: expectedOrigin };
-    });
-  }
-
-  /**
-   * Clear transient privacy/pin state and emit a live status update when an in-chat
-   * assistance Vault login/OTP resumes the paused browser wait without manual takeover.
-   */
-  notifyAssistanceResumed(conversationId: string): void {
-    const entry = this.entries.get(conversationId);
-    if (!entry || entry.closed) return;
-    entry.vaultOwner = undefined;
-    this.refreshViewerPrivacy(entry);
-    entry.handle.invalidateRefs();
-    this.deps.unpinSession(conversationId);
-    this.emitStatusChanged(conversationId);
-  }
-
-  private queueAssistanceVaultInput<T>(
-    conversationId: string,
-    assistanceId: string,
-    expectedOrigin: string,
-    fill: (handle: ManagedBrowserLiveHandle) => Promise<T>,
-  ): Promise<T> {
-    const entry = this.requireLiveEntry(conversationId);
-    this.expireControlLeaseIfNeeded(entry);
-    if (entry.controlOwner) {
-      throw new ManagedBrowserLiveError(
-        'BROWSER_CONTROL_BUSY',
-        `${entry.controlOwner.deviceName} is currently controlling this browser.`,
-        409,
-      );
-    }
-    if (entry.takeoverPending || entry.vaultOwner || (entry.runId && activeBrowserApproval(conversationId, entry.runId))) {
-      throw new ManagedBrowserLiveError(
-        'BROWSER_CONTROL_BUSY',
-        'Finish the active browser review or control handoff before filling credentials.',
-        409,
-      );
-    }
-    if (entry.pendingInputs) {
-      throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', 'Wait for the page to settle and retry.', 409);
-    }
-    const wait = browserAssistance(conversationId);
-    if (!wait || wait.status !== 'open' || wait.id !== assistanceId || wait.checkpoint.browserSessionId !== entry.browserSessionId) {
-      throw new ManagedBrowserLiveError(
-        'BROWSER_TARGET_CHANGED',
-        'The browser login request is no longer active. Refresh and try again.',
-        409,
-      );
-    }
-    entry.pendingInputs += 1;
-    const task = entry.inputQueue.catch(() => undefined).then(async () => {
-      const currentWait = browserAssistance(conversationId);
-      if (
-        entry.closed
-        || entry.stopped
-        || entry.controlOwner
-        || entry.takeoverPending
-        || entry.vaultOwner
-        || (entry.runId && activeBrowserApproval(conversationId, entry.runId))
-        || !currentWait
-        || currentWait.status !== 'open'
-        || currentWait.id !== assistanceId
-      ) {
-        throw new ManagedBrowserLiveError('BROWSER_TARGET_CHANGED', 'The browser login request changed. Retry from the latest prompt.', 409);
-      }
-      if (URL.parse(entry.handle.getUrl())?.origin !== expectedOrigin) {
-        throw new ManagedBrowserLiveError('VAULT_ORIGIN_MISMATCH', 'The active site changed. Check the page and retry.', 409);
-      }
-      const result = await fill(entry.handle);
-      entry.handle.invalidateRefs();
-      return result;
-    });
-    entry.inputQueue = task.then(() => undefined, () => undefined);
-    return task.finally(() => {
-      entry.pendingInputs = Math.max(0, entry.pendingInputs - 1);
     });
   }
 

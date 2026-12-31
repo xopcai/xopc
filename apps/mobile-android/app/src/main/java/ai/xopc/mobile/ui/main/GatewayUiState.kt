@@ -8,6 +8,8 @@ import ai.xopc.mobile.gateway.GatewayProbe
 import ai.xopc.mobile.gateway.GatewayHttpException
 import ai.xopc.mobile.gateway.ChatScheduleState
 import ai.xopc.mobile.gateway.ClarificationRequest
+import ai.xopc.mobile.gateway.BrowserInputFormView
+import ai.xopc.mobile.gateway.BrowserTakeoverView
 import ai.xopc.mobile.gateway.SecretRequestView
 import ai.xopc.mobile.gateway.SessionApprovalGrant
 import ai.xopc.mobile.gateway.NextTurnSuggestion
@@ -240,6 +242,8 @@ data class ChatSessionSnapshot(
   val context: ConversationContext? = null,
   val clarification: ClarificationRequest? = null,
   val secretRequests: List<SecretRequestView> = emptyList(),
+  val browserInputForms: List<BrowserInputFormView> = emptyList(),
+  val browserTakeovers: List<BrowserTakeoverView> = emptyList(),
   val connectionWait: ConnectionWaitUiState = ConnectionWaitUiState(),
   val taskWelcome: TaskWelcomeInfo? = null,
   val projectWelcome: ProjectWelcomeInfo? = null,
@@ -257,6 +261,8 @@ data class ConnectionUiState(
   val secretRequests: List<SecretRequestView> = emptyList(),
   val secretRequestBusy: Boolean = false,
   val secretRequestError: String? = null,
+  val browserInputForms: List<BrowserInputFormView> = emptyList(),
+  val browserTakeovers: List<BrowserTakeoverView> = emptyList(),
   val chatScheduleState: ChatScheduleState? = null,
   val chatScheduleBusy: Boolean = false,
   val profile: GatewayProfile? = null,
@@ -414,6 +420,9 @@ data class ConnectionUiState(
   val activeSecretRequest: SecretRequestView?
     get() = secretRequests.firstOrNull { it.status == "pending" }
 
+  val hasActiveBrowserInteractions: Boolean
+    get() = browserInputForms.any { it.isActive } || browserTakeovers.any { !it.isTerminal }
+
   val liveText: String
     get() = liveMessages.joinToString("\n\n") { it.text }
 
@@ -459,6 +468,8 @@ data class ConnectionUiState(
       context = context,
       clarification = clarification,
       secretRequests = secretRequests,
+      browserInputForms = browserInputForms,
+      browserTakeovers = browserTakeovers,
       connectionWait = connectionWait,
       taskWelcome = taskWelcome,
       projectWelcome = projectWelcome,
@@ -514,6 +525,8 @@ data class ConnectionUiState(
         secretRequests = snap.secretRequests,
         secretRequestBusy = false,
         secretRequestError = null,
+        browserInputForms = snap.browserInputForms,
+        browserTakeovers = snap.browserTakeovers,
         chatScheduleState = snap.chatScheduleState,
         chatScheduleBusy = false,
         handoffFrom = snap.handoffFrom,
@@ -546,6 +559,8 @@ data class ConnectionUiState(
         secretRequests = emptyList(),
         secretRequestBusy = false,
         secretRequestError = null,
+        browserInputForms = emptyList(),
+        browserTakeovers = emptyList(),
         chatScheduleState = null,
         chatScheduleBusy = false,
         chatError = false,
@@ -597,6 +612,8 @@ data class ConnectionUiState(
       secretRequests = snap.secretRequests,
       secretRequestBusy = false,
       secretRequestError = null,
+      browserInputForms = snap.browserInputForms,
+      browserTakeovers = snap.browserTakeovers,
       chatScheduleState = snap.chatScheduleState,
       chatScheduleBusy = false,
       handoffFrom = snap.handoffFrom,

@@ -199,7 +199,7 @@ struct DeviceRunSubscriptions: Sendable {
         observers: [UUID: Observer]
     ) {
         cursorRegistry.markSubscribed(topic: topic, cursor: payload["cursor"] as? Int)
-        guard topic == "sessions" else { return }
+        guard topic == "sessions" || topic.hasPrefix("session:") else { return }
         let subscribed = RunStreamEvent(
             name: "realtime.subscribed", sequence: 0, messageId: nil, delta: nil,
             offset: nil, status: nil, errorMessage: nil, toolName: nil, stage: nil

@@ -425,8 +425,7 @@ extension AssistantView {
             olderHistoryIndicator
         }
         let visibleMessages = VisibleTimeline(state.messages)
-        let browserStatus = activeBrowserLiveStatus
-        let browserActivityAnchor = AssistantState.browserActivityMessageID(in: state.messages, runID: browserStatus?.runId)
+        let anchoredInteractions = browserInteractionsByMessage(in: state.messages)
         ForEach(visibleMessages) { row in
             let index = row.offset
             let message = visibleMessages.message(at: index)
@@ -437,7 +436,8 @@ extension AssistantView {
             timelineMessageRow(
                 message,
                 media: cards[message.id] ?? [],
-                browserStatus: message.scrollID == browserActivityAnchor ? browserStatus : nil,
+                browserForms: anchoredInteractions.formsByMessage[message.scrollID] ?? [],
+                browserTakeovers: anchoredInteractions.takeoversByMessage[message.scrollID] ?? [],
                 separator: separator,
                 layout: layout
             )
@@ -445,11 +445,10 @@ extension AssistantView {
         if let unanchored = cards[""] {
             generatedMediaRows(unanchored, maximumWidth: maximumMessageWidth, viewportHeight: viewportHeight)
         }
-        if browserActivityAnchor == nil, let browserStatus, browserStatus.available, browserStatus.resolvedStatus != .ended,
-           browserStatus.runId == nil || state.runID == nil || browserStatus.runId == state.runID
-        {
-            timelineBrowserActivity(browserStatus, viewportHeight: viewportHeight, headerClearance: chatHeaderClearance)
-        }
+        timelineBrowserInteractions(
+            forms: anchoredInteractions.unanchoredForms,
+            takeovers: anchoredInteractions.unanchoredTakeovers
+        )
         timelineActivity
         ForEach(state.answeredSecretRequests) { secretRequest in
             SecretRequestAnsweredRow(request: secretRequest)
@@ -461,43 +460,68 @@ extension AssistantView {
         timelineBottomMarker(scroller: scroller, viewportHeight: viewportHeight)
     }
 
-    @ViewBuilder
-    func timelineBrowserActivity(_ status: BrowserPreviewStatus?, viewportHeight: CGFloat, headerClearance: CGFloat) -> some View {
-        if let conversation, !conversation.isDraft, let status,
-           status.outcome != nil || (status.available && status.resolvedStatus != .ended)
-        {
-            let isLive = status.available && status.resolvedStatus != .ended
-            ChatBrowserActivityCard(
-                status: status,
-                isBusy: browserLive?.isBusy == true,
-                thumbnail: browserLive?.inlineThumbnail(for: conversation.id),
-                onOpen: {
-                    composerFocused = false
-                    browserLive?.openViewer(conversationID: conversation.id, preferMiniPiP: false)
-                },
-                onTakeover: {
-                    composerFocused = false
-                    browserLive?.openTakeoverDirectly(conversationID: conversation.id, target: status)
-                },
-                onStop: {
-                    Task { await browserLive?.stopTask(conversationID: conversation.id, target: status) }
-                },
-                onHandback: {
-                    Task { await browserLive?.handbackFromNeedsUser(for: conversation.id) }
-                },
-                onVaultSignIn: {
-                    composerFocused = false
-                    browserLive?.openAssistanceVault(conversationID: conversation.id, status: status)
-                }
-            )
-            .onGeometryChange(for: Bool.self) { proxy in
-                guard isLive else { return false }
-                let frame = proxy.frame(in: .named("chat-scroll"))
-                return frame.height > 0 && frame.maxY > headerClearance + 8 && frame.minY < viewportHeight - 8
-            } action: { visible in
-                browserActivityCardVisible = isLive && visible
+    private struct AnchoredBrowserInteractions {
+        var formsByMessage: [String: [BrowserInputFormView]] = [:]
+        var takeoversByMessage: [String: [BrowserTakeoverView]] = [:]
+        var unanchoredForms: [BrowserInputFormView] = []
+        var unanchoredTakeovers: [BrowserTakeoverView] = []
+    }
+
+    private func browserInteractionsByMessage(in messages: [TimelineMessage]) -> AnchoredBrowserInteractions {
+        var result = AnchoredBrowserInteractions()
+        guard state.hasBrowserInteractions else { return result }
+
+        func anchorScrollID(for runID: String) -> String? {
+            guard !runID.isEmpty else { return nil }
+            let anchor = messages.last { $0.role == "assistant" && $0.turnId == runID && $0.isVisibleInTimeline }
+                ?? messages.last { $0.role == "user" && $0.turnId == runID }
+            return anchor?.scrollID
+        }
+
+        for form in state.browserInputForms {
+            if let anchorID = anchorScrollID(for: form.runId) {
+                result.formsByMessage[anchorID, default: []].append(form)
+            } else {
+                result.unanchoredForms.append(form)
             }
-            .onDisappear { browserActivityCardVisible = false }
+        }
+        for takeover in state.browserTakeovers {
+            if let anchorID = anchorScrollID(for: takeover.runId) {
+                result.takeoversByMessage[anchorID, default: []].append(takeover)
+            } else {
+                result.unanchoredTakeovers.append(takeover)
+            }
+        }
+        return result
+    }
+
+    @ViewBuilder
+    func timelineBrowserInteractions(
+        forms: [BrowserInputFormView],
+        takeovers: [BrowserTakeoverView]
+    ) -> some View {
+        if let conversation, !conversation.isDraft, !forms.isEmpty || !takeovers.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(forms) { form in
+                    BrowserInputCard(
+                        form: form,
+                        conversation: conversation,
+                        state: state,
+                        configuration: configuration,
+                        onDismissKeyboard: { composerFocused = false }
+                    )
+                }
+                ForEach(takeovers) { takeover in
+                    BrowserTakeoverCard(
+                        takeover: takeover,
+                        conversation: conversation,
+                        state: state,
+                        configuration: configuration,
+                        browserLive: browserLive,
+                        onDismissKeyboard: { composerFocused = false }
+                    )
+                }
+            }
         }
     }
 
@@ -521,12 +545,13 @@ extension AssistantView {
                 assistantRecord: assistantRecord,
                 agent: currentAgent,
                 progress: state.runProgress,
-                paused: state.clarification != nil || state.activePendingSecretRequest != nil,
+                paused: state.clarification != nil || state.activePendingSecretRequest != nil || state.hasActiveBrowserInteraction,
                 connected: canSendOnChatConnection
             )
             .id("live-execution-agent")
         } else if isAssistantConversation, state.isRunActive, state.errorMessage == nil,
                   state.clarification == nil, state.activePendingSecretRequest == nil,
+                  !state.hasActiveBrowserInteraction,
                   state.runProgress.runningTool != nil || !hasVisibleAssistantReplyAfterLastUser
         {
             LiveExecutionStatusBar(
@@ -573,7 +598,8 @@ extension AssistantView {
     }
 
     func timelineMessageRow(_ message: TimelineMessage, media: [GeneratedMediaCard],
-                            browserStatus: BrowserPreviewStatus?,
+                            browserForms: [BrowserInputFormView],
+                            browserTakeovers: [BrowserTakeoverView],
                             separator: (label: String, topPadding: CGFloat)?,
                             layout: TimelineLayout) -> some View
     {
@@ -584,7 +610,7 @@ extension AssistantView {
             }
             VStack(spacing: ChatAppearance.messageSpacing) {
                 timelineMessageBubble(message, maximumWidth: layout.messageWidth, scroller: layout.scroller)
-                timelineBrowserActivity(browserStatus, viewportHeight: layout.viewportHeight, headerClearance: layout.headerClearance)
+                timelineBrowserInteractions(forms: browserForms, takeovers: browserTakeovers)
                 generatedMediaRows(media, maximumWidth: layout.messageWidth,
                                    viewportHeight: layout.viewportHeight)
             }

@@ -1438,6 +1438,68 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       gateway.request(path, method, body)
     }
 
+  fun listBrowserInteractions(conversationId: String): ConversationBrowserInteractionsPayload =
+    listBrowserInteractionsWith(conversationId, isDraft = { draft(it) != null }) { path ->
+      gateway.request(path)
+    }
+
+  fun peekBrowserInputForm(formId: String): BrowserInputFormStartData =
+    peekBrowserInputFormWith(formId) { path, method, body ->
+      gateway.request(path, method, body)
+    }
+
+  fun startBrowserInputForm(formId: String): BrowserInputFormStartData =
+    startBrowserInputFormWith(formId) { path, method, body ->
+      gateway.request(path, method, body)
+    }
+
+  fun stageBrowserInputFormPage(
+    formId: String,
+    pageId: String,
+    values: Map<String, String>,
+    saveToVault: Boolean,
+  ): BrowserInputStageResponse =
+    stageBrowserInputFormPageWith(formId, pageId, values, saveToVault) { path, method, body ->
+      gateway.request(path, method, body)
+    }
+
+  fun submitBrowserInputForm(
+    formId: String,
+    payload: BrowserInputSubmitPayload,
+    idempotencyKey: String = java.util.UUID.randomUUID().toString(),
+  ): BrowserInputSubmitResponse =
+    submitBrowserInputFormWith(formId, payload, idempotencyKey) { path, method, body, headers ->
+      gateway.request(path, method, body, headers)
+    }
+
+  fun openBrowserTakeover(
+    assistanceId: String,
+    conversationId: String,
+    clientId: String? = null,
+    autoAcquireControl: Boolean = false,
+  ): BrowserTakeoverView =
+    openBrowserTakeoverWith(assistanceId, conversationId, clientId, autoAcquireControl) { path, method, body ->
+      gateway.request(path, method, body)
+    }
+
+  fun dismissBrowserTakeover(
+    assistanceId: String,
+    conversationId: String,
+    clientId: String? = null,
+  ): BrowserTakeoverView? =
+    dismissBrowserTakeoverWith(assistanceId, conversationId, clientId) { path, method, body ->
+      gateway.request(path, method, body)
+    }
+
+  fun completeBrowserTakeover(
+    assistanceId: String,
+    conversationId: String,
+    clientId: String? = null,
+  ): BrowserTakeoverView =
+    completeBrowserTakeoverWith(assistanceId, conversationId, clientId) { path, method, body ->
+      gateway.request(path, method, body)
+    }
+
   fun context(conversationId: String): ConversationContext {
     require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
     draft(conversationId)?.let { local ->

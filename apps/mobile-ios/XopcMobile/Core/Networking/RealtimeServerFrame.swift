@@ -37,7 +37,9 @@ struct RealtimeServerFrame: Decodable {
             userMessage: body?.userMessage,
             transcriptEntryId: body?.transcriptEntryId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
             section: payload.data?.section,
-            sessionName: payload.data?.name
+            sessionName: payload.data?.name,
+            browserInputForm: payload.browserInputForm,
+            browserTakeover: payload.browserTakeover
         )
     }
 }
@@ -48,6 +50,43 @@ struct RealtimeServerPayload: Decodable {
     let event: String?
     let message: String?
     let data: RealtimeRunEnvelope?
+    let browserInputForm: BrowserInputFormView?
+    let browserTakeover: BrowserTakeoverView?
+
+    private enum CodingKeys: String, CodingKey {
+        case topic
+        case seq
+        case event
+        case message
+        case data
+    }
+
+    private struct NestedPayload<T: Decodable>: Decodable {
+        let payload: T?
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        topic = try container.decodeIfPresent(String.self, forKey: .topic)
+        seq = try container.decodeIfPresent(Int.self, forKey: .seq)
+        event = try container.decodeIfPresent(String.self, forKey: .event)
+        message = try container.decodeIfPresent(String.self, forKey: .message)
+        if event == "browser_input_form" {
+            browserInputForm = (try? container.decodeIfPresent(BrowserInputFormView.self, forKey: .data))
+                ?? (try? container.decodeIfPresent(NestedPayload<BrowserInputFormView>.self, forKey: .data))?.payload
+            browserTakeover = nil
+            data = try? container.decodeIfPresent(RealtimeRunEnvelope.self, forKey: .data)
+        } else if event == "browser_takeover" {
+            browserInputForm = nil
+            browserTakeover = (try? container.decodeIfPresent(BrowserTakeoverView.self, forKey: .data))
+                ?? (try? container.decodeIfPresent(NestedPayload<BrowserTakeoverView>.self, forKey: .data))?.payload
+            data = try? container.decodeIfPresent(RealtimeRunEnvelope.self, forKey: .data)
+        } else {
+            browserInputForm = nil
+            browserTakeover = nil
+            data = try container.decodeIfPresent(RealtimeRunEnvelope.self, forKey: .data)
+        }
+    }
 }
 
 struct RealtimeRunEnvelope: Decodable {

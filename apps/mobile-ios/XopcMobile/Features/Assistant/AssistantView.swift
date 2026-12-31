@@ -98,7 +98,6 @@ struct AssistantView<Dock: View>: View {
     @State var presentedGeneratedVideo: GeneratedMediaCard?
     let music = GeneratedMusicPlayback.shared
     @State var visibleMusicCardIDs: Set<String> = []
-    @State var browserActivityCardVisible = false
     @State var startingVoice = false
     @State var voiceStartError: String?
     @State var voiceMaterializationIDs: [String: String] = [:]
@@ -479,7 +478,7 @@ struct AssistantView<Dock: View>: View {
             } else if isAwaitingConversationHistory, cards.isEmpty || !isLoadedCurrentConversation {
                 ProgressView("正在读取消息…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if state.messages.isEmpty, cards.isEmpty, state.answeredSecretRequests.isEmpty, !showsStagedProgress {
+            } else if state.messages.isEmpty, cards.isEmpty, state.answeredSecretRequests.isEmpty, !state.hasBrowserInteractions, !showsStagedProgress {
                 GeometryReader { viewport in
                     ScrollView {
                         LazyVStack(spacing: 16) {

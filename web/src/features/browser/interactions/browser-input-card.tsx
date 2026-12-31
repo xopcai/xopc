@@ -214,7 +214,7 @@ export function BrowserInputCard({
     try {
       const selections = selectionPages.map((page) => ({
         pageId: page.pageId,
-        optionId: selectedByPage[page.pageId]!,
+        optionId: selectedByPage[page.pageId],
       }));
       const res = await submitBrowserInputForm(form.formId, {
         mode: 'selections',
@@ -479,7 +479,7 @@ export function BrowserInputCard({
             {[
               ...activePage.options,
               ...(stagedByPage[activePage.pageId]
-                ? [stagedByPage[activePage.pageId]!]
+                ? [stagedByPage[activePage.pageId]]
                 : activePage.staged
                   ? [activePage.staged]
                   : []),

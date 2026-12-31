@@ -12,19 +12,6 @@ enum BrowserLivePresentation: Equatable, Sendable {
     case takeover
 }
 
-struct AssistanceVaultSheetTarget: Identifiable, Equatable, Sendable {
-    let conversationID: String
-    let assistanceID: String
-    let category: BrowserAssistanceCategory
-    let site: String
-    let mode: BrowserLiveMode
-    let status: BrowserPreviewStatus
-
-    var id: String {
-        "\(conversationID):\(assistanceID)"
-    }
-}
-
 enum BrowserStreamPhase: Equatable, Sendable {
     case idle
     case connecting
@@ -49,7 +36,6 @@ final class BrowserLiveStore {
     private(set) var videoSize: CGSize?
     private(set) var dataChannelOpen = false
     private(set) var fallbackFrameImage: UIImage?
-    private(set) var inlineThumbnailsByConversation: [String: UIImage] = [:]
     private(set) var remoteFocus: RemoteFocusInfo?
     private(set) var controlEpoch = 0
     private(set) var ownsControlLease = false
@@ -64,8 +50,8 @@ final class BrowserLiveStore {
 
     var isSliderDragMode = false
     var isKeyboardForcedOpen = false
-    var assistanceVaultSheetTarget: AssistanceVaultSheetTarget?
 
+    private var activeTakeoverAssistanceIDs: [String: String] = [:]
     private var pendingTakeover: BrowserPreviewStatus?
     private var snapshotFallback = false
     private var activeRequestID: String?
@@ -80,8 +66,6 @@ final class BrowserLiveStore {
     private var leaseRenewTask: Task<Void, Never>?
     private var controlHeartbeatTask: Task<Void, Never>?
     private var snapshotPollTask: Task<Void, Never>?
-    private var inlineThumbnailTask: Task<Void, Never>?
-    private var inlineThumbnailConversationID: String?
     private nonisolated(unsafe) var screenCaptureObserver: NSObjectProtocol?
 
     init(clientID: String = "ios-\(UUID().uuidString.lowercased())") {
@@ -108,9 +92,6 @@ final class BrowserLiveStore {
 
     func updateScreenCaptured(_ captured: Bool) {
         isScreenCaptured = captured
-        if captured {
-            inlineThumbnailsByConversation.removeAll()
-        }
         webBridge.sendPrivacy(active: shouldShowPrivacyShield)
     }
 
@@ -179,9 +160,9 @@ final class BrowserLiveStore {
         return statusesByConversation[conversationID]
     }
 
-    func inlineThumbnail(for conversationID: String?) -> UIImage? {
-        guard let conversationID, !conversationID.isEmpty else { return nil }
-        return inlineThumbnailsByConversation[conversationID]
+    func registerActiveTakeover(assistanceID: String, for conversationID: String) {
+        guard !assistanceID.isEmpty, !conversationID.isEmpty else { return }
+        activeTakeoverAssistanceIDs[conversationID] = assistanceID
     }
 
     func configure(configuration: GatewayConfiguration) {
@@ -195,6 +176,7 @@ final class BrowserLiveStore {
                 dismissedAutoOpenKeys.removeAll()
                 closeViewer(releaseRemoteControl: false, markDismissed: false)
                 statusesByConversation.removeAll()
+                activeTakeoverAssistanceIDs.removeAll()
             }
             return
         }
@@ -203,6 +185,7 @@ final class BrowserLiveStore {
             dismissedAutoOpenKeys.removeAll()
             closeViewer(releaseRemoteControl: false, markDismissed: false)
             statusesByConversation.removeAll()
+            activeTakeoverAssistanceIDs.removeAll()
             startGlobalStreams(for: configuration)
         } else if globalObserverTask == nil || previewSignalTask == nil {
             startGlobalStreams(for: configuration)
@@ -217,9 +200,6 @@ final class BrowserLiveStore {
               let configuration, configuration.isUsableForNetwork
         else {
             return
-        }
-        if let cached = statusesByConversation[conversationID] {
-            maybeAutoOpenMiniPiP(for: conversationID, status: cached)
         }
         conversationPollTask = Task { [weak self] in
             guard let self else { return }
@@ -268,9 +248,6 @@ final class BrowserLiveStore {
         presentation = preferMiniPiP ? .miniPiP : .fullWatch
         backgroundReleasedForPrivacy = false
         looksResolved = false
-        inlineThumbnailTask?.cancel()
-        inlineThumbnailTask = nil
-        inlineThumbnailConversationID = nil
 
         if switchingConversation || activeRequestID == nil {
             webViewSessionID = UUID()
@@ -282,6 +259,9 @@ final class BrowserLiveStore {
         guard !conversationID.isEmpty, let target = target ?? status(for: conversationID),
               target.mode == .managed, let sessionID = target.browserSessionId, !sessionID.isEmpty
         else { return }
+        if let assistanceID = target.assistanceId, !assistanceID.isEmpty {
+            activeTakeoverAssistanceIDs[conversationID] = assistanceID
+        }
         clearDismissedAutoOpen(for: conversationID)
         let switchingConversation = activeConversationID != conversationID
         errorMessage = nil
@@ -294,9 +274,6 @@ final class BrowserLiveStore {
         activeConversationID = conversationID
         presentation = .takeover
         backgroundReleasedForPrivacy = false
-        inlineThumbnailTask?.cancel()
-        inlineThumbnailTask = nil
-        inlineThumbnailConversationID = nil
         if switchingConversation || activeRequestID == nil {
             webViewSessionID = UUID()
             startMediaSession(for: conversationID)
@@ -374,23 +351,46 @@ final class BrowserLiveStore {
 
     func minimizeToPiP() {
         pendingTakeover = nil
-        guard activeConversationID != nil else { return }
+        guard let conversationID = activeConversationID else { return }
         isKeyboardForcedOpen = false
         isSliderDragMode = false
         if ownsControlLease {
             Task { await release(minimizeAfter: true) }
         } else {
+            let registeredAssistanceID = activeTakeoverAssistanceIDs[conversationID]
+            let shouldDismissTakeover = presentation == .takeover || registeredAssistanceID != nil
+            let assistanceID = registeredAssistanceID ?? statusesByConversation[conversationID]?.assistanceId
             presentation = .miniPiP
+            if shouldDismissTakeover,
+               let assistanceID,
+               !assistanceID.isEmpty,
+               let configuration,
+               configuration.isUsableForNetwork
+            {
+                let client = GatewayClient(configuration: configuration)
+                Task {
+                    _ = try? await client.dismissBrowserTakeover(
+                        assistanceID: assistanceID,
+                        conversationID: conversationID,
+                        clientID: clientID
+                    )
+                }
+            }
         }
     }
 
     func closeViewer(releaseRemoteControl: Bool = true, markDismissed: Bool = true) {
         let closingConversation = activeConversationID
+        let closingAssistanceID = closingConversation.flatMap {
+            activeTakeoverAssistanceIDs[$0] ?? statusesByConversation[$0]?.assistanceId
+        }
         if markDismissed {
             markViewerDismissed(conversationID: closingConversation)
         }
         let closingRequestID = activeRequestID
         let shouldRelease = releaseRemoteControl && ownsControlLease
+        let shouldNotifyDismiss = releaseRemoteControl
+            && (ownsControlLease || presentation == .takeover || closingAssistanceID?.isEmpty == false)
         looksResolved = false
 
         leaseRenewTask?.cancel()
@@ -431,11 +431,34 @@ final class BrowserLiveStore {
             }
         }
         if shouldRelease, let closingConversation, let configuration, configuration.isUsableForNetwork {
+            let client = GatewayClient(configuration: configuration)
             Task {
-                _ = try? await GatewayClient(configuration: configuration).releaseManagedBrowser(
+                _ = try? await client.releaseManagedBrowser(
                     conversationID: closingConversation,
                     clientID: clientID,
                     epoch: previousEpoch > 0 ? previousEpoch : nil
+                )
+                if let closingAssistanceID, !closingAssistanceID.isEmpty {
+                    _ = try? await client.dismissBrowserTakeover(
+                        assistanceID: closingAssistanceID,
+                        conversationID: closingConversation,
+                        clientID: clientID
+                    )
+                }
+            }
+        } else if shouldNotifyDismiss,
+                  let closingConversation,
+                  let closingAssistanceID,
+                  !closingAssistanceID.isEmpty,
+                  let configuration,
+                  configuration.isUsableForNetwork
+        {
+            let client = GatewayClient(configuration: configuration)
+            Task {
+                _ = try? await client.dismissBrowserTakeover(
+                    assistanceID: closingAssistanceID,
+                    conversationID: closingConversation,
+                    clientID: clientID
                 )
             }
         }
@@ -520,13 +543,22 @@ final class BrowserLiveStore {
             presentation = .miniPiP
         }
 
+        let assistanceID = activeTakeoverAssistanceIDs[conversationID] ?? activeStatus?.assistanceId
         do {
-            if let snapshot = try await GatewayClient(configuration: configuration).releaseManagedBrowser(
+            let client = GatewayClient(configuration: configuration)
+            if let snapshot = try await client.releaseManagedBrowser(
                 conversationID: conversationID,
                 clientID: clientID,
                 epoch: epochToRelease
             ) {
                 applyAuthoritativeStatus(snapshot, for: conversationID)
+            }
+            if let assistanceID, !assistanceID.isEmpty {
+                _ = try? await client.dismissBrowserTakeover(
+                    assistanceID: assistanceID,
+                    conversationID: conversationID,
+                    clientID: clientID
+                )
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -541,6 +573,7 @@ final class BrowserLiveStore {
         isBusy = true
         errorMessage = nil
         let epochToHandback = ownsControlLease && controlEpoch > 0 ? controlEpoch : nil
+        let assistanceID = activeTakeoverAssistanceIDs[conversationID] ?? activeStatus?.assistanceId
         controlHeartbeatTask?.cancel()
         controlHeartbeatTask = nil
         looksResolved = false
@@ -550,7 +583,8 @@ final class BrowserLiveStore {
         defer { isBusy = false }
 
         do {
-            let snapshot = try await GatewayClient(configuration: configuration).handbackManagedBrowser(
+            let client = GatewayClient(configuration: configuration)
+            let snapshot = try await client.handbackManagedBrowser(
                 conversationID: conversationID,
                 clientID: clientID,
                 epoch: epochToHandback,
@@ -558,7 +592,15 @@ final class BrowserLiveStore {
             )
             ownsControlLease = false
             backgroundReleasedForPrivacy = false
+            activeTakeoverAssistanceIDs.removeValue(forKey: conversationID)
             applyAuthoritativeStatus(snapshot, for: conversationID)
+            if let assistanceID, !assistanceID.isEmpty {
+                _ = try? await client.completeBrowserTakeover(
+                    assistanceID: assistanceID,
+                    conversationID: conversationID,
+                    clientID: clientID
+                )
+            }
             if snapshot.available {
                 presentation = .miniPiP
             } else {
@@ -596,12 +638,22 @@ final class BrowserLiveStore {
         }
         defer { isBusy = false }
 
+        let assistanceID = activeTakeoverAssistanceIDs[conversationId] ?? target.assistanceId
         do {
+            let client = GatewayClient(configuration: configuration)
             if target.mode == .extension {
-                try await GatewayClient(configuration: configuration).handbackExtension(conversationId: conversationId)
+                try await client.handbackExtension(conversationId: conversationId)
+                activeTakeoverAssistanceIDs.removeValue(forKey: conversationId)
+                if let assistanceID, !assistanceID.isEmpty {
+                    _ = try? await client.completeBrowserTakeover(
+                        assistanceID: assistanceID,
+                        conversationID: conversationId,
+                        clientID: clientID
+                    )
+                }
                 await refreshStatus(for: conversationId)
             } else {
-                let snapshot = try await GatewayClient(configuration: configuration).handbackManagedBrowser(
+                let snapshot = try await client.handbackManagedBrowser(
                     conversationID: conversationId,
                     clientID: clientID,
                     epoch: nil,
@@ -611,7 +663,15 @@ final class BrowserLiveStore {
                     ownsControlLease = false
                     backgroundReleasedForPrivacy = false
                 }
+                activeTakeoverAssistanceIDs.removeValue(forKey: conversationId)
                 applyAuthoritativeStatus(snapshot, for: conversationId)
+                if let assistanceID, !assistanceID.isEmpty {
+                    _ = try? await client.completeBrowserTakeover(
+                        assistanceID: assistanceID,
+                        conversationID: conversationId,
+                        clientID: clientID
+                    )
+                }
                 if isActiveConversation {
                     if snapshot.available {
                         presentation = .miniPiP
@@ -623,30 +683,6 @@ final class BrowserLiveStore {
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    func openAssistanceVault(conversationID: String, status: BrowserPreviewStatus) {
-        guard let assistanceID = status.assistanceId, !assistanceID.isEmpty else { return }
-        let category = status.assistanceCategory ?? .login
-        guard category == .login || category == .mfa else { return }
-        let host = status.url.flatMap { URL(string: $0)?.host } ?? ""
-        assistanceVaultSheetTarget = AssistanceVaultSheetTarget(
-            conversationID: conversationID,
-            assistanceID: assistanceID,
-            category: category,
-            site: host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression),
-            mode: status.mode ?? .managed,
-            status: status
-        )
-    }
-
-    func dismissAssistanceVault() {
-        assistanceVaultSheetTarget = nil
-    }
-
-    func completeAssistanceVaultResume(for conversationID: String) async {
-        assistanceVaultSheetTarget = nil
-        await refreshStatus(for: conversationID)
     }
 
     func resumeFromBackgroundPrivacy() async {
@@ -706,6 +742,7 @@ final class BrowserLiveStore {
                 conversationID: conversationID,
                 clientID: clientID, target: target
             )
+            activeTakeoverAssistanceIDs.removeValue(forKey: conversationID)
             await refreshStatus(for: conversationID)
             clearDismissedAutoOpen(for: conversationID)
             if activeConversationID == conversationID {
@@ -769,10 +806,6 @@ final class BrowserLiveStore {
         isScreenCaptured = UIScreen.main.isCaptured
         if phase != .active {
             pendingTakeover = nil
-            inlineThumbnailTask?.cancel()
-            inlineThumbnailTask = nil
-            inlineThumbnailConversationID = nil
-            inlineThumbnailsByConversation.removeAll()
             webBridge.sendPrivacy(active: true)
             if phase == .background {
                 snapshotPollTask?.cancel()
@@ -1320,97 +1353,13 @@ final class BrowserLiveStore {
         dismissedAutoOpenKeys = dismissedAutoOpenKeys.filter { !$0.hasPrefix(prefix) }
     }
 
-    private func maybeAutoOpenMiniPiP(for conversationID: String, status: BrowserPreviewStatus) {
-        // Muse-aligned UX: render the live mini-browser inline in chat instead of covering messages with an auto-popup PiP.
-        // PiP opens only when the user explicitly minimizes from the expanded viewer.
-        syncInlineThumbnailLoop(for: conversationID, status: status)
-    }
-
-    private func syncInlineThumbnailLoop(for conversationID: String, status: BrowserPreviewStatus?) {
-        guard observedConversationID == conversationID,
-              presentation == .hidden,
-              !isAppInactive,
-              !isScreenCaptured,
-              let status,
-              status.available,
-              status.isManaged,
-              !status.isStopped,
-              !status.isTakeoverPending,
-              status.resolvedStatus == .running || status.resolvedStatus == .needsUser,
-              !status.isPrivacyPaused
-        else {
-            if inlineThumbnailConversationID == conversationID || observedConversationID != inlineThumbnailConversationID {
-                inlineThumbnailTask?.cancel()
-                inlineThumbnailTask = nil
-                inlineThumbnailConversationID = nil
-            }
-            if status?.isPrivacyPaused == true || status?.available == false || status?.resolvedStatus == .ended {
-                inlineThumbnailsByConversation.removeValue(forKey: conversationID)
-            }
-            return
-        }
-        guard inlineThumbnailConversationID != conversationID || inlineThumbnailTask == nil else { return }
-        inlineThumbnailTask?.cancel()
-        inlineThumbnailConversationID = conversationID
-        inlineThumbnailTask = makeInlineThumbnailTask(for: conversationID)
-    }
-
-    private func makeInlineThumbnailTask(for conversationID: String) -> Task<Void, Never> {
-        Task { [weak self] in
-            var afterSeq = 0
-            while !Task.isCancelled {
-                guard let self,
-                      observedConversationID == conversationID,
-                      presentation == .hidden,
-                      !isAppInactive,
-                      !isScreenCaptured,
-                      let configuration, configuration.isUsableForNetwork
-                else {
-                    return
-                }
-                do {
-                    let response = try await GatewayClient(configuration: configuration).fetchManagedBrowserFrame(
-                        conversationID: conversationID,
-                        after: afterSeq,
-                        clientID: clientID,
-                        thumbnail: true
-                    )
-                    guard !Task.isCancelled else { return }
-                    switch response {
-                    case let .frame(data, seq, _, _):
-                        afterSeq = max(afterSeq, seq)
-                        if let image = UIImage(data: data) {
-                            inlineThumbnailsByConversation[conversationID] = image
-                        }
-                        let waiting = statusesByConversation[conversationID]?.resolvedStatus == .needsUser
-                        try await Task.sleep(for: .milliseconds(waiting ? 1800 : 500))
-                    case .empty:
-                        let waiting = statusesByConversation[conversationID]?.resolvedStatus == .needsUser
-                        try await Task.sleep(for: .milliseconds(waiting ? 1200 : 400))
-                    case .privacyPaused:
-                        inlineThumbnailsByConversation.removeValue(forKey: conversationID)
-                        try await Task.sleep(for: .milliseconds(800))
-                    case .unavailable:
-                        inlineThumbnailsByConversation.removeValue(forKey: conversationID)
-                        return
-                    }
-                } catch is CancellationError {
-                    return
-                } catch {
-                    try? await Task.sleep(for: .milliseconds(600))
-                }
-            }
-        }
-    }
-
     private func applyAuthoritativeStatus(_ status: BrowserPreviewStatus, for conversationID: String) {
         if !status.available || status.resolvedStatus == .ended {
             if activeConversationID == conversationID {
                 looksResolved = false
             }
             statusesByConversation[conversationID] = status.outcome == nil ? nil : status
-            inlineThumbnailsByConversation.removeValue(forKey: conversationID)
-            syncInlineThumbnailLoop(for: conversationID, status: nil)
+            activeTakeoverAssistanceIDs.removeValue(forKey: conversationID)
             clearDismissedAutoOpen(for: conversationID)
             if activeConversationID == conversationID {
                 closeViewer(releaseRemoteControl: false, markDismissed: false)
@@ -1418,6 +1367,11 @@ final class BrowserLiveStore {
             return
         }
 
+        if let assistanceID = status.assistanceId, !assistanceID.isEmpty {
+            activeTakeoverAssistanceIDs[conversationID] = assistanceID
+        } else if status.assistanceId == nil && status.resolvedStatus != .needsUser {
+            activeTakeoverAssistanceIDs.removeValue(forKey: conversationID)
+        }
         if activeConversationID == conversationID {
             if status.looksResolved == true {
                 looksResolved = true
@@ -1426,7 +1380,6 @@ final class BrowserLiveStore {
             }
         }
         statusesByConversation[conversationID] = status
-        maybeAutoOpenMiniPiP(for: conversationID, status: status)
         guard activeConversationID == conversationID else { return }
 
         updateAuthoritativeControl(status)
@@ -1457,8 +1410,7 @@ final class BrowserLiveStore {
                 looksResolved = false
             }
             statusesByConversation[conversationID] = status.outcome == nil ? nil : status
-            inlineThumbnailsByConversation.removeValue(forKey: conversationID)
-            syncInlineThumbnailLoop(for: conversationID, status: nil)
+            activeTakeoverAssistanceIDs.removeValue(forKey: conversationID)
             clearDismissedAutoOpen(for: conversationID)
             if activeConversationID == conversationID {
                 closeViewer(releaseRemoteControl: false, markDismissed: false)
@@ -1466,6 +1418,11 @@ final class BrowserLiveStore {
             return
         }
 
+        if let assistanceID = status.assistanceId, !assistanceID.isEmpty {
+            activeTakeoverAssistanceIDs[conversationID] = assistanceID
+        } else if status.assistanceId == nil && status.resolvedStatus != .needsUser {
+            activeTakeoverAssistanceIDs.removeValue(forKey: conversationID)
+        }
         // Gateway broadcasts `browser.live.updated` neutrally (without actorKey), so preserve our
         // local ownership when the broadcast matches our active control epoch.
         let preserved: BrowserPreviewStatus
@@ -1492,7 +1449,6 @@ final class BrowserLiveStore {
         }
 
         statusesByConversation[conversationID] = preserved
-        maybeAutoOpenMiniPiP(for: conversationID, status: preserved)
         if activeConversationID == conversationID {
             if !preserved.isPrivacyPaused, streamPhase == .privacyPaused {
                 streamPhase = .connecting

@@ -45,30 +45,6 @@ struct BrowserLiveHost: View {
                 .zIndex(50)
             }
         }
-        .sheet(
-            item: Binding(
-                get: { store.assistanceVaultSheetTarget },
-                set: { store.assistanceVaultSheetTarget = $0 }
-            )
-        ) { target in
-            if let configuration = store.configuration {
-                BrowserAssistanceVaultSheet(
-                    configuration: configuration,
-                    target: target,
-                    onResumed: {
-                        Task { await store.completeAssistanceVaultResume(for: target.conversationID) }
-                    },
-                    onFallbackBrowser: {
-                        store.dismissAssistanceVault()
-                        if target.mode == .extension {
-                            store.openViewer(conversationID: target.conversationID, preferMiniPiP: false)
-                        } else {
-                            store.openTakeoverDirectly(conversationID: target.conversationID, target: target.status)
-                        }
-                    }
-                )
-            }
-        }
     }
 
     /// Single persistent media layer shared between Mini PiP and Full-Screen Workbench

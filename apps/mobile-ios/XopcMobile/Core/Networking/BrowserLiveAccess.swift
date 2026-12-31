@@ -159,7 +159,6 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
     let assistanceId: String?
     let assistanceCategory: BrowserAssistanceCategory?
     let assistanceStatus: String?
-    let assistanceVaultAvailable: Bool?
     let assistanceFormHints: BrowserLoginFormHints?
     let approvalPending: Bool?
     let takeoverPending: Bool?
@@ -195,7 +194,6 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         assistanceId: String? = nil,
         assistanceCategory: BrowserAssistanceCategory? = nil,
         assistanceStatus: String? = nil,
-        assistanceVaultAvailable: Bool? = nil,
         assistanceFormHints: BrowserLoginFormHints? = nil,
         approvalPending: Bool? = nil,
         takeoverPending: Bool? = nil,
@@ -230,7 +228,6 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         self.assistanceId = assistanceId
         self.assistanceCategory = assistanceCategory
         self.assistanceStatus = assistanceStatus
-        self.assistanceVaultAvailable = assistanceVaultAvailable
         self.assistanceFormHints = assistanceFormHints
         self.approvalPending = approvalPending
         self.takeoverPending = takeoverPending

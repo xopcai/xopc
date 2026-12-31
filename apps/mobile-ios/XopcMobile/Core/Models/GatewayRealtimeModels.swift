@@ -105,6 +105,8 @@ struct RunStreamEvent: Equatable, Sendable {
     var transcriptEntryId: String?
     var section: String?
     var sessionName: String?
+    var browserInputForm: BrowserInputFormView?
+    var browserTakeover: BrowserTakeoverView?
 
     var isTerminal: Bool {
         name == "run_end" || name == "error"

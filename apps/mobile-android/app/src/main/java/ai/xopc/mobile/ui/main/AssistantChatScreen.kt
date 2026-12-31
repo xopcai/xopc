@@ -450,7 +450,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     }
   }
   var musicCardBounds by remember(activeMusic?.key, selectedMessageConversationId) { mutableStateOf<Rect?>(null) }
-  var browserCardBounds by remember(selectedMessageConversationId) { mutableStateOf<Rect?>(null) }
   var chatContentBounds by remember { mutableStateOf<Rect?>(null) }
   val confirmGeneratedMedia: (GeneratedMediaItem) -> Unit = { card ->
     if (!mediaRunActive && mediaScope != null && generatedMediaAccess != null) {
@@ -491,21 +490,38 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   val showConnectionWait = connection.connectionWait.gatewayId == connection.profile?.gatewayId &&
     connection.connectionWait.conversationId == connection.selectedConversationId &&
     connection.connectionWait.snapshot?.wait?.phase?.let { it != "ready" } == true
-  val browserStatus = LocalBrowserPreviewStatus.current
-  val browserOpenAction = LocalBrowserPreviewOpen.current
-  val browserTakeoverAction = LocalBrowserPreviewTakeover.current
-  val browserHandbackAction = LocalBrowserPreviewHandback.current
-  val browserStopTaskAction = LocalBrowserPreviewStopTask.current
-  val showLiveBrowserActivity = browserStatus?.available == true && browserStatus.status != "ended" &&
-    (browserStatus.status != "needs_user" || shouldShowBrowserTakeoverBanner(browserStatus, browserTakeoverAction != null))
-  val browserActivityRunId = browserStatus?.runId
-  val browserActivityAnchor = remember(displayMessages, browserActivityRunId, browserStatus?.outcome, showLiveBrowserActivity) {
-    if (showLiveBrowserActivity || browserStatus?.outcome != null) {
-      browserActivityMessageId(displayMessages, browserActivityRunId)
-    } else null
+  val anchoredBrowserForms = remember(displayMessages, connection.browserInputForms) {
+    val byRenderId = linkedMapOf<String, MutableList<ai.xopc.mobile.gateway.BrowserInputFormView>>()
+    val unanchored = mutableListOf<ai.xopc.mobile.gateway.BrowserInputFormView>()
+    for (form in connection.browserInputForms.sortedBy { it.createdAt }) {
+      val anchorId = (displayMessages.lastOrNull { it.role == "assistant" && it.turnId == form.runId }
+        ?: displayMessages.lastOrNull { it.role == "user" && it.turnId == form.runId })?.renderId
+      if (anchorId != null) {
+        byRenderId.getOrPut(anchorId) { mutableListOf() }.add(form)
+      } else {
+        unanchored.add(form)
+      }
+    }
+    byRenderId to unanchored
   }
-  val showUnanchoredBrowserActivity = showLiveBrowserActivity && browserActivityAnchor == null &&
-    (browserActivityRunId == null || connection.activeRunId == null || browserActivityRunId == connection.activeRunId)
+  val browserFormsByRenderId = anchoredBrowserForms.first
+  val unanchoredBrowserForms = anchoredBrowserForms.second
+  val anchoredBrowserTakeovers = remember(displayMessages, connection.browserTakeovers) {
+    val byRenderId = linkedMapOf<String, MutableList<ai.xopc.mobile.gateway.BrowserTakeoverView>>()
+    val unanchored = mutableListOf<ai.xopc.mobile.gateway.BrowserTakeoverView>()
+    for (takeover in connection.browserTakeovers.sortedBy { it.createdAt }) {
+      val anchorId = (displayMessages.lastOrNull { it.role == "assistant" && it.turnId == takeover.runId }
+        ?: displayMessages.lastOrNull { it.role == "user" && it.turnId == takeover.runId })?.renderId
+      if (anchorId != null) {
+        byRenderId.getOrPut(anchorId) { mutableListOf() }.add(takeover)
+      } else {
+        unanchored.add(takeover)
+      }
+    }
+    byRenderId to unanchored
+  }
+  val browserTakeoversByRenderId = anchoredBrowserTakeovers.first
+  val unanchoredBrowserTakeovers = anchoredBrowserTakeovers.second
   val messageListState = readingPosition.listState
   var positionedAtLatest by readingPosition.positionedAtLatest
   var followBottom by readingPosition.followBottom
@@ -560,8 +576,9 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   }
   val leadingRows = (if (hasHandoffIncoming) 1 else 0) + (if (connection.historyBefore != null) 1 else 0)
   val latestRowIndex = leadingRows + displayMessages.size + (if (hasUnanchoredMedia) 1 else 0) +
+    unanchoredBrowserForms.size + unanchoredBrowserTakeovers.size +
     (if (showStagedProgress || showAssistantWaiting) 1 else 0) + answeredSecrets.size +
-    (if (hasHandoffOutgoing) 1 else 0) + (if (showUnanchoredBrowserActivity) 1 else 0) +
+    (if (hasHandoffOutgoing) 1 else 0) +
     (if (activeNextTurnSuggestion != null) 1 else 0)
   val latestRowIndexState by rememberUpdatedState(latestRowIndex)
   val latestMarkerPxState by rememberUpdatedState(latestMarkerPx)
@@ -949,24 +966,8 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     }
   }
   var stickyMusicHeightPx by remember { mutableIntStateOf(0) }
-  var stickyBrowserHeightPx by remember { mutableIntStateOf(0) }
-  val showStickyBrowser by remember(showLiveBrowserActivity, topClearancePx, bottomChromeInsets, density) {
-    derivedStateOf {
-      val bottomClearancePx = with(density) { bottomChromeInsets.calculateBottomPadding().toPx() }
-      showLiveBrowserActivity &&
-        chatContentBounds?.let { viewport ->
-          browserCardBounds?.let { card ->
-            card.height <= 0 || card.bottom <= viewport.top + topClearancePx + 8f || card.top >= viewport.bottom - bottomClearancePx - 8f
-          } ?: true
-        } == true
-    }
-  }
-  LaunchedEffect(showStickyBrowser) {
-    if (!showStickyBrowser) stickyBrowserHeightPx = 0
-  }
-  val stickyTopExtra = (if (showStickyMusic) with(density) { stickyMusicHeightPx.toDp() } + 4.dp else 0.dp) +
-    (if (showStickyBrowser) with(density) { stickyBrowserHeightPx.toDp() } + 4.dp else 0.dp)
-  val timelineHeaderClearance = headerClearance + stickyTopExtra
+  val timelineHeaderClearance = headerClearance +
+    (if (showStickyMusic) with(density) { stickyMusicHeightPx.toDp() } + 4.dp else 0.dp)
   val chatStarters = LocalChatStartersController.current
   val starterState = chatStarters?.state?.collectAsState()?.value ?: ChatStartersUiState()
   val starterGatewayId = connection.profile?.gatewayId?.takeIf(String::isNotBlank)
@@ -974,7 +975,8 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   val starterProjectId = connection.context?.project?.id?.takeIf(String::isNotBlank)
     ?: connection.projectChatOriginId?.takeIf(String::isNotBlank)
   val isEmptyForWelcome = !connection.historyLoading && displayMessages.isEmpty() && generatedCards.isEmpty() &&
-    answeredSecrets.isEmpty() && !connection.chatError &&
+    answeredSecrets.isEmpty() && connection.browserInputForms.isEmpty() && connection.browserTakeovers.isEmpty() &&
+    !connection.chatError &&
     connection.historyBefore == null && connection.activeRunId == null &&
     connection.liveText.isBlank() && connection.optimisticText.isBlank() && !showStagedProgress
   val isStarterEligible = chatStarters != null && starterGatewayId != null &&
@@ -1584,15 +1586,16 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                 }
               }
             }
-            if (browserStatus != null && message.renderId == browserActivityAnchor) {
-              BrowserActivityCard(
-                status = browserStatus,
-                onOpen = browserOpenAction,
-                onTakeover = browserTakeoverAction,
-                onStopTask = browserStopTaskAction,
+            browserFormsByRenderId[message.renderId]?.forEach { inputForm ->
+              BrowserInputCard(
+                form = inputForm,
                 modifier = Modifier.padding(top = 8.dp),
-                onHandback = browserHandbackAction,
-                onBoundsChanged = { if (showLiveBrowserActivity) browserCardBounds = it },
+              )
+            }
+            browserTakeoversByRenderId[message.renderId]?.forEach { takeover ->
+              BrowserTakeoverCard(
+                takeover = takeover,
+                modifier = Modifier.padding(top = 8.dp),
               )
             }
             generatedCards[message.renderId]?.let { cards ->
@@ -1611,15 +1614,11 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             ) { if (trackMusicBounds) musicCardBounds = it }
           }
         }
-        if (browserStatus != null && showUnanchoredBrowserActivity) item(key = "assistant-browser-activity") {
-          BrowserActivityCard(
-            status = browserStatus,
-            onOpen = browserOpenAction,
-            onTakeover = browserTakeoverAction,
-            onStopTask = browserStopTaskAction,
-            onHandback = browserHandbackAction,
-            onBoundsChanged = { if (showLiveBrowserActivity) browserCardBounds = it },
-          )
+        items(unanchoredBrowserForms, key = { "browser-input-form-${it.formId}" }) { inputForm ->
+          BrowserInputCard(form = inputForm)
+        }
+        items(unanchoredBrowserTakeovers, key = { "browser-takeover-${it.assistanceId}" }) { takeover ->
+          BrowserTakeoverCard(takeover = takeover)
         }
         if (showStagedProgress || showAssistantWaiting) {
           item(key = "assistant-waiting") {
@@ -1755,24 +1754,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       MusicMiniPlayer(activeMusic, onExpandMusic,
         Modifier.align(Alignment.TopCenter).padding(top = headerClearance + 4.dp, start = 12.dp, end = 12.dp)
           .onSizeChanged { stickyMusicHeightPx = it.height }, sticky = true)
-    }
-    if (showStickyBrowser) {
-      val stickyStatus = browserStatus
-      if (stickyStatus != null) {
-      val stickyBrowserTop = headerClearance + 4.dp +
-        if (showStickyMusic) with(density) { stickyMusicHeightPx.toDp() } + 4.dp else 0.dp
-      FloatingBrowserActivityBar(
-        status = stickyStatus,
-        onOpen = browserOpenAction,
-        onTakeover = browserTakeoverAction,
-        onStopTask = browserStopTaskAction,
-        modifier = Modifier
-          .align(Alignment.TopCenter)
-          .padding(top = stickyBrowserTop, start = 12.dp, end = 12.dp)
-          .onSizeChanged { stickyBrowserHeightPx = it.height },
-        onHandback = browserHandbackAction,
-      )
-      }
     }
     val canvas = MaterialTheme.colorScheme.background
     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(chatTopInset)

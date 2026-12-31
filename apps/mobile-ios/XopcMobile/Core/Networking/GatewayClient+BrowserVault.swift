@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Foundation
 
 struct BrowserVaultLease: Equatable, Sendable {
@@ -125,33 +126,176 @@ struct BrowserVaultLoginDraft: Sendable {
     let policy: BrowserVaultPolicy
 }
 
-struct AssistanceBrowserVaultContext: Decodable, Sendable {
-    let origin: String
-    let assistanceId: String
-    let mode: String
-    let category: String
-    let sensitiveOrigin: Bool?
-    let formHints: BrowserLoginFormHints?
-    let entries: [BrowserVaultLogin]
+enum BrowserVaultItemKind: String, Codable, Equatable, Sendable {
+    case login
+    case credential
+    case personalInfo = "personal_info"
 }
 
-struct AssistanceVaultLoginResult: Decodable, Sendable {
-    let origin: String
-    let credentialId: String?
-    let filledUsername: Bool
-    let filledPassword: Bool
-    let resumed: Bool
-    let savedEntry: BrowserVaultLogin?
-    let saveWarning: String?
+enum BrowserVaultPersonalDetailKind: String, Codable, Equatable, CaseIterable, Sendable {
+    case name
+    case phone
+    case email
+    case address
+    case idNumber = "id_number"
+    case birthDate = "birth_date"
+    case custom
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self = BrowserVaultPersonalDetailKind(rawValue: raw) ?? .custom
+    }
+
+    var displayName: String {
+        switch self {
+        case .name: String(localized: "姓名")
+        case .phone: String(localized: "手机号")
+        case .email: String(localized: "邮箱")
+        case .address: String(localized: "地址")
+        case .idNumber: String(localized: "证件号")
+        case .birthDate: String(localized: "出生日期")
+        case .custom: String(localized: "自定义")
+        }
+    }
 }
 
-struct AssistanceVaultOtpResult: Decodable, Sendable {
-    let origin: String
-    let credentialId: String?
-    let filled: Bool
-    let resumed: Bool
-    let remainingSeconds: Int?
-    let period: Int?
+struct BrowserVaultGenericCredential: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let revision: Int
+    let title: String
+    let owner: String
+    let accountHint: String?
+    let website: String?
+    let boundOrigin: String?
+    let hasPassword: Bool
+    let hasTotp: Bool
+    let notes: String?
+    let createdAt: Double
+    let updatedAt: Double
+    let lastUsedAt: Double?
+}
+
+struct BrowserVaultPersonalInfo: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let revision: Int
+    let detailKind: BrowserVaultPersonalDetailKind
+    let fieldLabel: String?
+    let owner: String?
+    let valueHint: String
+    let createdAt: Double
+    let updatedAt: Double
+    let lastUsedAt: Double?
+
+    static func isSelfOwner(_ owner: String?) -> Bool {
+        let trimmed = owner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            return true
+        }
+        let lower = trimmed.lowercased()
+        return trimmed == "我" || trimmed == "本人" || lower == "me" || lower == "self"
+    }
+
+    var resolvedOwner: String {
+        if Self.isSelfOwner(owner) {
+            return String(localized: "本人")
+        }
+        return owner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? String(localized: "本人")
+    }
+
+    var resolvedTitle: String {
+        if detailKind == .custom, let fieldLabel = fieldLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !fieldLabel.isEmpty {
+            return fieldLabel
+        }
+        return detailKind.displayName
+    }
+}
+
+struct BrowserVaultItemsPayload: Decodable, Equatable, Sendable {
+    let logins: [BrowserVaultLogin]
+    let credentials: [BrowserVaultGenericCredential]
+    let personalInfo: [BrowserVaultPersonalInfo]
+    let canManage: Bool?
+    let keyProtection: BrowserVaultKeyProtection?
+}
+
+struct BrowserVaultGenericCredentialDraft: Encodable, Equatable, Sendable {
+    let revision: Int?
+    let title: String?
+    let owner: String?
+    let account: String?
+    let password: String?
+    let totpSecret: String?
+    let website: String?
+    let notes: String?
+
+    init(
+        revision: Int? = nil,
+        title: String? = nil,
+        owner: String? = nil,
+        account: String? = nil,
+        password: String? = nil,
+        totpSecret: String? = nil,
+        website: String? = nil,
+        notes: String? = nil
+    ) {
+        self.revision = revision
+        self.title = title
+        self.owner = owner
+        self.account = account
+        self.password = password
+        self.totpSecret = totpSecret
+        self.website = website
+        self.notes = notes
+    }
+}
+
+struct BrowserVaultPersonalInfoDraft: Encodable, Equatable, Sendable {
+    let revision: Int?
+    let detailKind: BrowserVaultPersonalDetailKind?
+    let value: String?
+    let owner: String?
+    let fieldLabel: String?
+
+    init(
+        revision: Int? = nil,
+        detailKind: BrowserVaultPersonalDetailKind? = nil,
+        value: String? = nil,
+        owner: String? = nil,
+        fieldLabel: String? = nil
+    ) {
+        self.revision = revision
+        self.detailKind = detailKind
+        self.value = value
+        self.owner = owner
+        self.fieldLabel = fieldLabel
+    }
+}
+
+private struct BrowserVaultCreateGenericCredentialBody: Encodable, Sendable {
+    let kind = "credential"
+    let title: String
+    let owner: String?
+    let account: String?
+    let password: String?
+    let totpSecret: String?
+    let website: String?
+    let notes: String?
+}
+
+private struct BrowserVaultCreatePersonalInfoBody: Encodable, Sendable {
+    let kind = "personal_info"
+    let detailKind: BrowserVaultPersonalDetailKind
+    let value: String
+    let owner: String?
+    let fieldLabel: String?
+}
+
+struct BrowserVaultUpdatePersonalInfoBody: Encodable, Equatable, Sendable {
+    let revision: Int?
+    let value: String?
+    let owner: String?
+    let fieldLabel: String?
 }
 
 private struct BrowserVaultTakeoverSaveRequest: Encodable, Sendable {
@@ -288,119 +432,138 @@ extension GatewayClient {
         return result.payload.entries
     }
 
-    func browserAssistanceVault(
-        conversationID: String,
-        assistanceID: String
-    ) async throws -> AssistanceBrowserVaultContext {
-        struct Envelope: Decodable { let payload: AssistanceBrowserVaultContext }
-        let segment = try pathSegment(conversationID)
-        let result: Envelope = try await request(
-            path: "/api/browser/assistance/\(segment)/vault",
-            queryItems: [URLQueryItem(name: "assistanceId", value: assistanceID)],
-            timeout: 10
-        )
+    func browserVaultListItems() async throws -> BrowserVaultItemsPayload {
+        struct Envelope: Decodable { let payload: BrowserVaultItemsPayload }
+        let result: Envelope = try await request(path: "/api/browser/vault/items", queryItems: [], timeout: 12)
         return result.payload
     }
 
-    func browserAssistanceVaultLoginSaved(
-        conversationID: String,
-        assistanceID: String,
-        credentialID: String
-    ) async throws -> AssistanceVaultLoginResult {
-        struct RequestBody: Encodable {
-            let mode = "saved"
-            let assistanceId: String
-            let credentialId: String
-            let autoResume = true
-        }
-        struct Envelope: Decodable { let payload: AssistanceVaultLoginResult }
-        let segment = try pathSegment(conversationID)
+    func browserVaultCreateGenericCredential(
+        _ draft: BrowserVaultGenericCredentialDraft
+    ) async throws -> BrowserVaultGenericCredential {
+        struct Payload: Decodable { let item: BrowserVaultGenericCredential }
+        struct Envelope: Decodable { let payload: Payload }
+        let title = (draft.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = BrowserVaultCreateGenericCredentialBody(
+            title: title,
+            owner: draft.owner?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            account: draft.account?.nilIfEmpty,
+            password: draft.password?.nilIfEmpty,
+            totpSecret: draft.totpSecret?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            website: draft.website?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            notes: draft.notes?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        )
         let result: Envelope = try await request(
-            path: "/api/browser/assistance/\(segment)/vault-login",
+            path: "/api/browser/vault/items",
             method: "POST",
-            body: encoder.encode(RequestBody(assistanceId: assistanceID, credentialId: credentialID)),
+            body: encoder.encode(body),
             timeout: 12
         )
-        return result.payload
+        return result.payload.item
     }
 
-    func browserAssistanceVaultLoginDirect(
-        conversationID: String,
-        assistanceID: String,
-        credentials: (username: String, password: String),
-        saveToVault: Bool,
-        policy: BrowserVaultPolicy
-    ) async throws -> AssistanceVaultLoginResult {
-        struct RequestBody: Encodable {
-            let mode = "direct"
-            let assistanceId: String
-            let username: String
-            let password: String
-            let saveToVault: Bool
-            let policy: BrowserVaultPolicy?
-            let autoResume = true
-        }
-        struct Envelope: Decodable { let payload: AssistanceVaultLoginResult }
-        let segment = try pathSegment(conversationID)
-        let result: Envelope = try await request(
-            path: "/api/browser/assistance/\(segment)/vault-login",
-            method: "POST",
-            body: encoder.encode(RequestBody(
-                assistanceId: assistanceID,
-                username: credentials.username.trimmingCharacters(in: .whitespacesAndNewlines),
-                password: credentials.password,
-                saveToVault: saveToVault,
-                policy: saveToVault ? policy : nil
-            )),
-            timeout: 12
+    static func normalizedUpdateGenericCredentialBody(
+        _ draft: BrowserVaultGenericCredentialDraft
+    ) -> BrowserVaultGenericCredentialDraft {
+        BrowserVaultGenericCredentialDraft(
+            revision: draft.revision,
+            title: draft.title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            owner: draft.owner?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            account: draft.account?.nilIfEmpty,
+            password: draft.password?.nilIfEmpty,
+            totpSecret: draft.totpSecret?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            website: draft.website?.trimmingCharacters(in: .whitespacesAndNewlines),
+            notes: draft.notes?.trimmingCharacters(in: .whitespacesAndNewlines)
         )
-        return result.payload
     }
 
-    func browserAssistanceVaultOtpTotp(
-        conversationID: String,
-        assistanceID: String,
-        credentialID: String
-    ) async throws -> AssistanceVaultOtpResult {
-        struct RequestBody: Encodable {
-            let mode = "totp"
-            let assistanceId: String
-            let credentialId: String
-            let autoResume = true
-        }
-        struct Envelope: Decodable { let payload: AssistanceVaultOtpResult }
-        let segment = try pathSegment(conversationID)
+    func browserVaultUpdateGenericCredential(
+        id: String,
+        _ draft: BrowserVaultGenericCredentialDraft
+    ) async throws -> BrowserVaultGenericCredential {
+        struct Payload: Decodable { let item: BrowserVaultGenericCredential }
+        struct Envelope: Decodable { let payload: Payload }
+        let segment = try pathSegment(id)
+        let body = Self.normalizedUpdateGenericCredentialBody(draft)
         let result: Envelope = try await request(
-            path: "/api/browser/assistance/\(segment)/vault-otp",
-            method: "POST",
-            body: encoder.encode(RequestBody(assistanceId: assistanceID, credentialId: credentialID)),
+            path: "/api/browser/vault/items/credential/\(segment)",
+            method: "PUT",
+            body: encoder.encode(body),
             timeout: 12
         )
-        return result.payload
+        return result.payload.item
     }
 
-    func browserAssistanceVaultOtpCode(
-        conversationID: String,
-        assistanceID: String,
-        code: String
-    ) async throws -> AssistanceVaultOtpResult {
-        struct RequestBody: Encodable {
-            let mode = "code"
-            let assistanceId: String
-            let code: String
-            let autoResume = true
-        }
-        struct Envelope: Decodable { let payload: AssistanceVaultOtpResult }
-        let segment = try pathSegment(conversationID)
+    func browserVaultCreatePersonalInfo(
+        _ draft: BrowserVaultPersonalInfoDraft
+    ) async throws -> BrowserVaultPersonalInfo {
+        struct Payload: Decodable { let item: BrowserVaultPersonalInfo }
+        struct Envelope: Decodable { let payload: Payload }
+        let body = BrowserVaultCreatePersonalInfoBody(
+            detailKind: draft.detailKind ?? .custom,
+            value: draft.value ?? "",
+            owner: draft.owner?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            fieldLabel: draft.fieldLabel?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        )
         let result: Envelope = try await request(
-            path: "/api/browser/assistance/\(segment)/vault-otp",
+            path: "/api/browser/vault/items",
             method: "POST",
-            body: encoder.encode(RequestBody(
-                assistanceId: assistanceID,
-                code: code.trimmingCharacters(in: .whitespacesAndNewlines)
-            )),
+            body: encoder.encode(body),
             timeout: 12
         )
-        return result.payload
+        return result.payload.item
+    }
+
+    static func normalizedUpdatePersonalInfoBody(
+        _ draft: BrowserVaultPersonalInfoDraft
+    ) -> BrowserVaultUpdatePersonalInfoBody {
+        BrowserVaultUpdatePersonalInfoBody(
+            revision: draft.revision,
+            value: draft.value?.nilIfEmpty,
+            owner: draft.owner?.trimmingCharacters(in: .whitespacesAndNewlines),
+            fieldLabel: draft.fieldLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
+
+    func browserVaultUpdatePersonalInfo(
+        id: String,
+        _ draft: BrowserVaultPersonalInfoDraft
+    ) async throws -> BrowserVaultPersonalInfo {
+        struct Payload: Decodable { let item: BrowserVaultPersonalInfo }
+        struct Envelope: Decodable { let payload: Payload }
+        let segment = try pathSegment(id)
+        let body = Self.normalizedUpdatePersonalInfoBody(draft)
+        let result: Envelope = try await request(
+            path: "/api/browser/vault/items/personal_info/\(segment)",
+            method: "PUT",
+            body: encoder.encode(body),
+            timeout: 12
+        )
+        return result.payload.item
+    }
+
+    func browserVaultDeleteItem(
+        kind: BrowserVaultItemKind,
+        id: String,
+        revision: Int? = nil
+    ) async throws {
+        struct Envelope: Decodable { let ok: Bool? }
+        let segment = try pathSegment(id)
+        var queryItems: [URLQueryItem] = []
+        if let revision {
+            queryItems.append(URLQueryItem(name: "revision", value: String(revision)))
+        }
+        let _: Envelope = try await request(
+            path: "/api/browser/vault/items/\(kind.rawValue)/\(segment)",
+            queryItems: queryItems,
+            method: "DELETE",
+            timeout: 12
+        )
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
     }
 }

@@ -7,10 +7,8 @@ import {
   BrowserLiveDisplayMode,
   BrowserLiveQuality,
   BrowserLiveStatus,
-  BrowserLoginFormHints,
   BrowserViewportPreset,
   clampSurfaceTransform,
-  extractDisplayDomain,
   isSensitiveFinancialOrigin,
   parseBrowserLiveStatus,
   parseBrowserLiveUpdatedEvent,
@@ -18,6 +16,7 @@ import {
   RemoteFocusInfo,
 } from '../common/browserLiveCoordinate';
 import { XopcEvent } from '../model/realtime';
+import { XopcBrowserTakeoverView } from '../model/browserInteraction';
 import { gatewaySession } from './gatewaySession';
 import { realtimeClient } from './realtimeClient';
 import type { XopcLiveWebBridge } from '../view/BrowserLiveWebSurface';
@@ -258,6 +257,102 @@ function readHeaderCaseInsensitive(header: Object | undefined, name: string): st
   return '';
 }
 
+interface VaultErrorEnvelope {
+  ok?: boolean;
+  code?: string;
+  error?: string | ManagedApiErrorDetail;
+}
+
+export class BrowserVaultApiError extends Error {
+  code: string;
+  status: number;
+
+  constructor(code: string, message: string, status: number = 0) {
+    super(message);
+    this.name = 'BrowserVaultApiError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export function parseBrowserVaultApiError(error: Error, fallbackCode: string = 'VAULT_ERROR'): BrowserVaultApiError {
+  if (error instanceof BrowserVaultApiError) return error;
+  if (error instanceof XopcHttpError) {
+    if (error.body) {
+      try {
+        const parsed = JSON.parse(error.body) as VaultErrorEnvelope;
+        let code = typeof parsed.code === 'string' && parsed.code.trim().length > 0 ? parsed.code.trim() : '';
+        let message = '';
+        if (typeof parsed.error === 'string' && parsed.error.trim().length > 0) {
+          message = parsed.error.trim();
+        } else if (parsed.error && typeof parsed.error === 'object') {
+          if (!code && typeof parsed.error.code === 'string' && parsed.error.code.trim().length > 0) {
+            code = parsed.error.code.trim();
+          }
+          if (typeof parsed.error.message === 'string' && parsed.error.message.trim().length > 0) {
+            message = parsed.error.message.trim();
+          }
+        }
+        if (code || message) {
+          return new BrowserVaultApiError(
+            code || fallbackCode,
+            message || code || ('HTTP_' + error.status.toString()),
+            error.status,
+          );
+        }
+      } catch (_) {}
+    }
+    const httpCode = 'HTTP_' + error.status.toString();
+    return new BrowserVaultApiError(httpCode, error.message || httpCode, error.status);
+  }
+  return new BrowserVaultApiError(fallbackCode, error.message || fallbackCode, 0);
+}
+
+export function isVaultConflictOrMissingError(error: Error): boolean {
+  const apiErr = parseBrowserVaultApiError(error);
+  return apiErr.code === 'VAULT_ITEM_CHANGED'
+    || apiErr.code === 'VAULT_ENTRY_NOT_FOUND'
+    || apiErr.code === 'VAULT_ITEM_NOT_FOUND'
+    || apiErr.status === 409;
+}
+
+export function formatBrowserVaultError(error: Error, fallback: string = '操作失败'): string {
+  const apiErr = parseBrowserVaultApiError(error);
+  switch (apiErr.code) {
+    case 'VAULT_ITEM_CHANGED':
+      return '该条目已在其他位置被修改，已为你刷新最新内容，请重试。';
+    case 'VAULT_ENTRY_NOT_FOUND':
+    case 'VAULT_ITEM_NOT_FOUND':
+      return '该条目不存在或已被删除，已为你刷新列表。';
+    case 'VAULT_POLICY_RESTRICTED':
+      return '金融或敏感网站不支持自动填充策略。';
+    case 'INVALID_TOTP':
+    case 'VAULT_INVALID_TOTP':
+      return '2FA 动态码密钥格式无效，请检查后重试。';
+    case 'INVALID_ORIGIN':
+    case 'VAULT_INVALID_ORIGIN':
+      return '请输入有效的 https:// 网址。';
+    case 'VAULT_DUPLICATE_ENTRY':
+    case 'VAULT_ALREADY_EXISTS':
+      return '已存在相同条目，请检查后重试。';
+    case 'VAULT_MANAGE_DISABLED':
+    case 'FORBIDDEN':
+      return '当前设备暂未开启全局密码本管理权限。';
+    default:
+      break;
+  }
+  if (apiErr.status === 409) {
+    return '该条目已在其他位置被修改，已为你刷新最新内容，请重试。';
+  }
+  if (apiErr.status === 404) {
+    return '该条目不存在或已被删除，已为你刷新列表。';
+  }
+  if (apiErr.message && !apiErr.message.startsWith('HTTP_')) {
+    return apiErr.message;
+  }
+  return fallback;
+}
+
 function parseApiError(error: Error): string {
   if (error instanceof XopcHttpError && error.body) {
     try {
@@ -360,72 +455,164 @@ interface VaultAuditPayload {
   entries: BrowserVaultAuditEntry[];
 }
 
-export interface AssistanceBrowserVaultContext {
-  origin: string;
-  assistanceId: string;
-  mode: string;
-  category: string;
-  sensitiveOrigin?: boolean;
-  formHints?: BrowserLoginFormHints;
-  entries: BrowserVaultLogin[];
+export type BrowserVaultPersonalDetailKind =
+  | 'name'
+  | 'phone'
+  | 'email'
+  | 'address'
+  | 'id_number'
+  | 'birth_date'
+  | 'custom';
+
+export type BrowserVaultItemKind = 'login' | 'credential' | 'personal_info';
+
+export interface BrowserVaultGenericCredential {
+  id: string;
+  revision: number;
+  title: string;
+  owner: string;
+  accountHint?: string;
+  website?: string;
+  boundOrigin?: string;
+  hasPassword: boolean;
+  hasTotp: boolean;
+  notes?: string;
+  createdAt: number;
+  updatedAt: number;
+  lastUsedAt?: number;
 }
 
-export interface AssistanceVaultLoginResult {
-  origin: string;
-  credentialId?: string;
-  filledUsername: boolean;
-  filledPassword: boolean;
-  resumed: boolean;
-  savedEntry?: BrowserVaultLogin;
-  saveWarning?: string;
+export interface BrowserVaultPersonalInfo {
+  id: string;
+  revision: number;
+  detailKind: BrowserVaultPersonalDetailKind;
+  fieldLabel?: string;
+  owner?: string;
+  valueHint: string;
+  createdAt: number;
+  updatedAt: number;
+  lastUsedAt?: number;
 }
 
-export interface AssistanceVaultOtpResult {
-  origin: string;
-  credentialId?: string;
-  filled: boolean;
-  resumed: boolean;
-  remainingSeconds?: number;
-  period?: number;
+export interface BrowserVaultItemsPayload {
+  logins: BrowserVaultLogin[];
+  credentials: BrowserVaultGenericCredential[];
+  personalInfo: BrowserVaultPersonalInfo[];
+  canManage?: boolean;
+  keyProtection?: BrowserVaultKeyProtection;
 }
 
-interface AssistanceVaultSavedLoginBody {
-  mode: string;
-  assistanceId: string;
-  credentialId: string;
-  autoResume: boolean;
+export interface CreateGenericCredentialInput {
+  title: string;
+  owner?: string;
+  account?: string;
+  password?: string;
+  totpSecret?: string;
+  website?: string;
+  notes?: string;
 }
 
-interface AssistanceVaultDirectLoginBody {
-  mode: string;
-  assistanceId: string;
-  username: string;
-  password: string;
-  saveToVault: boolean;
-  policy?: string;
-  autoResume: boolean;
+export interface UpdateGenericCredentialInput {
+  revision?: number;
+  title?: string;
+  owner?: string;
+  account?: string | null;
+  password?: string | null;
+  totpSecret?: string | null;
+  website?: string | null;
+  notes?: string | null;
 }
 
-interface AssistanceVaultTotpOtpBody {
-  mode: string;
-  assistanceId: string;
-  credentialId: string;
-  autoResume: boolean;
+export interface CreatePersonalInfoInput {
+  detailKind: BrowserVaultPersonalDetailKind;
+  value: string;
+  owner?: string;
+  fieldLabel?: string;
 }
 
-interface AssistanceVaultCodeOtpBody {
-  mode: string;
-  assistanceId: string;
-  code: string;
-  autoResume: boolean;
+export interface UpdatePersonalInfoInput {
+  revision?: number;
+  value?: string;
+  owner?: string | null;
+  fieldLabel?: string | null;
 }
+
+interface CreateGenericCredentialBody {
+  kind: 'credential';
+  title: string;
+  owner?: string;
+  account?: string;
+  password?: string;
+  totpSecret?: string;
+  website?: string;
+  notes?: string;
+}
+
+interface CreatePersonalInfoBody {
+  kind: 'personal_info';
+  detailKind: BrowserVaultPersonalDetailKind;
+  value: string;
+  owner?: string;
+  fieldLabel?: string;
+}
+
+interface VaultGenericCredentialItemPayload {
+  kind: string;
+  item: BrowserVaultGenericCredential;
+}
+
+interface VaultPersonalInfoItemPayload {
+  kind: string;
+  item: BrowserVaultPersonalInfo;
+}
+
+interface TakeoverLifecycleActionBody {
+  conversationId: string;
+  clientId?: string;
+}
+
+interface TakeoverLifecycleActionPayload {
+  takeover?: XopcBrowserTakeoverView | null;
+}
+
+export type BrowserTakeoverLifecycleEvent = 'paused' | 'completed';
+export type BrowserTakeoverLifecycleListener = (
+  event: BrowserTakeoverLifecycleEvent,
+  conversationId: string,
+  assistanceId?: string,
+  synced?: boolean,
+  takeover?: XopcBrowserTakeoverView,
+) => void;
 
 export class BrowserLiveAccess {
+  private async requestVaultEnvelope(
+    path: string,
+    method: string,
+    fallbackCode: string,
+    body?: string,
+  ): Promise<ManagedApiEnvelope> {
+    let raw: string;
+    try {
+      raw = body !== undefined
+        ? await gatewaySession.request(path, method, body)
+        : await gatewaySession.request(path, method);
+    } catch (error) {
+      throw parseBrowserVaultApiError(error as Error, fallbackCode);
+    }
+    const data = JSON.parse(raw) as ManagedApiEnvelope;
+    if (data.ok === false) {
+      const code = data.error?.code || fallbackCode;
+      const message = data.error?.message || code;
+      throw new BrowserVaultApiError(code, message, 0);
+    }
+    return data;
+  }
+
   async vaultLogins(conversationId: string, clientId: string, epoch: number, origin: string): Promise<BrowserVaultLogin[]> {
     const query = '?origin=' + encodeURIComponent(origin) + '&conversationId=' + encodeURIComponent(conversationId)
       + '&clientId=' + encodeURIComponent(clientId) + '&epoch=' + epoch;
-    const data = JSON.parse(await gatewaySession.request('/api/browser/vault' + query, 'GET')) as ManagedApiEnvelope;
-    if (!data.ok || !data.payload) throw new Error('VAULT_UNAVAILABLE');
+    const data = await this.requestVaultEnvelope('/api/browser/vault' + query, 'GET', 'VAULT_UNAVAILABLE');
+    if (!data.payload) throw new BrowserVaultApiError('VAULT_UNAVAILABLE', 'VAULT_UNAVAILABLE');
     return (data.payload as BrowserVaultListPayload).entries
       .filter((login: BrowserVaultLogin): boolean => login.origin === origin)
       .map((login: BrowserVaultLogin): BrowserVaultLogin => normalizeVaultLogin(login));
@@ -435,100 +622,92 @@ export class BrowserLiveAccess {
     otp: boolean): Promise<BrowserVaultResult> {
     const body: VaultFillBody = { clientId, epoch, credentialId };
     const path = '/api/browser/managed/' + encodeURIComponent(conversationId) + (otp ? '/vault-totp' : '/vault-fill');
-    const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
-    if (!data.ok || !data.payload) throw new Error('VAULT_UNAVAILABLE');
+    const data = await this.requestVaultEnvelope(path, 'POST', 'VAULT_UNAVAILABLE', JSON.stringify(body));
+    if (!data.payload) throw new BrowserVaultApiError('VAULT_UNAVAILABLE', 'VAULT_UNAVAILABLE');
     return data.payload as BrowserVaultResult;
   }
 
-  async assistanceVault(conversationId: string, assistanceId: string): Promise<AssistanceBrowserVaultContext> {
-    const path = '/api/browser/assistance/' + encodeURIComponent(conversationId)
-      + '/vault?assistanceId=' + encodeURIComponent(assistanceId);
-    const data = JSON.parse(await gatewaySession.request(path, 'GET')) as ManagedApiEnvelope;
-    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UNAVAILABLE');
-    const payload = data.payload as AssistanceBrowserVaultContext;
+  async vaultListItems(): Promise<BrowserVaultItemsPayload> {
+    const data = await this.requestVaultEnvelope('/api/browser/vault/items', 'GET', 'VAULT_UNAVAILABLE');
+    if (!data.payload) throw new BrowserVaultApiError('VAULT_UNAVAILABLE', 'VAULT_UNAVAILABLE');
+    const payload = data.payload as BrowserVaultItemsPayload;
     return {
-      origin: payload.origin,
-      assistanceId: payload.assistanceId,
-      mode: payload.mode,
-      category: payload.category,
-      sensitiveOrigin: payload.sensitiveOrigin === true || isSensitiveFinancialOrigin(payload.origin),
-      formHints: payload.formHints,
-      entries: (payload.entries ?? []).map((login: BrowserVaultLogin): BrowserVaultLogin => normalizeVaultLogin(login)),
+      logins: (payload.logins ?? []).map((login: BrowserVaultLogin): BrowserVaultLogin => normalizeVaultLogin(login)),
+      credentials: payload.credentials ?? [],
+      personalInfo: payload.personalInfo ?? [],
+      canManage: payload.canManage,
+      keyProtection: payload.keyProtection,
     };
   }
 
-  async assistanceVaultLoginSaved(
-    conversationId: string,
-    assistanceId: string,
-    credentialId: string,
-  ): Promise<AssistanceVaultLoginResult> {
-    const body: AssistanceVaultSavedLoginBody = {
-      mode: 'saved',
-      assistanceId,
-      credentialId,
-      autoResume: true,
+  async vaultCreateGenericCredential(input: CreateGenericCredentialInput): Promise<BrowserVaultGenericCredential> {
+    const body: CreateGenericCredentialBody = {
+      kind: 'credential',
+      title: input.title.trim(),
     };
-    const path = '/api/browser/assistance/' + encodeURIComponent(conversationId) + '/vault-login';
-    const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
-    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UNAVAILABLE');
-    return data.payload as AssistanceVaultLoginResult;
+    if (input.owner && input.owner.trim().length > 0) body.owner = input.owner.trim();
+    if (input.account !== undefined && input.account.length > 0) body.account = input.account;
+    if (input.password !== undefined && input.password.length > 0) body.password = input.password;
+    if (input.totpSecret && input.totpSecret.trim().length > 0) body.totpSecret = input.totpSecret.trim();
+    if (input.website && input.website.trim().length > 0) body.website = input.website.trim();
+    if (input.notes && input.notes.trim().length > 0) body.notes = input.notes.trim();
+    const data = await this.requestVaultEnvelope(
+      '/api/browser/vault/items',
+      'POST',
+      'VAULT_CREATE_FAILED',
+      JSON.stringify(body),
+    );
+    if (!data.payload) throw new BrowserVaultApiError('VAULT_CREATE_FAILED', 'VAULT_CREATE_FAILED');
+    return (data.payload as VaultGenericCredentialItemPayload).item;
   }
 
-  async assistanceVaultLoginDirect(
-    conversationId: string,
-    assistanceId: string,
-    username: string,
-    password: string,
-    saveToVault: boolean,
-    policy: string,
-  ): Promise<AssistanceVaultLoginResult> {
-    const body: AssistanceVaultDirectLoginBody = {
-      mode: 'direct',
-      assistanceId,
-      username: username.trim(),
-      password,
-      saveToVault,
-      autoResume: true,
-    };
-    if (saveToVault) body.policy = policy;
-    const path = '/api/browser/assistance/' + encodeURIComponent(conversationId) + '/vault-login';
-    const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
-    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UNAVAILABLE');
-    return data.payload as AssistanceVaultLoginResult;
+  async vaultUpdateGenericCredential(id: string, input: UpdateGenericCredentialInput): Promise<BrowserVaultGenericCredential> {
+    const data = await this.requestVaultEnvelope(
+      '/api/browser/vault/items/credential/' + encodeURIComponent(id),
+      'PUT',
+      'VAULT_UPDATE_FAILED',
+      JSON.stringify(input),
+    );
+    if (!data.payload) throw new BrowserVaultApiError('VAULT_UPDATE_FAILED', 'VAULT_UPDATE_FAILED');
+    return (data.payload as VaultGenericCredentialItemPayload).item;
   }
 
-  async assistanceVaultOtpTotp(
-    conversationId: string,
-    assistanceId: string,
-    credentialId: string,
-  ): Promise<AssistanceVaultOtpResult> {
-    const body: AssistanceVaultTotpOtpBody = {
-      mode: 'totp',
-      assistanceId,
-      credentialId,
-      autoResume: true,
+  async vaultCreatePersonalInfo(input: CreatePersonalInfoInput): Promise<BrowserVaultPersonalInfo> {
+    const body: CreatePersonalInfoBody = {
+      kind: 'personal_info',
+      detailKind: input.detailKind,
+      value: input.value.trim(),
     };
-    const path = '/api/browser/assistance/' + encodeURIComponent(conversationId) + '/vault-otp';
-    const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
-    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UNAVAILABLE');
-    return data.payload as AssistanceVaultOtpResult;
+    if (input.owner && input.owner.trim().length > 0) body.owner = input.owner.trim();
+    if (input.fieldLabel && input.fieldLabel.trim().length > 0) body.fieldLabel = input.fieldLabel.trim();
+    const data = await this.requestVaultEnvelope(
+      '/api/browser/vault/items',
+      'POST',
+      'VAULT_CREATE_FAILED',
+      JSON.stringify(body),
+    );
+    if (!data.payload) throw new BrowserVaultApiError('VAULT_CREATE_FAILED', 'VAULT_CREATE_FAILED');
+    return (data.payload as VaultPersonalInfoItemPayload).item;
   }
 
-  async assistanceVaultOtpCode(
-    conversationId: string,
-    assistanceId: string,
-    code: string,
-  ): Promise<AssistanceVaultOtpResult> {
-    const body: AssistanceVaultCodeOtpBody = {
-      mode: 'code',
-      assistanceId,
-      code: code.trim(),
-      autoResume: true,
-    };
-    const path = '/api/browser/assistance/' + encodeURIComponent(conversationId) + '/vault-otp';
-    const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
-    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UNAVAILABLE');
-    return data.payload as AssistanceVaultOtpResult;
+  async vaultUpdatePersonalInfo(id: string, input: UpdatePersonalInfoInput): Promise<BrowserVaultPersonalInfo> {
+    const data = await this.requestVaultEnvelope(
+      '/api/browser/vault/items/personal_info/' + encodeURIComponent(id),
+      'PUT',
+      'VAULT_UPDATE_FAILED',
+      JSON.stringify(input),
+    );
+    if (!data.payload) throw new BrowserVaultApiError('VAULT_UPDATE_FAILED', 'VAULT_UPDATE_FAILED');
+    return (data.payload as VaultPersonalInfoItemPayload).item;
+  }
+
+  async vaultDeleteItem(kind: BrowserVaultItemKind, id: string, revision?: number): Promise<void> {
+    const query = revision !== undefined ? '?revision=' + encodeURIComponent(String(revision)) : '';
+    await this.requestVaultEnvelope(
+      '/api/browser/vault/items/' + kind + '/' + encodeURIComponent(id) + query,
+      'DELETE',
+      'VAULT_DELETE_FAILED',
+    );
   }
 
   async vaultSaveDuringTakeover(
@@ -545,14 +724,14 @@ export class BrowserLiveAccess {
     if (label && label.trim().length > 0) body.label = label.trim();
     if (totpSecret && totpSecret.trim().length > 0) body.totpSecret = totpSecret.trim();
     const path = '/api/browser/managed/' + encodeURIComponent(conversationId) + '/vault-save';
-    const data = JSON.parse(await gatewaySession.request(path, 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
-    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_SAVE_FAILED');
+    const data = await this.requestVaultEnvelope(path, 'POST', 'VAULT_SAVE_FAILED', JSON.stringify(body));
+    if (!data.payload) throw new BrowserVaultApiError('VAULT_SAVE_FAILED', 'VAULT_SAVE_FAILED');
     return normalizeVaultLogin((data.payload as VaultSaveEntryPayload).entry);
   }
 
   async vaultListAll(): Promise<BrowserVaultListPayload> {
-    const data = JSON.parse(await gatewaySession.request('/api/browser/vault', 'GET')) as ManagedApiEnvelope;
-    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UNAVAILABLE');
+    const data = await this.requestVaultEnvelope('/api/browser/vault', 'GET', 'VAULT_UNAVAILABLE');
+    if (!data.payload) throw new BrowserVaultApiError('VAULT_UNAVAILABLE', 'VAULT_UNAVAILABLE');
     const payload = data.payload as BrowserVaultListPayload;
     return {
       entries: (payload.entries ?? []).map((login: BrowserVaultLogin): BrowserVaultLogin => normalizeVaultLogin(login)),
@@ -572,33 +751,80 @@ export class BrowserLiveAccess {
     const body: VaultCreateBody = { origin, username, password, policy };
     if (label && label.trim().length > 0) body.label = label.trim();
     if (totpSecret && totpSecret.trim().length > 0) body.totpSecret = totpSecret.trim();
-    const data = JSON.parse(await gatewaySession.request('/api/browser/vault', 'POST', JSON.stringify(body))) as ManagedApiEnvelope;
-    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_CREATE_FAILED');
+    const data = await this.requestVaultEnvelope(
+      '/api/browser/vault',
+      'POST',
+      'VAULT_CREATE_FAILED',
+      JSON.stringify(body),
+    );
+    if (!data.payload) throw new BrowserVaultApiError('VAULT_CREATE_FAILED', 'VAULT_CREATE_FAILED');
     return normalizeVaultLogin((data.payload as VaultSaveEntryPayload).entry);
   }
 
   async vaultUpdate(id: string, policy: string): Promise<BrowserVaultLogin> {
     const body: VaultUpdateBody = { policy };
-    const data = JSON.parse(
-      await gatewaySession.request('/api/browser/vault/' + encodeURIComponent(id), 'PATCH', JSON.stringify(body))
-    ) as ManagedApiEnvelope;
-    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_UPDATE_FAILED');
+    const data = await this.requestVaultEnvelope(
+      '/api/browser/vault/' + encodeURIComponent(id),
+      'PATCH',
+      'VAULT_UPDATE_FAILED',
+      JSON.stringify(body),
+    );
+    if (!data.payload) throw new BrowserVaultApiError('VAULT_UPDATE_FAILED', 'VAULT_UPDATE_FAILED');
     return normalizeVaultLogin((data.payload as VaultSaveEntryPayload).entry);
   }
 
   async vaultDelete(id: string): Promise<void> {
-    const data = JSON.parse(
-      await gatewaySession.request('/api/browser/vault/' + encodeURIComponent(id), 'DELETE')
-    ) as ManagedApiEnvelope;
-    if (data.ok === false) throw new Error(data.error?.message || 'VAULT_DELETE_FAILED');
+    await this.requestVaultEnvelope(
+      '/api/browser/vault/' + encodeURIComponent(id),
+      'DELETE',
+      'VAULT_DELETE_FAILED',
+    );
   }
 
   async vaultAudit(limit: number = 50): Promise<BrowserVaultAuditEntry[]> {
-    const data = JSON.parse(
-      await gatewaySession.request('/api/browser/vault/audit?limit=' + limit, 'GET')
-    ) as ManagedApiEnvelope;
-    if (!data.ok || !data.payload) throw new Error(data.error?.message || 'VAULT_AUDIT_UNAVAILABLE');
+    const data = await this.requestVaultEnvelope(
+      '/api/browser/vault/audit?limit=' + limit,
+      'GET',
+      'VAULT_AUDIT_UNAVAILABLE',
+    );
+    if (!data.payload) throw new BrowserVaultApiError('VAULT_AUDIT_UNAVAILABLE', 'VAULT_AUDIT_UNAVAILABLE');
     return (data.payload as VaultAuditPayload).entries;
+  }
+
+  async dismissTakeover(
+    assistanceId: string,
+    conversationId: string,
+    clientId?: string,
+  ): Promise<XopcBrowserTakeoverView | null> {
+    const body: TakeoverLifecycleActionBody = clientId ? { conversationId, clientId } : { conversationId };
+    const raw = await gatewaySession.request(
+      '/api/browser/takeover/' + encodeURIComponent(assistanceId) + '/dismiss',
+      'POST',
+      JSON.stringify(body),
+    );
+    const data = JSON.parse(raw) as ManagedApiEnvelope;
+    if (data.ok === false || !data.payload) {
+      throw new Error(data.error?.message || data.error?.code || 'TAKEOVER_DISMISS_FAILED');
+    }
+    return (data.payload as TakeoverLifecycleActionPayload).takeover ?? null;
+  }
+
+  async completeTakeover(
+    assistanceId: string,
+    conversationId: string,
+    clientId?: string,
+  ): Promise<XopcBrowserTakeoverView | undefined> {
+    const body: TakeoverLifecycleActionBody = clientId ? { conversationId, clientId } : { conversationId };
+    const raw = await gatewaySession.request(
+      '/api/browser/takeover/' + encodeURIComponent(assistanceId) + '/complete',
+      'POST',
+      JSON.stringify(body),
+    );
+    const data = JSON.parse(raw) as ManagedApiEnvelope;
+    if (data.ok === false || !data.payload) {
+      throw new Error(data.error?.message || data.error?.code || 'TAKEOVER_COMPLETE_FAILED');
+    }
+    return (data.payload as TakeoverLifecycleActionPayload).takeover ?? undefined;
   }
 
   async getPreviewStatus(conversationId: string, clientId: string): Promise<BrowserLiveStatus | undefined> {
@@ -820,8 +1046,6 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   @Trace videoWidth: number = 0;
   @Trace videoHeight: number = 0;
   @Trace snapshotPixelMap?: image.PixelMap = undefined;
-  @Trace inlineThumbnailPixelMap?: image.PixelMap = undefined;
-  @Trace inlineThumbnailConversationId: string = '';
   @Trace errorMessage: string = '';
   @Trace busyAction: string = '';
   @Trace dragSliderMode: boolean = false;
@@ -832,35 +1056,6 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   @Trace focusPulseRevision: number = 0;
   @Trace backgroundPrivacyShield: boolean = false;
   @Trace looksResolved: boolean = false;
-  @Trace assistanceVaultOpen: boolean = false;
-  @Trace assistanceVaultConversationId: string = '';
-  @Trace assistanceVaultId: string = '';
-  @Trace assistanceVaultCategory: 'login' | 'mfa' = 'login';
-  @Trace assistanceVaultSite: string = '';
-  @Trace assistanceVaultMode: 'managed' | 'extension' = 'managed';
-  @Trace assistanceVaultStatus?: BrowserLiveStatus = undefined;
-
-  openAssistanceVault(conversationId: string, status: BrowserLiveStatus): void {
-    const assistanceId = status.assistanceId ?? '';
-    if (!conversationId || !assistanceId) return;
-    if (status.assistanceCategory !== 'login' && status.assistanceCategory !== 'mfa') return;
-    this.assistanceVaultConversationId = conversationId;
-    this.assistanceVaultId = assistanceId;
-    this.assistanceVaultCategory = status.assistanceCategory;
-    this.assistanceVaultSite = extractDisplayDomain(status.url);
-    this.assistanceVaultMode = status.mode;
-    this.assistanceVaultStatus = status;
-    this.assistanceVaultOpen = true;
-  }
-
-  closeAssistanceVault(): void {
-    this.assistanceVaultOpen = false;
-  }
-
-  async completeAssistanceVaultResume(conversationId: string): Promise<void> {
-    this.assistanceVaultOpen = false;
-    await this.refreshStatus(conversationId);
-  }
 
   private pendingTakeover?: BrowserLiveStatus;
   private backgroundResumeConversationId: string = '';
@@ -880,8 +1075,6 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   private observedRunActive: boolean = false;
   private dismissedSessionKeys: Set<string> = new Set<string>();
   private snapshotLoopToken: number = 0;
-  private inlineThumbnailLoopToken: number = 0;
-  private inlineThumbnailPolling: boolean = false;
   private dismissedFocusKey: string = '';
   private snapshotPolling: boolean = false;
   private snapshotSeq: number = 0;
@@ -889,6 +1082,11 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   private inputSeq: number = 0;
   private privacyModeHandler?: (enabled: boolean) => void;
   private privacyModeActive: boolean = false;
+  private takeoverPrivacyActive: boolean = false;
+  private secureSheetPrivacyOwners: Set<string> = new Set<string>();
+  private activeTakeoverSession: boolean = false;
+  private activeTakeoverAssistanceId: string = '';
+  private takeoverLifecycleListeners: Set<BrowserTakeoverLifecycleListener> = new Set<BrowserTakeoverLifecycleListener>();
   private listenersAttached: boolean = false;
   private removePreviewListener?: () => void;
   private removeLiveListener?: () => void;
@@ -916,12 +1114,71 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     }
   }
 
-  private applyPrivacyMode(enabled: boolean): void {
-    if (this.privacyModeActive === enabled) return;
-    this.privacyModeActive = enabled;
-    if (this.privacyModeHandler) {
-      try { this.privacyModeHandler(enabled); } catch (_) {}
+  setSecureSheetPrivacyMode(enabled: boolean, ownerKey: string = 'default'): void {
+    const key = ownerKey || 'default';
+    if (enabled) {
+      this.secureSheetPrivacyOwners.add(key);
+    } else {
+      this.secureSheetPrivacyOwners.delete(key);
     }
+    this.syncPrivacyMode();
+  }
+
+  private applyPrivacyMode(enabled: boolean): void {
+    this.takeoverPrivacyActive = enabled;
+    this.syncPrivacyMode();
+  }
+
+  private syncPrivacyMode(): void {
+    const desired = this.takeoverPrivacyActive || this.secureSheetPrivacyOwners.size > 0;
+    if (this.privacyModeActive === desired) return;
+    this.privacyModeActive = desired;
+    if (this.privacyModeHandler) {
+      try { this.privacyModeHandler(desired); } catch (_) {}
+    }
+  }
+
+  addTakeoverLifecycleListener(listener: BrowserTakeoverLifecycleListener): () => void {
+    this.takeoverLifecycleListeners.add(listener);
+    return (): void => {
+      this.takeoverLifecycleListeners.delete(listener);
+    };
+  }
+
+  private notifyTakeoverLifecycleListeners(
+    event: BrowserTakeoverLifecycleEvent,
+    conversationId: string,
+    assistanceId?: string,
+    synced: boolean = false,
+    takeover?: XopcBrowserTakeoverView,
+  ): void {
+    if (!conversationId) return;
+    this.takeoverLifecycleListeners.forEach((listener: BrowserTakeoverLifecycleListener): void => {
+      try {
+        listener(event, conversationId, assistanceId, synced, takeover);
+      } catch (_) {}
+    });
+  }
+
+  private emitTakeoverLifecycle(
+    event: BrowserTakeoverLifecycleEvent,
+    conversationId: string,
+    assistanceId?: string,
+  ): void {
+    if (!conversationId) return;
+    if (assistanceId) {
+      const clientId = this.clientId();
+      const syncPromise: Promise<XopcBrowserTakeoverView | null | undefined> = event === 'paused'
+        ? this.access.dismissTakeover(assistanceId, conversationId, clientId)
+        : this.access.completeTakeover(assistanceId, conversationId, clientId);
+      void syncPromise.then((syncedTakeover: XopcBrowserTakeoverView | null | undefined): void => {
+        this.notifyTakeoverLifecycleListeners(event, conversationId, assistanceId, true, syncedTakeover ?? undefined);
+      }).catch((): void => {
+        this.notifyTakeoverLifecycleListeners(event, conversationId, assistanceId, true, undefined);
+      });
+      return;
+    }
+    this.notifyTakeoverLifecycleListeners(event, conversationId, undefined, false, undefined);
   }
 
   clientId(): string {
@@ -997,91 +1254,6 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     }
   }
 
-  private maybeAutoOpenMini(conversationId: string, st: BrowserLiveStatus | undefined): void {
-    // Muse-aligned UX: show inline mini-browser preview in chat instead of auto-popping floating PiP over messages.
-    this.syncInlineThumbnail(conversationId, st);
-  }
-
-  private stopInlineThumbnailLoop(clearImage: boolean = false): void {
-    this.inlineThumbnailLoopToken++;
-    this.inlineThumbnailPolling = false;
-    if (clearImage) {
-      const old = this.inlineThumbnailPixelMap;
-      this.inlineThumbnailPixelMap = undefined;
-      this.inlineThumbnailConversationId = '';
-      if (old) {
-        try { void old.release(); } catch (_) {}
-      }
-    }
-  }
-
-  private syncInlineThumbnail(conversationId: string, st: BrowserLiveStatus | undefined): void {
-    const eligible = this.observedChatVisible
-      && conversationId !== ''
-      && conversationId === this.observedConversationId
-      && this.displayMode === 'closed'
-      && !!st
-      && st.available
-      && st.mode === 'managed'
-      && (st.status === 'running' || st.status === 'needs_user')
-      && !st.privacyPaused;
-    if (!eligible) {
-      this.stopInlineThumbnailLoop(!st || !st.available || st.status === 'ended' || st.privacyPaused);
-      return;
-    }
-    if (this.inlineThumbnailPolling && this.inlineThumbnailConversationId === conversationId) return;
-    this.stopInlineThumbnailLoop(this.inlineThumbnailConversationId !== conversationId);
-    this.inlineThumbnailConversationId = conversationId;
-    this.inlineThumbnailPolling = true;
-    const token = ++this.inlineThumbnailLoopToken;
-    void this.runInlineThumbnailLoop(token, conversationId);
-  }
-
-  private async runInlineThumbnailLoop(token: number, conversationId: string): Promise<void> {
-    let afterSeq = 0;
-    while (this.inlineThumbnailLoopToken === token && this.displayMode === 'closed' && this.observedChatVisible) {
-      try {
-        const res = await this.access.fetchSnapshotFrame(conversationId, this.clientId(), afterSeq, undefined, undefined, true);
-        if (this.inlineThumbnailLoopToken !== token || this.displayMode !== 'closed') return;
-        if (res.kind === 'frame' && res.bytes) {
-          afterSeq = Math.max(afterSeq, res.seq);
-          const source = image.createImageSource(res.bytes);
-          try {
-            const nextMap = await source.createPixelMap();
-            if (this.inlineThumbnailLoopToken !== token) {
-              try { void nextMap.release(); } catch (_) {}
-              return;
-            }
-            const prev = this.inlineThumbnailPixelMap;
-            this.inlineThumbnailPixelMap = nextMap;
-            if (prev) {
-              try { void prev.release(); } catch (_) {}
-            }
-          } finally {
-            try { void source.release(); } catch (_) {}
-          }
-          await new Promise<void>((resolve) => { setTimeout(resolve, 180); });
-          continue;
-        }
-        if (res.kind === 'privacy_paused') {
-          this.stopInlineThumbnailLoop(true);
-          return;
-        }
-        if (res.kind === 'unavailable') {
-          this.stopInlineThumbnailLoop(true);
-          return;
-        }
-        await new Promise<void>((resolve) => { setTimeout(resolve, 150); });
-      } catch (_) {
-        if (this.inlineThumbnailLoopToken !== token) return;
-        await new Promise<void>((resolve) => { setTimeout(resolve, 600); });
-      }
-    }
-    if (this.inlineThumbnailLoopToken === token) {
-      this.inlineThumbnailPolling = false;
-    }
-  }
-
   private startRunPollLoop(): void {
     if (this.runPollTimer !== -1) return;
     this.runPollTimer = setInterval((): void => {
@@ -1116,7 +1288,6 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     }
     const cached = this.statusFor(conversationId);
     if (cached && cached.available && cached.status !== 'ended') {
-      this.maybeAutoOpenMini(conversationId, cached);
       this.stopRunPollLoop();
     } else {
       if (changedTarget || runActive) {
@@ -1157,6 +1328,12 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
       }
       this.status = next;
       if (next) {
+        if (next.assistanceId) {
+          this.activeTakeoverAssistanceId = next.assistanceId;
+        }
+        if (next.assistanceStatus === 'open' || next.takeoverPending === true || next.status === 'needs_user' || next.status === 'human') {
+          this.activeTakeoverSession = true;
+        }
         this.privacyPaused = next.privacyPaused && !next.ownControl;
         this.privacyOwner = next.controlOwner ?? '';
         if (next.focus) {
@@ -1221,8 +1398,6 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
         if (this.displayMode !== 'closed') {
           this.closeInternal(false);
         }
-      } else if (next && next.available && next.status !== 'ended') {
-        this.maybeAutoOpenMini(conversationId, next);
       }
       return next;
     } catch (_) {
@@ -1234,25 +1409,34 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     await this.openWithMode(conversationId, 'mini');
   }
 
-  async openWatch(conversationId: string): Promise<void> {
+  async openWatch(conversationId: string, assistanceId?: string): Promise<void> {
     this.clearDismissedForConversation(conversationId);
-    await this.openWithMode(conversationId, 'watch');
+    await this.openWithMode(conversationId, 'watch', assistanceId);
   }
 
-  private async openWithMode(conversationId: string, mode: BrowserLiveDisplayMode): Promise<void> {
+  private async openWithMode(
+    conversationId: string,
+    mode: BrowserLiveDisplayMode,
+    assistanceId?: string,
+  ): Promise<void> {
     if (!conversationId) return;
     this.ensureListeners();
     const switching = this.conversationId !== '' && this.conversationId !== conversationId;
     if (switching) {
       await this.releaseControlIfOwned();
       this.teardownMediaTransport();
+      this.activeTakeoverSession = false;
+      this.activeTakeoverAssistanceId = '';
     }
     this.conversationId = conversationId;
     this.displayMode = mode;
+    if (assistanceId) {
+      this.activeTakeoverSession = true;
+      this.activeTakeoverAssistanceId = assistanceId;
+    }
     this.backgroundPrivacyShield = false;
     this.backgroundResumeConversationId = '';
     this.looksResolved = false;
-    this.stopInlineThumbnailLoop(false);
     this.errorMessage = '';
     this.resetZoom();
     this.applyPrivacyMode(mode === 'takeover');
@@ -1264,6 +1448,68 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
       return;
     }
     this.ensureStreamStarted(latest);
+  }
+
+  async openTakeoverSession(
+    conversationId: string,
+    assistanceId: string,
+    driver?: string,
+    fallbackTarget?: BrowserLiveStatus,
+  ): Promise<boolean> {
+    if (!conversationId) return false;
+    if (driver === 'extension') {
+      await this.openWatch(conversationId, assistanceId);
+      return this.conversationId === conversationId && this.displayMode !== 'closed';
+    }
+    let latest = await this.refreshStatus(conversationId);
+    if (!latest || !latest.available || latest.status === 'ended') {
+      try {
+        const recovered = await this.access.recoverAssistance(conversationId, this.clientId(), assistanceId);
+        this.updateStatusCache(conversationId, recovered);
+        latest = recovered;
+      } catch (_) {
+        // Non-recoverable or already settled; caller will dismiss and display error.
+      }
+    }
+    if (!latest || !latest.available || latest.status === 'ended') {
+      return false;
+    }
+    if (latest.mode === 'extension') {
+      await this.openWatch(conversationId, assistanceId);
+      return this.conversationId === conversationId && this.displayMode !== 'closed';
+    }
+    if (latest.mode === 'managed' && (latest.browserSessionId || fallbackTarget?.browserSessionId)) {
+      const target: BrowserLiveStatus = latest.assistanceId
+        ? latest
+        : {
+          available: latest.available,
+          mode: latest.mode,
+          interactive: latest.interactive,
+          webrtcAvailable: latest.webrtcAvailable,
+          status: latest.status,
+          runId: latest.runId,
+          browserSessionId: latest.browserSessionId || fallbackTarget?.browserSessionId || 'default',
+          assistanceId: assistanceId || fallbackTarget?.assistanceId,
+          assistanceStatus: latest.assistanceStatus,
+          assistanceCategory: latest.assistanceCategory,
+          approvalPending: latest.approvalPending,
+          takeoverPending: latest.takeoverPending,
+          stopped: latest.stopped,
+          reason: latest.reason,
+          url: latest.url,
+          title: latest.title,
+          vaultOrigin: latest.vaultOrigin,
+          viewport: latest.viewport,
+          ownControl: latest.ownControl,
+          controlOwner: latest.controlOwner,
+          controlEpoch: latest.controlEpoch,
+          privacyPaused: latest.privacyPaused,
+          focus: latest.focus,
+        };
+      await this.startTakeover(conversationId, target);
+      return this.conversationId === conversationId && this.displayMode !== 'closed';
+    }
+    return false;
   }
 
   async openTakeoverFromNotification(conversationId: string, browserWaitId?: string): Promise<void> {
@@ -1290,19 +1536,26 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     this.ensureListeners();
     this.clearDismissedForConversation(conversationId);
     if (this.conversationId !== conversationId || !this.hasControlFrame) {
-      await this.openWatch(conversationId);
+      await this.openWatch(conversationId, requested.assistanceId);
       if (this.conversationId === conversationId && this.displayMode === 'watch' && !this.privacyPaused) {
+        this.activeTakeoverSession = true;
+        if (requested.assistanceId) {
+          this.activeTakeoverAssistanceId = requested.assistanceId;
+        }
         this.pendingTakeover = requested;
         this.resumePendingTakeover();
       }
       return;
     }
     if (this.status?.browserSessionId !== requested.browserSessionId) return;
+    this.activeTakeoverSession = true;
+    if (requested.assistanceId) {
+      this.activeTakeoverAssistanceId = requested.assistanceId;
+    }
     this.displayMode = 'takeover';
     this.backgroundPrivacyShield = false;
     this.backgroundResumeConversationId = '';
     this.looksResolved = false;
-    this.stopInlineThumbnailLoop(true);
     this.busyAction = 'takeover';
     this.errorMessage = '';
     this.dragSliderMode = false;
@@ -1332,6 +1585,12 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
       this.startHeartbeatLoop();
     } catch (error) {
       this.errorMessage = parseApiError(error as Error);
+      if (this.conversationId === conversationId && this.displayMode === 'takeover') {
+        this.displayMode = 'watch';
+      }
+      if (this.displayMode !== 'takeover' && !this.backgroundPrivacyShield) {
+        this.applyPrivacyMode(false);
+      }
       const fallbackStatus = await this.refreshStatus(conversationId);
       if (fallbackStatus && fallbackStatus.available && fallbackStatus.status !== 'ended') {
         this.ensureStreamStarted(fallbackStatus);
@@ -1364,6 +1623,8 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
       this.applyPrivacyMode(false);
       return;
     }
+    const convId = this.conversationId;
+    const assistanceId = this.status?.assistanceId || this.pendingTakeover?.assistanceId || this.activeTakeoverAssistanceId || undefined;
     this.busyAction = 'release';
     this.backgroundPrivacyShield = false;
     this.backgroundResumeConversationId = '';
@@ -1386,12 +1647,14 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
       }
     } finally {
       if (this.busyAction === 'release') this.busyAction = '';
+      this.emitTakeoverLifecycle('paused', convId, assistanceId);
     }
   }
 
   async completeHandback(): Promise<void> {
     if (!this.conversationId || this.busyAction) return;
     const convId = this.conversationId;
+    const assistanceId = this.status?.assistanceId || this.activeTakeoverAssistanceId || undefined;
     const epoch = this.status?.ownControl ? this.status.controlEpoch : undefined;
     this.busyAction = 'handback';
     this.errorMessage = '';
@@ -1414,7 +1677,9 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
       this.focus = undefined;
       this.privacyPaused = false;
       this.privacyOwner = '';
-      this.syncInlineThumbnail(convId, next);
+      this.activeTakeoverSession = false;
+      this.activeTakeoverAssistanceId = '';
+      this.emitTakeoverLifecycle('completed', convId, assistanceId);
     } catch (error) {
       this.errorMessage = parseApiError(error as Error);
     } finally {
@@ -1426,12 +1691,16 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     const convId = targetConversationId || this.conversationId;
     if (!convId || this.busyAction) return;
     const current = target ?? this.statusFor(convId);
+    const assistanceId = current?.assistanceId
+      || (convId === this.conversationId ? this.activeTakeoverAssistanceId : '')
+      || undefined;
     this.busyAction = 'handback';
     this.errorMessage = '';
     try {
       if (current?.mode === 'extension') {
         await this.access.handbackExtension(convId);
         await this.refreshStatus(convId);
+        this.emitTakeoverLifecycle('completed', convId, assistanceId);
         return;
       }
       const epoch = current?.ownControl ? current.controlEpoch : undefined;
@@ -1449,8 +1718,10 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
         this.focus = undefined;
         this.privacyPaused = false;
         this.privacyOwner = '';
+        this.activeTakeoverSession = false;
+        this.activeTakeoverAssistanceId = '';
       }
-      this.syncInlineThumbnail(convId, next);
+      this.emitTakeoverLifecycle('completed', convId, assistanceId);
     } catch (error) {
       this.errorMessage = parseApiError(error as Error);
     } finally {
@@ -1534,17 +1805,26 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   }
 
   close(): void {
-    if (this.conversationId) {
-      const st = this.status ?? this.conversationStatuses.get(this.conversationId);
-      this.dismissedSessionKeys.add(this.sessionAutoKey(this.conversationId, st));
+    const wasTakeover = this.displayMode === 'takeover'
+      || !!this.pendingTakeover
+      || this.activeTakeoverSession
+      || Boolean(this.status?.assistanceId)
+      || (this.status?.mode === 'extension' && (this.status.status === 'needs_user' || this.status.takeoverPending === true));
+    const convId = this.conversationId;
+    const assistanceId = this.status?.assistanceId || this.pendingTakeover?.assistanceId || this.activeTakeoverAssistanceId || undefined;
+    if (convId) {
+      const st = this.status ?? this.conversationStatuses.get(convId);
+      this.dismissedSessionKeys.add(this.sessionAutoKey(convId, st));
     }
     this.closeInternal(true);
+    if (wasTakeover && convId) {
+      this.emitTakeoverLifecycle('paused', convId, assistanceId);
+    }
   }
 
   onAppBackground(): void {
     this.pendingTakeover = undefined;
     this.stopRunPollLoop();
-    this.stopInlineThumbnailLoop(false);
     this.stopSnapshotLoop();
     const inTakeover = this.displayMode === 'takeover' || this.status?.ownControl === true;
     const viewingProtected = inTakeover
@@ -1659,6 +1939,7 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   resetForGatewaySwitch(): void {
     this.stopRunPollLoop();
     this.dismissedSessionKeys.clear();
+    this.secureSheetPrivacyOwners.clear();
     this.closeInternal(false);
     this.conversationStatuses.clear();
     this.statusRevision++;
@@ -1914,7 +2195,6 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
       // Broadcasts hide filled forms. Resolve access for this paired device before showing it again.
       void this.refreshStatus(convId);
     }
-    this.maybeAutoOpenMini(convId, incoming);
     if (convId === this.conversationId && this.displayMode !== 'closed') {
       const privacyMsg: WebBridgePrivacyMessage = {
         type: 'privacy',
@@ -2200,6 +2480,8 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     }
     this.backgroundPrivacyShield = false;
     this.backgroundResumeConversationId = '';
+    this.activeTakeoverSession = false;
+    this.activeTakeoverAssistanceId = '';
     this.applyPrivacyMode(false);
     this.teardownMediaTransport();
     this.displayMode = 'closed';

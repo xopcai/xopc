@@ -8,6 +8,7 @@ extension AssistantState {
             do {
                 await refreshTaskResults(in: conversation, using: gateway)
                 await refreshSecretRequests(for: conversation, using: gateway)
+                await refreshBrowserInteractions(for: conversation, using: gateway)
                 await refreshChatSchedule(for: conversation, using: gateway)
                 for try await event in gateway.streamTaskResults(conversationID: conversation.id) {
                     delay = 1
@@ -36,11 +37,15 @@ extension AssistantState {
         case "realtime.subscribed":
             invalidateNextTurnSuggestion()
             await refreshSecretRequests(for: conversation, using: gateway)
+            await refreshBrowserInteractions(for: conversation, using: gateway)
             await refreshChatSchedule(for: conversation, using: gateway)
         case "session.next-turn-suggestion.changed":
             invalidateNextTurnSuggestion()
             if activePendingSecretRequest != nil {
                 await refreshSecretRequests(for: conversation, using: gateway)
+            }
+            if hasActiveBrowserInteraction {
+                await refreshBrowserInteractions(for: conversation, using: gateway)
             }
         case "session.schedule.updated":
             await refreshChatSchedule(for: conversation, using: gateway)
@@ -51,10 +56,48 @@ extension AssistantState {
                 await synchronizeAfterConnection(conversation, using: gateway)
             } else {
                 await refreshUnreadHistory(conversation, using: gateway)
+                await refreshBrowserInteractions(for: conversation, using: gateway)
             }
         default:
             await refreshTaskResults(in: conversation, using: gateway)
             await refreshSecretRequests(for: conversation, using: gateway)
+            await refreshBrowserInteractions(for: conversation, using: gateway)
+        }
+    }
+
+    func observeBrowserInteractions(in conversation: ConversationSelection, using gateway: any GatewayServing) async {
+        var delay = 1
+        while !Task.isCancelled {
+            do {
+                await refreshBrowserInteractions(for: conversation, using: gateway)
+                for try await event in gateway.streamBrowserInteractions(conversationID: conversation.id) {
+                    delay = 1
+                    switch event.name {
+                    case "realtime.subscribed":
+                        await refreshBrowserInteractions(for: conversation, using: gateway)
+                    case "browser_input_form":
+                        if let form = event.browserInputForm {
+                            upsertBrowserInputForm(form)
+                            syncBrowserInteractionPolling(for: conversation, using: gateway)
+                        } else {
+                            await refreshBrowserInteractions(for: conversation, using: gateway)
+                        }
+                    case "browser_takeover":
+                        if let takeover = event.browserTakeover {
+                            upsertBrowserTakeover(takeover)
+                            syncBrowserInteractionPolling(for: conversation, using: gateway)
+                        } else {
+                            await refreshBrowserInteractions(for: conversation, using: gateway)
+                        }
+                    default:
+                        break
+                    }
+                }
+            } catch is CancellationError { return }
+            catch { /* Reconnect and re-hydrate persisted browser interactions. */ }
+            do { try await Task.sleep(for: .seconds(delay)) }
+            catch { return }
+            delay = min(delay * 2, 30)
         }
     }
 }

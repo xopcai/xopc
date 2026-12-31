@@ -23,7 +23,6 @@ import {
 import { extractProductDelivery } from '@/features/chat/product-delivery/product-delivery';
 import { isProductDeliveryVisibleResult } from '@/features/chat/product-delivery/product-delivery-model';
 import type { ProductDeliveryEnvelope } from '@xopcai/gateway-contract';
-import { browserActivityForTurn } from './browser-activity-card';
 import { assistantAnswerContent } from './assistant-turn-content';
 import {
   extractCloudEndpointTurnState,
@@ -52,7 +51,6 @@ export interface AssistantTurnViewModel {
   outcome: Message['outcome'];
   resultRevision?: number;
   deliveries: Array<{ key: string; delivery: ProductDeliveryEnvelope }>;
-  browserActivity?: ReturnType<typeof browserActivityForTurn>;
   cloudEndpointState?: CloudEndpointTurnState;
   attachments?: MessageAttachment[];
   sources: SearchSource[];
@@ -207,7 +205,6 @@ export function buildAssistantTurnViewModel({
     outcome,
     resultRevision: message.taskResultDelivery?.resultRevision,
     deliveries,
-    browserActivity: browserActivityForTurn(message.content ?? []),
     cloudEndpointState,
     attachments: standaloneAttachments,
     sources: extractSearchSources(toolBlocks),

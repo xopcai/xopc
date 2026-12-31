@@ -27,6 +27,19 @@ import {
   XopcSecretRequestView, XopcSecretSubmission, XopcSecretRequestsListResponse,
   XopcSecretRequestResponseResult, XopcMessageReplyToInput
 } from '../model/chat';
+import {
+  XopcBrowserInputFormStartData,
+  XopcBrowserInputStageResponse,
+  XopcBrowserInputSubmitPayload,
+  XopcBrowserInputSubmitResponse,
+  XopcBrowserInteractionApiError,
+  XopcBrowserInteractionsPayload,
+  XopcBrowserTakeoverCompleteResponse,
+  XopcBrowserTakeoverDismissResponse,
+  XopcBrowserTakeoverOpenResponse,
+  generateUuidV4,
+  parseBrowserInteractionApiError,
+} from '../model/browserInteraction';
 import { toWireReplyTo } from '../common/swipeToReply';
 import { XopcProject, XopcProjectResult } from '../model/workspace';
 import {
@@ -90,6 +103,36 @@ const SIDEBAR_MIN_CONVERSATIONS = 7;
 
 interface XopcConversationDeleteResponse {
   deleted: boolean;
+}
+
+interface XopcBrowserInteractionErrorDetail {
+  code?: string;
+  message?: string;
+}
+
+interface XopcBrowserInteractionEnvelope<T> {
+  ok?: boolean;
+  payload?: T;
+  code?: string;
+  fieldKey?: string;
+  error?: string | XopcBrowserInteractionErrorDetail;
+}
+
+interface XopcBrowserInputStageBody {
+  pageId: string;
+  values: Record<string, string>;
+  saveToVault?: boolean;
+}
+
+interface XopcBrowserTakeoverOpenBody {
+  conversationId: string;
+  clientId?: string;
+  autoAcquireControl?: boolean;
+}
+
+interface XopcBrowserTakeoverActionBody {
+  conversationId: string;
+  clientId?: string;
 }
 
 export class XopcChatRepository {
@@ -970,6 +1013,138 @@ export class XopcChatRepository {
       throw new Error(result.error?.message || 'INVALID_SECRET_RESPONSE');
     }
     return result.request;
+  }
+
+  private async postBrowserInteraction<T>(
+    path: string,
+    body?: string,
+    idempotencyKey: string = '',
+  ): Promise<T> {
+    const connection = gatewaySession.connectionRevision();
+    let raw: string;
+    try {
+      raw = await gatewaySession.request(path, 'POST', body ?? '', idempotencyKey);
+    } catch (error) {
+      const parsedErr = parseBrowserInteractionApiError(error as Error);
+      if (parsedErr) throw parsedErr;
+      throw error as Error;
+    }
+    gatewaySession.assertConnection(connection);
+    const envelope = JSON.parse(raw) as XopcBrowserInteractionEnvelope<T>;
+    if (!envelope.ok || envelope.payload === undefined) {
+      let code = typeof envelope.code === 'string' ? envelope.code : '';
+      let message = '';
+      if (typeof envelope.error === 'string') {
+        message = envelope.error;
+      } else if (envelope.error && typeof envelope.error === 'object') {
+        if (!code && typeof envelope.error.code === 'string') code = envelope.error.code;
+        if (typeof envelope.error.message === 'string') message = envelope.error.message;
+      }
+      throw new XopcBrowserInteractionApiError(
+        code || 'REQUEST_FAILED',
+        message || 'BROWSER_INTERACTION_FAILED',
+        0,
+        envelope.fieldKey,
+      );
+    }
+    return envelope.payload;
+  }
+
+  async listBrowserInteractions(conversationId: string): Promise<XopcBrowserInteractionsPayload> {
+    if (!conversationId || await this.draft(conversationId)) {
+      return { inputForms: [], takeovers: [] };
+    }
+    const connection = gatewaySession.connectionRevision();
+    const raw = await gatewaySession.request(
+      '/api/browser/conversations/' + encodeURIComponent(conversationId) + '/interactions',
+    );
+    gatewaySession.assertConnection(connection);
+    const envelope = JSON.parse(raw) as XopcBrowserInteractionEnvelope<XopcBrowserInteractionsPayload>;
+    if (!envelope.ok || !envelope.payload) {
+      return { inputForms: [], takeovers: [] };
+    }
+    return {
+      inputForms: Array.isArray(envelope.payload.inputForms) ? envelope.payload.inputForms : [],
+      takeovers: Array.isArray(envelope.payload.takeovers) ? envelope.payload.takeovers : [],
+    };
+  }
+
+  async peekBrowserInputForm(formId: string): Promise<XopcBrowserInputFormStartData> {
+    return this.postBrowserInteraction<XopcBrowserInputFormStartData>(
+      '/api/browser/input-forms/' + encodeURIComponent(formId) + '/peek',
+    );
+  }
+
+  async startBrowserInputForm(formId: string): Promise<XopcBrowserInputFormStartData> {
+    return this.postBrowserInteraction<XopcBrowserInputFormStartData>(
+      '/api/browser/input-forms/' + encodeURIComponent(formId) + '/start',
+    );
+  }
+
+  async stageBrowserInputFormPage(
+    formId: string,
+    pageId: string,
+    values: Record<string, string>,
+    saveToVault?: boolean,
+  ): Promise<XopcBrowserInputStageResponse> {
+    const body: XopcBrowserInputStageBody = { pageId, values };
+    if (saveToVault !== undefined) body.saveToVault = saveToVault;
+    return this.postBrowserInteraction<XopcBrowserInputStageResponse>(
+      '/api/browser/input-forms/' + encodeURIComponent(formId) + '/stage',
+      JSON.stringify(body),
+    );
+  }
+
+  async submitBrowserInputForm(
+    formId: string,
+    payload: XopcBrowserInputSubmitPayload,
+    idempotencyKey: string = generateUuidV4(),
+  ): Promise<XopcBrowserInputSubmitResponse> {
+    return this.postBrowserInteraction<XopcBrowserInputSubmitResponse>(
+      '/api/browser/input-forms/' + encodeURIComponent(formId) + '/submit',
+      JSON.stringify(payload),
+      idempotencyKey,
+    );
+  }
+
+  async openBrowserTakeover(
+    assistanceId: string,
+    conversationId: string,
+    clientId?: string,
+    autoAcquireControl: boolean = true,
+  ): Promise<XopcBrowserTakeoverOpenResponse> {
+    const body: XopcBrowserTakeoverOpenBody = { conversationId, autoAcquireControl };
+    if (clientId) body.clientId = clientId;
+    return this.postBrowserInteraction<XopcBrowserTakeoverOpenResponse>(
+      '/api/browser/takeover/' + encodeURIComponent(assistanceId) + '/open',
+      JSON.stringify(body),
+    );
+  }
+
+  async dismissBrowserTakeover(
+    assistanceId: string,
+    conversationId: string,
+    clientId?: string,
+  ): Promise<XopcBrowserTakeoverDismissResponse> {
+    const body: XopcBrowserTakeoverActionBody = { conversationId };
+    if (clientId) body.clientId = clientId;
+    return this.postBrowserInteraction<XopcBrowserTakeoverDismissResponse>(
+      '/api/browser/takeover/' + encodeURIComponent(assistanceId) + '/dismiss',
+      JSON.stringify(body),
+    );
+  }
+
+  async completeBrowserTakeover(
+    assistanceId: string,
+    conversationId: string,
+    clientId?: string,
+  ): Promise<XopcBrowserTakeoverCompleteResponse> {
+    const body: XopcBrowserTakeoverActionBody = { conversationId };
+    if (clientId) body.clientId = clientId;
+    return this.postBrowserInteraction<XopcBrowserTakeoverCompleteResponse>(
+      '/api/browser/takeover/' + encodeURIComponent(assistanceId) + '/complete',
+      JSON.stringify(body),
+    );
   }
   async rename(id: string, name: string): Promise<void> {
     const body: XopcRename = { name };

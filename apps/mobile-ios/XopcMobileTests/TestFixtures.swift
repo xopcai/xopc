@@ -53,6 +53,7 @@ struct GatewayStub: GatewayServing {
     var pinnedConversationPages: [ConversationPage]?
     var mobileConversationPages: [String: ConversationPage] = [:]
     var clarification: ClarificationRequest?
+    var browserInteractionsPayload: ConversationBrowserInteractionsPayload = .empty
     var activeRun: ActiveRun
     var historyMessages: [WireMessage] = []
     var historyFails = false
@@ -229,6 +230,10 @@ struct GatewayStub: GatewayServing {
     }
 
     func respondToClarification(_: ClarificationRequest, command _: ClarificationResponseCommand) async throws {}
+
+    func fetchBrowserInteractions(conversationID _: String) async throws -> ConversationBrowserInteractionsPayload {
+        browserInteractionsPayload
+    }
     // swiftlint:disable:next function_parameter_count
     func sendMessage(
         _: String,

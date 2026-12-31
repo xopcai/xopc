@@ -79,13 +79,18 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (method === 'GET' && path === '/api/browser/vault') return 'sessions.read';
   if (method === 'GET' && path === '/api/browser/vault/audit') return 'vault.manage';
   if (method === 'GET' && path === '/api/browser/vault/providers') return 'sessions.read';
+  if (['GET', 'POST'].includes(method) && path === '/api/browser/vault/items') return 'vault.manage';
+  if (['GET', 'PUT', 'DELETE'].includes(method) && /^\/api\/browser\/vault\/items\/(?:login|credential|personal_info)\/[^/]+$/.test(path)) {
+    return 'vault.manage';
+  }
   if (['POST', 'PATCH', 'DELETE'].includes(method) && (path === '/api/browser/vault' || path === '/api/browser/vault/import-csv' || /^\/api\/browser\/vault\/[^/]+$/.test(path))) {
     return 'vault.manage';
   }
+  if (method === 'GET' && /^\/api\/browser\/conversations\/[^/]+\/interactions$/.test(path)) return 'sessions.read';
+  if (method === 'POST' && /^\/api\/browser\/input-forms\/[^/]+\/(?:peek|start|stage|submit)$/.test(path)) return 'agents.run';
+  if (method === 'POST' && /^\/api\/browser\/takeover\/[^/]+\/(?:open|dismiss|complete)$/.test(path)) return 'agents.run';
   if (method === 'GET' && /^\/api\/browser\/managed\/[^/]+\/frame$/.test(path)) return 'sessions.read';
   if (method === 'POST' && /^\/api\/browser\/managed\/[^/]+\/(?:takeover|heartbeat|pause-grace|recover-assistance|release|handback|input|viewport|stop|vault-fill|vault-totp|vault-save)$/.test(path)) return 'agents.run';
-  if (method === 'GET' && /^\/api\/browser\/assistance\/[^/]+\/vault$/.test(path)) return 'sessions.read';
-  if (method === 'POST' && /^\/api\/browser\/assistance\/[^/]+\/(?:vault-login|vault-otp)$/.test(path)) return 'agents.run';
   if (method === 'POST' && /^\/api\/browser\/extension\/[^/]+\/(?:focus|resume)$/.test(path)) return 'agents.run';
   if (path.startsWith('/api/browser/tab-bindings')) {
     return methodScope(method, 'sessions.read', 'sessions.write');

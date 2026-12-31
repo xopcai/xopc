@@ -1255,9 +1255,9 @@ describe('declarative matcher builders, samplePaths anti-shadowing, and defineGa
       '/api/browser/managed/conv-1/vault-fill',
       '/api/browser/managed/conv-1/vault-totp',
       '/api/browser/managed/conv-1/vault-save',
-      '/api/browser/assistance/conv-1/vault',
-      '/api/browser/assistance/conv-1/vault-login',
-      '/api/browser/assistance/conv-1/vault-otp',
+      '/api/browser/vault/items',
+      '/api/browser/vault/items/credential/cred-1',
+      '/api/browser/vault/items/personal_info/pi-1',
     ]) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('browser');
     }

@@ -3,7 +3,15 @@ package ai.xopc.mobile.ui.main
 import org.json.JSONObject
 
 
+import ai.xopc.mobile.gateway.BrowserInputFormStartData
+import ai.xopc.mobile.gateway.BrowserInputFormView
+import ai.xopc.mobile.gateway.BrowserInputStageResponse
+import ai.xopc.mobile.gateway.BrowserInputSubmitPayload
+import ai.xopc.mobile.gateway.BrowserInputSubmitResponse
+import ai.xopc.mobile.gateway.BrowserTakeoverView
 import ai.xopc.mobile.gateway.ChatScheduleMutationInput
+import ai.xopc.mobile.gateway.upsertBrowserInputForm
+import ai.xopc.mobile.gateway.upsertBrowserTakeover
 import ai.xopc.mobile.gateway.ChatScheduleState
 import ai.xopc.mobile.gateway.ChatScheduleTriggerResult
 import ai.xopc.mobile.gateway.ClarificationCommand
@@ -572,6 +580,222 @@ suspend fun GatewayViewModel.respondToSecretRequest(requestId: String, submissio
     }
     false
   }
+}
+
+internal fun GatewayViewModel.applyBrowserInputFormUpdate(view: BrowserInputFormView) {
+  cachedChatSnapshots[view.conversationId]?.let { snap ->
+    cachedChatSnapshots[view.conversationId] = snap.copy(
+      browserInputForms = upsertBrowserInputForm(snap.browserInputForms, view),
+    )
+  }
+  if (mutableState.value.selectedConversationId == view.conversationId) {
+    mutableState.update { state ->
+      state.copy(browserInputForms = upsertBrowserInputForm(state.browserInputForms, view))
+    }
+    syncBrowserInteractionPolling()
+  }
+}
+
+internal fun GatewayViewModel.applyBrowserTakeoverUpdate(view: BrowserTakeoverView) {
+  cachedChatSnapshots[view.conversationId]?.let { snap ->
+    cachedChatSnapshots[view.conversationId] = snap.copy(
+      browserTakeovers = upsertBrowserTakeover(snap.browserTakeovers, view),
+    )
+  }
+  if (mutableState.value.selectedConversationId == view.conversationId) {
+    mutableState.update { state ->
+      state.copy(browserTakeovers = upsertBrowserTakeover(state.browserTakeovers, view))
+    }
+    syncBrowserInteractionPolling()
+  }
+}
+
+private fun mergeBrowserInputForms(
+  current: List<BrowserInputFormView>,
+  incoming: List<BrowserInputFormView>,
+): List<BrowserInputFormView> {
+  if (incoming.isEmpty()) return emptyList()
+  val incomingIds = incoming.mapTo(HashSet()) { it.formId }
+  val retained = current.filter { it.formId in incomingIds }
+  return incoming.fold(retained) { acc, item -> upsertBrowserInputForm(acc, item) }
+}
+
+private fun mergeBrowserTakeovers(
+  current: List<BrowserTakeoverView>,
+  incoming: List<BrowserTakeoverView>,
+): List<BrowserTakeoverView> {
+  if (incoming.isEmpty()) {
+    // Keep already-terminal takeovers in the conversation so completed/expired pills remain visible.
+    return current.filter { it.isTerminal }
+  }
+  val incomingIds = incoming.mapTo(HashSet()) { it.assistanceId }
+  val retained = current.filter { it.assistanceId in incomingIds || it.isTerminal }
+  return incoming.fold(retained) { acc, item -> upsertBrowserTakeover(acc, item) }
+}
+
+fun GatewayViewModel.refreshBrowserInteractions() {
+  val current = mutableState.value
+  val id = current.selectedConversationId ?: return
+  val gatewayId = current.profile?.gatewayId ?: return
+  if (current.historyLoading || current.localChatDraft) return
+  browserInteractionJob?.cancel()
+  val revision = ++browserInteractionRevision
+  browserInteractionJob = viewModelScope.launch {
+    try {
+      val payload = runInterruptible(Dispatchers.IO) {
+        conversations.listBrowserInteractions(id)
+      }
+      if (revision == browserInteractionRevision &&
+        mutableState.value.selectedConversationId == id &&
+        mutableState.value.profile?.gatewayId == gatewayId
+      ) {
+        mutableState.update { state ->
+          state.copy(
+            browserInputForms = mergeBrowserInputForms(state.browserInputForms, payload.inputForms),
+            browserTakeovers = mergeBrowserTakeovers(state.browserTakeovers, payload.takeovers),
+          )
+        }
+        syncBrowserInteractionPolling()
+      }
+    } catch (failure: CancellationException) {
+      throw failure
+    } catch (_: Exception) {
+      // Keep existing browser interaction cards on transient sync errors.
+    }
+  }
+}
+
+internal fun GatewayViewModel.syncBrowserInteractionPolling() {
+  val current = mutableState.value
+  val id = current.selectedConversationId
+  val gatewayId = current.profile?.gatewayId
+  val shouldPoll = id != null &&
+    gatewayId != null &&
+    !current.localChatDraft &&
+    current.realtimeStatus != "offline" &&
+    (current.hasActiveBrowserInteractions || current.activeRunId != null)
+  if (!shouldPoll) {
+    browserInteractionPollJob?.cancel()
+    browserInteractionPollJob = null
+    return
+  }
+  if (browserInteractionPollJob?.isActive == true) return
+  browserInteractionPollJob = viewModelScope.launch {
+    while (true) {
+      delay(4_000)
+      val latest = mutableState.value
+      val activeId = latest.selectedConversationId
+      val activeGatewayId = latest.profile?.gatewayId
+      if (activeId == null ||
+        activeGatewayId == null ||
+        latest.localChatDraft ||
+        (!latest.hasActiveBrowserInteractions && latest.activeRunId == null)
+      ) {
+        break
+      }
+      if (!latest.historyLoading) {
+        val revision = browserInteractionRevision
+        try {
+          val payload = runInterruptible(Dispatchers.IO) {
+            conversations.listBrowserInteractions(activeId)
+          }
+          if (revision == browserInteractionRevision &&
+            mutableState.value.selectedConversationId == activeId &&
+            mutableState.value.profile?.gatewayId == activeGatewayId
+          ) {
+            mutableState.update { state ->
+              state.copy(
+                browserInputForms = mergeBrowserInputForms(state.browserInputForms, payload.inputForms),
+                browserTakeovers = mergeBrowserTakeovers(state.browserTakeovers, payload.takeovers),
+              )
+            }
+          }
+        } catch (failure: CancellationException) {
+          throw failure
+        } catch (_: Exception) {
+          // Continue polling while active interactions or run are present.
+        }
+      }
+    }
+    browserInteractionPollJob = null
+  }
+}
+
+suspend fun GatewayViewModel.peekBrowserInputForm(formId: String): BrowserInputFormStartData =
+  runInterruptible(Dispatchers.IO) {
+    conversations.peekBrowserInputForm(formId)
+  }
+
+suspend fun GatewayViewModel.startBrowserInputForm(formId: String): BrowserInputFormStartData =
+  runInterruptible(Dispatchers.IO) {
+    conversations.startBrowserInputForm(formId)
+  }
+
+suspend fun GatewayViewModel.stageBrowserInputFormPage(
+  formId: String,
+  pageId: String,
+  values: Map<String, String>,
+  saveToVault: Boolean,
+): BrowserInputStageResponse =
+  runInterruptible(Dispatchers.IO) {
+    conversations.stageBrowserInputFormPage(formId, pageId, values, saveToVault)
+  }
+
+suspend fun GatewayViewModel.submitBrowserInputForm(
+  formId: String,
+  payload: BrowserInputSubmitPayload,
+  idempotencyKey: String = UUID.randomUUID().toString(),
+): BrowserInputSubmitResponse {
+  val result = runInterruptible(Dispatchers.IO) {
+    conversations.submitBrowserInputForm(formId, payload, idempotencyKey)
+  }
+  applyBrowserInputFormUpdate(result.view)
+  if (mutableState.value.selectedConversationId == result.view.conversationId) {
+    refreshRunState(result.view.conversationId)
+    refreshSelectedHistory(result.view.conversationId)
+  }
+  return result
+}
+
+suspend fun GatewayViewModel.openBrowserTakeover(
+  assistanceId: String,
+  conversationId: String,
+  clientId: String? = null,
+  autoAcquireControl: Boolean = false,
+): BrowserTakeoverView {
+  val updated = runInterruptible(Dispatchers.IO) {
+    conversations.openBrowserTakeover(assistanceId, conversationId, clientId, autoAcquireControl)
+  }
+  applyBrowserTakeoverUpdate(updated)
+  return updated
+}
+
+suspend fun GatewayViewModel.dismissBrowserTakeover(
+  assistanceId: String,
+  conversationId: String,
+  clientId: String? = null,
+): BrowserTakeoverView? {
+  val updated = runInterruptible(Dispatchers.IO) {
+    conversations.dismissBrowserTakeover(assistanceId, conversationId, clientId)
+  }
+  if (updated != null) applyBrowserTakeoverUpdate(updated)
+  return updated
+}
+
+suspend fun GatewayViewModel.completeBrowserTakeover(
+  assistanceId: String,
+  conversationId: String,
+  clientId: String? = null,
+): BrowserTakeoverView {
+  val updated = runInterruptible(Dispatchers.IO) {
+    conversations.completeBrowserTakeover(assistanceId, conversationId, clientId)
+  }
+  applyBrowserTakeoverUpdate(updated)
+  if (mutableState.value.selectedConversationId == conversationId) {
+    refreshRunState(conversationId)
+    refreshSelectedHistory(conversationId)
+  }
+  return updated
 }
 
 fun GatewayViewModel.refreshConnectionWait() {

@@ -78,9 +78,10 @@ import { XopcChatPromptViewModel } from '../viewmodel/chatPromptViewModel';
 import { XopcConnectionWaitViewModel } from '../viewmodel/connectionWaitViewModel';
 import { XopcChatPrompt } from './ChatPrompt';
 import { XopcSecretRequestCard } from './SecretRequestCard';
-import { XopcChatBrowserActivityCard, XopcFloatingBrowserBar } from './BrowserTakeoverBanner';
+import { XopcBrowserInputCard, XopcBrowserTakeoverCard } from './BrowserInteractionCards';
+import { XopcBrowserInputFormView, XopcBrowserTakeoverView } from '../model/browserInteraction';
 import { BrowserLiveStatus } from '../common/browserLiveCoordinate';
-import { browserLiveController, XopcBrowserLiveController } from '../service/browserLiveAccess';
+import { BrowserTakeoverLifecycleEvent, browserLiveController, XopcBrowserLiveController } from '../service/browserLiveAccess';
 import { XopcChatConnectionWait } from './ChatConnectionWait';
 import { chatReadAloud, XopcChatReadAloud } from '../service/chatReadAloud';
 import { chatSessionCache } from '../service/chatSessionCache';
@@ -125,7 +126,7 @@ import {
   stepSwipeToReply,
 } from '../common/swipeToReply';
 import { MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX } from '../common/markdownLayout';
-import { browserActivityMessageId, chatPresentationRows } from '../common/chatPresentation';
+import { chatPresentationRows } from '../common/chatPresentation';
 import { chatTimeSeparatorLabel } from '../common/chatTime';
 import { XOPC_DOCK_FADE_HEIGHT_VP, XopcAnimatedChatSkeleton, XopcBrandLoading, XopcListSkeleton, XopcSheetHeader, xopcDockGradient } from './MobileComponents';
 import { XopcMemoryReceipt, XopcTurnExecutionContextResponse, XopcTurnMemoryReference } from '../model/userUnderstanding';
@@ -184,8 +185,8 @@ export struct XopcChatView {
   @Local generatedVideo?: XopcGeneratedMediaCard;
   @Local generatedVideoOpen: boolean = false;
   @Local pinPlayingMusic: boolean = false;
-  @Local pinActiveBrowser: boolean = false;
   @Local generatedMusic: XopcGeneratedMusicPlayback = generatedMusicPlayback;
+  private removeTakeoverLifecycleListener?: () => void;
   private locatedMusicRevision: number = 0;
   private generatedPlaybackScope: string = '';
   @Computed get generatedMediaGroups(): Map<string, XopcGeneratedMediaCard[]> {
@@ -221,9 +222,6 @@ export struct XopcChatView {
     const _rev = this.browserLive.statusRevision;
     if (_rev < 0) return undefined;
     return this.browserLive.statusFor(this.chat.selectedId);
-  }
-  @Computed get browserActivityAnchor(): string | undefined {
-    return browserActivityMessageId(this.presentationRows, this.activeBrowserStatus?.runId);
   }
   @Local colors: XopcThemeColors = appThemeColors;
   @Local preferences: XopcSettings = appSettings;
@@ -339,7 +337,8 @@ export struct XopcChatView {
   @Computed get proactiveStarterEligible(): boolean {
     return !this.assistantConversation && !this.taskId && !this.embedded && !this.automationSetup
       && !this.chat.loading && !this.chat.rows.length && !this.chat.liveRow && !this.chat.runId
-      && !this.generatedMediaGroups.size && !this.chat.answeredSecretRequests.length;
+      && !this.generatedMediaGroups.size && !this.chat.answeredSecretRequests.length
+      && !this.chat.browserInputForms.length && !this.chat.browserTakeovers.length;
   }
 
   @Computed get starterProjectId(): string {
@@ -1907,6 +1906,29 @@ export struct XopcChatView {
       this.scheduleVm.start(this.requestedId);
     }
     this.syncBrowserLiveObservation();
+    this.removeTakeoverLifecycleListener?.();
+    this.removeTakeoverLifecycleListener = this.browserLive.addTakeoverLifecycleListener(
+      (
+        event: BrowserTakeoverLifecycleEvent,
+        conversationId: string,
+        assistanceId?: string,
+        synced?: boolean,
+        takeover?: XopcBrowserTakeoverView,
+      ): void => {
+        if (conversationId !== this.chat.selectedId) return;
+        if (takeover) {
+          this.chat.applySyncedBrowserTakeover(takeover);
+          return;
+        }
+        if (synced === true) return;
+        const clientId = this.browserLive.clientId();
+        if (event === 'paused') {
+          void this.chat.notifyTakeoverPaused(conversationId, clientId, assistanceId);
+        } else if (event === 'completed') {
+          void this.chat.notifyTakeoverCompleted(conversationId, clientId, assistanceId);
+        }
+      },
+    );
     if (this.activePage && this.layout.foreground) void this.sideChats.syncAll();
     this.onStarterScopeChange();
     if (this.taskId && this.activePage) this.startTaskRefresh();
@@ -2263,7 +2285,7 @@ export struct XopcChatView {
     this.focusComposerOnMount = true;
     this.focusMountedComposer();
   }
-  aboutToDisappear(): void { this.stopTaskRefresh(); this.resetSwipeReplyImmediate(); this.clearJumpHighlightTimers(); if (this.copiedMessageTimer !== -1) { clearTimeout(this.copiedMessageTimer); this.copiedMessageTimer = -1; } if (this.sideChatSheetVisible) this.sideChats.collapseSheet(); if (this.sideChatQuotaVisible) this.sideChats.closeQuotaSheet(); clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.visible = false; this.disposed = true; this.browserLive.setObservedConversation('', false, false); clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.scheduleVm.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
+  aboutToDisappear(): void { this.removeTakeoverLifecycleListener?.(); this.removeTakeoverLifecycleListener = undefined; this.stopTaskRefresh(); this.resetSwipeReplyImmediate(); this.clearJumpHighlightTimers(); if (this.copiedMessageTimer !== -1) { clearTimeout(this.copiedMessageTimer); this.copiedMessageTimer = -1; } if (this.sideChatSheetVisible) this.sideChats.collapseSheet(); if (this.sideChatQuotaVisible) this.sideChats.closeQuotaSheet(); clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.visible = false; this.disposed = true; this.browserLive.setObservedConversation('', false, false); clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.scheduleVm.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
 
   private openScheduleSheet(tab: string = 'config', prefill?: XopcChatSchedulePrefill): void {
     if (!this.canManageSchedule) return;
@@ -3236,25 +3258,6 @@ export struct XopcChatView {
     this.pinPlayingMusic = !card.size.height || card.windowOffset.y + card.size.height <= top || card.windowOffset.y >= bottom;
   }
 
-  @Monitor('activeBrowserStatus', 'chat.selectedId', 'activePage', 'bottomRegionHeight', 'overlayHeaderHeight')
-  updateBrowserPin(): void {
-    const status = this.activeBrowserStatus;
-    if (!status || !this.activePage || !status.available || status.status === 'ended') {
-      this.pinActiveBrowser = false;
-      return;
-    }
-    const components = this.getUIContext().getComponentUtils();
-    const viewport = components.getRectangleById('chat-message-viewport');
-    if (!viewport.size.height) return;
-    const cardId = status.status === 'needs_user' ? 'browser-takeover-banner' : 'browser-activity-card';
-    const card = components.getRectangleById(cardId);
-    const composer = components.getRectangleById('chat-bottom-region');
-    const top = viewport.windowOffset.y + this.getUIContext().vp2px(this.overlayHeaderHeight);
-    const bottom = composer.size.height ? composer.windowOffset.y : viewport.windowOffset.y + viewport.size.height;
-    const edgePx = this.getUIContext().vp2px(8);
-    this.pinActiveBrowser = !card.size.height || card.windowOffset.y + card.size.height <= top + edgePx || card.windowOffset.y >= bottom - edgePx;
-  }
-
   @Builder
   generatedVideoDrawer() {
     if (this.generatedVideo) {
@@ -3310,41 +3313,6 @@ export struct XopcChatView {
         ),
         onOpenSession: (conversationId: string): void => { this.openLinkedConversation(conversationId); },
       })
-    }
-  }
-
-  @Builder
-  browserActivityCard() {
-    if (this.activeBrowserStatus && (this.activeBrowserStatus.outcome ||
-      (this.activeBrowserStatus.available && this.activeBrowserStatus.status !== 'ended'))) {
-      XopcChatBrowserActivityCard({
-        status: this.activeBrowserStatus,
-        busy: this.browserLive.busyAction !== '',
-        thumbnail: this.browserLive.inlineThumbnailConversationId === this.chat.selectedId
-          ? this.browserLive.inlineThumbnailPixelMap
-          : undefined,
-        quality: this.browserLive.quality,
-        onOpen: (): void => {
-          this.dismissComposer();
-          void this.browserLive.openWatch(this.chat.selectedId);
-        },
-        onTakeover: (): void => {
-          this.dismissComposer();
-          void this.browserLive.startTakeover(this.chat.selectedId, this.activeBrowserStatus);
-        },
-        onHandback: (): void => {
-          void this.browserLive.resumeFromCard(this.chat.selectedId, this.activeBrowserStatus);
-        },
-        onStopTask: (): void => {
-          void this.browserLive.stopTask(this.chat.selectedId, this.activeBrowserStatus);
-        },
-        onVaultSignIn: (): void => {
-          this.dismissComposer();
-          if (this.activeBrowserStatus) {
-            this.browserLive.openAssistanceVault(this.chat.selectedId, this.activeBrowserStatus);
-          }
-        }
-      }).margin({ top: 8 }).onAreaChange((): void => { this.updateBrowserPin(); })
     }
   }
 
@@ -3625,9 +3593,6 @@ export struct XopcChatView {
               if (current.getTag() !== SWIPE_REPLY_PAN_TAG) return GestureJudgeResult.CONTINUE;
               return this.judgeSwipeReplyPan(item.item, event as PanGestureEvent, others);
             })
-          if (item.item.id === this.browserActivityAnchor) {
-            this.browserActivityCard()
-          }
           }.width('100%')
         }.onAreaChange((previous: Area, current: Area): void => {
           this.onMessageRowLayoutChange(item.item.id, previous, current);
@@ -3650,9 +3615,30 @@ export struct XopcChatView {
             }.width('100%').padding({ top: 6 })
           }
           this.handoffOutgoingBanner()
-          if (!this.browserActivityAnchor && this.activeBrowserStatus?.available && this.activeBrowserStatus.status !== 'ended'
-            && (!this.activeBrowserStatus.runId || !this.chat.runId || this.activeBrowserStatus.runId === this.chat.runId)) {
-            this.browserActivityCard()
+          if (this.chat.browserInputForms.length > 0 || this.chat.browserTakeovers.length > 0) {
+            Column({ space: 8 }) {
+              Repeat<XopcBrowserInputFormView>(this.chat.browserInputForms)
+                .each((entry: RepeatItem<XopcBrowserInputFormView>) => {
+                  XopcBrowserInputCard({
+                    form: entry.item,
+                    chat: this.chat,
+                    zh: this.generatedMediaChinese,
+                    onBeforeOpenSheet: (): void => { this.dismissComposer(); },
+                  })
+                })
+                .key((item: XopcBrowserInputFormView): string => item.formId)
+              Repeat<XopcBrowserTakeoverView>(this.chat.browserTakeovers)
+                .each((entry: RepeatItem<XopcBrowserTakeoverView>) => {
+                  XopcBrowserTakeoverCard({
+                    takeover: entry.item,
+                    chat: this.chat,
+                    browserLive: this.browserLive,
+                    zh: this.generatedMediaChinese,
+                    onBeforeOpen: (): void => { this.dismissComposer(); },
+                  })
+                })
+                .key((item: XopcBrowserTakeoverView): string => item.assistanceId)
+            }.width('100%').padding({ top: 8 })
           }
           if (this.nextTurnPrompt) {
             this.nextTurnSuggestionButton()
@@ -3686,10 +3672,9 @@ export struct XopcChatView {
       .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
         this.onMessageScrollSource(source);
       })
-      .onDidScroll((offset: number, state: ScrollState): void => { this.onMessageScroll(offset, state); this.updateMusicPin(); this.updateBrowserPin(); })
+      .onDidScroll((offset: number, state: ScrollState): void => { this.onMessageScroll(offset, state); this.updateMusicPin(); })
       .onScrollStop((): void => {
         this.updateMusicPin();
-        this.updateBrowserPin();
         const userScrolled = this.messageScrollFromUser;
         this.messageScrollFromUser = false;
         if (this.jumpingToBottom) {
@@ -4649,36 +4634,6 @@ export struct XopcChatView {
         .width('100%').justifyContent(FlexAlign.Center)
         .margin({ top: Math.max(this.chatHeaderHeight, this.showConnectionBanner ? this.connectionBannerHeight : 0) + 4 })
         .onAreaChange((_previous: Area, current: Area): void => { this.stickyMusicHeight = Number(current.height); })
-        .hitTestBehavior(HitTestMode.Transparent)
-    }
-    if (this.pinActiveBrowser && this.activeBrowserStatus) {
-      Row() {
-        XopcFloatingBrowserBar({
-          status: this.activeBrowserStatus,
-          busy: this.browserLive.busyAction !== '',
-          onOpen: (): void => {
-            this.dismissComposer();
-            void this.browserLive.openWatch(this.chat.selectedId);
-          },
-          onTakeover: (): void => {
-            this.dismissComposer();
-            void this.browserLive.startTakeover(this.chat.selectedId, this.activeBrowserStatus);
-          },
-          onHandback: (): void => {
-            void this.browserLive.resumeFromCard(this.chat.selectedId, this.activeBrowserStatus);
-          },
-          onStopTask: (): void => {
-            void this.browserLive.stopTask(this.chat.selectedId, this.activeBrowserStatus);
-          }
-        })
-      }
-        .width('100%')
-        .padding({ left: 12, right: 12 })
-        .margin({
-          top: Math.max(this.chatHeaderHeight, this.showConnectionBanner ? this.connectionBannerHeight : 0)
-            + 4
-            + (this.pinPlayingMusic ? this.stickyMusicHeight + 4 : 0)
-        })
         .hitTestBehavior(HitTestMode.Transparent)
     }
     if (this.searchOpen) { this.messageSearchSheet() }

@@ -37,14 +37,13 @@ describe('browserLiveCoordinate', () => {
     expect(parseBrowserLiveStatus({ ...status, privacyPaused: true })?.vaultOrigin).toBeUndefined();
   });
 
-  it('parses assistanceVaultAvailable and assistanceFormHints for chat-first login', () => {
+  it('parses assistanceFormHints for takeover workbench login hints', () => {
     const parsed = parseBrowserLiveStatus({
       available: true,
       mode: 'extension',
       status: 'needs_user',
       assistanceId: 'wait-12306',
       assistanceCategory: 'login',
-      assistanceVaultAvailable: true,
       assistanceFormHints: {
         hasPasswordInput: true,
         hasOtpInput: false,
@@ -52,7 +51,6 @@ describe('browserLiveCoordinate', () => {
       },
       url: 'https://kyfw.12306.cn/otn/leftTicket/init',
     });
-    expect(parsed?.assistanceVaultAvailable).toBe(true);
     expect(parsed?.assistanceFormHints).toEqual({
       hasPasswordInput: true,
       hasOtpInput: false,

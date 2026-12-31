@@ -56,13 +56,6 @@ extension AssistantState {
         isSending || runID != nil
     }
 
-    nonisolated static func browserActivityMessageID(in messages: [TimelineMessage], runID: String?) -> String? {
-        guard let runID, !runID.isEmpty else { return nil }
-        let anchor = messages.last { $0.role == "assistant" && $0.turnId == runID && $0.isVisibleInTimeline }
-            ?? messages.last { $0.role == "user" && $0.turnId == runID }
-        return anchor?.scrollID
-    }
-
     // swiftlint:disable:next function_body_length
     nonisolated static func timeline(from messages: [WireMessage], previous: [TimelineMessage] = []) -> [TimelineMessage] {
         let retained = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })

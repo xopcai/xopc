@@ -95,6 +95,10 @@ extension DeviceEndpointHost {
         try await subscribeToSharedTopic("sessions", conversationID: conversationID)
     }
 
+    func subscribeToBrowserInteractions(conversationID: String) async throws -> AsyncThrowingStream<RunStreamEvent, Error> {
+        try await subscribeToSharedTopic("session:\(conversationID)", conversationID: nil, fromLive: true)
+    }
+
     func subscribeToSessionUpdates() async throws -> AsyncThrowingStream<RunStreamEvent, Error> {
         try await subscribeToSharedTopic("sessions", conversationID: nil)
     }

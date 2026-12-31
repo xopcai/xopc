@@ -1,5 +1,7 @@
 package ai.xopc.mobile.ui.main
 
+import ai.xopc.mobile.gateway.parseBrowserInputFormView
+import ai.xopc.mobile.gateway.parseBrowserTakeoverView
 import ai.xopc.mobile.gateway.loadDesktopChatTarget
 import ai.xopc.mobile.gateway.loadDeviceConnections
 import ai.xopc.mobile.gateway.setDeviceCapability
@@ -114,6 +116,10 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal var secretRequestJob: Job? = null
   internal var secretRequestPollJob: Job? = null
   internal var secretRequestRevision: Int = 0
+  internal var browserInteractionJob: Job? = null
+  internal var browserInteractionPollJob: Job? = null
+  internal var browserInteractionRevision: Int = 0
+  internal var subscribedBrowserSessionTopic: String? = null
   internal val connectionWaitRepository = ConnectionWaitRepository(session)
   internal val progressRepository = ProgressRepository(session)
   internal val automationRepository = AutomationRepository(session)
@@ -253,6 +259,29 @@ class GatewayViewModel internal constructor(application: Application, internal v
       }
     }
     viewModelScope.launch { drainOutbox() }
+    viewModelScope.launch {
+      realtime.browserInputFormEvents.collect { data ->
+        parseBrowserInputFormView(data)?.let(::applyBrowserInputFormUpdate)
+      }
+    }
+    viewModelScope.launch {
+      realtime.browserTakeoverEvents.collect { data ->
+        parseBrowserTakeoverView(data)?.let(::applyBrowserTakeoverUpdate)
+      }
+    }
+    viewModelScope.launch {
+      mutableState.map { Pair(it.selectedConversationId, it.localChatDraft) }
+        .distinctUntilChanged()
+        .collect { (cid, isDraft) ->
+          val nextTopic = if (!cid.isNullOrBlank() && !isDraft) "session:$cid" else null
+          val prevTopic = subscribedBrowserSessionTopic
+          if (prevTopic != nextTopic) {
+            if (prevTopic != null) realtime.unsubscribeExtraTopic(prevTopic)
+            subscribedBrowserSessionTopic = nextTopic
+            if (nextTopic != null) realtime.subscribeExtraTopic(nextTopic)
+          }
+        }
+    }
     viewModelScope.launch {
       var retryMs = 2_000L
       mutableState.map { state ->
@@ -676,6 +705,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
     refreshClarification()
     refreshSecretRequests()
+    refreshBrowserInteractions()
     refreshChatSchedule(id)
   }
 
@@ -773,6 +803,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
               refreshRunState(id)
               refreshClarification()
               refreshSecretRequests()
+              refreshBrowserInteractions()
               refreshChatSchedule(id)
             }
           } else if (topic == "gateway") {
@@ -784,6 +815,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
             }
             if (mutableState.value.selectedConversationId != null) {
               refreshSecretRequests()
+              refreshBrowserInteractions()
             }
           } else if (topic.startsWith("run:")) {
             val current = mutableState.value
@@ -794,6 +826,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
                 refreshRunState(id)
                 refreshClarification()
                 refreshSecretRequests()
+                refreshBrowserInteractions()
               }
             }
           }
@@ -983,6 +1016,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
         refreshSelectedHistory(current.selectedConversationId)
         refreshRunState(current.selectedConversationId)
         refreshSecretRequests()
+        refreshBrowserInteractions()
         return true
       }
       "assistant_message_end" -> {
@@ -1059,12 +1093,18 @@ class GatewayViewModel internal constructor(application: Application, internal v
       }
     }
     val readers = listOf(searchJob, recentConversationsJob, sidebarRefreshDebounceJob, historyJob, desktopTargetJob, olderHistoryJob, runStateJob, modelJob, agentJob,
-      contextJob, contextPanelJob, connectionWaitJob, clarificationJob, secretRequestJob, secretRequestPollJob, referenceJob, suggestionJob,
+      contextJob, contextPanelJob, connectionWaitJob, clarificationJob, secretRequestJob, secretRequestPollJob,
+      browserInteractionJob, browserInteractionPollJob, referenceJob, suggestionJob,
       progressJob, progressMoreJob, progressDetailJob, progressCommandJob, progressEditJob,
       projectsJob, projectDetailJob, automationJob, notesJob, sharesJob, noteDetailJob, noteHistoryJob,
       noteSnapshotJob, noteRestoreJob, assistantJob, deleteJob)
     clarificationAttempt = null
     secretRequestRevision++
+    browserInteractionRevision++
+    subscribedBrowserSessionTopic?.let { topic ->
+      realtime.unsubscribeExtraTopic(topic)
+      subscribedBrowserSessionTopic = null
+    }
     readers.forEach { it?.cancel() }
     kotlinx.coroutines.withTimeoutOrNull(2_000L) {
       readers.forEach { it?.join() }
@@ -1662,6 +1702,9 @@ class GatewayViewModel internal constructor(application: Application, internal v
     secretRequestJob?.cancel()
     secretRequestPollJob?.cancel()
     secretRequestRevision++
+    browserInteractionJob?.cancel()
+    browserInteractionPollJob?.cancel()
+    browserInteractionRevision++
     chatScheduleJob?.cancel()
     chatScheduleRevision++
     referenceJob?.cancel()
@@ -1693,6 +1736,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
       projectChatOriginId = projectChatOriginId ?: it.projectChatOriginId.takeIf { taskId != null || automationConfiguration },
       clarification = cached?.clarification, clarificationBusy = false, clarificationError = null,
       secretRequests = cached?.secretRequests.orEmpty(), secretRequestBusy = false, secretRequestError = null,
+      browserInputForms = cached?.browserInputForms.orEmpty(), browserTakeovers = cached?.browserTakeovers.orEmpty(),
       chatScheduleState = cached?.chatScheduleState, chatScheduleBusy = false,
       taskScopeLoading = taskId == null && !hasCachedContent && !isKnownLocalDraft,
       messages = cached?.messages.orEmpty(),
@@ -1852,6 +1896,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
           if (revision == historyRevision) refreshConnectionWait()
           if (revision == historyRevision) refreshClarification()
           if (revision == historyRevision) refreshSecretRequests()
+          if (revision == historyRevision) refreshBrowserInteractions()
           if (revision == historyRevision) refreshChatSchedule(id)
         }
       } catch (error: CancellationException) {
@@ -2104,8 +2149,10 @@ class GatewayViewModel internal constructor(application: Application, internal v
           if (runId != previousRunId) {
             refreshSelectedHistory(id)
             refreshSecretRequests()
+            refreshBrowserInteractions()
           } else {
             syncSecretRequestPolling()
+            syncBrowserInteractionPolling()
           }
         }
       } catch (error: CancellationException) {
@@ -2839,6 +2886,9 @@ class GatewayViewModel internal constructor(application: Application, internal v
           secretRequestJob?.cancel()
           secretRequestPollJob?.cancel()
           secretRequestRevision++
+          browserInteractionJob?.cancel()
+          browserInteractionPollJob?.cancel()
+          browserInteractionRevision++
           contextRevision++
           realtime.watchRun(null)
           mutableState.update { it.copy(selectedConversationId = null, messages = emptyList(), draftText = "",
@@ -2846,6 +2896,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
             activeRunId = null, liveMessages = emptyList(), pendingInput = null,
             clarification = null, clarificationBusy = false, clarificationError = null,
             secretRequests = emptyList(), secretRequestBusy = false, secretRequestError = null,
+            browserInputForms = emptyList(), browserTakeovers = emptyList(),
             runProgress = AssistantRunProgress(),
             models = emptyList(), selectedModelId = "", agents = emptyList(), agentAvatars = emptyMap(), selectedAgentId = "",
             context = null, contextLoading = false, taskWelcome = null, projectWelcome = null,
@@ -3273,6 +3324,9 @@ class GatewayViewModel internal constructor(application: Application, internal v
       secretRequestJob?.cancel()
       secretRequestPollJob?.cancel()
       secretRequestRevision++
+      browserInteractionJob?.cancel()
+      browserInteractionPollJob?.cancel()
+      browserInteractionRevision++
       chatScheduleJob?.cancel()
       chatScheduleRevision++
       historyRevision++
@@ -3314,7 +3368,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
         draftText = "", draftRefs = emptyList(), draftAttachments = emptyList(), draftReplyTo = null,
         historyLoading = false, activeRunId = null, liveMessages = emptyList(), clarification = null,
         clarificationBusy = false, clarificationError = null, secretRequests = emptyList(),
-        secretRequestBusy = false, secretRequestError = null, runProgress = AssistantRunProgress(),
+        secretRequestBusy = false, secretRequestError = null,
+        browserInputForms = emptyList(), browserTakeovers = emptyList(), runProgress = AssistantRunProgress(),
         pendingInput = null, models = emptyList(), selectedModelId = "", agents = emptyList(), agentAvatars = emptyMap(),
         selectedAgentId = "", context = null, contextLoading = false, taskWelcome = null, projectWelcome = null)
     }
@@ -3843,6 +3898,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
                 }
                 refreshSelectedHistory(id)
                 refreshSecretRequests()
+                refreshBrowserInteractions()
                 return@launch
               }
             }

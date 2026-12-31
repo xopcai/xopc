@@ -517,16 +517,7 @@ describe('ManagedBrowserLiveRuntime', () => {
     }
   });
 
-  it('engages markProtectedValues on both takeover and in-chat assistance vault fills', async () => {
-    const { mkdtempSync, rmSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
-    const { join } = await import('node:path');
-    const { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } = await import('../../storage/sqlite/connection.js');
-    const { createConversation } = await import('../../storage/sqlite/conversation-repository.js');
-    const dir = mkdtempSync(join(tmpdir(), 'xopc-managed-live-protect-'));
-    resetXopcDatabaseSingletonForTest();
-    openXopcDatabase(join(dir, 'test.db'));
-    const conv = createConversation({ agentId: 'main', channel: 'webchat', chatId: 'protect-test' });
+  it('engages markProtectedValues on takeover vault credential and TOTP fills', async () => {
     const f = createFixture();
     const markProtectedValues = vi.fn();
     const fillCredentials = vi.fn(async () => ({ filledUsername: true, filledPassword: true }));
@@ -547,33 +538,24 @@ describe('ManagedBrowserLiveRuntime', () => {
       resumeBrowserAssistance: f.resumeBrowserAssistance,
     });
     try {
-      rt.setSource(conv.key, {
+      rt.setSource('conv-prot', {
         browserSessionId: 'browser-sess-prot',
         handle,
         url: 'https://portal.example.test/login',
         title: 'Sign in',
       });
-      const wait = requireBrowserAssistance(conv.key, 'run-prot-1', 'tc-prot-1', {
-        browserSessionId: 'browser-sess-prot',
-        category: 'login',
-        reason: 'Sign in required',
-        url: 'https://portal.example.test/login',
-        title: 'Sign in',
-      });
-      await rt.fillAssistanceVaultCredentials(conv.key, wait.id, 'https://portal.example.test', {
+      const lease = await rt.takeover('conv-prot', { actorKey: 'owner:c1', principalId: 'owner', deviceName: 'Desktop' }, 'browser-sess-prot');
+      await rt.fillVaultCredentials('conv-prot', 'owner:c1', lease.controlEpoch, 'https://portal.example.test', {
         username: 'alice@example.com',
         password: 'SuperSecretPassword!',
       });
-      expect(markProtectedValues).toHaveBeenCalledWith(conv.key, ['SuperSecretPassword!', 'alice@example.com']);
+      expect(markProtectedValues).toHaveBeenCalledWith('conv-prot', ['SuperSecretPassword!', 'alice@example.com']);
 
-      await rt.fillAssistanceVaultTotp(conv.key, wait.id, 'https://portal.example.test', '654321');
-      expect(markProtectedValues).toHaveBeenCalledWith(conv.key, ['654321']);
+      await rt.fillVaultTotp('conv-prot', 'owner:c1', lease.controlEpoch, 'https://portal.example.test', '654321');
+      expect(markProtectedValues).toHaveBeenCalledWith('conv-prot', ['654321']);
     } finally {
       rt.close();
       f.runtime.close();
-      closeXopcDatabase();
-      resetXopcDatabaseSingletonForTest();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

@@ -1074,8 +1074,12 @@ export class BrowserVaultService {
         const bPref = b.owner === prefer ? 0 : 1;
         if (aPref !== bPref) return aPref - bPref;
       } else if (!options?.forSomeoneElse) {
-        const aSelf = a.owner === '我' || a.owner?.toLowerCase() === 'me' || a.owner?.toLowerCase() === 'self' ? 0 : 1;
-        const bSelf = b.owner === '我' || b.owner?.toLowerCase() === 'me' || b.owner?.toLowerCase() === 'self' ? 0 : 1;
+        const isSelfOwner = (owner?: string) => {
+          const normalized = owner?.trim().toLowerCase();
+          return !normalized || normalized === '我' || normalized === '本人' || normalized === 'me' || normalized === 'self';
+        };
+        const aSelf = isSelfOwner(a.owner) ? 0 : 1;
+        const bSelf = isSelfOwner(b.owner) ? 0 : 1;
         if (aSelf !== bSelf) return aSelf - bSelf;
       }
       return (b.lastUsedAt ?? b.updatedAt) - (a.lastUsedAt ?? a.updatedAt);
