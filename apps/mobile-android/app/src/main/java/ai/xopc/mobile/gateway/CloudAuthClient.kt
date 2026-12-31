@@ -379,11 +379,12 @@ class CloudAuthClient(
     if (!err.isNullOrBlank()) {
       throw CloudAuthException(400, "OAUTH_ERROR", err)
     }
-    if (!expectedState.isNullOrBlank()) {
-      val returnedState = query["state"]
-      if (returnedState != expectedState) {
-        throw CloudAuthException(400, "STATE_MISMATCH", "OAuth state mismatch")
-      }
+    if (expectedState.isNullOrBlank()) {
+      throw CloudAuthException(400, "STATE_MISMATCH", "Missing expected OAuth state")
+    }
+    val returnedState = query["state"]
+    if (returnedState != expectedState) {
+      throw CloudAuthException(400, "STATE_MISMATCH", "OAuth state mismatch")
     }
     val code = query["code"]
     if (!code.isNullOrBlank()) {
@@ -402,22 +403,6 @@ class CloudAuthClient(
         "/api/cloud/mobile/auth/oauth-exchange",
         "POST",
         body,
-      )
-      if (res.status !in 200..299) throw parseCloudError(res)
-      return parseTokens(JSONObject(res.body))
-    }
-    val sessionToken = query["sessionToken"] ?: query["session_token"] ?: query["cookie"]
-    if (!sessionToken.isNullOrBlank()) {
-      val cookieHeader = if (sessionToken.contains("=")) sessionToken else "__Secure-xopc.session_token=$sessionToken"
-      val body = JSONObject().put("clientKind", CLOUD_CLIENT_KIND).apply {
-        deviceName?.trim()?.takeIf(String::isNotEmpty)?.let { put("deviceName", it.take(80)) }
-      }.toString()
-      val res = execute(
-        cleanOrigin,
-        "/api/cloud/mobile/auth/session-token",
-        "POST",
-        body,
-        mapOf("Cookie" to cookieHeader),
       )
       if (res.status !in 200..299) throw parseCloudError(res)
       return parseTokens(JSONObject(res.body))

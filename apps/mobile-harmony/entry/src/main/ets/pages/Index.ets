@@ -166,7 +166,7 @@ struct XopcIndex {
   @Monitor('connection.gatewayPage', 'connection.gatewayAddMode')
   onGatewayPageChanged(): void {
     if (this.connection.gatewayPage === 'add') {
-      this.invitation = '';
+      this.invitation = this.connection.consumePendingExternalLink();
       this.cloudOtpSent = false;
       this.cloudOtp = '';
       this.pendingSocialProvider = '';

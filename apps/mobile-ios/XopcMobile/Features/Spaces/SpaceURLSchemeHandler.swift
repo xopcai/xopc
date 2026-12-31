@@ -8,28 +8,49 @@ final class SpaceURLSchemeHandler: NSObject, WKURLSchemeHandler {
 
     private let scope: String
     private let cache: SpaceBundleCache
+    private var allowedExtensionID: String
+    private var allowedReleaseID: String
     private var activeTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-    init(scope: String, cache: SpaceBundleCache = .shared) {
+    init(
+        scope: String,
+        allowedExtensionID: String,
+        allowedReleaseID: String,
+        cache: SpaceBundleCache = .shared
+    ) {
         self.scope = scope
+        self.allowedExtensionID = allowedExtensionID
+        self.allowedReleaseID = allowedReleaseID
         self.cache = cache
+    }
+
+    func updateAllowedSpace(extensionID: String, releaseID: String) {
+        allowedExtensionID = extensionID
+        allowedReleaseID = releaseID
+    }
+
+    func isAllowedSpaceURL(_ url: URL) -> Bool {
+        guard url.scheme == Self.scheme,
+              let extensionID = url.host,
+              !extensionID.isEmpty,
+              extensionID == allowedExtensionID
+        else {
+            return false
+        }
+        let segments = url.pathComponents.filter { $0 != "/" }
+        return segments.count >= 2 && segments[0] == allowedReleaseID
     }
 
     func webView(_: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url,
-              url.scheme == Self.scheme,
-              let extensionID = url.host,
-              !extensionID.isEmpty
+              isAllowedSpaceURL(url),
+              let extensionID = url.host
         else {
-            urlSchemeTask.didFailWithError(URLError(.badURL))
+            urlSchemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
             return
         }
 
         let segments = url.pathComponents.filter { $0 != "/" }
-        guard segments.count >= 2 else {
-            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
-            return
-        }
         let releaseID = segments[0]
         let relativePath = segments.dropFirst().joined(separator: "/")
         let taskID = ObjectIdentifier(urlSchemeTask as AnyObject)

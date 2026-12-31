@@ -1020,8 +1020,10 @@ struct GatewayProfileEditor: View {
             if !didApplyInitialState {
                 didApplyInitialState = true
                 if let initialLink, !initialLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    link = initialLink
-                    connect()
+                    // Never auto-pair on an externally received Universal Link / deep link;
+                    // prefill the manual entry sheet so the user explicitly reviews and confirms.
+                    link = initialLink.trimmingCharacters(in: .whitespacesAndNewlines)
+                    showingManualEntry = true
                     return
                 }
                 if startInManualEntry {

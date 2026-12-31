@@ -12,8 +12,22 @@ struct SpaceWebView: UIViewRepresentable {
     let reloadToken: Int
     var findInPage = ""
 
+    private static func spaceIdentity(from url: URL) -> (extensionID: String, releaseID: String) {
+        let extensionID = url.host ?? ""
+        let releaseID = url.pathComponents.filter { $0 != "/" }.first ?? ""
+        return (extensionID, releaseID)
+    }
+
     func makeCoordinator() -> Coordinator {
-        Coordinator(bridge: bridge, schemeHandler: SpaceURLSchemeHandler(scope: accountScope))
+        let identity = Self.spaceIdentity(from: entryURL)
+        return Coordinator(
+            bridge: bridge,
+            schemeHandler: SpaceURLSchemeHandler(
+                scope: accountScope,
+                allowedExtensionID: identity.extensionID,
+                allowedReleaseID: identity.releaseID
+            )
+        )
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -60,6 +74,11 @@ struct SpaceWebView: UIViewRepresentable {
             bridge.pushEnvironmentUpdate()
         }
         if context.coordinator.lastLoadedURL != entryURL || context.coordinator.lastReloadToken != reloadToken {
+            let identity = Self.spaceIdentity(from: entryURL)
+            context.coordinator.schemeHandler.updateAllowedSpace(
+                extensionID: identity.extensionID,
+                releaseID: identity.releaseID
+            )
             context.coordinator.lastLoadedURL = entryURL
             context.coordinator.lastReloadToken = reloadToken
             webView.load(URLRequest(url: entryURL))
@@ -119,8 +138,12 @@ struct SpaceWebView: UIViewRepresentable {
                 decisionHandler(.cancel)
                 return
             }
-            if url.scheme == SpaceURLSchemeHandler.scheme || url.scheme == "about" {
+            if schemeHandler.isAllowedSpaceURL(url) || url.scheme == "about" {
                 decisionHandler(.allow)
+                return
+            }
+            if url.scheme == SpaceURLSchemeHandler.scheme {
+                decisionHandler(.cancel)
                 return
             }
             if navigationAction.navigationType == .linkActivated,

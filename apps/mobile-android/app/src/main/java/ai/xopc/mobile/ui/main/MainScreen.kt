@@ -85,6 +85,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
@@ -92,6 +93,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -2634,6 +2636,7 @@ private class MainContentScope(
       }
     },
   )
+  var pendingExternalPairingLink by remember { mutableStateOf<String?>(null) }
   MainShortcutEffect(
     isPaired = isPaired,
     navState = navState,
@@ -2647,12 +2650,47 @@ private class MainContentScope(
     },
     onOpenNewChat = { openNewOrdinaryDraft() },
     onExternalPairingLink = { link ->
-      if (isPaired && topRoute != MobileRoute.Settings("add")) {
-        navState.push(MobileRoute.Settings("add"))
+      val trimmed = link.trim()
+      if (trimmed.isNotEmpty()) {
+        pendingExternalPairingLink = trimmed
       }
-      onPair(link)
     },
   )
+  pendingExternalPairingLink?.let { externalLink ->
+    val displayTarget = remember(externalLink) {
+      runCatching {
+        val parsed = Uri.parse(externalLink)
+        parsed.host?.takeIf(String::isNotBlank) ?: externalLink.take(120)
+      }.getOrElse { externalLink.take(120) }
+    }
+    AlertDialog(
+      onDismissRequest = { pendingExternalPairingLink = null },
+      title = { Text("Connect to Gateway?") },
+      text = {
+        Text(
+          "An external link requested pairing with a Gateway ($displayTarget). Only continue if you trust this link.",
+        )
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            pendingExternalPairingLink = null
+            if (isPaired && topRoute != MobileRoute.Settings("add")) {
+              navState.push(MobileRoute.Settings("add"))
+            }
+            onPair(externalLink)
+          },
+        ) {
+          Text("Connect")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingExternalPairingLink = null }) {
+          Text("Cancel")
+        }
+      },
+    )
+  }
   val unreadSwipeController = rememberUnreadSwipeClearController()
   MainUnreadSwipeCleanupEffect(
     controller = unreadSwipeController,

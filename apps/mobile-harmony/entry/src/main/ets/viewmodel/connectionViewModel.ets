@@ -27,6 +27,7 @@ export class XopcConnectionViewModel {
   @Trace activeRouteId: string = '';
   @Trace switchingGatewayId: string = '';
   @Trace probes: XopcGatewayProbeState[] = [];
+  private pendingExternalLink: string = '';
   private probeGeneration: number = 0;
 
   probeState(gatewayId: string): XopcGatewayProbeState | undefined {
@@ -98,10 +99,17 @@ export class XopcConnectionViewModel {
   openExternalPairingLink(link: string): void {
     const trimmed = link.trim();
     if (!trimmed) return;
-    this.gatewayAddMode = 'self-hosted';
+    // Never auto-pair on an external deep link; prefill paste-link mode so the user confirms explicitly.
+    this.pendingExternalLink = trimmed;
+    this.gatewayAddMode = 'paste-link';
     this.gatewayPage = 'add';
     this.errorMessage = '';
-    void this.connect(trimmed);
+  }
+
+  consumePendingExternalLink(): string {
+    const link = this.pendingExternalLink;
+    this.pendingExternalLink = '';
+    return link;
   }
 
   async activate(gatewayId: string): Promise<void> {

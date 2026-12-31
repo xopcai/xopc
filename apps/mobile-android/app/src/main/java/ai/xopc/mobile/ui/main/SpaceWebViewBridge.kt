@@ -612,6 +612,7 @@ internal fun SpaceWebView(
 ) {
   val query = findInPage.trim()
   val currentQuery by rememberUpdatedState(query)
+  val currentEntryUrl by rememberUpdatedState(entryUrl)
   val lastLoaded = remember { arrayOf("", "0") }
   DisposableEffect(bridge) {
     onDispose {
@@ -632,6 +633,13 @@ internal fun SpaceWebView(
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         addJavascriptInterface(bridge, SpaceNativeBridge.JS_INTERFACE_NAME)
         webViewClient = object : WebViewClient() {
+          private fun activeSpaceScope(): Pair<String, String>? {
+            val active = runCatching { Uri.parse(currentEntryUrl) }.getOrNull() ?: return null
+            val activeHost = active.host?.takeIf { it.endsWith(SPACE_VIRTUAL_HOST_SUFFIX) } ?: return null
+            val activeRelease = active.pathSegments.firstOrNull()?.takeIf(String::isNotBlank) ?: return null
+            return activeHost to activeRelease
+          }
+
           override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             view?.evaluateJavascript(SpaceNativeBridge.INJECTION_SCRIPT, null)
           }
@@ -648,13 +656,22 @@ internal fun SpaceWebView(
           ): WebResourceResponse? {
             val uri = request?.url ?: return null
             val host = uri.host ?: return null
-            if (!host.endsWith(SPACE_VIRTUAL_HOST_SUFFIX)) {
+            val expected = activeSpaceScope()
+            if (
+              uri.scheme != "https"
+              || !host.endsWith(SPACE_VIRTUAL_HOST_SUFFIX)
+              || expected == null
+              || host != expected.first
+            ) {
               return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
             }
             val extensionId = host.removeSuffix(SPACE_VIRTUAL_HOST_SUFFIX)
             val segments = uri.pathSegments
             if (segments.size < 2) return null
             val releaseId = segments[0]
+            if (releaseId != expected.second) {
+              return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            }
             val relPath = segments.drop(1).joinToString("/")
             val asset = bundleCache.readAsset(accountScope, extensionId, releaseId, relPath)
               ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
@@ -674,7 +691,16 @@ internal fun SpaceWebView(
           override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
             val uri = request?.url ?: return true
             val host = uri.host.orEmpty()
-            if (host.endsWith(SPACE_VIRTUAL_HOST_SUFFIX)) return false
+            val expected = activeSpaceScope()
+            if (
+              uri.scheme == "https"
+              && expected != null
+              && host == expected.first
+              && uri.pathSegments.firstOrNull() == expected.second
+            ) {
+              return false
+            }
+            if (host.endsWith(SPACE_VIRTUAL_HOST_SUFFIX)) return true
             if (uri.scheme == "https" || uri.scheme == "http") {
               runCatching {
                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri.toString())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

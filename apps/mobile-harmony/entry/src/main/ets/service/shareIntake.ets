@@ -214,12 +214,33 @@ export class XopcShareIntake {
   async receiveFile(directory: string, uri: string): Promise<void> {
     let path: string = '';
     try {
-      const file = await fs.open(uri, fs.OpenMode.READ_ONLY);
+      const parsedUri = new fileUri.FileUri(uri);
+      const rawPath = parsedUri.path || '';
+      if (!rawPath) throw new Error('Invalid file URI');
+      const canonical = await fs.realpath(rawPath);
+      const normalizedDir = directory.replace(/\/+$/, '');
+      const sandboxBase = normalizedDir.replace(/\/files$/, '');
+      if (
+        canonical === normalizedDir
+        || canonical.startsWith(normalizedDir + '/')
+        || (sandboxBase && (canonical === sandboxBase || canonical.startsWith(sandboxBase + '/')))
+        || canonical.startsWith('/data/storage/el1/base/')
+        || canonical.startsWith('/data/storage/el2/base/')
+      ) {
+        throw new Error('Blocked access to app-private sandbox file');
+      }
+      const preStat = await fs.stat(canonical);
+      if (!preStat.isFile()) {
+        throw new Error('Shared URI must reference a regular file');
+      }
+      const file = await fs.open(canonical, fs.OpenMode.READ_ONLY);
       let attachment: XopcIncomingShareAttachment;
       try {
-        const size = (await fs.stat(file.fd)).size;
+        const fileStat = await fs.stat(file.fd);
+        if (!fileStat.isFile()) throw new Error('Shared URI must reference a regular file');
+        const size = fileStat.size;
         if (size <= 0 || size > 20 * 1024 * 1024) throw new Error('File must be between 1 byte and 20 MB');
-        const name = (new fileUri.FileUri(uri).name || 'attachment').replace(/[\\/]/g, '_');
+        const name = (parsedUri.name || 'attachment').replace(/[\\/]/g, '_');
         path = directory + '/share-' + util.generateRandomUUID() + '-' + name;
         const target = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
         try { await fs.copyFile(file.fd, target.fd); } finally { await fs.close(target); }

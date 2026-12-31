@@ -781,13 +781,18 @@ class GatewaySession internal constructor(
       current
     }
     val pending = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
-    val provider = pending?.optString("provider")?.takeIf(String::isNotBlank)
-      ?: providerHint?.trim()?.takeIf(String::isNotEmpty)
+    val createdAt = pending?.optLong("createdAtMs", 0L) ?: 0L
+    val isFresh = createdAt > 0L && System.currentTimeMillis() - createdAt <= 10 * 60_000L
+    if (pending == null || !isFresh) {
+      throw CloudAuthException(400, "STATE_EXPIRED", "OAuth sign-in session expired or missing")
+    }
+    val provider = pending.optString("provider").takeIf(String::isNotBlank)
       ?: throw CloudAuthException(400, "INVALID_CALLBACK", "Missing OAuth provider")
-    val expectedState = pending?.optString("state")?.takeIf(String::isNotBlank)
-    val codeVerifier = pending?.optString("codeVerifier")?.takeIf(String::isNotBlank)
-    val redirectUri = pending?.optString("redirectUri")?.takeIf(String::isNotBlank)
-    val origin = pending?.optString("origin")?.takeIf(String::isNotBlank) ?: DEFAULT_CLOUD_ORIGIN
+    val expectedState = pending.optString("state").takeIf(String::isNotBlank)
+      ?: throw CloudAuthException(400, "STATE_MISMATCH", "Missing expected OAuth state")
+    val codeVerifier = pending.optString("codeVerifier").takeIf(String::isNotBlank)
+    val redirectUri = pending.optString("redirectUri").takeIf(String::isNotBlank)
+    val origin = pending.optString("origin").takeIf(String::isNotBlank) ?: DEFAULT_CLOUD_ORIGIN
     return cloudAuth.completeSocialSignIn(
       origin = origin,
       provider = provider,

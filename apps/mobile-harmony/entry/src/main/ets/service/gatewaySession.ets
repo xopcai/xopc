@@ -396,15 +396,15 @@ export class XopcGatewaySession {
     }
     const createdAt = typeof pending?.['createdAtMs'] === 'number' ? (pending['createdAtMs'] as number) : 0;
     const isFresh = createdAt > 0 && Date.now() - createdAt <= 10 * 60 * 1000;
-    const storedProvider = isFresh && typeof pending?.['provider'] === 'string' ? (pending['provider'] as string) : '';
-    const provider = storedProvider || providerHint.trim();
-    if (!provider) {
-      throw new XopcCloudAuthError(400, 'INVALID_CALLBACK', 'Missing OAuth provider');
+    const storedProvider = isFresh && typeof pending?.['provider'] === 'string' ? (pending['provider'] as string).trim() : '';
+    const expectedState = isFresh && typeof pending?.['state'] === 'string' ? (pending['state'] as string).trim() : '';
+    if (!isFresh || !storedProvider || !expectedState) {
+      throw new XopcCloudAuthError(400, 'STATE_EXPIRED', 'OAuth sign-in session expired or missing');
     }
-    const expectedState = isFresh && typeof pending?.['state'] === 'string' ? (pending['state'] as string) : undefined;
-    const codeVerifier = isFresh && typeof pending?.['codeVerifier'] === 'string' ? (pending['codeVerifier'] as string) : undefined;
-    const redirectUri = isFresh && typeof pending?.['redirectUri'] === 'string' ? (pending['redirectUri'] as string) : undefined;
-    const origin = isFresh && typeof pending?.['origin'] === 'string' ? (pending['origin'] as string) : DEFAULT_CLOUD_ORIGIN;
+    const provider = storedProvider;
+    const codeVerifier = typeof pending?.['codeVerifier'] === 'string' ? (pending['codeVerifier'] as string) : undefined;
+    const redirectUri = typeof pending?.['redirectUri'] === 'string' ? (pending['redirectUri'] as string) : undefined;
+    const origin = typeof pending?.['origin'] === 'string' ? (pending['origin'] as string) : DEFAULT_CLOUD_ORIGIN;
     return this.cloudAuth.completeSocialSignIn(
       provider,
       callbackUri,

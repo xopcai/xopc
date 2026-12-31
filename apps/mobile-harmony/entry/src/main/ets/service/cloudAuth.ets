@@ -457,7 +457,7 @@ export class XopcCloudAuthClient {
     const err = query['error_description'] || query['error'];
     if (err) throw new XopcCloudAuthError(400, 'OAUTH_ERROR', err);
 
-    if (expectedState && query['state'] !== expectedState) {
+    if (!expectedState || query['state'] !== expectedState) {
       throw new XopcCloudAuthError(400, 'STATE_MISMATCH', 'OAuth state mismatch');
     }
 
@@ -476,25 +476,6 @@ export class XopcCloudAuthClient {
         '/api/cloud/mobile/auth/oauth-exchange',
         'POST',
         JSON.stringify(payload),
-      );
-      if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
-      return this.parseTokens(res.body);
-    }
-
-    const sessionToken = query['sessionToken'] || query['session_token'] || query['cookie'];
-    if (sessionToken) {
-      const cookieHeader = sessionToken.includes('=') ? sessionToken : '__Secure-xopc.session_token=' + sessionToken;
-      const res = await this.request(
-        cleanOrigin,
-        '/api/cloud/mobile/auth/session-token',
-        'POST',
-        JSON.stringify({
-          clientKind: CLOUD_CLIENT_KIND,
-          deviceName: deviceName.trim().slice(0, 80) || 'HarmonyOS',
-        }),
-        {
-          'Cookie': cookieHeader,
-        },
       );
       if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
       return this.parseTokens(res.body);
