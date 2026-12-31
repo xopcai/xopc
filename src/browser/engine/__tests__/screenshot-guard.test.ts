@@ -256,7 +256,7 @@ describe('browser key-page screenshot guardrails', () => {
         `,
       });
 
-      expect(outcome.ok).toBe(true);
+      expect(outcome.ok, outcome.error?.message).toBe(true);
       expect(outcome.savedScreenshots).toHaveLength(2);
       const val = outcome.value as {
         s1: { saved: boolean };
