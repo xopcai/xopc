@@ -181,11 +181,15 @@ actor XopcLinkTransport {
         }
     }
 
-    static func peerProxyPayload(for peer: P2pLinkInvitation) -> [String: String] {
-        [
+    static func peerProxyPayload(for peer: P2pLinkInvitation) -> [String: Any] {
+        var payload: [String: Any] = [
             "endpointId": peer.endpointId,
             "relayUrl": peer.relayUrl.absoluteString
         ]
+        if !peer.directAddrs.isEmpty {
+            payload["directAddrs"] = peer.directAddrs
+        }
+        return payload
     }
 
     private struct PeerProxyKey: Hashable, Sendable {
@@ -249,6 +253,7 @@ actor XopcLinkTransport {
     private var runtimes: [RuntimeKey: RuntimeEntry] = [:]
     private var startingRuntimes: [RuntimeKey: Task<RuntimeEntry, Error>] = [:]
     private var cachedProxies: [PeerProxyKey: XopcLinkPeerProxy] = [:]
+    private var cachedPeerDirectAddrs: [PeerProxyKey: [String]] = [:]
     private var pendingProxies: [PeerProxyKey: Task<XopcLinkPeerProxy, Error>] = [:]
     private var generation: UInt64 = 0
     private var pathMonitor: NWPathMonitor?
@@ -287,11 +292,25 @@ actor XopcLinkTransport {
         try await startRuntime(for: RuntimeKey(for: peer)).clientEndpointId
     }
 
+    /// Warms the Iroh runtime and peer loopback proxy in the background so QUIC connection
+    /// establishment and hole-punching begin before the first foreground request.
+    func prewarm(for peer: P2pLinkInvitation) async {
+        guard Self.isNativeAvailable else { return }
+        _ = try? await ensurePeerProxy(for: peer)
+    }
+
+    func isPeerWarm(for peer: P2pLinkInvitation) async -> Bool {
+        let key = RuntimeKey(for: peer)
+        let proxyKey = PeerProxyKey(runtimeKey: key, endpointId: peer.endpointId)
+        guard cachedProxies[proxyKey] != nil else { return false }
+        return await peerPathSnapshot(for: peer) != nil
+    }
+
     func ensurePeerProxy(for peer: P2pLinkInvitation) async throws -> XopcLinkPeerProxy {
         let key = RuntimeKey(for: peer)
         let entry = try await startRuntime(for: key)
         let proxyKey = PeerProxyKey(runtimeKey: key, endpointId: peer.endpointId)
-        if let proxy = cachedProxies[proxyKey] {
+        if let proxy = cachedProxies[proxyKey], cachedPeerDirectAddrs[proxyKey] == peer.directAddrs {
             return proxy
         }
         if let inflight = pendingProxies[proxyKey] {
@@ -308,6 +327,7 @@ actor XopcLinkTransport {
             guard generation == startGeneration, runtimes[key] != nil else { throw CancellationError() }
             try XopcLinkLoopback.register(proxy.localBaseURL, token: entry.localGuardToken)
             cachedProxies[proxyKey] = proxy
+            cachedPeerDirectAddrs[proxyKey] = peer.directAddrs
             return proxy
         #else
             throw XopcLinkTransportError.runtimeFailed("XopcLinkFFI is unavailable in this build")
@@ -351,6 +371,7 @@ actor XopcLinkTransport {
         pendingProxies.removeAll()
         let proxies = Array(cachedProxies.values)
         cachedProxies.removeAll()
+        cachedPeerDirectAddrs.removeAll()
         for proxy in proxies {
             XopcLinkLoopback.unregister(proxy.localBaseURL)
         }
@@ -427,6 +448,7 @@ extension XopcLinkTransport {
         }
         let matchingCached = cachedProxies.keys.filter { $0.endpointId == endpointId }
         for key in matchingCached {
+            cachedPeerDirectAddrs.removeValue(forKey: key)
             if let removed = cachedProxies.removeValue(forKey: key) {
                 XopcLinkLoopback.unregister(removed.localBaseURL)
             }
@@ -441,6 +463,7 @@ extension XopcLinkTransport {
         }
         for key in matchingKeys {
             pendingProxies.removeValue(forKey: key)?.cancel()
+            cachedPeerDirectAddrs.removeValue(forKey: key)
             if let removed = cachedProxies.removeValue(forKey: key) {
                 XopcLinkLoopback.unregister(removed.localBaseURL)
             }
@@ -453,7 +476,9 @@ extension XopcLinkTransport {
 
     func seedPeerProxyForTesting(_ proxy: XopcLinkPeerProxy, for peer: P2pLinkInvitation) throws {
         try XopcLinkLoopback.register(proxy.localBaseURL, token: proxy.localGuardToken)
-        cachedProxies[PeerProxyKey(runtimeKey: RuntimeKey(for: peer), endpointId: peer.endpointId)] = proxy
+        let key = PeerProxyKey(runtimeKey: RuntimeKey(for: peer), endpointId: peer.endpointId)
+        cachedProxies[key] = proxy
+        cachedPeerDirectAddrs[key] = peer.directAddrs
     }
 
     func handleSceneDidEnterBackground() {

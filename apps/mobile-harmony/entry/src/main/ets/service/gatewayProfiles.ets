@@ -84,6 +84,26 @@ export class XopcGatewayProfiles {
     return selected;
   }
 
+  async updateRoutes(gatewayId: string, routes: XopcRoute[]): Promise<XopcProfile> {
+    const current = this.catalog.profiles.find((item: XopcProfile): boolean => item.gatewayId === gatewayId);
+    if (!current) throw new Error('NOT_PAIRED');
+    const validated = validateRoutes(routes, true);
+    const activeRouteId = validated.some((r: XopcRoute): boolean => r.id === current.activeRouteId)
+      ? current.activeRouteId
+      : validated[0].id;
+    const updated: XopcProfile = {
+      gatewayId: current.gatewayId, name: current.name, gatewayPublicKey: current.gatewayPublicKey,
+      deviceId: current.deviceId, routes: validated, activeRouteId,
+      pinnedRoute: current.pinnedRoute, kind: current.kind, cloudEmail: current.cloudEmail
+    };
+    await this.commit({
+      profiles: this.catalog.profiles.map((profile: XopcProfile): XopcProfile =>
+        profile.gatewayId === gatewayId ? updated : profile),
+      activeGatewayId: this.catalog.activeGatewayId,
+    });
+    return updated;
+  }
+
   async rename(gatewayId: string, name: string): Promise<void> {
     const trimmed = name.trim().slice(0, 80);
     if (!trimmed) throw new Error('INVALID_GATEWAY_NAME');

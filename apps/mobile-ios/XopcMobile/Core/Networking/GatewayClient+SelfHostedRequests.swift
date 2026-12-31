@@ -33,7 +33,18 @@ extension GatewayClient {
                     continue
                 }
                 if Self.isTransientTransportError(error) {
-                    Task { await XopcNetBridge.shared.recordSample(rttMs: nil, failed: true) }
+                    let failedURL = state.request.url
+                    let profileID = configuration.localIdentity
+                    Task {
+                        if let failedURL, let profileID {
+                            let routeID = await MainActor.run {
+                                GatewayPairingService.shared.logicalRouteID(for: failedURL, profileID: profileID)
+                            }
+                            await XopcNetBridge.shared.recordRouteOutcome(routeID: routeID, failed: true)
+                        } else {
+                            await XopcNetBridge.shared.recordSample(rttMs: nil, failed: true)
+                        }
+                    }
                 }
                 throw GatewayClientError.transport
             }
@@ -52,9 +63,29 @@ extension GatewayClient {
 
     private func executeSelfHostedAttempt(_ signed: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let activeSession = sessionForRequest(signed)
+        let startedAt = Date()
         let (data, response) = try await activeSession.data(for: signed)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw GatewayClientError.invalidResponse
+        }
+        if let url = signed.url, let profileID = configuration.localIdentity {
+            let elapsedMs = max(1, Int64(Date().timeIntervalSince(startedAt) * 1000))
+            let totalBytes = Int64((signed.httpBody?.count ?? 0) + data.count)
+            Task {
+                let kind = await MainActor.run { GatewayPairingService.shared.routeKind(for: url, profileID: profileID) }
+                let p2pPath: XopcLinkPathKind? = if kind == "p2p" {
+                    await GatewayPairingService.shared.peerPathSnapshot(for: profileID)?.selectedKind
+                } else {
+                    nil
+                }
+                await XopcNetBridge.shared.recordTraffic(routeKind: kind, p2pPath: p2pPath, bytes: totalBytes)
+                if (200 ..< 500).contains(httpResponse.statusCode) {
+                    let routeID = await MainActor.run {
+                        GatewayPairingService.shared.logicalRouteID(for: url, profileID: profileID)
+                    }
+                    await XopcNetBridge.shared.recordRouteOutcome(routeID: routeID, rttMs: elapsedMs, failed: false)
+                }
+            }
         }
         return (data, httpResponse)
     }

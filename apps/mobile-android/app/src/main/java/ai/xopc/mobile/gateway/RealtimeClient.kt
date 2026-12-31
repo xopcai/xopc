@@ -221,7 +221,7 @@ internal interface RealtimeGatewayAdapter {
   fun currentProfile(): GatewayProfile?
   fun request(path: String, method: String = "GET", body: String = "", expectedGatewayId: String? = null): String
   fun requestWithOrigin(path: String, method: String, body: String, expectedGatewayId: String): RoutedGatewayResponse
-  fun raceHealthRoute(expectedGatewayId: String, staggerMs: Long = 300L): RoutedGatewayResponse =
+  fun raceHealthRoute(expectedGatewayId: String, staggerMs: Long? = null): RoutedGatewayResponse =
     requestWithOrigin("/api/health", "GET", "", expectedGatewayId)
   fun requestOnOrigin(
     origin: String,
@@ -249,7 +249,7 @@ private class SessionGatewayAdapter(private val gateway: GatewaySession, http: O
     gateway.request(path, method, body, expectedGatewayId = expectedGatewayId)
   override fun requestWithOrigin(path: String, method: String, body: String, expectedGatewayId: String): RoutedGatewayResponse =
     gateway.requestWithOrigin(path, method, body, expectedGatewayId = expectedGatewayId)
-  override fun raceHealthRoute(expectedGatewayId: String, staggerMs: Long): RoutedGatewayResponse =
+  override fun raceHealthRoute(expectedGatewayId: String, staggerMs: Long?): RoutedGatewayResponse =
     gateway.raceHealthRoute(expectedGatewayId = expectedGatewayId, staggerMs = staggerMs)
   override fun requestOnOrigin(
     origin: String,
@@ -905,7 +905,7 @@ internal class RealtimeClient internal constructor(
       if (failureCount > 1) {
         runCatching { hostGateway.selectBestRoute(forceFailover = true) }
       }
-      hostGateway.raceHealthRoute(profile.gatewayId, staggerMs = 300L)
+      hostGateway.raceHealthRoute(profile.gatewayId)
     }
     activeOrigin = bootstrapOrigin
     val cacheKey = "${profile.gatewayId}:${profile.deviceId}:$bootstrapOrigin"

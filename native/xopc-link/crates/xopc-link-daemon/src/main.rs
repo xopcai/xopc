@@ -144,6 +144,8 @@ enum DaemonEvent {
         active_peers: Vec<PeerPathSnapshot>,
         uptime_secs: u64,
         relay_connected: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        direct_addrs: Vec<String>,
     },
     VoiceWebRtcSignal {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -199,6 +201,46 @@ fn resolve_pkarr_urls(disable_relays: bool, discovery_urls: &[String]) -> Result
 
 fn is_relay_connected(addr: &EndpointAddr, disable_relays: bool) -> bool {
     disable_relays || addr.relay_urls().next().is_some()
+}
+
+fn is_usable_direct_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            !v4.is_loopback() && !v4.is_unspecified() && !v4.is_link_local() && !v4.is_multicast()
+        }
+        std::net::IpAddr::V6(v6) => {
+            !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_unicast_link_local()
+                && !v6.is_multicast()
+        }
+    }
+}
+
+fn extract_direct_addrs(addr: &EndpointAddr) -> Vec<String> {
+    let mut lan = Vec::new();
+    let mut public = Vec::new();
+    for sock in addr.ip_addrs() {
+        let ip = sock.ip();
+        if !is_usable_direct_ip(ip) {
+            continue;
+        }
+        let formatted = sock.to_string();
+        let is_lan = match ip {
+            std::net::IpAddr::V4(v4) => v4.is_private(),
+            std::net::IpAddr::V6(v6) => v6.is_unique_local(),
+        };
+        if is_lan {
+            if !lan.contains(&formatted) {
+                lan.push(formatted);
+            }
+        } else if !public.contains(&formatted) {
+            public.push(formatted);
+        }
+    }
+    lan.extend(public);
+    lan.truncate(8);
+    lan
 }
 
 #[derive(Debug, Default)]
@@ -493,8 +535,9 @@ async fn main() -> Result<()> {
                     }
                     Ok(AdminEnvelope { id, command: AdminCommand::Status }) => {
                         let _ = voice_manager.reap_idle_sessions().await;
-                        let relay_connected =
-                            is_relay_connected(&server.endpoint_addr(), args.disable_relays);
+                        let addr = server.endpoint_addr();
+                        let relay_connected = is_relay_connected(&addr, args.disable_relays);
+                        let direct_addrs = extract_direct_addrs(&addr);
                         emit(&mut stdout, &DaemonEvent::Status {
                             id,
                             endpoint_id: endpoint_id.clone(),
@@ -502,6 +545,7 @@ async fn main() -> Result<()> {
                             active_peers: server.active_peers(),
                             uptime_secs: started_at.elapsed().as_secs(),
                             relay_connected,
+                            direct_addrs,
                         }).await?;
                     }
                     Ok(AdminEnvelope { id, command: AdminCommand::VoiceOpenSession { session_id, media_token, mode, ipc_socket_path, connection_epoch, opus_config } }) => {
@@ -700,17 +744,32 @@ mod tests {
             active_peers: vec![],
             uptime_secs: 123,
             relay_connected: true,
+            direct_addrs: vec!["192.168.1.46:50411".into()],
         })
         .unwrap();
         assert_eq!(ev["event"], "status");
         assert_eq!(ev["id"], 7);
         assert_eq!(ev["uptime_secs"], 123);
         assert_eq!(ev["relay_connected"], true);
+        assert_eq!(ev["direct_addrs"][0], "192.168.1.46:50411");
 
         let id = xopc_link_core::generate_secret_key().public();
         let addr_without_relay = EndpointAddr::new(id);
         assert!(!is_relay_connected(&addr_without_relay, false));
         assert!(is_relay_connected(&addr_without_relay, true));
+
+        let addr_with_ips = EndpointAddr::new(id).with_addrs([
+            iroh::TransportAddr::Ip("127.0.0.1:1234".parse().unwrap()),
+            iroh::TransportAddr::Ip("203.0.113.5:50411".parse().unwrap()),
+            iroh::TransportAddr::Ip("192.168.1.46:50411".parse().unwrap()),
+        ]);
+        assert_eq!(
+            extract_direct_addrs(&addr_with_ips),
+            vec![
+                "192.168.1.46:50411".to_string(),
+                "203.0.113.5:50411".to_string()
+            ]
+        );
 
         let addr_with_relay =
             addr_without_relay.with_relay_url("https://relay.xopc.ai/".parse().unwrap());

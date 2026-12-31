@@ -229,6 +229,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal var realtimeJob: Job? = null
   internal var realtimeNoticeJob: Job? = null
   internal var foregroundRouteCheckJob: Job? = null
+  internal var p2pPromotionJob: Job? = null
+  internal var p2pPromotionAttempt = 0
   internal var realtimeReadyRevision = 0
   @Volatile internal var realtimeEnabled = false
   internal var phoneOffline = false
@@ -408,6 +410,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
               Log.i("XopcNetwork", "network changed online=${network != null} env=$environment pathChanged=${event.pathChanged}")
             }
             session.updateNetworkEnvironment(environment)
+            p2pPromotionAttempt = 0
           }
           if (changed && realtimeEnabled) {
             routeCheck?.cancel()
@@ -420,11 +423,17 @@ class GatewayViewModel internal constructor(application: Application, internal v
                 runCatching { session.evaluateBestRoute(environment, forceFailover = false) }.getOrDefault(false)
               }
               if (switched) {
-                session.currentProfile()?.let { updated ->
-                  mutableState.update { it.copy(profile = updated) }
+                val updated = session.currentProfile()
+                updated?.let {
+                  mutableState.update { state -> state.copy(profile = it) }
                 }
-                if (realtimeEnabled && frames == realtime.inboundFrameCount()) realtime.retryNow()
+                val promotedToP2p = updated?.routes?.firstOrNull { it.id == updated.activeRouteId }?.kind == "p2p"
+                val idleForMigration = mutableState.value.activeRunId == null
+                if (realtimeEnabled && (frames == realtime.inboundFrameCount() || (promotedToP2p && idleForMigration))) {
+                  realtime.retryNow()
+                }
               }
+              schedulePeriodicP2pPromotionIfNeeded()
             }
           }
         }
@@ -439,6 +448,17 @@ class GatewayViewModel internal constructor(application: Application, internal v
         }
         prevActiveRun = active
       }
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching {
+        session.prewarmP2pIfAvailable()
+        if (session.bootstrapP2pIfNeeded()) {
+          session.currentProfile()?.let { updated ->
+            mutableState.update { it.copy(profile = updated) }
+          }
+        }
+      }
+      schedulePeriodicP2pPromotionIfNeeded()
     }
     viewModelScope.launch(Dispatchers.IO) {
       delay(5_000)
@@ -497,6 +517,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
     backgroundedAtMs = System.currentTimeMillis()
     foregroundRouteCheckJob?.cancel()
     foregroundRouteCheckJob = null
+    p2pPromotionJob?.cancel()
+    p2pPromotionJob = null
     realtimeNoticeJob?.cancel()
     realtimeNoticeJob = null
     mutableState.update { state ->
@@ -526,6 +548,17 @@ class GatewayViewModel internal constructor(application: Application, internal v
       }
       if (isCloud) {
         viewModelScope.launch(Dispatchers.IO) { session.prewarmCloudIfNeeded() }
+      } else {
+        viewModelScope.launch(Dispatchers.IO) {
+          runCatching {
+            session.prewarmP2pIfAvailable()
+            if (session.bootstrapP2pIfNeeded()) {
+              session.currentProfile()?.let { updated ->
+                mutableState.update { it.copy(profile = updated) }
+              }
+            }
+          }
+        }
       }
       val reason = when {
         backgroundDurationMs >= BackoffPolicy.BACKOFF_RESET_AFTER_MS -> WakeupReason.APPLICATION_ACTIVE_LONG
@@ -559,16 +592,65 @@ class GatewayViewModel internal constructor(application: Application, internal v
           }.getOrDefault(false)
           if (switched && !returnedFromBackground) {
             runCatching { Log.i("XopcNetwork", "onForeground route switched") }
-            session.currentProfile()?.let { updated ->
-              mutableState.update { it.copy(profile = updated) }
+            val updated = session.currentProfile()
+            updated?.let {
+              mutableState.update { state -> state.copy(profile = it) }
             }
+            val promotedToP2p = updated?.routes?.firstOrNull { it.id == updated.activeRouteId }?.kind == "p2p"
+            val idleForMigration = mutableState.value.activeRunId == null
             if (realtimeEnabled &&
-              (realtime.transportState().phase != TransportPhase.CONNECTED || framesBefore == realtime.inboundFrameCount())) {
+              (realtime.transportState().phase != TransportPhase.CONNECTED ||
+                framesBefore == realtime.inboundFrameCount() ||
+                (promotedToP2p && idleForMigration))
+            ) {
               realtime.retryNow()
             }
           }
+          schedulePeriodicP2pPromotionIfNeeded()
+        }
+      } else {
+        schedulePeriodicP2pPromotionIfNeeded()
+      }
+    }
+  }
+
+  private fun schedulePeriodicP2pPromotionIfNeeded() {
+    p2pPromotionJob?.cancel()
+    p2pPromotionJob = null
+    if (returnedFromBackground || !realtimeEnabled) return
+    val current = session.currentProfile() ?: return
+    if (current.isCloud || current.pinnedRoute || current.p2pLink == null) return
+    val activeRoute = current.routes.firstOrNull { it.id == current.activeRouteId }
+    if (activeRoute?.kind == "p2p") {
+      p2pPromotionAttempt = 0
+      return
+    }
+    val attempt = p2pPromotionAttempt
+    p2pPromotionJob = viewModelScope.launch(Dispatchers.IO) {
+      delay(ai.xopc.mobile.gateway.XopcNetBridge.nextP2pPromotionDelayMs(attempt))
+      if (returnedFromBackground || !realtimeEnabled) return@launch
+      val busy = mutableState.value.activeRunId != null
+      if (ai.xopc.mobile.gateway.XopcNetBridge.shouldAttemptP2pPromotion(foreground = !returnedFromBackground, busy = busy)) {
+        val switched = runCatching {
+          session.evaluateBestRoute(session.currentNetworkEnvironment(), forceFailover = false)
+        }.getOrDefault(false)
+        if (switched && !returnedFromBackground) {
+          val updated = session.currentProfile()
+          updated?.let {
+            mutableState.update { state -> state.copy(profile = it) }
+          }
+          val promotedToP2p = updated?.routes?.firstOrNull { it.id == updated.activeRouteId }?.kind == "p2p"
+          if (promotedToP2p) {
+            p2pPromotionAttempt = 0
+            if (mutableState.value.activeRunId == null) {
+              realtime.retryNow()
+            }
+            return@launch
+          }
         }
       }
+      p2pPromotionAttempt += 1
+      schedulePeriodicP2pPromotionIfNeeded()
     }
   }
 

@@ -39,6 +39,70 @@ function computeRestartDelayMs(attempt: number): number {
   return Math.min(MAX_RESTART_DELAY_MS, 500 * 2 ** Math.min(attempt, 5));
 }
 
+const SOCKET_ADDR_V4_RE = /^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}):(\d{1,5})$/;
+const SOCKET_ADDR_V6_RE = /^\[([0-9a-fA-F:]+)\]:(\d{1,5})$/;
+
+function classifyDirectAddr(raw: string): 'lan' | 'public' | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const v4 = SOCKET_ADDR_V4_RE.exec(trimmed);
+  if (v4) {
+    const port = Number(v4[2]);
+    if (port < 1 || port > 65535) return null;
+    const octets = v4[1].split('.').map(Number);
+    if (octets.some((n) => n < 0 || n > 255)) return null;
+    const [a, b] = octets;
+    if (a === 127 || a === 0 || (a === 169 && b === 254) || a >= 224) return null;
+    const isPrivate = a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+    return isPrivate ? 'lan' : 'public';
+  }
+  const v6 = SOCKET_ADDR_V6_RE.exec(trimmed);
+  if (v6) {
+    const port = Number(v6[2]);
+    if (port < 1 || port > 65535) return null;
+    const ip = v6[1].toLowerCase();
+    if (ip === '::1' || ip === '::' || ip.startsWith('fe80:') || ip.startsWith('ff')) return null;
+    const isUla = ip.startsWith('fc') || ip.startsWith('fd');
+    return isUla ? 'lan' : 'public';
+  }
+  return null;
+}
+
+function normalizeDirectAddrs(values: unknown): string[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  const lan: string[] = [];
+  const pub: string[] = [];
+  for (const item of values) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    const kind = classifyDirectAddr(trimmed);
+    if (!kind || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    if (kind === 'lan') lan.push(trimmed);
+    else pub.push(trimmed);
+  }
+  return [...lan, ...pub].slice(0, 8);
+}
+
+function extractDirectAddrsFromEndpointAddr(endpointAddr: unknown): string[] {
+  if (!endpointAddr || typeof endpointAddr !== 'object') return [];
+  const record = endpointAddr as { addrs?: unknown; direct_addrs?: unknown };
+  if (Array.isArray(record.direct_addrs)) {
+    return normalizeDirectAddrs(record.direct_addrs);
+  }
+  if (!Array.isArray(record.addrs)) return [];
+  const rawIps: string[] = [];
+  for (const entry of record.addrs) {
+    if (typeof entry === 'string') {
+      rawIps.push(entry);
+    } else if (entry && typeof entry === 'object' && 'Ip' in entry && typeof (entry as { Ip?: unknown }).Ip === 'string') {
+      rawIps.push((entry as { Ip: string }).Ip);
+    }
+  }
+  return normalizeDirectAddrs(rawIps);
+}
+
 export class P2pLinkService extends EventEmitter {
   private cfg: P2pLinkServiceConfig = {
     enabled: false,
@@ -50,6 +114,7 @@ export class P2pLinkService extends EventEmitter {
   private handle: P2pLinkProcessHandle | null = null;
   private state: P2pLinkState = 'stopped';
   private endpointId: string | null = null;
+  private directAddrs: string[] = [];
   private startedAt: string | null = null;
   private uptimeSecs: number | null = null;
   private relayConnected: boolean | null = null;
@@ -183,6 +248,7 @@ export class P2pLinkService extends EventEmitter {
       enabled: this.cfg.enabled,
       state: this.state,
       endpointId: this.endpointId,
+      directAddrs: [...this.directAddrs],
       relayUrls: [...this.cfg.relayUrls],
       discoveryUrl: this.cfg.disableRelays ? null : this.cfg.discoveryUrl,
       disableRelays: this.cfg.disableRelays,
@@ -293,6 +359,7 @@ export class P2pLinkService extends EventEmitter {
 
       this.handle = handle;
       this.endpointId = handle.endpointId;
+      this.directAddrs = extractDirectAddrsFromEndpointAddr(handle.endpointAddr);
       this.startedAt = new Date().toISOString();
       this.uptimeSecs = null;
       this.relayConnected = null;
@@ -365,6 +432,7 @@ export class P2pLinkService extends EventEmitter {
     this.clearWatchdogTimer();
     this.handle = null;
     this.activePeers = [];
+    this.directAddrs = [];
     this.uptimeSecs = null;
     this.relayConnected = null;
 
@@ -413,6 +481,9 @@ export class P2pLinkService extends EventEmitter {
   private applyStatusReply(reply: Extract<DaemonEvent, { event: 'status' }>): void {
     this.endpointId = reply.endpoint_id;
     this.activePeers = reply.active_peers;
+    if (Array.isArray(reply.direct_addrs)) {
+      this.directAddrs = normalizeDirectAddrs(reply.direct_addrs);
+    }
     this.uptimeSecs = typeof reply.uptime_secs === 'number' ? reply.uptime_secs : null;
     this.relayConnected = typeof reply.relay_connected === 'boolean' ? reply.relay_connected : null;
   }
@@ -477,6 +548,7 @@ export class P2pLinkService extends EventEmitter {
     const port = this.ingressPort ?? this.gatewayPort;
     this.handle = null;
     this.activePeers = [];
+    this.directAddrs = [];
     this.uptimeSecs = null;
     this.relayConnected = null;
     this.state = 'reconnecting';
@@ -521,6 +593,7 @@ export class P2pLinkService extends EventEmitter {
       await current.stop();
     }
     this.activePeers = [];
+    this.directAddrs = [];
     this.startedAt = null;
     this.uptimeSecs = null;
     this.relayConnected = null;
@@ -625,6 +698,7 @@ export class P2pLinkService extends EventEmitter {
     try {
       await this.handle.sendCommand({ cmd: 'network_changed' });
       log.info({ reason, phase: 'p2p_network_changed' }, `Notified xopc-link daemon of network change (${reason})`);
+      await this.refreshStatus();
       return true;
     } catch (err) {
       const em = err instanceof Error ? err.message : String(err);

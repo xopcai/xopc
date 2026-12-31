@@ -38,6 +38,9 @@ final class AppState {
     let newSessionPreferences: NewSessionPreferencesStore
     var gatewayRefreshTask: Task<Void, Never>?
     private var routeEvaluationTask: Task<Void, Never>?
+    private var p2pPromotionTask: Task<Void, Never>?
+    private var p2pPromotionAttempt = 0
+    private var isAppForeground = true
     private var lastNetworkEnvironment: NetworkEnvironment = .other
     var gatewayTokenExpiry: Date?
     var gatewayTokenExpiries: [String: Date] = [:]
@@ -67,6 +70,11 @@ final class AppState {
         registerLifecycleObservers()
         registerRouteSelectionHandlers()
         registerCloudTokenRefreshHandler()
+        if let profileID = activeGatewayProfileID, !gatewayConfiguration.isCloud {
+            Task { [weak self] in
+                await self?.prewarmAndBootstrapP2pIfNeeded(profileID: profileID)
+            }
+        }
     }
 
     deinit {
@@ -171,6 +179,15 @@ final class AppState {
                 connectionStorageError = nil
             }
             scheduleGatewayRefresh(expiry: connection.accessTokenExpiresAt)
+            if !resolved.isCloud {
+                if GatewayPairingService.shared.isOnP2pRoute(profileID: id) {
+                    p2pPromotionAttempt = 0
+                    p2pPromotionTask?.cancel()
+                    p2pPromotionTask = nil
+                } else {
+                    schedulePeriodicP2pPromotionIfNeeded(profileID: id)
+                }
+            }
         }
         return resolved
     }
@@ -210,6 +227,12 @@ final class AppState {
             }
             clearAllStacksForGatewaySwitch()
             scheduleRefreshAfterActivation(id: id)
+            if !gatewayConfiguration.isCloud {
+                p2pPromotionAttempt = 0
+                Task { [weak self] in
+                    await self?.prewarmAndBootstrapP2pIfNeeded(profileID: id)
+                }
+            }
             return true
         } catch {
             connectionStorageError = error.localizedDescription
@@ -312,11 +335,15 @@ extension AppState {
     }
 
     func refreshGatewayOnForeground() async {
+        isAppForeground = true
         await GatewayPairingService.shared.handleSceneWillEnterForeground()
         guard let activeGatewayProfileID else { return }
         if gatewayConfiguration.isCloud {
             await refreshCloudOnForeground(profileID: activeGatewayProfileID)
             return
+        }
+        Task { [weak self] in
+            await self?.prewarmAndBootstrapP2pIfNeeded(profileID: activeGatewayProfileID)
         }
         if gatewayConfiguration.isUsableForNetwork,
            let gatewayTokenExpiry, gatewayTokenExpiry > Date().addingTimeInterval(120)
@@ -328,6 +355,7 @@ extension AppState {
                     environment: lastNetworkEnvironment,
                     forceFailover: false
                 )
+                schedulePeriodicP2pPromotionIfNeeded(profileID: activeGatewayProfileID)
                 return
             } catch is CancellationError {
                 return
@@ -372,6 +400,9 @@ private extension AppState {
         environment: NetworkEnvironment,
         forceFailover: Bool
     ) {
+        if lastNetworkEnvironment != environment {
+            p2pPromotionAttempt = 0
+        }
         lastNetworkEnvironment = environment
         guard profileID == activeGatewayProfileID, !gatewayConfiguration.isCloud else { return }
         routeEvaluationTask?.cancel()
@@ -385,6 +416,7 @@ private extension AppState {
                 environment: environment,
                 forceFailover: forceFailover
             )
+            await self?.schedulePeriodicP2pPromotionIfNeeded(profileID: profileID)
         }
     }
 
@@ -401,17 +433,97 @@ private extension AppState {
               profileID == activeGatewayProfileID,
               next.baseURL != gatewayConfiguration.baseURL
         else { return }
-        _ = try? applyPairedConnection(next, profileID: profileID, clearError: true)
+        guard let resolved = try? applyPairedConnection(next, profileID: profileID, clearError: true) else { return }
+        if XopcLinkLoopback.guardToken(for: resolved.baseURL) != nil {
+            let preferredClient = GatewayClient(configuration: resolved, session: XopcLinkLoopback.session)
+            _ = await DeviceEndpointPool.shared.migrateProfileToPreferredClientIfIdle(
+                profileID: profileID,
+                nextClient: preferredClient
+            )
+        }
+    }
+
+    private func prewarmAndBootstrapP2pIfNeeded(profileID: String) async {
+        guard profileID == activeGatewayProfileID, !gatewayConfiguration.isCloud else { return }
+        await GatewayPairingService.shared.prewarmP2pIfAvailable(profileID: profileID)
+        guard gatewayConfiguration.isUsableForNetwork, !gatewayConfiguration.token.isEmpty else { return }
+        let upgraded = await GatewayPairingService.shared.bootstrapP2pIfNeeded(
+            profileID: profileID,
+            accessToken: gatewayConfiguration.token,
+            activeBaseURL: gatewayConfiguration.baseURL
+        )
+        if upgraded, profileID == activeGatewayProfileID, !GatewayPairingService.shared.isOnP2pRoute(profileID: profileID) {
+            await evaluateBestRouteForActiveProfile(
+                profileID: profileID,
+                environment: lastNetworkEnvironment,
+                forceFailover: false
+            )
+        }
+    }
+
+    private func schedulePeriodicP2pPromotionIfNeeded(profileID: String) {
+        p2pPromotionTask?.cancel()
+        p2pPromotionTask = nil
+        guard isAppForeground,
+              profileID == activeGatewayProfileID,
+              !gatewayConfiguration.isCloud,
+              GatewayPairingService.shared.p2pLink(profileID: profileID) != nil,
+              !GatewayPairingService.shared.isRoutePinned(profileID: profileID),
+              !GatewayPairingService.shared.isOnP2pRoute(profileID: profileID)
+        else { return }
+
+        let attempt = p2pPromotionAttempt
+        p2pPromotionTask = Task { [weak self] in
+            let delay = await XopcNetBridge.shared.nextP2pPromotionDelay(attempt: attempt)
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            guard self.isAppForeground,
+                  self.activeGatewayProfileID == profileID,
+                  !self.gatewayConfiguration.isCloud,
+                  !GatewayPairingService.shared.isRoutePinned(profileID: profileID),
+                  !GatewayPairingService.shared.isOnP2pRoute(profileID: profileID)
+            else { return }
+
+            let idle = await DeviceEndpointPool.shared.isProfileIdleForRouteMigration(profileID: profileID)
+            let canAttempt = await XopcNetBridge.shared.shouldAttemptP2pPromotion(
+                foreground: self.isAppForeground,
+                busy: !idle
+            )
+            if canAttempt {
+                await self.evaluateBestRouteForActiveProfile(
+                    profileID: profileID,
+                    environment: self.lastNetworkEnvironment,
+                    forceFailover: false
+                )
+            }
+            if !GatewayPairingService.shared.isOnP2pRoute(profileID: profileID) {
+                self.p2pPromotionAttempt += 1
+                self.schedulePeriodicP2pPromotionIfNeeded(profileID: profileID)
+            } else {
+                self.p2pPromotionAttempt = 0
+            }
+        }
     }
 
     func registerLifecycleObservers() {
         #if canImport(UIKit)
             let center = NotificationCenter.default
             lifecycleObservers = [
-                center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+                center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor in
+                        self?.isAppForeground = false
+                        self?.p2pPromotionTask?.cancel()
+                        self?.p2pPromotionTask = nil
+                    }
                     Task { await GatewayPairingService.shared.handleSceneDidEnterBackground() }
                 },
-                center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+                center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor in
+                        self?.isAppForeground = true
+                        if let profileID = self?.activeGatewayProfileID {
+                            self?.schedulePeriodicP2pPromotionIfNeeded(profileID: profileID)
+                        }
+                    }
                     Task { await GatewayPairingService.shared.handleSceneWillEnterForeground() }
                 }
             ]

@@ -336,6 +336,7 @@ internal class XopcLinkTransport internal constructor(
     private val lock = ReentrantReadWriteLock()
     private var closed = false
     val proxies = ConcurrentHashMap<String, String>()
+    val peerDirectAddrs = ConcurrentHashMap<String, List<String>>()
 
     fun <T> withHandle(block: (Long) -> T): T = lock.read {
       check(!closed) { "XOPC_LINK_CLOSED" }
@@ -348,6 +349,7 @@ internal class XopcLinkTransport internal constructor(
         closed = true
         proxies.values.forEach { XopcLinkLoopback.unregister(it, guard) }
         proxies.clear()
+        peerDirectAddrs.clear()
         runCatching { nativeBridge.close(handle) }
       }
     }
@@ -433,22 +435,51 @@ internal class XopcLinkTransport internal constructor(
 
   fun endpointId(peer: P2pLinkInvitation): String = ensureRuntime(peer).second.localId
 
+  fun localEndpointId(
+    relayUrl: String = DEFAULT_RELAY_URL,
+    discoveryUrl: String = DEFAULT_DISCOVERY_URL,
+  ): String = ensureRuntime(P2pLinkInvitation(endpointId = "", relayUrl = relayUrl, discoveryUrl = discoveryUrl)).second.localId
+
+  fun prewarm(peer: P2pLinkInvitation) {
+    runCatching { origin(peer) }
+  }
+
+  fun isPeerWarm(peer: P2pLinkInvitation): Boolean {
+    val (key, _) = normalizeSettings(peer)
+    val runtime = synchronized(stateLock) { runtimes[key] } ?: return false
+    if (!runtime.proxies.containsKey(peer.endpointId)) return false
+    return peerPath(peer) != null
+  }
+
   fun origin(peer: P2pLinkInvitation): String {
     val (key, runtime) = ensureRuntime(peer)
-    runtime.proxies[peer.endpointId]?.let { return it }
+    runtime.proxies[peer.endpointId]?.let { cached ->
+      if (runtime.peerDirectAddrs[peer.endpointId] == peer.directAddrs) return cached
+    }
     val peerLock = peerProxyLocks.computeIfAbsent(key to peer.endpointId) { Any() }
     return synchronized(peerLock) {
-      runtime.proxies[peer.endpointId]?.let { return@synchronized it }
+      runtime.proxies[peer.endpointId]?.let { cached ->
+        if (runtime.peerDirectAddrs[peer.endpointId] == peer.directAddrs) return@synchronized cached
+      }
       runtime.withHandle { handle ->
         val request = JSONObject()
           .put("endpointId", peer.endpointId)
           .put("relayUrl", peer.relayUrl.trim())
+        if (peer.directAddrs.isNotEmpty()) {
+          val addrs = JSONArray()
+          peer.directAddrs.forEach { addr ->
+            val trimmed = addr.trim()
+            if (trimmed.isNotEmpty()) addrs.put(trimmed)
+          }
+          if (addrs.length() > 0) request.put("directAddrs", addrs)
+        }
         val rawResult = nativeBridge.ensurePeerProxy(handle, request.toString())
         val result = JSONObject(checkNotNull(rawResult) { "XOPC_LINK_UNAVAILABLE" })
         check(result.optBoolean("ok")) { "XOPC_LINK_UNAVAILABLE" }
         result.getString("localBaseUrl").also { localBaseUrl ->
           XopcLinkLoopback.register(localBaseUrl, runtime.guard)
           runtime.proxies[peer.endpointId] = localBaseUrl
+          runtime.peerDirectAddrs[peer.endpointId] = peer.directAddrs
         }
       }
     }
@@ -469,6 +500,7 @@ internal class XopcLinkTransport internal constructor(
         runtime.proxies.remove(peer.endpointId)
       }
       if (removed != null) {
+        runtime.peerDirectAddrs.remove(peer.endpointId)
         XopcLinkLoopback.unregister(removed, runtime.guard)
         true
       } else {
@@ -586,6 +618,7 @@ internal class XopcLinkTransport internal constructor(
   }
 
   internal companion object {
+    const val DEFAULT_RELAY_URL = "https://relay.xopc.ai/"
     const val DEFAULT_DISCOVERY_URL = "https://discovery.xopc.ai/pkarr"
     const val NETWORK_CHANGE_DEBOUNCE_MS = 350L
     const val NETWORK_CHANGE_FOLLOW_UP_MS = 1_500L

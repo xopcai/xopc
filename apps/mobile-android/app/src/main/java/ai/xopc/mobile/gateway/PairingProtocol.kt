@@ -11,6 +11,7 @@ data class P2pLinkInvitation(
   val endpointId: String,
   val relayUrl: String,
   val discoveryUrl: String? = null,
+  val directAddrs: List<String> = emptyList(),
 )
 
 data class PairingInvitation(

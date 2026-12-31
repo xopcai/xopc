@@ -67,6 +67,7 @@ interface XopcLinkStartResponse {
 interface XopcLinkPeerProxyRequest {
   endpointId: string;
   relayUrl?: string;
+  directAddrs?: string[];
 }
 
 interface XopcLinkPeerProxyResponse {
@@ -153,6 +154,7 @@ export class XopcLinkTransport {
   private startTasks: Map<string, Promise<XopcLinkStartResult>> = new Map<string, Promise<XopcLinkStartResult>>();
   private proxies: Map<string, XopcLinkPeerProxy> = new Map<string, XopcLinkPeerProxy>();
   private proxyRuntimeKeys: Map<string, string> = new Map<string, string>();
+  private proxyDirectAddrs: Map<string, string> = new Map<string, string>();
   private proxyTasks: Map<string, Promise<XopcLinkPeerProxy>> = new Map<string, Promise<XopcLinkPeerProxy>>();
   private originGuards: Map<string, string> = new Map<string, string>();
   private lastRuntimeKey: string = '';
@@ -202,6 +204,10 @@ export class XopcLinkTransport {
       return undefined;
     }
     return proxy;
+  }
+
+  isPeerWarm(endpointId: string): boolean {
+    return this.proxies.has(endpointId) && this.runtimes.size > 0;
   }
 
   ownsProxyOrigin(origin: string): boolean {
@@ -290,8 +296,17 @@ export class XopcLinkTransport {
     }
     const request: XopcLinkPeerProxyRequest = typeof peer === 'string'
       ? { endpointId: peer }
-      : { endpointId: peer.endpointId, relayUrl: peer.relayUrl };
-    const taskKey = key + '|' + request.endpointId;
+      : {
+          endpointId: peer.endpointId,
+          relayUrl: peer.relayUrl,
+          directAddrs: peer.directAddrs && peer.directAddrs.length > 0 ? peer.directAddrs : undefined,
+        };
+    const addrsKey = JSON.stringify(request.directAddrs ?? []);
+    const cachedProxy = this.proxies.get(request.endpointId);
+    if (cachedProxy && this.proxyRuntimeKeys.get(request.endpointId) === key && this.proxyDirectAddrs.get(request.endpointId) === addrsKey) {
+      return cachedProxy;
+    }
+    const taskKey = key + '|' + request.endpointId + '|' + addrsKey;
     const inFlight = this.proxyTasks.get(taskKey);
     if (inFlight) {
       return inFlight;
@@ -323,6 +338,7 @@ export class XopcLinkTransport {
       }
       this.proxies.set(request.endpointId, proxy);
       this.proxyRuntimeKeys.set(request.endpointId, key);
+      this.proxyDirectAddrs.set(request.endpointId, addrsKey);
       this.originGuards.set(proxy.localBaseUrl, guardToken);
       this.originGuards.set(proxy.localWsUrl, guardToken);
       return proxy;
@@ -359,8 +375,12 @@ export class XopcLinkTransport {
     const proxy = this.proxies.get(endpointId);
     const ownerKey = this.proxyRuntimeKeys.get(endpointId);
     if (ownerKey !== undefined) {
-      this.proxyTasks.delete(ownerKey + '|' + endpointId);
+      const prefix = ownerKey + '|' + endpointId + '|';
+      this.proxyTasks.forEach((_task: Promise<XopcLinkPeerProxy>, taskKey: string): void => {
+        if (taskKey.startsWith(prefix)) this.proxyTasks.delete(taskKey);
+      });
     }
+    this.proxyDirectAddrs.delete(endpointId);
     if (!proxy) return false;
     const removedOrigins: string[] = [proxy.localBaseUrl, proxy.localWsUrl];
     this.originGuards.delete(proxy.localBaseUrl);
@@ -427,6 +447,7 @@ export class XopcLinkTransport {
       this.startTasks.clear();
       this.proxies.clear();
       this.proxyRuntimeKeys.clear();
+      this.proxyDirectAddrs.clear();
       this.proxyTasks.clear();
       this.originGuards.clear();
       this.lastRuntimeKey = '';
@@ -448,7 +469,11 @@ export class XopcLinkTransport {
         }
         this.proxies.delete(endpointId);
         this.proxyRuntimeKeys.delete(endpointId);
-        this.proxyTasks.delete(runtimeKey + '|' + endpointId);
+        this.proxyDirectAddrs.delete(endpointId);
+        const prefix = runtimeKey + '|' + endpointId + '|';
+        this.proxyTasks.forEach((_task: Promise<XopcLinkPeerProxy>, taskKey: string): void => {
+          if (taskKey.startsWith(prefix)) this.proxyTasks.delete(taskKey);
+        });
       }
       if (this.lastRuntimeKey === runtimeKey) {
         let nextKey = '';

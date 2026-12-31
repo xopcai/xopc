@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::cloud::evaluate_cloud_http_response;
-use crate::director::{P2pPathKind, RouteDescriptor, RouteDirector, RoutePlan};
+use crate::director::{
+    ManagedRouteKind, P2pPathKind, RouteDescriptor, RouteDirector, RoutePlan,
+    RouteTelemetrySnapshot,
+};
 use crate::qos::{AdaptivePolicy, NetworkEnvironment, NetworkQuality, NetworkQualityEstimator, QualitySnapshot};
 use crate::scheduler::{AdmissionDecision, PriorityScheduler, RequestPriority};
 use crate::supervisor::{
@@ -68,6 +71,8 @@ pub enum NetCommand {
     PlanRoute {
         #[serde(default)]
         recovering: bool,
+        #[serde(rename = "p2pWarm", default)]
+        p2p_warm: bool,
     },
     ShouldUpgradeToP2p {
         #[serde(rename = "p2pPath")]
@@ -75,6 +80,23 @@ pub enum NetCommand {
         #[serde(rename = "p2pRttMs")]
         p2p_rtt_ms: Option<u64>,
     },
+    PlanP2pPromotion {
+        #[serde(default)]
+        attempt: u32,
+        #[serde(default)]
+        constrained: bool,
+        #[serde(default)]
+        busy: bool,
+    },
+    RecordTraffic {
+        #[serde(rename = "routeKind")]
+        route_kind: ManagedRouteKind,
+        #[serde(rename = "p2pPath")]
+        p2p_path: Option<P2pPathKind>,
+        #[serde(default)]
+        bytes: u64,
+    },
+    GetRouteTelemetry,
     SetActiveRoute {
         #[serde(rename = "routeId")]
         route_id: String,
@@ -277,10 +299,17 @@ impl XopcNetRuntime {
                     "policy": self.qos.policy(),
                 })
             }
-            NetCommand::PlanRoute { recovering } => {
-                let plan: RoutePlan =
-                    self.director
-                        .plan(self.environment, self.qos.quality(), recovering, now_ms);
+            NetCommand::PlanRoute {
+                recovering,
+                p2p_warm,
+            } => {
+                let plan: RoutePlan = self.director.plan_with_p2p_state(
+                    self.environment,
+                    self.qos.quality(),
+                    recovering,
+                    p2p_warm,
+                    now_ms,
+                );
                 json!({ "ok": true, "plan": plan })
             }
             NetCommand::ShouldUpgradeToP2p {
@@ -290,7 +319,42 @@ impl XopcNetRuntime {
                 let upgrade =
                     self.director
                         .should_upgrade_to_p2p(self.environment, p2p_path, p2p_rtt_ms);
-                json!({ "ok": true, "upgrade": upgrade })
+                json!({
+                    "ok": true,
+                    "upgrade": upgrade,
+                    "observationWindowMs": RouteDirector::p2p_observation_window_ms(self.environment),
+                })
+            }
+            NetCommand::PlanP2pPromotion {
+                attempt,
+                constrained,
+                busy,
+            } => {
+                let should_attempt = self.director.should_attempt_p2p_promotion(
+                    self.foreground,
+                    self.environment,
+                    constrained,
+                    busy,
+                );
+                json!({
+                    "ok": true,
+                    "shouldAttempt": should_attempt,
+                    "nextDelayMs": RouteDirector::next_p2p_promotion_delay_ms(attempt),
+                    "observationWindowMs": RouteDirector::p2p_observation_window_ms(self.environment),
+                })
+            }
+            NetCommand::RecordTraffic {
+                route_kind,
+                p2p_path,
+                bytes,
+            } => {
+                self.director.record_traffic(route_kind, p2p_path, bytes);
+                let telemetry: RouteTelemetrySnapshot = self.director.telemetry_snapshot();
+                json!({ "ok": true, "telemetry": telemetry })
+            }
+            NetCommand::GetRouteTelemetry => {
+                let telemetry: RouteTelemetrySnapshot = self.director.telemetry_snapshot();
+                json!({ "ok": true, "telemetry": telemetry })
             }
             NetCommand::SetActiveRoute { route_id, pinned } => {
                 let switched = self.director.set_active_route(&route_id, pinned);
@@ -429,6 +493,7 @@ impl XopcNetRuntime {
                     "quality": qsnap,
                     "activeRoute": self.director.active_route(),
                     "routeHealth": self.director.health_snapshot(),
+                    "routeTelemetry": self.director.telemetry_snapshot(),
                     "inFlight": self.scheduler.in_flight_count(),
                 })
             }

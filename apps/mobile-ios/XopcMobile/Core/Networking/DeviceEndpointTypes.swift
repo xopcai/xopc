@@ -74,6 +74,28 @@ actor DeviceEndpointPool {
             await host.onAppLifecycleChanged(active: active, background: background)
         }
     }
+
+    func isProfileIdleForRouteMigration(profileID: String) async -> Bool {
+        let matching = hosts.filter { $0.key.localIdentity == profileID }.map(\.value)
+        for host in matching where await !host.isIdleForRouteMigration {
+            return false
+        }
+        return true
+    }
+
+    func migrateProfileToPreferredClientIfIdle(profileID: String, nextClient: GatewayClient) async -> Bool {
+        guard let existingKey = hosts.keys.first(where: { $0.localIdentity == profileID }),
+              let host = hosts[existingKey],
+              await !host.retired
+        else { return false }
+        let nextKey = DeviceEndpointHostKey(configuration: nextClient.configuration)
+        let migrated = await host.migrateToPreferredRouteIfIdle(nextClient)
+        if existingKey != nextKey {
+            hosts.removeValue(forKey: existingKey)
+            hosts[nextKey] = host
+        }
+        return migrated
+    }
 }
 
 struct DeviceEndpointOrigin: Encodable, Sendable {

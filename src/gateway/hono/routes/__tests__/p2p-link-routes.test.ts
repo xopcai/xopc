@@ -101,8 +101,28 @@ describe('p2p-link routes & schema', () => {
 
     // Active mobile device succeeds.
     principal = { kind: 'device', principalId: mobile.id, deviceId: mobile.id, scopes: ['device.self'] };
+    const p2pLink = getP2pLinkService();
+    vi.spyOn(p2pLink, 'refreshStatus').mockResolvedValueOnce({
+      ...p2pLink.getStatus(),
+      enabled: true,
+      state: 'running',
+      endpointId: '22'.repeat(32),
+      directAddrs: ['192.168.1.46:50411'],
+    });
     const okRes = await app.request('/api/p2p-link/peers/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     expect(okRes.status).toBe(200);
+    const okJson = (await okRes.json()) as { ok: boolean; available: boolean; signedPayload: string; signature: string };
+    expect(okJson.available).toBe(true);
+    const decoded = JSON.parse(Buffer.from(okJson.signedPayload, 'base64url').toString('utf8')) as {
+      purpose: string;
+      deviceId: string;
+      gatewayEndpointId: string;
+      directAddrs: string[];
+    };
+    expect(decoded.purpose).toBe('p2p-link-bootstrap-v1');
+    expect(decoded.deviceId).toBe(mobile.id);
+    expect(decoded.gatewayEndpointId).toBe('22'.repeat(32));
+    expect(decoded.directAddrs).toEqual(['192.168.1.46:50411']);
 
     // Revoked mobile device is rejected.
     revokeDevice(mobile.id);

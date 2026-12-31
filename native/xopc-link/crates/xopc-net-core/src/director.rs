@@ -9,6 +9,56 @@ use crate::qos::{NetworkEnvironment, NetworkQuality};
 
 const ROUTE_CIRCUIT_OPEN_MS: i64 = 15_000;
 const ROUTE_CIRCUIT_FAILURE_THRESHOLD: u32 = 2;
+pub const P2P_CELLULAR_OBSERVATION_WINDOW_MS: u64 = 2_000;
+pub const P2P_PROMOTION_BACKOFF_MS: [u64; 4] = [30_000, 60_000, 180_000, 300_000];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrafficBucket {
+    P2pDirect,
+    P2pRelay,
+    Frp,
+    Tailscale,
+    CustomHttps,
+    Cloud,
+    Other,
+}
+
+impl TrafficBucket {
+    pub fn classify(kind: ManagedRouteKind, p2p_path: Option<P2pPathKind>) -> Self {
+        match kind {
+            ManagedRouteKind::P2p => match p2p_path {
+                Some(path) if path.is_direct() => Self::P2pDirect,
+                _ => Self::P2pRelay,
+            },
+            ManagedRouteKind::XopcSecureLink => Self::Frp,
+            ManagedRouteKind::Tailscale => Self::Tailscale,
+            ManagedRouteKind::CustomHttps => Self::CustomHttps,
+            ManagedRouteKind::Cloud => Self::Cloud,
+        }
+    }
+
+    pub fn is_public_relay(self) -> bool {
+        matches!(self, Self::Frp | Self::P2pRelay)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteTrafficCounter {
+    pub requests: u64,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteTelemetrySnapshot {
+    pub buckets: HashMap<TrafficBucket, RouteTrafficCounter>,
+    pub total_requests: u64,
+    pub total_bytes: u64,
+    pub p2p_direct_request_ratio: f64,
+    pub public_relay_request_ratio: f64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -80,6 +130,9 @@ pub struct RoutePlan {
     pub ordered_routes: Vec<RouteDescriptor>,
     pub race_pair: Option<(RouteDescriptor, RouteDescriptor)>,
     pub stagger_ms: u64,
+    pub realtime_stagger_ms: u64,
+    pub p2p_circuit_open: bool,
+    pub p2p_observation_window_ms: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -88,6 +141,7 @@ pub struct RouteDirector {
     active_route_id: Option<String>,
     pinned_route: bool,
     health: HashMap<String, RouteHealth>,
+    traffic: HashMap<TrafficBucket, RouteTrafficCounter>,
 }
 
 impl RouteDirector {
@@ -168,6 +222,97 @@ impl RouteDirector {
         1200
     }
 
+    /// P2P-first dynamic stagger for realtime reconnects and cold/warm route races.
+    /// Returns 0ms when P2P is circuit-broken so fallback starts immediately without stalling UX.
+    pub fn realtime_stagger_delay_ms(
+        env: NetworkEnvironment,
+        quality: NetworkQuality,
+        recovering: bool,
+        p2p_warm: bool,
+        p2p_circuit_open: bool,
+    ) -> u64 {
+        if p2p_circuit_open {
+            return 0;
+        }
+        if p2p_warm {
+            return if quality == NetworkQuality::Poor { 900 } else { 1200 };
+        }
+        if recovering || quality == NetworkQuality::Poor {
+            return 700;
+        }
+        if env == NetworkEnvironment::Cellular || quality == NetworkQuality::Degraded {
+            return 900;
+        }
+        1200
+    }
+
+    pub fn p2p_observation_window_ms(env: NetworkEnvironment) -> u64 {
+        if env == NetworkEnvironment::Wifi {
+            0
+        } else {
+            P2P_CELLULAR_OBSERVATION_WINDOW_MS
+        }
+    }
+
+    pub fn next_p2p_promotion_delay_ms(attempt: u32) -> u64 {
+        let idx = (attempt as usize).min(P2P_PROMOTION_BACKOFF_MS.len() - 1);
+        P2P_PROMOTION_BACKOFF_MS[idx]
+    }
+
+    pub fn should_attempt_p2p_promotion(
+        &self,
+        foreground: bool,
+        env: NetworkEnvironment,
+        constrained: bool,
+        busy: bool,
+    ) -> bool {
+        if !foreground || constrained || busy || env == NetworkEnvironment::Offline || self.pinned_route {
+            return false;
+        }
+        let has_p2p = self.routes.iter().any(|r| r.kind.is_p2p());
+        if !has_p2p {
+            return false;
+        }
+        !self.active_route().is_some_and(|r| r.kind.is_p2p())
+    }
+
+    pub fn record_traffic(
+        &mut self,
+        kind: ManagedRouteKind,
+        p2p_path: Option<P2pPathKind>,
+        bytes: u64,
+    ) {
+        let bucket = TrafficBucket::classify(kind, p2p_path);
+        let entry = self.traffic.entry(bucket).or_default();
+        entry.requests = entry.requests.saturating_add(1);
+        entry.bytes = entry.bytes.saturating_add(bytes);
+    }
+
+    pub fn telemetry_snapshot(&self) -> RouteTelemetrySnapshot {
+        let mut total_requests = 0u64;
+        let mut total_bytes = 0u64;
+        let mut p2p_direct_requests = 0u64;
+        let mut public_relay_requests = 0u64;
+        for (&bucket, counter) in &self.traffic {
+            total_requests = total_requests.saturating_add(counter.requests);
+            total_bytes = total_bytes.saturating_add(counter.bytes);
+            if bucket == TrafficBucket::P2pDirect {
+                p2p_direct_requests = p2p_direct_requests.saturating_add(counter.requests);
+            }
+            if bucket.is_public_relay() {
+                public_relay_requests = public_relay_requests.saturating_add(counter.requests);
+            }
+        }
+        let denom = if total_requests == 0 { 1.0 } else { total_requests as f64 };
+        RouteTelemetrySnapshot {
+            buckets: self.traffic.clone(),
+            total_requests,
+            total_bytes,
+            p2p_direct_request_ratio: if total_requests == 0 { 0.0 } else { p2p_direct_requests as f64 / denom },
+            public_relay_request_ratio: if total_requests == 0 { 0.0 } else { public_relay_requests as f64 / denom },
+        }
+    }
+
     pub fn plan(
         &self,
         env: NetworkEnvironment,
@@ -175,11 +320,34 @@ impl RouteDirector {
         recovering: bool,
         now_ms: i64,
     ) -> RoutePlan {
+        self.plan_with_p2p_state(env, quality, recovering, false, now_ms)
+    }
+
+    pub fn plan_with_p2p_state(
+        &self,
+        env: NetworkEnvironment,
+        quality: NetworkQuality,
+        recovering: bool,
+        p2p_warm: bool,
+        now_ms: i64,
+    ) -> RoutePlan {
+        let p2p_circuit_open = self
+            .routes
+            .iter()
+            .find(|r| r.kind.is_p2p())
+            .is_some_and(|r| self.is_circuit_open(&r.id, now_ms));
         let mut ordered = self.ordered_candidates(now_ms);
         if ordered.is_empty() {
             ordered = self.routes.clone();
         }
         let stagger_ms = Self::stagger_delay_ms(env, quality, recovering);
+        let realtime_stagger_ms = Self::realtime_stagger_delay_ms(
+            env,
+            quality,
+            recovering,
+            p2p_warm,
+            p2p_circuit_open,
+        );
         let race_pair = if !self.pinned_route && ordered.len() >= 2 && ordered[0].kind.is_p2p() {
             ordered
                 .iter()
@@ -193,6 +361,9 @@ impl RouteDirector {
             ordered_routes: ordered,
             race_pair,
             stagger_ms,
+            realtime_stagger_ms,
+            p2p_circuit_open,
+            p2p_observation_window_ms: Self::p2p_observation_window_ms(env),
         }
     }
 

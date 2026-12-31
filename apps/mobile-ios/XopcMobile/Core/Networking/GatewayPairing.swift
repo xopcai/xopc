@@ -37,6 +37,27 @@ struct P2pLinkInvitation: Codable, Equatable, Sendable {
     let endpointId: String
     let relayUrl: URL
     let discoveryUrl: URL?
+    let directAddrs: [String]
+
+    init(
+        endpointId: String,
+        relayUrl: URL,
+        discoveryUrl: URL? = nil,
+        directAddrs: [String] = []
+    ) {
+        self.endpointId = endpointId
+        self.relayUrl = relayUrl
+        self.discoveryUrl = discoveryUrl
+        self.directAddrs = directAddrs
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        endpointId = try container.decode(String.self, forKey: .endpointId)
+        relayUrl = try container.decode(URL.self, forKey: .relayUrl)
+        discoveryUrl = try container.decodeIfPresent(URL.self, forKey: .discoveryUrl)
+        directAddrs = try container.decodeIfPresent([String].self, forKey: .directAddrs) ?? []
+    }
 
     var routeURL: URL {
         URL(string: "xopc-p2p://\(endpointId)")!
@@ -455,7 +476,11 @@ final class GatewayPairingService {
     private var refreshTasks: [String: (id: UUID, task: Task<GatewayPairedConnection?, Error>)] = [:]
     private var lastProactiveEvaluationAt: [String: Date] = [:]
     private var evaluatingProfiles: Set<String> = []
+    private var lastP2pBootstrapAttemptAt: [String: Date] = [:]
+    private var lastP2pBootstrapUnavailableAt: [String: Date] = [:]
     private static let proactiveSwitchCooldown: TimeInterval = 10
+    private static let p2pBootstrapUnavailableCooldown: TimeInterval = 6 * 3600
+    private static let p2pBootstrapTransientCooldown: TimeInterval = 15 * 60
 
     // swiftlint:disable:next function_body_length
     func pair(link: String, onCode: @escaping @MainActor (String) -> Void) async throws -> GatewayPairedConnection {
@@ -636,6 +661,156 @@ final class GatewayPairingService {
         storedPairing(profileID: profileID)?.p2pLink
     }
 
+    func isOnP2pRoute(profileID: String) -> Bool {
+        guard let stored = storedPairing(profileID: profileID), let peer = stored.p2pLink else { return false }
+        return stored.origin == peer.routeURL
+    }
+
+    func isRoutePinned(profileID: String) -> Bool {
+        storedPairing(profileID: profileID)?.pinnedRoute ?? false
+    }
+
+    func routeKind(for url: URL, profileID: String) -> String {
+        if XopcLinkLoopback.guardToken(for: url) != nil || url.scheme == "xopc-p2p" {
+            return "p2p"
+        }
+        guard let stored = storedPairing(profileID: profileID) else { return "other" }
+        if let origin = XopcLinkLoopback.origin(of: url), let kind = stored.routeKinds[origin] {
+            return kind
+        }
+        return stored.routeKinds[url.absoluteString] ?? "custom-https"
+    }
+
+    func logicalRouteID(for url: URL, profileID: String) -> String {
+        if XopcLinkLoopback.guardToken(for: url) != nil || url.scheme == "xopc-p2p",
+           let peer = storedPairing(profileID: profileID)?.p2pLink
+        {
+            return peer.routeURL.absoluteString
+        }
+        return XopcLinkLoopback.origin(of: url) ?? url.absoluteString
+    }
+
+    func prewarmP2pIfAvailable(profileID: String) async {
+        guard let peer = storedPairing(profileID: profileID)?.p2pLink else { return }
+        await linkTransport.prewarm(for: peer)
+    }
+
+    /// Silent P2P upgrade & LAN directAddrs sync for already-paired self-hosted gateways.
+    /// Calls `POST /api/p2p-link/peers/register`, verifies the signed `p2p-link-bootstrap-v1`
+    /// descriptor against the pinned gateway Ed25519 key, and stores the upgraded P2P route.
+    func bootstrapP2pIfNeeded(
+        profileID: String,
+        accessToken: String,
+        activeBaseURL: URL,
+        force: Bool = false
+    ) async -> Bool {
+        guard XopcLinkTransport.isNativeAvailable,
+              !accessToken.isEmpty,
+              let stored = storedPairing(profileID: profileID)
+        else { return false }
+        let now = Date()
+        if !force {
+            if let unavailableAt = lastP2pBootstrapUnavailableAt[stored.gatewayID],
+               now.timeIntervalSince(unavailableAt) < Self.p2pBootstrapUnavailableCooldown
+            {
+                return false
+            }
+            if let lastAttempt = lastP2pBootstrapAttemptAt[stored.gatewayID],
+               now.timeIntervalSince(lastAttempt) < Self.p2pBootstrapTransientCooldown
+            {
+                return false
+            }
+        }
+        lastP2pBootstrapAttemptAt[stored.gatewayID] = now
+
+        let clientEndpointID: String
+        do {
+            if let existingPeer = stored.p2pLink {
+                clientEndpointID = try await linkTransport.start(for: existingPeer)
+            } else {
+                clientEndpointID = try await linkTransport.start().clientEndpointId
+            }
+        } catch {
+            return false
+        }
+
+        let body: [String: Any] = ["endpointId": clientEndpointID]
+        guard let encodedBody = try? JSONSerialization.data(withJSONObject: body) else { return false }
+        var request = URLRequest(url: activeBaseURL.appending(path: "/api/p2p-link/peers/register"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.httpBody = encodedBody
+        request.timeoutInterval = 10
+        guard let signed = try? signedRequest(request) else { return false }
+        let session = XopcLinkLoopback.guardToken(for: activeBaseURL) == nil ? URLSession.shared : XopcLinkLoopback.session
+        guard let (data, response) = try? await session.data(for: signed),
+              let http = response as? HTTPURLResponse,
+              (200 ..< 300).contains(http.statusCode),
+              let reply = try? JSONDecoder().decode(P2pBootstrapReply.self, from: data),
+              reply.ok
+        else { return false }
+
+        guard reply.available == true,
+              let signedPayload = reply.signedPayload,
+              let signature = reply.signature
+        else {
+            lastP2pBootstrapUnavailableAt[stored.gatewayID] = Date()
+            return false
+        }
+
+        let envelope = SignedEnvelope(signedPayload: signedPayload, signature: signature)
+        let adjustedNowMs = Date().timeIntervalSince1970 * 1000 + Double(proofOffsets[stored.gatewayID] ?? 0)
+        guard let payload: P2pBootstrapPayload = try? verify(envelope, publicKey: stored.publicKey),
+              payload.purpose == "p2p-link-bootstrap-v1",
+              payload.gatewayId == stored.gatewayID,
+              XopcLinkLoopback.isValidHex64(payload.gatewayEndpointId),
+              abs(adjustedNowMs - Double(payload.issuedAt)) < 300_000,
+              let relayStr = payload.relayUrls.first,
+              let relayURL = URL(string: relayStr),
+              relayURL.scheme == "https",
+              relayURL.host != nil
+        else { return false }
+
+        let discoveryURL = payload.discoveryUrl.flatMap(URL.init(string:)).flatMap {
+            ($0.scheme == "https" && $0.host != nil) ? $0 : nil
+        }
+        let directAddrs = (payload.directAddrs ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let nextPeer = P2pLinkInvitation(
+            endpointId: payload.gatewayEndpointId.lowercased(),
+            relayUrl: relayURL,
+            discoveryUrl: discoveryURL,
+            directAddrs: directAddrs
+        )
+        if let oldPeer = stored.p2pLink, oldPeer.endpointId != nextPeer.endpointId {
+            await linkTransport.invalidatePeerProxy(endpointId: oldPeer.endpointId)
+        }
+        var nextRoutes = stored.routes.filter { $0.scheme != "xopc-p2p" }
+        nextRoutes.insert(nextPeer.routeURL, at: 0)
+        var nextKinds = stored.routeKinds.filter { $0.value != "p2p" }
+        nextKinds[nextPeer.routeURL.absoluteString] = "p2p"
+        let nextOrigin = stored.origin.scheme == "xopc-p2p" ? nextPeer.routeURL : stored.origin
+        let nextStored = StoredPairing(
+            gatewayID: stored.gatewayID,
+            name: stored.name,
+            origin: nextOrigin,
+            publicKey: stored.publicKey,
+            refreshToken: stored.refreshToken,
+            routes: nextRoutes,
+            routeKinds: nextKinds,
+            p2pLink: nextPeer,
+            pinnedRoute: stored.pinnedRoute
+        )
+        guard let encoded = try? JSONEncoder().encode(nextStored).base64EncodedString(),
+              (try? saveSecret(encoded, for: "profile:\(profileID)")) != nil
+        else { return false }
+        lastP2pBootstrapUnavailableAt.removeValue(forKey: stored.gatewayID)
+        await linkTransport.prewarm(for: nextPeer)
+        return true
+    }
+
     func peerPathSnapshot(for profileID: String) async -> XopcLinkPathSnapshot? {
         guard let peer = storedPairing(profileID: profileID)?.p2pLink else { return nil }
         return await linkTransport.peerPathSnapshot(for: peer)
@@ -763,13 +938,13 @@ final class GatewayPairingService {
     static let realtimeHappyEyeballsDelay: Duration = .milliseconds(300)
 
     /// Races `xopc-link` (P2P) against an HTTPS fallback (`xopc-secure-link` / `tailscale` / `custom-https`)
-    /// with a short Happy Eyeballs stagger so realtime reconnects bind ticket + WebSocket to whichever
-    /// verified route responds first instead of waiting for the primary route to time out.
+    /// with a P2P-first dynamic stagger (from `XopcNetBridge`, 0ms when P2P circuit is open, 900-1200ms
+    /// when healthy/warm) so realtime reconnects prefer P2P without stalling behind a dead P2P route.
     func resolveFastestRealtimeOrigin(
         profileID: String,
         currentToken: String,
         currentBaseURL: URL,
-        staggerDelay: Duration = realtimeHappyEyeballsDelay
+        staggerDelay: Duration? = nil
     ) async -> URL? {
         guard let stored = storedPairing(profileID: profileID),
               !stored.pinnedRoute,
@@ -790,16 +965,55 @@ final class GatewayPairingService {
 
         let gatewayID = stored.gatewayID
         let publicKey = stored.publicKey
+        let p2pRouteID = pair.p2p.absoluteString
+
+        // When P2P circuit is open, fall back to HTTPS immediately (0ms wait) and let background
+        // make-before-break promotion restore P2P once healthy.
+        if staggerDelay == nil, await XopcNetBridge.shared.isRouteCircuitOpen(p2pRouteID) {
+            guard let fallbackWinner = try? await verifyRefreshRoute(
+                logicalOrigin: pair.httpsFallback,
+                gatewayID: gatewayID,
+                publicKey: publicKey,
+                peer: nil
+            ) else { return nil }
+            proofOffsets[gatewayID] = fallbackWinner.proofOffset
+            registerProofContext(
+                token: currentToken,
+                gatewayID: gatewayID,
+                routes: stored.routes,
+                origin: fallbackWinner.resolvedOrigin
+            )
+            return fallbackWinner.resolvedOrigin == currentBaseURL ? currentBaseURL : fallbackWinner.resolvedOrigin
+        }
+
+        let effectiveDelay: Duration
+        if let explicitDelay = staggerDelay {
+            effectiveDelay = explicitDelay
+        } else {
+            let p2pWarm = await linkTransport.isPeerWarm(for: peer)
+            effectiveDelay = await XopcNetBridge.shared.realtimeStaggerDelay(
+                p2pRouteID: p2pRouteID,
+                p2pWarm: p2pWarm,
+                recovering: false
+            )
+        }
+
+        let startedAt = Date()
         guard let winner = try? await StaggeredRouteRace.race(
-            fallbackDelay: staggerDelay,
+            fallbackDelay: effectiveDelay,
             isFatal: Self.isFatalProbeError,
             primary: {
-                try await self.verifyRefreshRoute(
-                    logicalOrigin: pair.p2p,
-                    gatewayID: gatewayID,
-                    publicKey: publicKey,
-                    peer: peer
-                )
+                do {
+                    return try await self.verifyRefreshRoute(
+                        logicalOrigin: pair.p2p,
+                        gatewayID: gatewayID,
+                        publicKey: publicKey,
+                        peer: peer
+                    )
+                } catch {
+                    await XopcNetBridge.shared.recordRouteOutcome(routeID: p2pRouteID, failed: true)
+                    throw error
+                }
             },
             fallback: {
                 try await self.verifyRefreshRoute(
@@ -811,6 +1025,12 @@ final class GatewayPairingService {
             }
         ) else { return nil }
 
+        let elapsedMs = max(1, Int64(Date().timeIntervalSince(startedAt) * 1000))
+        await XopcNetBridge.shared.recordRouteOutcome(
+            routeID: winner.logicalOrigin.absoluteString,
+            rttMs: elapsedMs,
+            failed: false
+        )
         proofOffsets[gatewayID] = winner.proofOffset
         registerProofContext(
             token: currentToken,
@@ -895,16 +1115,32 @@ final class GatewayPairingService {
             }
         }
 
-        // Currently on HTTPS fallback: probe P2P in background (make-before-break) and upgrade when optimal.
+        // Currently on HTTPS fallback: probe P2P in background (make-before-break) and give Iroh
+        // a brief observation window on cellular to complete UDP/IPv6 hole-punching before deciding.
         do {
+            let startedAt = Date()
             _ = try await verifyRefreshRoute(
                 logicalOrigin: peer.routeURL,
                 gatewayID: stored.gatewayID,
                 publicKey: stored.publicKey,
                 peer: peer
             )
-            let snapshot = await linkTransport.peerPathSnapshot(for: peer)
-            let isDirectPath = snapshot?.selectedKind.isDirect == true
+            let elapsedMs = max(1, Int64(Date().timeIntervalSince(startedAt) * 1000))
+            await XopcNetBridge.shared.recordRouteOutcome(
+                routeID: peer.routeURL.absoluteString,
+                rttMs: elapsedMs,
+                failed: false
+            )
+            var isDirectPath = await linkTransport.peerPathSnapshot(for: peer)?.selectedKind.isDirect == true
+            if networkEnvironment != .wifi, !isDirectPath {
+                let window = await XopcNetBridge.shared.p2pObservationWindow(for: networkEnvironment)
+                let deadline = Date().addingTimeInterval(Double(window.components.seconds) + Double(window.components.attoseconds) / 1e18)
+                while !isDirectPath, Date() < deadline {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    guard !Task.isCancelled else { return nil }
+                    isDirectPath = await linkTransport.peerPathSnapshot(for: peer)?.selectedKind.isDirect == true
+                }
+            }
             guard networkEnvironment == .wifi || isDirectPath else {
                 return nil
             }
@@ -915,6 +1151,10 @@ final class GatewayPairingService {
                 pinManualSelection: false
             )
         } catch {
+            await XopcNetBridge.shared.recordRouteOutcome(
+                routeID: peer.routeURL.absoluteString,
+                failed: true
+            )
             return nil
         }
     }
@@ -1594,4 +1834,22 @@ private struct RefreshTokens: Decodable {
     let accessTokenExpiresAt: Int64
     let refreshToken: String
     let refreshTokenExpiresAt: Int64
+}
+
+private struct P2pBootstrapReply: Decodable {
+    let ok: Bool
+    let available: Bool?
+    let signedPayload: String?
+    let signature: String?
+}
+
+private struct P2pBootstrapPayload: Decodable {
+    let purpose: String
+    let gatewayId: String
+    let deviceId: String
+    let gatewayEndpointId: String
+    let relayUrls: [String]
+    let discoveryUrl: String?
+    let directAddrs: [String]?
+    let issuedAt: Int64
 }

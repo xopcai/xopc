@@ -1,8 +1,37 @@
 import { XopcNetworkEnvironment } from '../model/gateway';
-import { XopcLinkNativeModule } from './xopcLinkTransport';
+import { XopcLinkNativeModule, XopcLinkPathKind } from './xopcLinkTransport';
 
 export type NetworkQuality = 'good' | 'degraded' | 'poor' | 'offline';
 export type RequestPriority = 'p0_critical' | 'p1_visible' | 'p2_background';
+export type RouteTrafficBucket = 'p2p_direct' | 'p2p_relay' | 'frp' | 'tailscale' | 'custom_https' | 'cloud' | 'other';
+
+export interface RouteTrafficCounter {
+  requests: number;
+  bytes: number;
+}
+
+export interface RouteTelemetrySnapshot {
+  buckets: Record<string, RouteTrafficCounter>;
+  totalRequests: number;
+  totalBytes: number;
+  p2pDirectRequestRatio: number;
+  publicRelayRequestRatio: number;
+}
+
+export function classifyRouteTrafficBucket(routeKind: string, p2pPath?: XopcLinkPathKind): RouteTrafficBucket {
+  const normalized = routeKind.toLowerCase();
+  if (normalized === 'p2p' || normalized === 'xopc-link') {
+    if (p2pPath === 'direct_lan' || p2pPath === 'direct_ipv6' || p2pPath === 'direct_ipv4') {
+      return 'p2p_direct';
+    }
+    return 'p2p_relay';
+  }
+  if (normalized === 'xopc-secure-link' || normalized === 'frp') return 'frp';
+  if (normalized === 'tailscale') return 'tailscale';
+  if (normalized === 'custom-https') return 'custom_https';
+  if (normalized === 'cloud') return 'cloud';
+  return 'other';
+}
 
 export interface ImageCompressionTarget {
   maxDimension: number;
@@ -90,9 +119,19 @@ interface QualitySample {
   failed: boolean;
 }
 
+interface RouteCircuitState {
+  consecutiveFailures: number;
+  circuitOpenUntilMs: number;
+  ewmaRttMs?: number;
+}
+
 const WINDOW_MS: number = 30000;
 const MAX_SAMPLES: number = 24;
 const UPGRADE_STABLE_MS: number = 10000;
+const ROUTE_CIRCUIT_FAILURE_THRESHOLD: number = 2;
+const ROUTE_CIRCUIT_OPEN_MS: number = 15000;
+const P2P_CELLULAR_OBSERVATION_WINDOW_MS: number = 2000;
+const P2P_PROMOTION_BACKOFF_MS: number[] = [30000, 60000, 180000, 300000];
 
 function qualityRank(q: NetworkQuality): number {
   if (q === 'good') return 3;
@@ -115,11 +154,19 @@ interface NativeUpdateOsStateCommand {
 
 interface NativeRecordSampleCommand {
   cmd: 'record_sample';
+  routeId?: string;
   rttMs?: number;
   failed: boolean;
 }
 
-type NativeNetCommand = NativeUpdateOsStateCommand | NativeRecordSampleCommand;
+interface NativeRecordTrafficCommand {
+  cmd: 'record_traffic';
+  routeKind: string;
+  p2pPath?: string;
+  bytes: number;
+}
+
+type NativeNetCommand = NativeUpdateOsStateCommand | NativeRecordSampleCommand | NativeRecordTrafficCommand;
 
 function parseWireQuality(value?: string): NetworkQuality {
   if (value === 'good' || value === 'degraded' || value === 'poor' || value === 'offline') {
@@ -136,6 +183,8 @@ export class XopcNetBridge {
   private constrained: boolean = false;
   private ewmaRttMs?: number;
   private samples: QualitySample[] = [];
+  private routeCircuits: Map<string, RouteCircuitState> = new Map<string, RouteCircuitState>();
+  private traffic: Map<RouteTrafficBucket, RouteTrafficCounter> = new Map<RouteTrafficBucket, RouteTrafficCounter>();
   private current: NetworkQuality = 'good';
   private lastDowngradeAtMs: number = 0;
 
@@ -191,11 +240,6 @@ export class XopcNetBridge {
       constrained,
       foreground: true
     };
-    const nativeRes = this.tryNativeCommand(command);
-    if (nativeRes?.ok === true && nativeRes.quality) {
-      this.current = parseWireQuality(nativeRes.quality);
-      return this.current;
-    }
     const envChanged = this.environment !== environment;
     this.environment = environment;
     this.constrained = constrained;
@@ -203,8 +247,131 @@ export class XopcNetBridge {
       this.samples = [];
       this.ewmaRttMs = undefined;
       this.lastDowngradeAtMs = 0;
+      if (environment !== 'offline') {
+        this.routeCircuits.clear();
+      }
+    }
+    const nativeRes = this.tryNativeCommand(command);
+    if (nativeRes?.ok === true && nativeRes.quality) {
+      this.current = parseWireQuality(nativeRes.quality);
+      return this.current;
     }
     return this.recompute(nowMs, envChanged);
+  }
+
+  recordRouteOutcome(
+    routeId: string,
+    rttMs?: number,
+    failed: boolean = false,
+    nowMs: number = Date.now()
+  ): NetworkQuality {
+    const existing: RouteCircuitState = this.routeCircuits.get(routeId) ?? {
+      consecutiveFailures: 0,
+      circuitOpenUntilMs: 0,
+    };
+    if (failed) {
+      existing.consecutiveFailures += 1;
+      if (existing.consecutiveFailures >= ROUTE_CIRCUIT_FAILURE_THRESHOLD) {
+        existing.circuitOpenUntilMs = nowMs + ROUTE_CIRCUIT_OPEN_MS;
+      }
+    } else {
+      existing.consecutiveFailures = 0;
+      existing.circuitOpenUntilMs = 0;
+      if (rttMs !== undefined && Number.isFinite(rttMs) && rttMs >= 0) {
+        existing.ewmaRttMs = existing.ewmaRttMs !== undefined ? existing.ewmaRttMs * 0.7 + rttMs * 0.3 : rttMs;
+      }
+    }
+    this.routeCircuits.set(routeId, existing);
+    const command: NativeRecordSampleCommand = {
+      cmd: 'record_sample',
+      routeId,
+      rttMs,
+      failed,
+    };
+    const nativeRes = this.tryNativeCommand(command);
+    if (nativeRes?.ok === true && nativeRes.quality) {
+      this.current = parseWireQuality(nativeRes.quality);
+      return this.current;
+    }
+    return this.recordSample(rttMs, failed, nowMs);
+  }
+
+  isRouteCircuitOpen(routeId: string, nowMs: number = Date.now()): boolean {
+    const entry = this.routeCircuits.get(routeId);
+    return entry !== undefined && entry.circuitOpenUntilMs > nowMs;
+  }
+
+  realtimeStaggerMs(
+    p2pRouteId: string,
+    p2pWarm: boolean,
+    recovering: boolean = false,
+    nowMs: number = Date.now()
+  ): number {
+    if (this.isRouteCircuitOpen(p2pRouteId, nowMs)) return 0;
+    if (p2pWarm) return this.current === 'poor' ? 900 : 1200;
+    if (recovering || this.current === 'poor') return 700;
+    if (this.environment === 'cellular' || this.current === 'degraded') return 900;
+    return 1200;
+  }
+
+  p2pObservationWindowMs(env?: XopcNetworkEnvironment): number {
+    const effective = env ?? this.environment;
+    return effective === 'wifi' ? 0 : P2P_CELLULAR_OBSERVATION_WINDOW_MS;
+  }
+
+  nextP2pPromotionDelayMs(attempt: number): number {
+    const clamped = Math.max(0, Math.min(attempt, P2P_PROMOTION_BACKOFF_MS.length - 1));
+    return P2P_PROMOTION_BACKOFF_MS[clamped];
+  }
+
+  shouldAttemptP2pPromotion(foreground: boolean, busy: boolean): boolean {
+    return foreground && this.environment !== 'offline' && !this.constrained && !busy;
+  }
+
+  recordTraffic(routeKind: string, p2pPath?: XopcLinkPathKind, bytes: number = 0): void {
+    const bucket = classifyRouteTrafficBucket(routeKind, p2pPath);
+    const prev = this.traffic.get(bucket) ?? { requests: 0, bytes: 0 };
+    const safeBytes = Number.isFinite(bytes) && bytes > 0 ? Math.floor(bytes) : 0;
+    this.traffic.set(bucket, { requests: prev.requests + 1, bytes: prev.bytes + safeBytes });
+    const normalizedKind = routeKind.toLowerCase();
+    const wireKind = normalizedKind === 'p2p' || normalizedKind === 'xopc-link'
+      ? 'p2p'
+      : normalizedKind === 'xopc-secure-link' || normalizedKind === 'frp'
+        ? 'xopc-secure-link'
+        : normalizedKind === 'tailscale'
+          ? 'tailscale'
+          : normalizedKind === 'cloud'
+            ? 'cloud'
+            : 'custom-https';
+    this.tryNativeCommand({
+      cmd: 'record_traffic',
+      routeKind: wireKind,
+      p2pPath,
+      bytes: safeBytes,
+    });
+  }
+
+  telemetrySnapshot(): RouteTelemetrySnapshot {
+    const buckets: Record<string, RouteTrafficCounter> = {};
+    let totalRequests = 0;
+    let totalBytes = 0;
+    let directRequests = 0;
+    let publicRelayRequests = 0;
+    this.traffic.forEach((counter: RouteTrafficCounter, bucket: RouteTrafficBucket): void => {
+      buckets[bucket] = { requests: counter.requests, bytes: counter.bytes };
+      totalRequests += counter.requests;
+      totalBytes += counter.bytes;
+      if (bucket === 'p2p_direct') directRequests += counter.requests;
+      if (bucket === 'frp' || bucket === 'p2p_relay') publicRelayRequests += counter.requests;
+    });
+    const denom = totalRequests === 0 ? 1 : totalRequests;
+    return {
+      buckets,
+      totalRequests,
+      totalBytes,
+      p2pDirectRequestRatio: totalRequests === 0 ? 0 : directRequests / denom,
+      publicRelayRequestRatio: totalRequests === 0 ? 0 : publicRelayRequests / denom,
+    };
   }
 
   recordSample(rttMs?: number, failed: boolean = false, nowMs: number = Date.now()): NetworkQuality {
@@ -239,6 +406,8 @@ export class XopcNetBridge {
     this.constrained = false;
     this.ewmaRttMs = undefined;
     this.samples = [];
+    this.routeCircuits.clear();
+    this.traffic.clear();
     this.current = 'good';
     this.lastDowngradeAtMs = 0;
   }

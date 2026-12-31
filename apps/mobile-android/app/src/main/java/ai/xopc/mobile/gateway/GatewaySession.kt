@@ -253,6 +253,8 @@ class GatewaySession internal constructor(
     return clarificationRecordKey("${current.gatewayId}.${current.deviceId}", key)
   }
   private val verifiedRoutes = ConcurrentHashMap<String, Long>()
+  private val lastP2pBootstrapAttemptMs = ConcurrentHashMap<String, Long>()
+  private val lastP2pBootstrapUnavailableMs = ConcurrentHashMap<String, Long>()
   private val tokenLock = Any()
   private val routeEvaluations = RouteEvaluationGate()
   @Volatile private var clockOffsetMs: Long = 0
@@ -316,20 +318,34 @@ class GatewaySession internal constructor(
           if (healthy) return false
           if (!skipP2pReprobe) reprobeP2pNetwork()
         } else {
-          // Currently on HTTPS fallback: probe P2P in background and upgrade if optimal.
+          // Currently on HTTPS fallback: probe P2P in background and allow a cellular hole-punch
+          // observation window before deciding whether to upgrade.
           if (!skipP2pReprobe) reprobeP2pNetwork()
           val canUpgrade = runCatching {
+            val startedAt = System.currentTimeMillis()
             val bearer = token()
             val origin = verifyRoute(current, p2pRoute, bearer)
             withLoopbackHealing(current, origin) { http.request(origin, "/api/health", "GET", "", bearer) }
-            val path = linkTransport.peerPath(peer)
-            val isDirect = path?.selectedKind in setOf(
-              XopcLinkPathKind.DIRECT_LAN,
-              XopcLinkPathKind.DIRECT_IPV6,
-              XopcLinkPathKind.DIRECT_IPV4,
-            )
+            val elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+            XopcNetBridge.recordRouteOutcome(p2pRoute.id, rttMs = elapsedMs, failed = false)
+            var isDirect = linkTransport.peerPath(peer)?.selectedKind in DIRECT_P2P_PATH_KINDS
+            if (environment != NetworkEnvironment.WIFI && !isDirect) {
+              val windowMs = XopcNetBridge.p2pObservationWindowMs(environment)
+              val deadline = System.currentTimeMillis() + windowMs
+              while (!isDirect && System.currentTimeMillis() < deadline) {
+                Thread.sleep(400L)
+                isDirect = linkTransport.peerPath(peer)?.selectedKind in DIRECT_P2P_PATH_KINDS
+              }
+            }
             environment == NetworkEnvironment.WIFI || isDirect
-          }.getOrDefault(false)
+          }.getOrElse { error ->
+            if (error is InterruptedException) {
+              Thread.currentThread().interrupt()
+              throw error
+            }
+            XopcNetBridge.recordRouteOutcome(p2pRoute.id, failed = true)
+            false
+          }
           if (!canUpgrade) return false
           return persistEvaluatedRoute(current, ticket, p2pRoute.id)
         }
@@ -375,6 +391,114 @@ class GatewaySession internal constructor(
   /** Forces an immediate P2P network re-probe followed by a 1.5s stabilization follow-up probe. */
   fun reprobeP2pNetwork() {
     linkTransport.reprobeNetwork()
+  }
+
+  /** Warms the embedded Iroh runtime and peer loopback proxy in background for the active profile. */
+  fun prewarmP2pIfAvailable() {
+    val peer = synchronized(this) { profile?.takeIf { !it.isCloud }?.p2pLink } ?: return
+    linkTransport.prewarm(peer)
+  }
+
+  /**
+   * Silent P2P upgrade & LAN directAddrs sync for already-paired self-hosted gateways.
+   * Registers this device's Iroh EndpointId via `POST /api/p2p-link/peers/register`, verifies
+   * the Ed25519-signed `p2p-link-bootstrap-v1` payload, and persists the upgraded P2P route.
+   */
+  fun bootstrapP2pIfNeeded(force: Boolean = false): Boolean {
+    val current = synchronized(this) { profile } ?: return false
+    if (current.isCloud || !AndroidXopcLinkNative.isAvailable) return false
+    val now = System.currentTimeMillis()
+    if (!force) {
+      val unavailableAt = lastP2pBootstrapUnavailableMs[current.gatewayId] ?: 0L
+      if (unavailableAt > 0L && now - unavailableAt < P2P_BOOTSTRAP_UNAVAILABLE_COOLDOWN_MS) return false
+      val attemptedAt = lastP2pBootstrapAttemptMs[current.gatewayId] ?: 0L
+      if (attemptedAt > 0L && now - attemptedAt < P2P_BOOTSTRAP_TRANSIENT_COOLDOWN_MS) return false
+    }
+    lastP2pBootstrapAttemptMs[current.gatewayId] = now
+    val localEndpointId = runCatching {
+      val existing = current.p2pLink
+      if (existing != null) linkTransport.endpointId(existing) else linkTransport.localEndpointId()
+    }.getOrNull() ?: return false
+
+    val rawReply = runCatching {
+      request(
+        path = "/api/p2p-link/peers/register",
+        method = "POST",
+        body = JSONObject().put("endpointId", localEndpointId).toString(),
+        expectedGatewayId = current.gatewayId,
+      )
+    }.getOrNull() ?: return false
+
+    val reply = runCatching { JSONObject(rawReply) }.getOrNull() ?: return false
+    if (!reply.optBoolean("ok")) return false
+    if (!reply.optBoolean("available")) {
+      lastP2pBootstrapUnavailableMs[current.gatewayId] = System.currentTimeMillis()
+      return false
+    }
+    val signedPayload = reply.optString("signedPayload")
+    val signature = reply.optString("signature")
+    if (signedPayload.isBlank() || signature.isBlank()) return false
+
+    val payload = runCatching {
+      val verified = PairingProtocol.verifyEnvelope(
+        PairingProtocol.decodeBase64Url(current.gatewayPublicKey),
+        SignedEnvelope(signedPayload, signature),
+      )
+      JSONObject(verified.toString(Charsets.UTF_8))
+    }.getOrNull() ?: return false
+
+    val gatewayEndpointId = payload.optString("gatewayEndpointId").trim().lowercase()
+    val issuedAt = payload.optLong("issuedAt", 0L)
+    val relayArray = payload.optJSONArray("relayUrls")
+    val relayUrl = runCatching {
+      PairingProtocol.secureHttpsUrl(relayArray?.optString(0)?.trim().orEmpty())
+    }.getOrNull() ?: return false
+    val discoveryUrl = payload.optString("discoveryUrl").trim().takeIf(String::isNotEmpty)?.let {
+      runCatching { PairingProtocol.secureHttpsUrl(it) }.getOrNull()
+    }
+    if (payload.optString("purpose") != "p2p-link-bootstrap-v1" ||
+      payload.optString("gatewayId") != current.gatewayId ||
+      payload.optString("deviceId") != current.deviceId ||
+      !gatewayEndpointId.matches(Regex("[0-9a-f]{64}")) ||
+      kotlin.math.abs(nowMs() - issuedAt) > 300_000L
+    ) {
+      return false
+    }
+    val directAddrs = buildList {
+      val arr = payload.optJSONArray("directAddrs")
+      if (arr != null) {
+        for (i in 0 until arr.length()) {
+          val addr = arr.optString(i).trim()
+          if (addr.isNotEmpty() && addr !in this) add(addr)
+        }
+      }
+    }
+    val nextPeer = P2pLinkInvitation(
+      endpointId = gatewayEndpointId,
+      relayUrl = relayUrl,
+      discoveryUrl = discoveryUrl,
+      directAddrs = directAddrs,
+    )
+    val p2pRoute = GatewayRoute("p2p", "p2p", nextPeer.routeOrigin)
+    current.p2pLink?.takeIf { it.endpointId != nextPeer.endpointId }?.let { stalePeer ->
+      linkTransport.invalidatePeerProxy(stalePeer)
+    }
+    val updated = synchronized(this) {
+      val active = profile
+      if (active == null || active.gatewayId != current.gatewayId) return@synchronized null
+      val nextRoutes = listOf(p2pRoute) + active.routes.filterNot { it.kind == "p2p" }
+      val nextProfile = active.copy(routes = nextRoutes, p2pLink = nextPeer)
+      val catalog = readCatalog()
+      writeCatalog(catalog.copy(profiles = catalog.profiles.map {
+        if (it.gatewayId == nextProfile.gatewayId) nextProfile else it
+      }))
+      store.write("profile", profileJson(nextProfile).toString())
+      profile = nextProfile
+      nextProfile
+    } ?: return false
+    lastP2pBootstrapUnavailableMs.remove(updated.gatewayId)
+    linkTransport.prewarm(nextPeer)
+    return true
   }
 
   /**
@@ -545,12 +669,12 @@ class GatewaySession internal constructor(
 
   /**
    * Races `xopc-link` (P2P) against an HTTPS fallback (`xopc-secure-link` / `tailscale` / `custom-https`)
-   * with a short Happy Eyeballs stagger so realtime reconnects pick the fastest reachable route without
-   * waiting for the primary route to time out.
+   * with a P2P-first dynamic stagger (from `XopcNetBridge`, 0ms when P2P circuit is open, 900-1200ms
+   * when healthy/warm) so realtime reconnects prefer P2P without stalling behind a dead P2P route.
    */
   internal fun raceHealthRoute(
     expectedGatewayId: String? = null,
-    staggerMs: Long = 300L,
+    staggerMs: Long? = null,
   ): RoutedGatewayResponse {
     val requiredGatewayId = expectedGatewayId ?: scopedGatewayId.get()
     val (current, routes) = synchronized(this) {
@@ -561,30 +685,47 @@ class GatewaySession internal constructor(
     if (!shouldRaceP2pWithFallback(routes)) {
       return requestWithOrigin("/api/health", "GET", "", expectedGatewayId = requiredGatewayId)
     }
-    var bearer = token()
-    val (winningRoute, response) = raceRoutesStaggered(
-      routes = routes,
-      staggerMs = staggerMs,
-    ) { route ->
-      var origin = verifyRoute(current, route, bearer)
-      val body = try {
-        withLoopbackHealing(current, origin) {
-          http.requestWithHeaders(origin, "/api/health", "GET", "", bearer, emptyMap())
-        }
-      } catch (error: GatewayHttpException) {
-        if (error.status != 401) throw error
-        bearer = synchronized(tokenLock) {
-          check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
-          invalidateAccessTokenLocked(current, bearer)
-          token()
-        }
-        origin = verifyRoute(current, route, bearer)
-        withLoopbackHealing(current, origin) {
-          http.requestWithHeaders(origin, "/api/health", "GET", "", bearer, emptyMap())
-        }
-      }
-      route to RoutedGatewayResponse(origin, body)
+    val p2pRoute = routes[0]
+    val p2pTripped = staggerMs == null && XopcNetBridge.isRouteCircuitOpen(p2pRoute.id)
+    val effectiveRoutes = if (p2pTripped) routes.drop(1) + p2pRoute else routes
+    val effectiveStaggerMs = staggerMs ?: run {
+      val warm = current.p2pLink?.let { linkTransport.isPeerWarm(it) } == true
+      XopcNetBridge.realtimeStaggerMs(p2pRoute.id, p2pWarm = warm, recovering = false)
     }
+    var bearer = token()
+    val startedAt = System.currentTimeMillis()
+    val (winningRoute, response) = raceRoutesStaggered(
+      routes = effectiveRoutes,
+      staggerMs = effectiveStaggerMs,
+    ) { route ->
+      try {
+        var origin = verifyRoute(current, route, bearer)
+        val body = try {
+          withLoopbackHealing(current, origin) {
+            http.requestWithHeaders(origin, "/api/health", "GET", "", bearer, emptyMap())
+          }
+        } catch (error: GatewayHttpException) {
+          if (error.status != 401) throw error
+          bearer = synchronized(tokenLock) {
+            check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+            invalidateAccessTokenLocked(current, bearer)
+            token()
+          }
+          origin = verifyRoute(current, route, bearer)
+          withLoopbackHealing(current, origin) {
+            http.requestWithHeaders(origin, "/api/health", "GET", "", bearer, emptyMap())
+          }
+        }
+        route to RoutedGatewayResponse(origin, body)
+      } catch (error: Exception) {
+        if (route.kind == "p2p" && error !is GatewayHttpException) {
+          XopcNetBridge.recordRouteOutcome(route.id, failed = true)
+        }
+        throw error
+      }
+    }
+    val elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+    XopcNetBridge.recordRouteOutcome(winningRoute.id, rttMs = elapsedMs, failed = false)
     if (winningRoute.id != current.activeRouteId) synchronized(this) {
       val active = profile
       if (active === current) {
@@ -1022,13 +1163,21 @@ class GatewaySession internal constructor(
     val (current, routes) = synchronized(this) {
       val active = profile ?: throw IllegalStateException("NOT_PAIRED")
       check(requiredGatewayId == null || active.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
-      active to active.routes.sortedBy { if (it.id == active.activeRouteId) 0 else 1 }
+      val p2pRoute = active.routes.firstOrNull { it.kind == "p2p" }
+      val p2pOpen = p2pRoute != null && XopcNetBridge.isRouteCircuitOpen(p2pRoute.id)
+      val candidateOrder = when {
+        p2pOpen -> active.routes.filterNot { it.kind == "p2p" } + listOfNotNull(p2pRoute)
+        !active.pinnedRoute && p2pRoute != null -> orderedCandidateRoutes(active)
+        else -> active.routes.sortedBy { if (it.id == active.activeRouteId) 0 else 1 }
+      }
+      active to candidateOrder
     }
     val reqHeaders = headersFor(current, headers)
     val bearerRef = java.util.concurrent.atomic.AtomicReference(token())
     val retrySingleRouteTransient = routes.size == 1 && isSafeToRetryTransient(method, path, reqHeaders)
 
     fun executeOnRoute(route: GatewayRoute): Pair<GatewayRoute, RoutedGatewayResponse> {
+      val startedAt = System.currentTimeMillis()
       var activeBearer = bearerRef.get()
       var origin = verifyRoute(current, route, activeBearer)
       val result = executeWithResilience(current, retryTransient = retrySingleRouteTransient) {
@@ -1050,6 +1199,10 @@ class GatewaySession internal constructor(
           }
         }
       }
+      val elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+      XopcNetBridge.recordRouteOutcome(route.id, rttMs = elapsedMs, failed = false)
+      val p2pPath = if (route.kind == "p2p") current.p2pLink?.let { linkTransport.peerPath(it)?.selectedKind } else null
+      XopcNetBridge.recordTraffic(route.kind, p2pPath, (body.length + result.length).toLong())
       return route to RoutedGatewayResponse(origin, result)
     }
 
@@ -1073,7 +1226,16 @@ class GatewaySession internal constructor(
         routes = routes,
         staggerMs = effectiveHappyEyeballsStaggerMs(),
         isFatal = { error -> error is GatewayHttpException && error.status < 500 && error.status != 408 },
-        attempt = ::executeOnRoute,
+        attempt = { route ->
+          try {
+            executeOnRoute(route)
+          } catch (error: Exception) {
+            if (error !is GatewayHttpException && networkEnvironment != NetworkEnvironment.OFFLINE) {
+              XopcNetBridge.recordRouteOutcome(route.id, failed = true)
+            }
+            throw error
+          }
+        },
       )
       persistWinningRoute(winningRoute)
       return response
@@ -1088,7 +1250,7 @@ class GatewaySession internal constructor(
       } catch (error: Exception) {
         last = error
         if (error !is GatewayHttpException && networkEnvironment != NetworkEnvironment.OFFLINE) {
-          XopcNetBridge.recordSample(routeId = route.id, failed = true)
+          XopcNetBridge.recordRouteOutcome(route.id, failed = true)
         }
         // Only JSON upload chunks have idempotent offset acknowledgements across routes.
         val retryChunk = method == "POST" && path.matches(Regex("/api/files/spaces/[^/]+/upload")) &&
@@ -1140,7 +1302,14 @@ class GatewaySession internal constructor(
     val (current, routes) = synchronized(this) {
       val active = profile ?: throw IllegalStateException("NOT_PAIRED")
       check(requiredGatewayId == null || active.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
-      active to active.routes.sortedBy { if (it.id == active.activeRouteId) 0 else 1 }
+      val p2pRoute = active.routes.firstOrNull { it.kind == "p2p" }
+      val p2pOpen = p2pRoute != null && XopcNetBridge.isRouteCircuitOpen(p2pRoute.id)
+      val candidateOrder = when {
+        p2pOpen -> active.routes.filterNot { it.kind == "p2p" } + listOfNotNull(p2pRoute)
+        !active.pinnedRoute && p2pRoute != null -> orderedCandidateRoutes(active)
+        else -> active.routes.sortedBy { if (it.id == active.activeRouteId) 0 else 1 }
+      }
+      active to candidateOrder
     }
     val reqHeaders = headersFor(current, emptyMap())
     var access = token()
@@ -1149,7 +1318,7 @@ class GatewaySession internal constructor(
     for (route in routes) {
       try {
         var origin = verifyRoute(current, route, access)
-        return executeWithResilience(current, retryTransient = retrySingleRouteTransient) {
+        val result = executeWithResilience(current, retryTransient = retrySingleRouteTransient) {
           try {
             withLoopbackHealing(current, origin) { request(origin, access, reqHeaders) }
           } catch (error: GatewayHttpException) {
@@ -1163,8 +1332,18 @@ class GatewaySession internal constructor(
             withLoopbackHealing(current, origin) { request(origin, access, reqHeaders) }
           }
         }
+        val bytes = when (result) {
+          is ByteArray -> result.size.toLong()
+          else -> 0L
+        }
+        val p2pPath = if (route.kind == "p2p") current.p2pLink?.let { linkTransport.peerPath(it)?.selectedKind } else null
+        XopcNetBridge.recordTraffic(route.kind, p2pPath, bytes)
+        return result
       } catch (error: Exception) {
         last = error
+        if (error !is GatewayHttpException && networkEnvironment != NetworkEnvironment.OFFLINE) {
+          XopcNetBridge.recordRouteOutcome(route.id, failed = true)
+        }
         if (error is GatewayHttpException && error.status < 500) throw error
       }
     }
@@ -1880,7 +2059,15 @@ class GatewaySession internal constructor(
     .put("kind", value.kind)
     .apply { if (!value.cloudEmail.isNullOrBlank()) put("cloudEmail", value.cloudEmail) }
     .put("p2pLink", value.p2pLink?.let {
-      JSONObject().put("endpointId", it.endpointId).put("relayUrl", it.relayUrl).put("discoveryUrl", it.discoveryUrl)
+      JSONObject()
+        .put("endpointId", it.endpointId)
+        .put("relayUrl", it.relayUrl)
+        .put("discoveryUrl", it.discoveryUrl)
+        .apply {
+          if (it.directAddrs.isNotEmpty()) {
+            put("directAddrs", JSONArray().also { arr -> it.directAddrs.forEach(arr::put) })
+          }
+        }
     })
     .put("routes", JSONArray().also { array -> value.routes.forEach { route ->
       array.put(JSONObject().put("id", route.id).put("kind", route.kind).put("url", route.url))
@@ -1909,8 +2096,21 @@ class GatewaySession internal constructor(
       ?: GatewayProfile.KIND_SELF_HOSTED
     val cloudEmail = value.optString("cloudEmail").takeIf(String::isNotBlank)
     val peer = value.optJSONObject("p2pLink")?.let {
-      P2pLinkInvitation(it.getString("endpointId"), it.getString("relayUrl"),
-        it.optString("discoveryUrl").takeIf(String::isNotEmpty))
+      val addrs = buildList {
+        val arr = it.optJSONArray("directAddrs")
+        if (arr != null) {
+          for (i in 0 until arr.length()) {
+            val addr = arr.optString(i).trim()
+            if (addr.isNotEmpty()) add(addr)
+          }
+        }
+      }
+      P2pLinkInvitation(
+        it.getString("endpointId"),
+        it.getString("relayUrl"),
+        it.optString("discoveryUrl").takeIf(String::isNotEmpty),
+        addrs,
+      )
     }
     val routes = parseRoutes(value.getJSONArray("routes"), peer)
     val gatewayId = value.getString("gatewayId")
@@ -1933,6 +2133,13 @@ class GatewaySession internal constructor(
   companion object {
     internal const val HAPPY_EYEBALLS_STAGGER_MS = 1_800L
     internal const val PROACTIVE_ROUTE_SWITCH_COOLDOWN_MS = 10_000L
+    private const val P2P_BOOTSTRAP_UNAVAILABLE_COOLDOWN_MS = 6L * 3_600_000L
+    private const val P2P_BOOTSTRAP_TRANSIENT_COOLDOWN_MS = 15L * 60_000L
+    private val DIRECT_P2P_PATH_KINDS = setOf(
+      XopcLinkPathKind.DIRECT_LAN,
+      XopcLinkPathKind.DIRECT_IPV6,
+      XopcLinkPathKind.DIRECT_IPV4,
+    )
     internal val CLOUD_WAKE_BACKOFF_MS = longArrayOf(
       600L, 1_000L, 1_500L, 2_000L, 2_500L, 3_000L, 3_000L, 3_500L, 4_000L, 4_000L,
     )

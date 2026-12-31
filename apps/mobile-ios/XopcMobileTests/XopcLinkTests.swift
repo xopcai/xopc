@@ -205,8 +205,18 @@ extension XopcLinkTests {
         )
 
         let payload = XopcLinkTransport.peerProxyPayload(for: peerA)
-        #expect(payload["endpointId"] == peerA.endpointId)
-        #expect(payload["relayUrl"] == "https://relay-a.example.com/")
+        #expect(payload["endpointId"] as? String == peerA.endpointId)
+        #expect(payload["relayUrl"] as? String == "https://relay-a.example.com/")
+        #expect(payload["directAddrs"] == nil)
+
+        let peerWithDirect = try P2pLinkInvitation(
+            endpointId: peerA.endpointId,
+            relayUrl: peerA.relayUrl,
+            discoveryUrl: peerA.discoveryUrl,
+            directAddrs: ["192.168.1.46:50411"]
+        )
+        let directPayload = XopcLinkTransport.peerProxyPayload(for: peerWithDirect)
+        #expect(directPayload["directAddrs"] as? [String] == ["192.168.1.46:50411"])
 
         let encoded = try JSONSerialization.data(withJSONObject: payload)
         let decoded = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: String])
@@ -246,6 +256,41 @@ extension XopcLinkTests {
         #expect(DeviceDataTools.artifactHTTPURL("http://127.0.0.1:38982/api/artifacts/blob") != nil)
         #expect(DeviceDataTools.artifactHTTPURL("http://127.0.0.1:38983/api/artifacts/blob") == nil)
         #expect(DeviceDataTools.artifactHTTPURL("http://192.168.1.42:8080/blob") == nil)
+    }
+
+    @Test func netBridgeTracksP2pCircuitDynamicStaggerPromotionAndTelemetry() async {
+        let bridge = XopcNetBridge(publishSnapshot: false)
+        _ = await bridge.updateOsState(environment: .cellular, offline: false, constrained: false, nowMs: 1_000)
+        #expect(await bridge.realtimeStaggerDelay(p2pRouteID: "p2p", p2pWarm: false, recovering: false, nowMs: 1_000) == .milliseconds(900))
+        #expect(await bridge.realtimeStaggerDelay(p2pRouteID: "p2p", p2pWarm: true, recovering: false, nowMs: 1_000) == .milliseconds(1200))
+        #expect(await bridge.p2pObservationWindow(for: .cellular) == .milliseconds(2000))
+        #expect(await bridge.p2pObservationWindow(for: .wifi) == .zero)
+
+        await bridge.recordRouteOutcome(routeID: "p2p", failed: true, nowMs: 1_100)
+        #expect(await !bridge.isRouteCircuitOpen("p2p", nowMs: 1_150))
+        await bridge.recordRouteOutcome(routeID: "p2p", failed: true, nowMs: 1_200)
+        #expect(await bridge.isRouteCircuitOpen("p2p", nowMs: 1_250))
+        #expect(await bridge.realtimeStaggerDelay(p2pRouteID: "p2p", p2pWarm: false, recovering: true, nowMs: 1_250) == .zero)
+
+        _ = await bridge.updateOsState(environment: .wifi, offline: false, constrained: false, nowMs: 1_300)
+        #expect(await !bridge.isRouteCircuitOpen("p2p", nowMs: 1_300))
+        #expect(await bridge.realtimeStaggerDelay(p2pRouteID: "p2p", p2pWarm: false, recovering: false, nowMs: 1_300) == .milliseconds(1200))
+
+        #expect(await bridge.nextP2pPromotionDelay(attempt: 0) == .milliseconds(30_000))
+        #expect(await bridge.nextP2pPromotionDelay(attempt: 1) == .milliseconds(60_000))
+        #expect(await bridge.nextP2pPromotionDelay(attempt: 2) == .milliseconds(180_000))
+        #expect(await bridge.nextP2pPromotionDelay(attempt: 6) == .milliseconds(300_000))
+        #expect(await bridge.shouldAttemptP2pPromotion(foreground: true, busy: false))
+        #expect(await !bridge.shouldAttemptP2pPromotion(foreground: false, busy: false))
+        #expect(await !bridge.shouldAttemptP2pPromotion(foreground: true, busy: true))
+
+        await bridge.recordTraffic(routeKind: "p2p", p2pPath: .directLan, bytes: 4_096)
+        await bridge.recordTraffic(routeKind: "xopc-secure-link", p2pPath: nil, bytes: 1_024)
+        let snap = await bridge.telemetrySnapshot()
+        #expect(snap.totalRequests == 2)
+        #expect(snap.totalBytes == 5_120)
+        #expect(snap.p2pDirectRequestRatio == 0.5)
+        #expect(snap.publicRelayRequestRatio == 0.5)
     }
 
     @Test func deviceEndpointPoolEvictsStaleHostsMatchingLocalIdentity() async throws {

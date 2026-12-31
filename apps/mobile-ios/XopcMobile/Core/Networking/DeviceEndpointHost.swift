@@ -82,6 +82,28 @@ actor DeviceEndpointHost {
         }
     }
 
+    var isIdleForRouteMigration: Bool {
+        invocations.isEmpty
+            && !runSubscriptions.allTopicSnapshots().keys.contains(where: { $0.hasPrefix("run:") })
+    }
+
+    /// Migrates an idle WebSocket from an HTTPS fallback route to a newly promoted P2P route
+    /// without interrupting active AI runs or in-flight device tool invocations.
+    func migrateToPreferredRouteIfIdle(_ nextClient: GatewayClient) -> Bool {
+        let previousURL = client.configuration.baseURL
+        updateClient(nextClient)
+        guard previousURL != nextClient.configuration.baseURL,
+              XopcLinkLoopback.guardToken(for: nextClient.configuration.baseURL) != nil,
+              XopcLinkLoopback.guardToken(for: previousURL) == nil,
+              socket != nil,
+              claim != nil,
+              isIdleForRouteMigration
+        else { return false }
+        connectionState.resetRetryRequested = true
+        teardownLiveSocket(error: nil, failedProbe: false, closeCode: nil, errorCode: nil)
+        return true
+    }
+
     func stop() {
         retired = true
         cachedBootstrap = nil

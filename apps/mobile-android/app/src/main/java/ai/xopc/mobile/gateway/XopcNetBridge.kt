@@ -26,6 +26,47 @@ enum class RequestPriority(val wireValue: String) {
   P2_BACKGROUND("p2_background"),
 }
 
+enum class RouteTrafficBucket(val wireValue: String) {
+  P2P_DIRECT("p2p_direct"),
+  P2P_RELAY("p2p_relay"),
+  FRP("frp"),
+  TAILSCALE("tailscale"),
+  CUSTOM_HTTPS("custom_https"),
+  CLOUD("cloud"),
+  OTHER("other");
+
+  val isPublicRelay: Boolean get() = this == FRP || this == P2P_RELAY
+
+  companion object {
+    fun classify(routeKind: String, p2pPath: XopcLinkPathKind?): RouteTrafficBucket = when (routeKind.lowercase()) {
+      "p2p", "xopc-link" -> if (p2pPath in setOf(
+          XopcLinkPathKind.DIRECT_LAN,
+          XopcLinkPathKind.DIRECT_IPV6,
+          XopcLinkPathKind.DIRECT_IPV4,
+        )
+      ) P2P_DIRECT else P2P_RELAY
+      "xopc-secure-link", "frp" -> FRP
+      "tailscale" -> TAILSCALE
+      "custom-https" -> CUSTOM_HTTPS
+      "cloud" -> CLOUD
+      else -> OTHER
+    }
+  }
+}
+
+data class RouteTrafficCounter(
+  val requests: Long = 0L,
+  val bytes: Long = 0L,
+)
+
+data class RouteTelemetrySnapshot(
+  val buckets: Map<RouteTrafficBucket, RouteTrafficCounter>,
+  val totalRequests: Long,
+  val totalBytes: Long,
+  val p2pDirectRequestRatio: Double,
+  val publicRelayRequestRatio: Double,
+)
+
 data class ImageCompressionTarget(
   val maxDimension: Int,
   val targetBytes: Int,
@@ -111,8 +152,17 @@ object XopcNetBridge {
   private const val WINDOW_MS = 30_000L
   private const val MAX_SAMPLES = 24
   private const val UPGRADE_STABLE_MS = 10_000L
+  private const val ROUTE_CIRCUIT_FAILURE_THRESHOLD = 2
+  private const val ROUTE_CIRCUIT_OPEN_MS = 15_000L
+  private const val P2P_CELLULAR_OBSERVATION_WINDOW_MS = 2_000L
+  private val P2P_PROMOTION_BACKOFF_MS = longArrayOf(30_000L, 60_000L, 180_000L, 300_000L)
 
   private data class Sample(val atMs: Long, val failed: Boolean)
+  private data class RouteCircuitState(
+    var consecutiveFailures: Int = 0,
+    var circuitOpenUntilMs: Long = 0L,
+    var ewmaRttMs: Double? = null,
+  )
 
   private val lock = Any()
   private var nativeHandle: Long = 0L
@@ -121,6 +171,8 @@ object XopcNetBridge {
   private var constrained = false
   private var ewmaRttMs: Double? = null
   private val samples = ArrayDeque<Sample>(MAX_SAMPLES)
+  private val routeCircuits = HashMap<String, RouteCircuitState>()
+  private val traffic = HashMap<RouteTrafficBucket, RouteTrafficCounter>()
   private var currentQuality = NetworkQuality.GOOD
   private var lastDowngradeAtMs = 0L
 
@@ -141,10 +193,6 @@ object XopcNetBridge {
         .put("constrained", isConstrained)
         .put("foreground", foreground),
     )
-    if (nativeRes != null && nativeRes.optBoolean("ok")) {
-      currentQuality = NetworkQuality.fromWire(nativeRes.optString("quality"))
-      return currentQuality
-    }
     val envChanged = environment != env
     environment = env
     constrained = isConstrained
@@ -152,8 +200,114 @@ object XopcNetBridge {
       samples.clear()
       ewmaRttMs = null
       lastDowngradeAtMs = 0L
+      if (env != NetworkEnvironment.OFFLINE) {
+        routeCircuits.clear()
+      }
+    }
+    if (nativeRes != null && nativeRes.optBoolean("ok")) {
+      currentQuality = NetworkQuality.fromWire(nativeRes.optString("quality"))
+      return currentQuality
     }
     recomputeLocked(nowMs, immediateUpgrade = envChanged)
+  }
+
+  fun recordRouteOutcome(
+    routeId: String,
+    rttMs: Long? = null,
+    failed: Boolean = false,
+    nowMs: Long = System.currentTimeMillis(),
+  ): NetworkQuality = synchronized(lock) {
+    val state = routeCircuits.getOrPut(routeId) { RouteCircuitState() }
+    if (failed) {
+      state.consecutiveFailures += 1
+      if (state.consecutiveFailures >= ROUTE_CIRCUIT_FAILURE_THRESHOLD) {
+        state.circuitOpenUntilMs = nowMs + ROUTE_CIRCUIT_OPEN_MS
+      }
+    } else {
+      state.consecutiveFailures = 0
+      state.circuitOpenUntilMs = 0L
+      if (rttMs != null) {
+        state.ewmaRttMs = state.ewmaRttMs?.let { it * 0.7 + rttMs * 0.3 } ?: rttMs.toDouble()
+      }
+    }
+    recordSample(routeId = routeId, rttMs = rttMs, failed = failed, nowMs = nowMs)
+  }
+
+  fun isRouteCircuitOpen(
+    routeId: String,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Boolean = synchronized(lock) {
+    (routeCircuits[routeId]?.circuitOpenUntilMs ?: 0L) > nowMs
+  }
+
+  fun realtimeStaggerMs(
+    p2pRouteId: String,
+    p2pWarm: Boolean,
+    recovering: Boolean = false,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Long = synchronized(lock) {
+    if ((routeCircuits[p2pRouteId]?.circuitOpenUntilMs ?: 0L) > nowMs) return@synchronized 0L
+    if (p2pWarm) return@synchronized if (currentQuality == NetworkQuality.POOR) 900L else 1_200L
+    if (recovering || currentQuality == NetworkQuality.POOR) return@synchronized 700L
+    if (environment == NetworkEnvironment.CELLULAR || currentQuality == NetworkQuality.DEGRADED) return@synchronized 900L
+    1_200L
+  }
+
+  fun p2pObservationWindowMs(env: NetworkEnvironment? = null): Long = synchronized(lock) {
+    val effective = env ?: environment
+    if (effective == NetworkEnvironment.WIFI) 0L else P2P_CELLULAR_OBSERVATION_WINDOW_MS
+  }
+
+  fun nextP2pPromotionDelayMs(attempt: Int): Long {
+    val idx = attempt.coerceIn(0, P2P_PROMOTION_BACKOFF_MS.lastIndex)
+    return P2P_PROMOTION_BACKOFF_MS[idx]
+  }
+
+  fun shouldAttemptP2pPromotion(foreground: Boolean, busy: Boolean): Boolean = synchronized(lock) {
+    foreground && environment != NetworkEnvironment.OFFLINE && !constrained && !busy
+  }
+
+  fun recordTraffic(routeKind: String, p2pPath: XopcLinkPathKind?, bytes: Long) = synchronized(lock) {
+    val bucket = RouteTrafficBucket.classify(routeKind, p2pPath)
+    val prev = traffic[bucket] ?: RouteTrafficCounter()
+    traffic[bucket] = RouteTrafficCounter(
+      requests = prev.requests + 1L,
+      bytes = prev.bytes + bytes.coerceAtLeast(0L),
+    )
+    tryNativeCommand(
+      JSONObject()
+        .put("cmd", "record_traffic")
+        .put("routeKind", when (routeKind.lowercase()) {
+          "p2p", "xopc-link" -> "p2p"
+          "xopc-secure-link", "frp" -> "xopc-secure-link"
+          "tailscale" -> "tailscale"
+          "cloud" -> "cloud"
+          else -> "custom-https"
+        })
+        .apply { if (p2pPath != null) put("p2pPath", p2pPath.wireValue) }
+        .put("bytes", bytes.coerceAtLeast(0L)),
+    )
+  }
+
+  fun telemetrySnapshot(): RouteTelemetrySnapshot = synchronized(lock) {
+    var totalReq = 0L
+    var totalBytes = 0L
+    var directReq = 0L
+    var publicRelayReq = 0L
+    for ((bucket, counter) in traffic) {
+      totalReq += counter.requests
+      totalBytes += counter.bytes
+      if (bucket == RouteTrafficBucket.P2P_DIRECT) directReq += counter.requests
+      if (bucket.isPublicRelay) publicRelayReq += counter.requests
+    }
+    val denom = if (totalReq == 0L) 1.0 else totalReq.toDouble()
+    RouteTelemetrySnapshot(
+      buckets = HashMap(traffic),
+      totalRequests = totalReq,
+      totalBytes = totalBytes,
+      p2pDirectRequestRatio = if (totalReq == 0L) 0.0 else directReq.toDouble() / denom,
+      publicRelayRequestRatio = if (totalReq == 0L) 0.0 else publicRelayReq.toDouble() / denom,
+    )
   }
 
   fun recordSample(
@@ -193,6 +347,8 @@ object XopcNetBridge {
     constrained = false
     ewmaRttMs = null
     samples.clear()
+    routeCircuits.clear()
+    traffic.clear()
     currentQuality = NetworkQuality.GOOD
     lastDowngradeAtMs = 0L
   }

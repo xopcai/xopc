@@ -42,6 +42,15 @@ export function makeP2pRoute(link: XopcP2pLinkInvitation): XopcRoute {
   const endpointId = link.endpointId.toLowerCase();
   const p2pLink: XopcP2pLinkInvitation = { endpointId, relayUrl: secureHttpsUrl(link.relayUrl) };
   if (link.discoveryUrl !== undefined) p2pLink.discoveryUrl = secureHttpsUrl(link.discoveryUrl);
+  if (Array.isArray(link.directAddrs)) {
+    const clean: string[] = [];
+    for (let i = 0; i < link.directAddrs.length; i++) {
+      const addr = typeof link.directAddrs[i] === 'string' ? link.directAddrs[i].trim() : '';
+      if (addr && !clean.includes(addr)) clean.push(addr);
+      if (clean.length >= 8) break;
+    }
+    if (clean.length > 0) p2pLink.directAddrs = clean;
+  }
   return { id: 'xopc-link', kind: 'p2p', url: 'xopc-p2p://' + endpointId, p2pLink };
 }
 

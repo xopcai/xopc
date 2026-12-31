@@ -44,6 +44,7 @@ export type P2pLinkStatus = {
   enabled: boolean;
   state: P2pLinkState;
   endpointId: string | null;
+  directAddrs: string[];
   relayUrls: string[];
   discoveryUrl: string | null;
   disableRelays: boolean;

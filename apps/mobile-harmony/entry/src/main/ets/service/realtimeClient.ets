@@ -55,6 +55,8 @@ export class XopcRealtimeClient {
   private pathCapabilities?: string;
   private pathProperties?: string;
   private routeEvalTimer: number = -1;
+  private p2pPromotionTimer: number = -1;
+  private p2pPromotionAttempt: number = 0;
   private errorRetryTimer: number = -1;
   private networkWatch?: connection.NetConnection;
   private networkId?: number;
@@ -222,7 +224,18 @@ export class XopcRealtimeClient {
     this.lastError = undefined;
     this.retryAtMs = undefined;
     this.watchNetwork();
+    this.triggerP2pPrewarmAndBootstrap();
+    this.schedulePeriodicP2pPromotionIfNeeded();
     void this.connect(false, ignoreOfflineOnce);
+  }
+
+  private triggerP2pPrewarmAndBootstrap(): void {
+    if (typeof gatewaySession.prewarmP2pIfAvailable === 'function') {
+      void gatewaySession.prewarmP2pIfAvailable();
+    }
+    if (typeof gatewaySession.bootstrapP2pIfNeeded === 'function') {
+      void gatewaySession.bootstrapP2pIfNeeded();
+    }
   }
 
   reconnect(): void {
@@ -250,6 +263,7 @@ export class XopcRealtimeClient {
     this.stopped = true;
     this.generation++;
     clearTimeout(this.reconnectTimer); this.reconnectTimer = -1;
+    clearTimeout(this.p2pPromotionTimer); this.p2pPromotionTimer = -1;
     this.retryAtMs = undefined;
     this.stopNetworkWatch();
     this.release();
@@ -263,6 +277,7 @@ export class XopcRealtimeClient {
 
   onAppForegroundChanged(foreground: boolean): void {
     if (!foreground) {
+      clearTimeout(this.p2pPromotionTimer); this.p2pPromotionTimer = -1;
       if (!this.backgroundedAt) this.backgroundedAt = Date.now();
       this.clearProbe();
       if (this.ready && this.socket) {
@@ -296,6 +311,8 @@ export class XopcRealtimeClient {
       this.publishProviderState(true);
       this.probeRoute(reason);
     }
+    this.triggerP2pPrewarmAndBootstrap();
+    this.schedulePeriodicP2pPromotionIfNeeded();
   }
 
   private clearProbe(): void {
@@ -445,20 +462,87 @@ export class XopcRealtimeClient {
     }
   }
 
+  private isIdleForRouteMigration(): boolean {
+    const subs = this.cursors.snapshot();
+    for (let i = 0; i < subs.length; i++) {
+      if (subs[i].topic.startsWith('run:')) return false;
+    }
+    return true;
+  }
+
+  private schedulePeriodicP2pPromotionIfNeeded(): void {
+    clearTimeout(this.p2pPromotionTimer);
+    this.p2pPromotionTimer = -1;
+    if (this.stopped || !gatewaySession.isForeground()) return;
+    const profile = gatewaySession.currentProfile();
+    if (!profile || profile.kind === 'cloud' || profile.pinnedRoute || !Array.isArray(profile.routes)) return;
+    const hasP2p = profile.routes.some((item): boolean => item.kind === 'p2p' || item.p2pLink !== undefined);
+    if (!hasP2p) return;
+    const active = profile.routes.find((item): boolean => item.id === profile.activeRouteId);
+    if (active && (active.kind === 'p2p' || active.p2pLink !== undefined)) {
+      this.p2pPromotionAttempt = 0;
+      return;
+    }
+    const generation = this.generation;
+    const delayMs = xopcNetBridge.nextP2pPromotionDelayMs(this.p2pPromotionAttempt);
+    this.p2pPromotionTimer = setTimeout((): void => {
+      this.p2pPromotionTimer = -1;
+      if (this.stopped || generation !== this.generation || !gatewaySession.isForeground()) return;
+      const busy = !this.isIdleForRouteMigration();
+      if (!xopcNetBridge.shouldAttemptP2pPromotion(gatewaySession.isForeground(), busy)) {
+        this.p2pPromotionAttempt += 1;
+        this.schedulePeriodicP2pPromotionIfNeeded();
+        return;
+      }
+      const env = this.classifyNetworkEnvironment();
+      void gatewaySession.evaluateBestRoute(env, false).then((switched: boolean): void => {
+        if (this.stopped || generation !== this.generation) return;
+        const latest = gatewaySession.currentProfile();
+        const latestActive = Array.isArray(latest?.routes)
+          ? latest?.routes.find((item): boolean => item.id === latest.activeRouteId)
+          : undefined;
+        const onP2p = latestActive !== undefined && (latestActive.kind === 'p2p' || latestActive.p2pLink !== undefined);
+        if (switched && onP2p) {
+          this.p2pPromotionAttempt = 0;
+          if (this.isIdleForRouteMigration()) {
+            this.restartConnection(true);
+          }
+          return;
+        }
+        this.p2pPromotionAttempt += 1;
+        this.schedulePeriodicP2pPromotionIfNeeded();
+      }).catch((_error: Error): void => {
+        this.p2pPromotionAttempt += 1;
+        this.schedulePeriodicP2pPromotionIfNeeded();
+      });
+    }, delayMs);
+  }
+
   private scheduleBestRouteEvaluation(environment: XopcNetworkEnvironment): void {
     clearTimeout(this.routeEvalTimer);
     this.routeEvalTimer = -1;
     if (environment === 'offline' || this.stopped) return;
+    this.p2pPromotionAttempt = 0;
     const generation = this.generation;
     const framesBefore = this.inboundFrames;
     this.routeEvalTimer = setTimeout((): void => {
       this.routeEvalTimer = -1;
       if (this.stopped || generation !== this.generation) return;
       void gatewaySession.evaluateBestRoute(environment, false).then((switched: boolean): void => {
-        // A better HTTP route does not invalidate a socket that survived the handoff.
-        if (switched && !this.stopped && generation === this.generation && this.inboundFrames === framesBefore) {
-          this.probeRoute('retry-requested');
+        if (this.stopped || generation !== this.generation) return;
+        if (switched) {
+          const latest = gatewaySession.currentProfile();
+          const latestActive = Array.isArray(latest?.routes)
+            ? latest?.routes.find((item): boolean => item.id === latest.activeRouteId)
+            : undefined;
+          const promotedToP2p = latestActive !== undefined && (latestActive.kind === 'p2p' || latestActive.p2pLink !== undefined);
+          if (promotedToP2p && this.isIdleForRouteMigration()) {
+            this.restartConnection(true);
+          } else if (this.inboundFrames === framesBefore) {
+            this.probeRoute('retry-requested');
+          }
         }
+        this.schedulePeriodicP2pPromotionIfNeeded();
       }).catch((_error: Error): void => {
         // The live socket probe owns recovery when route discovery fails.
       });
@@ -592,6 +676,7 @@ export class XopcRealtimeClient {
   private restartConnection(resetBackoff: boolean = true, ignoreOfflineOnce: boolean = false): void {
     this.generation++;
     clearTimeout(this.reconnectTimer); this.reconnectTimer = -1;
+    clearTimeout(this.p2pPromotionTimer); this.p2pPromotionTimer = -1;
     this.retryAtMs = undefined;
     this.release();
     if (resetBackoff) {
@@ -688,9 +773,9 @@ export class XopcRealtimeClient {
     try {
       const profile = gatewaySession.currentProfile();
       if (!profile) throw new Error('NOT_PAIRED');
-      // Race xopc-link vs HTTPS fallback (300ms stagger) and pin ticket + WebSocket to the winning route.
+      // Race xopc-link vs HTTPS fallback with P2P-first dynamic stagger (0ms when P2P circuit is open).
       phase = 'route';
-      const routeWinner = await gatewaySession.recoverRouteWithCandidate(this.classifyNetworkEnvironment(), 300);
+      const routeWinner = await gatewaySession.recoverRouteWithCandidate(this.classifyNetworkEnvironment());
       if (generation !== this.generation) return;
       const health: string = routeWinner.result;
       const winningRoute = routeWinner.route;

@@ -85,6 +85,7 @@ export type DaemonEvent =
       active_peers: P2pPeerPathSnapshot[];
       uptime_secs?: number;
       relay_connected?: boolean;
+      direct_addrs?: string[];
     }
   | { id?: number; event: 'voice_web_rtc_signal'; session_id: string; signal?: DaemonVoiceSignalPayload }
   | { id?: number; event: 'voice_stats'; session_id: string; stats: DaemonVoiceStats }

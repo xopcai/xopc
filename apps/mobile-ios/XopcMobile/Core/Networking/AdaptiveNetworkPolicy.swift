@@ -11,6 +11,50 @@ enum RequestPriority: String, Equatable, Sendable {
     case p2Background = "p2_background"
 }
 
+enum RouteTrafficBucket: String, Equatable, Hashable, Sendable {
+    case p2pDirect = "p2p_direct"
+    case p2pRelay = "p2p_relay"
+    case frp
+    case tailscale
+    case customHttps = "custom_https"
+    case cloud
+    case other
+
+    static func classify(routeKind: String, p2pPath: XopcLinkPathKind?) -> Self {
+        switch routeKind.lowercased() {
+        case "p2p", "xopc-link":
+            (p2pPath?.isDirect == true) ? .p2pDirect : .p2pRelay
+        case "xopc-secure-link", "frp":
+            .frp
+        case "tailscale":
+            .tailscale
+        case "custom-https":
+            .customHttps
+        case "cloud":
+            .cloud
+        default:
+            .other
+        }
+    }
+
+    var isPublicRelay: Bool {
+        self == .frp || self == .p2pRelay
+    }
+}
+
+struct RouteTrafficCounter: Equatable, Sendable {
+    var requests: Int64 = 0
+    var bytes: Int64 = 0
+}
+
+struct RouteTelemetrySnapshot: Equatable, Sendable {
+    let buckets: [RouteTrafficBucket: RouteTrafficCounter]
+    let totalRequests: Int64
+    let totalBytes: Int64
+    let p2pDirectRequestRatio: Double
+    let publicRelayRequestRatio: Double
+}
+
 struct ImageCompressionTarget: Equatable, Sendable {
     let maxDimension: Int
     let targetBytes: Int
@@ -109,16 +153,27 @@ actor XopcNetBridge {
         let failed: Bool
     }
 
+    private struct RouteCircuitState {
+        var consecutiveFailures = 0
+        var circuitOpenUntilMs: Int64 = 0
+        var ewmaRttMs: Double?
+    }
+
     private let publishSnapshot: Bool
     private let windowMs: Int64 = 30000
     private let maxSamples = 24
     private let upgradeStableMs: Int64 = 10000
+    private let routeCircuitFailureThreshold = 2
+    private let routeCircuitOpenMs: Int64 = 15000
+    private static let promotionBackoffMs: [Int64] = [30_000, 60_000, 180_000, 300_000]
 
     private var environment: NetworkEnvironment = .other
     private var offline = false
     private var constrained = false
     private var ewmaRttMs: Double?
     private var samples: [Sample] = []
+    private var routeCircuits: [String: RouteCircuitState] = [:]
+    private var traffic: [RouteTrafficBucket: RouteTrafficCounter] = [:]
     private var currentQuality: NetworkQuality = .good
     private var lastDowngradeAtMs: Int64 = 0
 
@@ -149,8 +204,110 @@ actor XopcNetBridge {
             samples.removeAll()
             ewmaRttMs = nil
             lastDowngradeAtMs = 0
+            if !offline {
+                routeCircuits.removeAll()
+            }
         }
         return recompute(nowMs: nowMs, immediateUpgrade: envChanged)
+    }
+
+    func recordRouteOutcome(
+        routeID: String,
+        rttMs: Int64? = nil,
+        failed: Bool = false,
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        var entry = routeCircuits[routeID] ?? RouteCircuitState()
+        if failed {
+            entry.consecutiveFailures += 1
+            if entry.consecutiveFailures >= routeCircuitFailureThreshold {
+                entry.circuitOpenUntilMs = nowMs + routeCircuitOpenMs
+            }
+        } else {
+            entry.consecutiveFailures = 0
+            entry.circuitOpenUntilMs = 0
+            if let rttMs {
+                entry.ewmaRttMs = entry.ewmaRttMs.map { $0 * 0.7 + Double(rttMs) * 0.3 } ?? Double(rttMs)
+            }
+        }
+        routeCircuits[routeID] = entry
+        _ = recordSample(rttMs: rttMs, failed: failed, nowMs: nowMs)
+    }
+
+    func isRouteCircuitOpen(
+        _ routeID: String,
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> Bool {
+        guard let entry = routeCircuits[routeID] else { return false }
+        return entry.circuitOpenUntilMs > nowMs
+    }
+
+    func realtimeStaggerDelay(
+        p2pRouteID: String,
+        p2pWarm: Bool,
+        recovering: Bool,
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> Duration {
+        if isRouteCircuitOpen(p2pRouteID, nowMs: nowMs) {
+            return .zero
+        }
+        if p2pWarm {
+            return currentQuality == .poor ? .milliseconds(900) : .milliseconds(1200)
+        }
+        if recovering || currentQuality == .poor {
+            return .milliseconds(700)
+        }
+        if environment == .cellular || currentQuality == .degraded {
+            return .milliseconds(900)
+        }
+        return .milliseconds(1200)
+    }
+
+    func p2pObservationWindow(for env: NetworkEnvironment? = nil) -> Duration {
+        let effective = env ?? environment
+        return effective == .wifi ? .zero : .milliseconds(2000)
+    }
+
+    func nextP2pPromotionDelay(attempt: Int) -> Duration {
+        let idx = max(0, min(attempt, Self.promotionBackoffMs.count - 1))
+        return .milliseconds(Self.promotionBackoffMs[idx])
+    }
+
+    func shouldAttemptP2pPromotion(foreground: Bool, busy: Bool) -> Bool {
+        foreground && !offline && !constrained && !busy
+    }
+
+    func recordTraffic(routeKind: String, p2pPath: XopcLinkPathKind?, bytes: Int64) {
+        let bucket = RouteTrafficBucket.classify(routeKind: routeKind, p2pPath: p2pPath)
+        var counter = traffic[bucket] ?? RouteTrafficCounter()
+        counter.requests += 1
+        counter.bytes += max(0, bytes)
+        traffic[bucket] = counter
+    }
+
+    func telemetrySnapshot() -> RouteTelemetrySnapshot {
+        var totalReq: Int64 = 0
+        var totalBytes: Int64 = 0
+        var directReq: Int64 = 0
+        var publicRelayReq: Int64 = 0
+        for (bucket, counter) in traffic {
+            totalReq += counter.requests
+            totalBytes += counter.bytes
+            if bucket == .p2pDirect {
+                directReq += counter.requests
+            }
+            if bucket.isPublicRelay {
+                publicRelayReq += counter.requests
+            }
+        }
+        let denom = totalReq == 0 ? 1.0 : Double(totalReq)
+        return RouteTelemetrySnapshot(
+            buckets: traffic,
+            totalRequests: totalReq,
+            totalBytes: totalBytes,
+            p2pDirectRequestRatio: totalReq == 0 ? 0.0 : Double(directReq) / denom,
+            publicRelayRequestRatio: totalReq == 0 ? 0.0 : Double(publicRelayReq) / denom
+        )
     }
 
     @discardableResult

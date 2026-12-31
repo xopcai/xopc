@@ -7,8 +7,9 @@ pub mod supervisor;
 
 pub use cloud::{CLOUD_WAKE_BACKOFF_MS, CloudHttpAction, evaluate_cloud_http_response};
 pub use director::{
-    ManagedRouteKind, P2pPathKind, RouteDescriptor, RouteDirector, RouteHealth, RoutePlan,
-    staggered_race,
+    ManagedRouteKind, P2P_CELLULAR_OBSERVATION_WINDOW_MS, P2P_PROMOTION_BACKOFF_MS, P2pPathKind,
+    RouteDescriptor, RouteDirector, RouteHealth, RoutePlan, RouteTelemetrySnapshot,
+    RouteTrafficCounter, TrafficBucket, staggered_race,
 };
 pub use qos::{
     AdaptivePolicy, ImageCompressionTarget, NetworkEnvironment, NetworkQuality,
@@ -182,5 +183,133 @@ mod tests {
             evaluate_cloud_http_response(402, Some("insufficient_credits"), None, false, 0),
             CloudHttpAction::MarkInsufficientCredits
         );
+    }
+
+    #[test]
+    fn p2p_first_plan_dynamic_stagger_promotion_backoff_and_traffic_telemetry() {
+        let mut rt = XopcNetRuntime::new();
+        rt.execute(
+            NetCommand::SetProfile {
+                routes: vec![
+                    RouteDescriptor {
+                        id: "p2p".into(),
+                        kind: ManagedRouteKind::P2p,
+                        url: "xopc-p2p://abcd".into(),
+                    },
+                    RouteDescriptor {
+                        id: "frp".into(),
+                        kind: ManagedRouteKind::XopcSecureLink,
+                        url: "https://gw.frp.xopc.ai".into(),
+                    },
+                ],
+                active_route_id: Some("frp".into()),
+                pinned_route: false,
+            },
+            1_000,
+        );
+        rt.execute(
+            NetCommand::UpdateOsState {
+                environment: NetworkEnvironment::Cellular,
+                constrained: false,
+                foreground: true,
+            },
+            1_000,
+        );
+
+        // Cold cellular P2P gets 900ms realtime stagger (not 300ms) and 2000ms observation window
+        let cold_plan = rt.execute(
+            NetCommand::PlanRoute {
+                recovering: false,
+                p2p_warm: false,
+            },
+            1_000,
+        );
+        assert_eq!(cold_plan["plan"]["realtimeStaggerMs"], 900);
+        assert_eq!(cold_plan["plan"]["p2pCircuitOpen"], false);
+        assert_eq!(cold_plan["plan"]["p2pObservationWindowMs"], P2P_CELLULAR_OBSERVATION_WINDOW_MS);
+
+        // Warm P2P gets 1200ms realtime stagger
+        let warm_plan = rt.execute(
+            NetCommand::PlanRoute {
+                recovering: false,
+                p2p_warm: true,
+            },
+            1_000,
+        );
+        assert_eq!(warm_plan["plan"]["realtimeStaggerMs"], 1200);
+
+        // Tripping P2P circuit drops realtimeStaggerMs to 0ms and orders FRP first
+        rt.execute(
+            NetCommand::RecordSample {
+                route_id: Some("p2p".into()),
+                rtt_ms: None,
+                failed: true,
+            },
+            1_100,
+        );
+        rt.execute(
+            NetCommand::RecordSample {
+                route_id: Some("p2p".into()),
+                rtt_ms: None,
+                failed: true,
+            },
+            1_200,
+        );
+        let tripped_plan = rt.execute(
+            NetCommand::PlanRoute {
+                recovering: true,
+                p2p_warm: false,
+            },
+            1_300,
+        );
+        assert_eq!(tripped_plan["plan"]["p2pCircuitOpen"], true);
+        assert_eq!(tripped_plan["plan"]["realtimeStaggerMs"], 0);
+        assert_eq!(tripped_plan["plan"]["orderedRoutes"][0]["id"], "frp");
+
+        // Promotion plan respects foreground/constrained/busy guards and escalates backoff
+        let promo_ok = rt.execute(
+            NetCommand::PlanP2pPromotion {
+                attempt: 0,
+                constrained: false,
+                busy: false,
+            },
+            1_300,
+        );
+        assert_eq!(promo_ok["shouldAttempt"], true);
+        assert_eq!(promo_ok["nextDelayMs"], 30_000);
+
+        let promo_busy = rt.execute(
+            NetCommand::PlanP2pPromotion {
+                attempt: 2,
+                constrained: false,
+                busy: true,
+            },
+            1_300,
+        );
+        assert_eq!(promo_busy["shouldAttempt"], false);
+        assert_eq!(promo_busy["nextDelayMs"], 180_000);
+
+        // Traffic telemetry tracks p2p_direct vs p2p_relay vs frp
+        rt.execute(
+            NetCommand::RecordTraffic {
+                route_kind: ManagedRouteKind::P2p,
+                p2p_path: Some(P2pPathKind::DirectLan),
+                bytes: 4096,
+            },
+            1_400,
+        );
+        rt.execute(
+            NetCommand::RecordTraffic {
+                route_kind: ManagedRouteKind::XopcSecureLink,
+                p2p_path: None,
+                bytes: 1024,
+            },
+            1_500,
+        );
+        let telemetry = rt.execute(NetCommand::GetRouteTelemetry, 1_500);
+        assert_eq!(telemetry["telemetry"]["totalRequests"], 2);
+        assert_eq!(telemetry["telemetry"]["totalBytes"], 5120);
+        assert_eq!(telemetry["telemetry"]["p2pDirectRequestRatio"], 0.5);
+        assert_eq!(telemetry["telemetry"]["publicRelayRequestRatio"], 0.5);
     }
 }

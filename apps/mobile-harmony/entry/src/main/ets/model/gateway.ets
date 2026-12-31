@@ -3,6 +3,7 @@ export interface XopcP2pLinkInvitation {
   endpointId: string;
   relayUrl: string;
   discoveryUrl?: string;
+  directAddrs?: string[];
 }
 export interface XopcInvitation {
   version: number;

@@ -196,7 +196,7 @@ export function registerP2pLinkRoutes(authenticated: Hono, deps: AuthenticatedRo
     }
 
     await p2pLink.allowDevicePeer(principal.deviceId, parsed.data.endpointId);
-    const status = p2pLink.getStatus();
+    const status = await p2pLink.refreshStatus();
     if (status.state !== 'running' || !status.endpointId) {
       return c.json({
         ok: true,
@@ -215,6 +215,7 @@ export function registerP2pLinkRoutes(authenticated: Hono, deps: AuthenticatedRo
         gatewayEndpointId: status.endpointId,
         relayUrls: status.disableRelays ? [] : status.relayUrls,
         discoveryUrl: status.disableRelays ? null : status.discoveryUrl,
+        directAddrs: status.directAddrs,
         issuedAt: Date.now(),
       }),
     ).toString('base64url');

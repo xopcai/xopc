@@ -28,6 +28,7 @@ import { XopcGatewayProfiles, gatewayCredentialKey } from './gatewayProfiles';
 import { formatMobilePairingInvitation, formatMobilePairingInvitationV5, makeP2pRoute, pairingProof, readMobilePairingInvitation, validateRoutes } from '../common/protocol';
 import { xopcLinkTransport } from './xopcLinkNative';
 import { XopcLinkPathSnapshot, XopcLinkStartResult } from './xopcLinkTransport';
+import { xopcNetBridge } from './xopcNetBridge';
 import {
   XopcInvitation, XopcP2pLinkInvitation, XopcDevice, XopcPairingBody, XopcPairingJournal, XopcPairingResponse, XopcProfile, XopcGatewayProbe,
   XopcSignedEnvelope, XopcProbeBody, XopcProbeProof, XopcRefreshAttempt, XopcRefreshBody, XopcRoute,
@@ -39,6 +40,8 @@ export const HAPPY_EYEBALLS_WIFI_DELAY_MS: number = 1500;
 export const HAPPY_EYEBALLS_CELLULAR_DELAY_MS: number = 700;
 const RECOVERY_FALLBACK_DELAY_MS: number = 350;
 const PROACTIVE_ROUTE_SWITCH_COOLDOWN_MS: number = 10000;
+const P2P_BOOTSTRAP_UNAVAILABLE_COOLDOWN_MS: number = 6 * 3600 * 1000;
+const P2P_BOOTSTRAP_TRANSIENT_COOLDOWN_MS: number = 15 * 60 * 1000;
 export const CLOUD_WAKE_BACKOFF_MS: number[] = [600, 1000, 1500, 2000, 2500, 3000, 3000, 3500, 4000, 4000];
 
 // Refresh tokens rotate one-shot; any two sessions of the same Gateway (active + isolated probe/activation
@@ -65,6 +68,22 @@ interface XopcStatusPayload { status: string; version?: string; }
 interface XopcRefreshCandidate { route: XopcRoute; origin: string; tokens: XopcTokens; }
 interface XopcRequestCandidate { route: XopcRoute; origin: string; result: string; }
 interface XopcSendState { sent: boolean; }
+interface XopcP2pBootstrapReply {
+  ok?: boolean;
+  available?: boolean;
+  signedPayload?: string;
+  signature?: string;
+}
+interface XopcP2pBootstrapPayload {
+  purpose?: string;
+  gatewayId?: string;
+  deviceId?: string;
+  gatewayEndpointId?: string;
+  relayUrls?: string[];
+  discoveryUrl?: string | null;
+  directAddrs?: string[];
+  issuedAt?: number;
+}
 
 function raceStaggered<T>(
   primary: (isCancelled: () => boolean) => Promise<T>,
@@ -166,6 +185,8 @@ export class XopcGatewaySession {
   private networkEnvironment: XopcNetworkEnvironment = 'other';
   private lastProactiveEvaluationMs: number = 0;
   private lastCloudPrewarmAtMs: number = 0;
+  private lastP2pBootstrapAttemptMs: Map<string, number> = new Map<string, number>();
+  private lastP2pBootstrapUnavailableMs: Map<string, number> = new Map<string, number>();
   private evaluatingBestRoute: boolean = false;
   readonly cloudAuth: XopcCloudAuthClient;
   private cloudWakeDelaysMs: number[];
@@ -228,18 +249,32 @@ export class XopcGatewaySession {
             // Fall through to failover below.
           }
         } else {
-          // Currently on HTTPS fallback: probe P2P in background (make-before-break) and upgrade when optimal.
+          // Currently on HTTPS fallback: probe P2P in background (make-before-break) and allow a
+          // cellular observation window for Iroh UDP/IPv6 hole-punching before deciding.
           try {
+            const startedAt = Date.now();
             const origin = await this.resolveRoute(p2pRoute);
             await this.verifyRoute(current, origin);
             this.bindRequestProof(token, current, origin);
             await this.transport.request(origin, '/api/health', 'GET', '', token);
-            const snapshot = await xopcLinkTransport.peerPath(p2pRoute.p2pLink.endpointId);
-            const isDirect = snapshot !== null && (
-              snapshot.selectedKind === 'direct_lan'
-              || snapshot.selectedKind === 'direct_ipv6'
-              || snapshot.selectedKind === 'direct_ipv4'
-            );
+            const elapsedMs = Math.max(1, Date.now() - startedAt);
+            xopcNetBridge.recordRouteOutcome(p2pRoute.id, elapsedMs, false);
+            const isDirectKind = (snap: XopcLinkPathSnapshot | null): boolean =>
+              snap !== null && (
+                snap.selectedKind === 'direct_lan'
+                || snap.selectedKind === 'direct_ipv6'
+                || snap.selectedKind === 'direct_ipv4'
+              );
+            let isDirect = isDirectKind(await xopcLinkTransport.peerPath(p2pRoute.p2pLink.endpointId));
+            if (environment !== 'wifi' && !isDirect) {
+              const windowMs = xopcNetBridge.p2pObservationWindowMs(environment);
+              const deadline = Date.now() + windowMs;
+              while (!isDirect && Date.now() < deadline) {
+                await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 400); });
+                this.assertGeneration(generation);
+                isDirect = isDirectKind(await xopcLinkTransport.peerPath(p2pRoute.p2pLink.endpointId));
+              }
+            }
             if (environment === 'wifi' || isDirect) {
               const updated = await this.profiles.setActiveRoute(current.gatewayId, p2pRoute.id, false);
               if (generation === this.generation) this.profile = updated;
@@ -247,6 +282,7 @@ export class XopcGatewaySession {
             }
             return false;
           } catch (_) {
+            xopcNetBridge.recordRouteOutcome(p2pRoute.id, undefined, true);
             return false;
           }
         }
@@ -269,12 +305,18 @@ export class XopcGatewaySession {
 
   async recoverRouteWithCandidate(
     environment: XopcNetworkEnvironment,
-    fallbackDelayMs: number = 300,
+    fallbackDelayMs?: number,
   ): Promise<XopcRequestCandidate> {
     this.networkEnvironment = environment;
     const generation = this.generation;
     const previousRouteId = this.profile?.activeRouteId;
-    const winner = await this.requestWithOrigin('/api/health', 'GET', '', '', undefined, fallbackDelayMs);
+    const p2pRoute = this.profile?.routes.find((item: XopcRoute): boolean => item.kind === 'p2p' || item.p2pLink !== undefined);
+    let effectiveDelay = fallbackDelayMs;
+    if (effectiveDelay === undefined && p2pRoute?.p2pLink) {
+      const p2pWarm = xopcLinkTransport.isPeerWarm(p2pRoute.p2pLink.endpointId);
+      effectiveDelay = xopcNetBridge.realtimeStaggerMs(p2pRoute.id, p2pWarm, false);
+    }
+    const winner = await this.requestWithOrigin('/api/health', 'GET', '', '', undefined, effectiveDelay);
     this.assertGeneration(generation);
     const current = this.profile;
     if (current && current.activeRouteId === winner.route.id && previousRouteId !== winner.route.id) {
@@ -623,6 +665,8 @@ export class XopcGatewaySession {
         cloudRuntimeStatus.setIdentity(this.profile.cloudEmail, restoredName);
       }
       void this.prewarmCloudIfNeeded();
+    } else if (this.profile) {
+      void this.prewarmP2pIfAvailable();
     }
     const pending = await this.store.read('pairing');
     this.assertGeneration(generation);
@@ -654,6 +698,130 @@ export class XopcGatewaySession {
       }
     } catch (_) {
       /* best effort */
+    }
+  }
+
+  /** Warms the embedded Iroh runtime and loopback proxy in background for the active self-hosted profile. */
+  async prewarmP2pIfAvailable(): Promise<void> {
+    const active = this.profile;
+    if (!active || isCloudProfile(active) || !xopcLinkTransport.isNativeAvailable()) return;
+    const p2pRoute = active.routes.find((item: XopcRoute): boolean => item.p2pLink !== undefined);
+    if (!p2pRoute?.p2pLink) return;
+    try {
+      await this.resolveRoute(p2pRoute);
+    } catch (_) {
+      /* best effort */
+    }
+  }
+
+  /**
+   * Silent P2P upgrade & LAN directAddrs sync for already-paired self-hosted gateways.
+   * Registers this device's Iroh EndpointId via `POST /api/p2p-link/peers/register`, verifies
+   * the signed `p2p-link-bootstrap-v1` payload, and persists the upgraded P2P route.
+   */
+  async bootstrapP2pIfNeeded(force: boolean = false): Promise<boolean> {
+    const current = this.profile;
+    if (!current || isCloudProfile(current) || !xopcLinkTransport.isNativeAvailable()) return false;
+    const now = Date.now();
+    if (!force) {
+      const unavailableAt = this.lastP2pBootstrapUnavailableMs.get(current.gatewayId) ?? 0;
+      if (unavailableAt > 0 && now - unavailableAt < P2P_BOOTSTRAP_UNAVAILABLE_COOLDOWN_MS) return false;
+      const attemptedAt = this.lastP2pBootstrapAttemptMs.get(current.gatewayId) ?? 0;
+      if (attemptedAt > 0 && now - attemptedAt < P2P_BOOTSTRAP_TRANSIENT_COOLDOWN_MS) return false;
+    }
+    this.lastP2pBootstrapAttemptMs.set(current.gatewayId, now);
+    const generation = this.generation;
+    const existingLink = current.routes.find((item: XopcRoute): boolean => item.p2pLink !== undefined)?.p2pLink;
+    let clientEndpointId = '';
+    try {
+      if (existingLink) {
+        clientEndpointId = (await this.startP2p(existingLink)).clientEndpointId;
+      } else {
+        const keyHex = await this.loadOrCreateP2pKey();
+        clientEndpointId = (await xopcLinkTransport.start(keyHex)).clientEndpointId;
+      }
+    } catch (_) {
+      return false;
+    }
+    if (generation !== this.generation) return false;
+
+    let raw = '';
+    try {
+      raw = await this.request('/api/p2p-link/peers/register', 'POST', JSON.stringify({ endpointId: clientEndpointId }));
+    } catch (_) {
+      return false;
+    }
+    if (generation !== this.generation) return false;
+
+    let reply: XopcP2pBootstrapReply;
+    try {
+      reply = JSON.parse(raw) as XopcP2pBootstrapReply;
+    } catch (_) {
+      return false;
+    }
+    if (!reply.ok) return false;
+    if (!reply.available) {
+      this.lastP2pBootstrapUnavailableMs.set(current.gatewayId, Date.now());
+      return false;
+    }
+    if (!reply.signedPayload || !reply.signature) return false;
+
+    let payload: XopcP2pBootstrapPayload;
+    try {
+      const verified = await this.crypto.verify(current.gatewayPublicKey, {
+        signedPayload: reply.signedPayload,
+        signature: reply.signature,
+      });
+      payload = JSON.parse(verified) as XopcP2pBootstrapPayload;
+    } catch (_) {
+      return false;
+    }
+    if (generation !== this.generation) return false;
+
+    const gatewayEndpointId = typeof payload.gatewayEndpointId === 'string' ? payload.gatewayEndpointId.trim().toLowerCase() : '';
+    const issuedAt = typeof payload.issuedAt === 'number' ? payload.issuedAt : 0;
+    const relayUrl = Array.isArray(payload.relayUrls) && typeof payload.relayUrls[0] === 'string' ? payload.relayUrls[0].trim() : '';
+    if (payload.purpose !== 'p2p-link-bootstrap-v1'
+      || payload.gatewayId !== current.gatewayId
+      || payload.deviceId !== current.deviceId
+      || !new RegExp('^[0-9a-f]{64}$').test(gatewayEndpointId)
+      || !relayUrl
+      || Math.abs(Date.now() + this.clockOffsetMs - issuedAt) > 300000) {
+      return false;
+    }
+
+    const nextLink: XopcP2pLinkInvitation = {
+      endpointId: gatewayEndpointId,
+      relayUrl,
+    };
+    if (typeof payload.discoveryUrl === 'string' && payload.discoveryUrl.trim()) {
+      nextLink.discoveryUrl = payload.discoveryUrl.trim();
+    }
+    if (Array.isArray(payload.directAddrs) && payload.directAddrs.length > 0) {
+      nextLink.directAddrs = payload.directAddrs;
+    }
+    let p2pRoute: XopcRoute;
+    try {
+      p2pRoute = makeP2pRoute(nextLink);
+    } catch (_) {
+      return false;
+    }
+    if (existingLink && existingLink.endpointId !== nextLink.endpointId) {
+      xopcLinkTransport.invalidatePeerProxy(existingLink.endpointId);
+    }
+    const nextRoutes: XopcRoute[] = [
+      p2pRoute,
+      ...current.routes.filter((item: XopcRoute): boolean => item.kind !== 'p2p' && item.p2pLink === undefined),
+    ];
+    try {
+      const updated = await this.profiles.updateRoutes(current.gatewayId, nextRoutes);
+      if (generation !== this.generation) return false;
+      this.profile = updated;
+      this.lastP2pBootstrapUnavailableMs.delete(current.gatewayId);
+      void this.prewarmP2pIfAvailable();
+      return true;
+    } catch (_) {
+      return false;
     }
   }
   async deviceCapabilityAllowed(tool: string, revision: number): Promise<boolean> {
@@ -745,6 +913,9 @@ export class XopcGatewaySession {
       this.changing = true; ++this.generation;
       await this.profiles.activate(gatewayId);
       this.profile = candidate.profile; this.tokens = candidate.tokens; this.clockOffsetMs = candidate.clockOffsetMs; this.verifiedUntil.clear();
+      if (!isCloudProfile(target)) {
+        void this.prewarmP2pIfAvailable();
+      }
       if (isCloudProfile(target) && candidate.tokens?.accessToken) {
         registerCloudConnectionAuth(candidate.cloudOriginFor(target), candidate.tokens.accessToken);
       } else if (!isCloudProfile(target)) {
@@ -1310,8 +1481,17 @@ export class XopcGatewaySession {
     this.assertGeneration(generation);
     const profile = this.profile;
     if (!profile) throw new Error('NOT_PAIRED');
-    const routes = profile.routes.slice().sort((left: XopcRoute, right: XopcRoute): number =>
-      (left.id === profile.activeRouteId ? -1 : 0) - (right.id === profile.activeRouteId ? -1 : 0));
+    const p2pRoute = profile.routes.find((item: XopcRoute): boolean => item.kind === 'p2p' || item.p2pLink !== undefined);
+    const p2pCircuitOpen = p2pRoute !== undefined && xopcNetBridge.isRouteCircuitOpen(p2pRoute.id);
+    const routes = p2pCircuitOpen
+      ? [
+          ...profile.routes.filter((item: XopcRoute): boolean => item.id !== p2pRoute.id),
+          p2pRoute,
+        ]
+      : (!profile.pinnedRoute && p2pRoute)
+        ? this.orderRoutesForAutoSelection(profile)
+        : profile.routes.slice().sort((left: XopcRoute, right: XopcRoute): number =>
+            (left.id === profile.activeRouteId ? -1 : 0) - (right.id === profile.activeRouteId ? -1 : 0));
     let lastError: Error = new Error('NO_VERIFIED_ROUTE');
     for (const route of routes) {
       for (let proxyAttempt = 0; proxyAttempt < 2; proxyAttempt++) {
@@ -1365,6 +1545,7 @@ export class XopcGatewaySession {
         this.bindRequestProof(token, profile, origin);
         const reqHeaders = this.withCloudHeaders(profile, extraHeaders);
         let result: string;
+        const attemptStartedAt = Date.now();
         sendState.sent = true;
         result = await this.executeCloudAwareRequest(profile, generation, async (): Promise<string> => {
           try {
@@ -1391,6 +1572,12 @@ export class XopcGatewaySession {
         });
         this.assertGeneration(generation);
         if (isCancelled()) throw new Error('OPERATION_CANCELLED');
+        const elapsedMs = Math.max(1, Date.now() - attemptStartedAt);
+        xopcNetBridge.recordRouteOutcome(route.id, elapsedMs, false);
+        const p2pPath = route.p2pLink && xopcLinkTransport.hasActiveRuntime()
+          ? (await xopcLinkTransport.peerPath(route.p2pLink.endpointId).catch((): null => null))?.selectedKind
+          : undefined;
+        xopcNetBridge.recordTraffic(route.kind, p2pPath, body.length + result.length);
         return { route, origin, result };
       } catch (error) {
         this.assertGeneration(generation);
@@ -1400,6 +1587,9 @@ export class XopcGatewaySession {
           if (proxyAttempt === 0 && invalidated && (!sendState.sent || method === 'GET')) {
             continue;
           }
+        }
+        if (!(error instanceof XopcHttpError) && err.message !== 'OPERATION_CANCELLED' && this.networkEnvironment !== 'offline') {
+          xopcNetBridge.recordRouteOutcome(route.id, undefined, true);
         }
         throw err;
       }
@@ -1420,10 +1610,17 @@ export class XopcGatewaySession {
     this.assertGeneration(generation);
     const profile = this.profile;
     if (!profile) throw new Error('NOT_PAIRED');
-    const routes = method === 'GET'
-      ? this.orderRoutesForAutoSelection(profile)
-      : profile.routes.slice().sort((left: XopcRoute, right: XopcRoute): number =>
-          (left.id === profile.activeRouteId ? -1 : 0) - (right.id === profile.activeRouteId ? -1 : 0));
+    const p2pCandidate = profile.routes.find((item: XopcRoute): boolean => item.kind === 'p2p' || item.p2pLink !== undefined);
+    const p2pCircuitOpen = p2pCandidate !== undefined && xopcNetBridge.isRouteCircuitOpen(p2pCandidate.id);
+    const routes = p2pCircuitOpen
+      ? [
+          ...profile.routes.filter((item: XopcRoute): boolean => item.id !== p2pCandidate.id),
+          p2pCandidate,
+        ]
+      : method === 'GET'
+        ? this.orderRoutesForAutoSelection(profile)
+        : profile.routes.slice().sort((left: XopcRoute, right: XopcRoute): number =>
+            (left.id === profile.activeRouteId ? -1 : 0) - (right.id === profile.activeRouteId ? -1 : 0));
     let lastError: Error = new Error('NO_VERIFIED_ROUTE');
     const remainingRoutes: XopcRoute[] = [];
 
