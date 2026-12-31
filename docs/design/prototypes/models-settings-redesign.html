@@ -1,0 +1,1604 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>模型与能力设置 · 交互重设计原型</title>
+  <style>
+    :root {
+      --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+      --surface-base: #F5F5F7;
+      --surface-panel: #FFFFFF;
+      --surface-overlay: #FFFFFF;
+      --surface-grouped: #F9F9FB;
+      --surface-inset: #EFEFF2;
+      --surface-hover: #EFEFF1;
+      --surface-active: #E7E8EC;
+      --fg: #141518;
+      --fg-muted: #52555E;
+      --fg-subtle: #6E727D;
+      --edge-subtle: #EFEFF1;
+      --edge: #E5E6EA;
+      --edge-strong: #CFD2D9;
+      --accent: #2C5FE8;
+      --accent-hover: #2353D6;
+      --accent-soft: #F0F5FF;
+      --accent-fg: #1F4FD1;
+      --on-accent: #FFFFFF;
+      --success-fg: #176141;
+      --success-solid: #1E8E5A;
+      --success-soft: #E6F5EC;
+      --warning-fg: #734600;
+      --warning-solid: #D9820B;
+      --warning-soft: #FFF2D2;
+      --danger-fg: #A12632;
+      --scrim: rgb(0 0 0 / 0.24);
+      --shadow-popover: 0 12px 32px rgb(17 24 39 / 0.12), 0 2px 8px rgb(17 24 39 / 0.06);
+      --shadow-drawer: -12px 0 36px rgb(17 24 39 / 0.10);
+    }
+
+    html.dark {
+      --surface-base: #141518;
+      --surface-panel: #1C1D22;
+      --surface-overlay: #22242A;
+      --surface-grouped: #17181C;
+      --surface-inset: #272930;
+      --surface-hover: #25272D;
+      --surface-active: #2F323A;
+      --fg: #F3F4F6;
+      --fg-muted: #A8ACB6;
+      --fg-subtle: #8F94A0;
+      --edge-subtle: #24262B;
+      --edge: #2F3239;
+      --edge-strong: #434752;
+      --accent: #749AFF;
+      --accent-hover: #8DACFF;
+      --accent-soft: #1C2844;
+      --accent-fg: #AEC4FF;
+      --on-accent: #0D1220;
+      --success-fg: #66D89A;
+      --success-solid: #2CCB7F;
+      --success-soft: #1A2F24;
+      --warning-fg: #FFBC63;
+      --warning-solid: #FFB84D;
+      --warning-soft: #352C22;
+      --danger-fg: #FF8383;
+      --scrim: rgb(0 0 0 / 0.46);
+      --shadow-popover: 0 16px 40px rgb(0 0 0 / 0.42), 0 0 0 1px rgb(255 255 255 / 0.06);
+      --shadow-drawer: -16px 0 42px rgb(0 0 0 / 0.45);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      font-family: var(--font-sans);
+      background: var(--surface-panel);
+      color: var(--fg);
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input { font-family: inherit; color: inherit; }
+
+    .ico { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+    .ico-sm { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+    .ico-xs { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+
+    .proto-root {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      background: var(--surface-panel);
+      color: var(--fg);
+      font-size: 14px;
+      line-height: 1.45;
+      overflow: hidden;
+    }
+
+    /* Prototype switcher bar */
+    .proto-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 16px;
+      background: var(--surface-base);
+      border-bottom: 1px solid var(--edge);
+      flex-shrink: 0;
+    }
+    .proto-bar-left { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-x: auto; }
+    .proto-badge {
+      font-size: 11px; font-weight: 600; color: var(--accent-fg); background: var(--accent-soft);
+      padding: 3px 8px; border-radius: 999px; white-space: nowrap;
+    }
+    .proto-seg {
+      display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px;
+      background: var(--surface-inset);
+    }
+    .proto-seg-btn {
+      border: none; background: transparent; padding: 5px 10px; border-radius: 7px;
+      font-size: 12px; font-weight: 500; color: var(--fg-muted); cursor: pointer; white-space: nowrap;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+    .proto-seg-btn:hover { color: var(--fg); }
+    .proto-seg-btn.is-active {
+      background: var(--surface-panel); color: var(--fg);
+      box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+    }
+    .proto-theme-btn {
+      display: inline-flex; align-items: center; gap: 5px;
+      border: 1px solid var(--edge); background: var(--surface-panel);
+      padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--fg-muted);
+      cursor: pointer; white-space: nowrap; transition: background-color 150ms ease, color 150ms ease;
+    }
+    .proto-theme-btn:hover { background: var(--surface-hover); color: var(--fg); }
+
+    /* Page container */
+    .page-shell {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+      background: var(--surface-panel);
+    }
+    .page-main {
+      height: 100%;
+      overflow-y: auto;
+      padding: 28px 32px 48px;
+      max-width: 900px;
+      margin: 0 auto;
+    }
+
+    /* Header */
+    .page-header {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+      margin-bottom: 18px;
+    }
+    .page-title { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; color: var(--fg); }
+    .page-subtitle { margin-top: 3px; font-size: 13px; color: var(--fg-muted); }
+    .page-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+    /* Buttons */
+    .btn-primary {
+      display: inline-flex; align-items: center; gap: 6px;
+      height: 34px; padding: 0 13px; border-radius: 9px; border: none;
+      background: var(--accent); color: var(--on-accent);
+      font-size: 13px; font-weight: 500; cursor: pointer;
+      transition: background-color 150ms ease, transform 120ms ease;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-primary:active { transform: scale(0.97); }
+    .btn-secondary {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 34px; padding: 0 13px; border-radius: 9px;
+      border: 1px solid var(--edge); background: var(--surface-panel); color: var(--fg);
+      font-size: 13px; font-weight: 500; cursor: pointer;
+      transition: background-color 150ms ease, border-color 150ms ease;
+    }
+    .btn-secondary:hover { background: var(--surface-hover); border-color: var(--edge-strong); }
+    .btn-sm { height: 30px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
+    .btn-ghost {
+      display: inline-flex; align-items: center; gap: 4px;
+      height: 34px; padding: 0 10px; border-radius: 9px; border: none;
+      background: transparent; color: var(--fg-muted); font-size: 12.5px; font-weight: 500; cursor: pointer;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+    .btn-ghost:hover { background: var(--surface-hover); color: var(--fg); }
+    .btn-ghost-danger {
+      display: inline-flex; align-items: center; gap: 4px;
+      border: none; background: transparent; color: var(--danger-fg);
+      font-size: 12px; font-weight: 500; cursor: pointer; border-radius: 8px; padding: 0 10px; height: 30px;
+    }
+    .btn-ghost-danger:hover { background: var(--surface-hover); }
+
+    /* Connected services strip */
+    .services-strip {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--surface-grouped);
+      border: 1px solid var(--edge-subtle);
+      margin-bottom: 18px;
+    }
+    .services-strip-label {
+      font-size: 12px; font-weight: 500; color: var(--fg-subtle); white-space: nowrap;
+      padding-right: 4px;
+    }
+    .services-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 1; }
+    .service-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      height: 28px; padding: 0 10px; border-radius: 999px;
+      border: 1px solid var(--edge); background: var(--surface-panel);
+      font-size: 12px; cursor: pointer;
+      transition: border-color 150ms ease, background-color 150ms ease;
+    }
+    .service-pill:hover { border-color: var(--edge-strong); background: var(--surface-hover); }
+    .service-pill-name { font-weight: 500; color: var(--fg); }
+    .service-pill-meta { color: var(--fg-subtle); font-size: 11.5px; }
+    .service-pill-ghost {
+      border-style: dashed; background: transparent; color: var(--fg-muted);
+    }
+    .service-pill-ghost:hover { color: var(--fg); background: var(--surface-hover); }
+
+    .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .dot-ok { background: var(--success-solid); }
+    .dot-warn { background: var(--warning-solid); }
+    .dot-muted { background: var(--edge-strong); }
+
+    /* Filter toolbar */
+    .toolbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin-bottom: 18px; flex-wrap: wrap;
+    }
+    .filter-tabs {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 3px; border-radius: 10px; background: var(--surface-grouped);
+      border: 1px solid var(--edge-subtle);
+    }
+    .filter-tab {
+      display: inline-flex; align-items: center; gap: 5px;
+      border: none; background: transparent; padding: 5px 11px; border-radius: 7px;
+      font-size: 12.5px; font-weight: 500; color: var(--fg-muted); cursor: pointer;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+    .filter-tab:hover { color: var(--fg); }
+    .filter-tab.is-active {
+      background: var(--surface-panel); color: var(--fg);
+      box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 0 0 1px var(--edge-subtle);
+    }
+    .filter-count { font-size: 11px; color: var(--fg-subtle); font-weight: 400; }
+
+    .quick-search {
+      position: relative; width: 204px;
+    }
+    .quick-search .search-ico {
+      position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--fg-subtle); pointer-events: none;
+    }
+    .quick-search input {
+      width: 100%; height: 32px; padding: 0 10px 0 30px; border-radius: 9px;
+      border: 1px solid var(--edge); background: var(--surface-panel);
+      font-size: 12.5px; color: var(--fg); outline: none;
+      transition: border-color 150ms ease;
+    }
+    .quick-search input::placeholder { color: var(--fg-subtle); }
+    .quick-search input:focus { border-color: var(--accent); }
+
+    /* Sections */
+    .capabilities-container { display: flex; flex-direction: column; gap: 22px; }
+    .section-heading {
+      font-size: 12px; font-weight: 500; color: var(--fg-subtle);
+      margin: 0 0 8px 4px;
+    }
+
+    /* SCHEME A: Quiet List */
+    .cap-list {
+      border-radius: 14px;
+      border: 1px solid var(--edge);
+      background: var(--surface-panel);
+      overflow: hidden;
+    }
+    .cap-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 12px 14px 12px 16px;
+      border-bottom: 1px solid var(--edge-subtle);
+      transition: background-color 150ms ease;
+    }
+    .cap-row:last-child { border-bottom: none; }
+    .cap-row:hover { background: var(--surface-grouped); }
+    .cap-row.is-selected { background: var(--accent-soft); }
+
+    .cap-row-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+    .cap-icon {
+      width: 34px; height: 34px; border-radius: 9px;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--surface-grouped); color: var(--fg-muted);
+      border: 1px solid var(--edge-subtle); flex-shrink: 0;
+    }
+    .cap-icon.is-muted { opacity: 0.55; }
+    .cap-info { min-width: 0; }
+    .cap-title-line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .cap-title { font-size: 14px; font-weight: 500; color: var(--fg); }
+    .cap-desc { font-size: 12px; color: var(--fg-subtle); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .inherit-tag {
+      font-size: 11px; font-weight: 500; color: var(--fg-subtle);
+      background: var(--surface-inset); padding: 1px 7px; border-radius: 999px;
+    }
+    .meta-pill {
+      font-size: 11px; font-weight: 500; color: var(--fg-subtle);
+      background: var(--surface-grouped); border: 1px solid var(--edge-subtle);
+      padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+    }
+    .meta-warn { background: var(--warning-soft); color: var(--warning-fg); border-color: transparent; }
+    .meta-ok { background: var(--success-soft); color: var(--success-fg); border-color: transparent; }
+
+    .cap-row-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+    /* Quiet inline model selector */
+    .model-trigger {
+      display: inline-flex; align-items: center; gap: 8px;
+      height: 36px; padding: 0 10px 0 11px; border-radius: 9px;
+      border: 1px solid transparent; background: transparent;
+      cursor: pointer; text-align: left;
+      transition: background-color 150ms ease, border-color 150ms ease;
+    }
+    .model-trigger:hover, .model-trigger.is-open {
+      background: var(--surface-panel);
+      border-color: var(--edge);
+    }
+    .model-trigger.is-open { border-color: var(--accent); }
+    .model-trigger.is-empty {
+      border-color: var(--edge); background: var(--surface-grouped); color: var(--fg-muted);
+    }
+    .model-trigger.is-empty:hover { border-color: var(--edge-strong); color: var(--fg); }
+    .model-trigger-text { display: flex; align-items: baseline; gap: 6px; }
+    .model-name { font-size: 13.5px; font-weight: 500; color: var(--fg); white-space: nowrap; }
+    .model-trigger.is-empty .model-name { color: var(--fg-muted); font-weight: 400; }
+    .model-prov { font-size: 11.5px; color: var(--fg-subtle); white-space: nowrap; }
+    .chev { color: var(--fg-subtle); display: inline-flex; align-items: center; margin-left: 2px; }
+
+    .gear-btn {
+      width: 32px; height: 32px; border-radius: 8px;
+      border: 1px solid transparent; background: transparent; color: var(--fg-subtle);
+      display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+    .gear-btn:hover { background: var(--surface-hover); color: var(--fg); }
+    .gear-btn.is-active { background: var(--surface-panel); color: var(--accent-fg); border-color: var(--edge); }
+
+    /* SCHEME B: Modular Capability Cards */
+    .cap-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 640px) { .cap-grid { grid-template-columns: 1fr; } }
+
+    .cap-card {
+      display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+      padding: 15px 16px 13px;
+      border-radius: 14px; border: 1px solid var(--edge);
+      background: var(--surface-panel);
+      transition: border-color 150ms ease, background-color 150ms ease;
+    }
+    .cap-card:hover { border-color: var(--edge-strong); }
+    .cap-card.is-selected { border-color: var(--accent); background: var(--accent-soft); }
+    .cap-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .cap-card-head { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+    .cap-card-head .cap-desc { white-space: normal; line-height: 1.35; }
+
+    .card-model-btn {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 9px 11px; border-radius: 10px;
+      border: 1px solid var(--edge-subtle); background: var(--surface-grouped);
+      cursor: pointer; text-align: left;
+      transition: border-color 150ms ease, background-color 150ms ease;
+    }
+    .card-model-btn:hover, .card-model-btn.is-open { border-color: var(--edge-strong); background: var(--surface-hover); }
+    .card-model-btn.is-open { border-color: var(--accent); }
+    .card-model-main { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .card-model-name { font-size: 13.5px; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .card-model-btn.is-empty .card-model-name { color: var(--fg-muted); font-weight: 500; }
+    .card-model-sub { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--fg-subtle); white-space: nowrap; }
+    .dot-sep { opacity: 0.6; }
+
+    .cap-card-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding-top: 2px;
+    }
+    .cap-card-summary { font-size: 11.5px; color: var(--fg-subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .link-subtle {
+      border: none; background: transparent; font-size: 12px; font-weight: 500; color: var(--fg-muted);
+      cursor: pointer; padding: 2px 4px; border-radius: 5px; white-space: nowrap;
+    }
+    .link-subtle:hover { color: var(--accent-fg); background: var(--surface-hover); }
+
+    .page-footnote {
+      margin-top: 20px; padding: 0 4px; font-size: 12px; color: var(--fg-subtle);
+    }
+
+    .empty-state {
+      text-align: center; padding: 48px 20px; border-radius: 14px;
+      border: 1px dashed var(--edge); background: var(--surface-grouped);
+    }
+    .empty-title { font-size: 14px; font-weight: 500; color: var(--fg); }
+    .empty-desc { font-size: 12.5px; color: var(--fg-subtle); margin-top: 4px; }
+
+    /* Command-style Model Picker Popover */
+    .picker-popover {
+      position: absolute; z-index: 40; width: 304px;
+      border-radius: 13px; border: 1px solid var(--edge);
+      background: var(--surface-overlay); box-shadow: var(--shadow-popover);
+      display: flex; flex-direction: column; overflow: hidden;
+      animation: popIn 140ms ease-out;
+    }
+    @keyframes popIn { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    .picker-search-wrap {
+      display: flex; align-items: center; gap: 8px;
+      padding: 9px 11px; border-bottom: 1px solid var(--edge-subtle); color: var(--fg-subtle);
+    }
+    .picker-search-wrap input {
+      flex: 1; border: none; background: transparent; outline: none; font-size: 12.5px; color: var(--fg);
+    }
+    .picker-list { max-height: 260px; overflow-y: auto; padding: 5px; }
+    .picker-group { margin-bottom: 4px; }
+    .picker-group:last-child { margin-bottom: 0; }
+    .picker-group-label {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 5px 8px 3px; font-size: 11px; font-weight: 500; color: var(--fg-subtle);
+    }
+    .picker-unconn { color: var(--warning-fg); font-size: 10.5px; }
+    .picker-item {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 7px 8px; border-radius: 8px; border: none; background: transparent;
+      cursor: pointer; text-align: left; transition: background-color 120ms ease;
+    }
+    .picker-item:hover { background: var(--surface-hover); }
+    .picker-item.is-selected { background: var(--accent-soft); }
+    .picker-item-main { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+    .picker-item-name { font-size: 13px; font-weight: 500; color: var(--fg); }
+    .picker-item-sub { font-size: 11.5px; color: var(--fg-subtle); width: 100%; }
+    .picker-item-tag {
+      font-size: 10.5px; color: var(--fg-subtle); background: var(--surface-grouped);
+      border: 1px solid var(--edge-subtle); padding: 1px 6px; border-radius: 999px;
+    }
+    .picker-check { color: var(--accent-fg); display: inline-flex; }
+    .picker-empty { padding: 18px 10px; text-align: center; font-size: 12px; color: var(--fg-subtle); }
+    .picker-footer {
+      border-top: 1px solid var(--edge-subtle); padding: 5px;
+    }
+    .picker-add-btn {
+      width: 100%; display: flex; align-items: center; gap: 6px;
+      padding: 7px 9px; border-radius: 8px; border: none; background: transparent;
+      font-size: 12px; font-weight: 500; color: var(--accent-fg); cursor: pointer;
+    }
+    .picker-add-btn:hover { background: var(--surface-hover); }
+
+    /* Slide-over Inspector Drawer */
+    .drawer-backdrop {
+      position: absolute; inset: 0; z-index: 25;
+      background: var(--scrim); opacity: 0; transition: opacity 200ms ease;
+    }
+    .drawer-backdrop.is-open { opacity: 1; }
+    .inspector-drawer {
+      position: absolute; top: 0; right: 0; bottom: 0; z-index: 30;
+      width: min(400px, 92%);
+      background: var(--surface-overlay); border-left: 1px solid var(--edge);
+      box-shadow: var(--shadow-drawer);
+      display: flex; flex-direction: column;
+      transform: translateX(100%);
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .inspector-drawer.is-open { transform: translateX(0); }
+
+    .drawer-header {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+      padding: 16px 18px; border-bottom: 1px solid var(--edge); flex-shrink: 0;
+    }
+    .drawer-title-wrap { display: flex; align-items: center; gap: 11px; min-width: 0; }
+    .drawer-icon {
+      width: 34px; height: 34px; border-radius: 9px; background: var(--surface-grouped);
+      border: 1px solid var(--edge-subtle); display: flex; align-items: center; justify-content: center;
+      color: var(--fg-muted); flex-shrink: 0;
+    }
+    .drawer-title { font-size: 15px; font-weight: 600; color: var(--fg); }
+    .drawer-subtitle { font-size: 12px; color: var(--fg-muted); margin-top: 1px; }
+    .icon-btn {
+      width: 30px; height: 30px; border-radius: 8px; border: none; background: transparent;
+      color: var(--fg-subtle); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    }
+    .icon-btn:hover { background: var(--surface-hover); color: var(--fg); }
+
+    .drawer-tabs {
+      display: flex; gap: 4px; padding: 10px 18px; border-bottom: 1px solid var(--edge-subtle); flex-shrink: 0;
+    }
+    .drawer-tab {
+      border: none; background: transparent; padding: 5px 10px; border-radius: 7px;
+      font-size: 12.5px; font-weight: 500; color: var(--fg-muted); cursor: pointer;
+    }
+    .drawer-tab:hover { color: var(--fg); background: var(--surface-hover); }
+    .drawer-tab.is-active { background: var(--surface-inset); color: var(--fg); }
+
+    .drawer-body { flex: 1; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+    .drawer-footer {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 18px; border-top: 1px solid var(--edge); flex-shrink: 0;
+    }
+    .drawer-save-hint { font-size: 12px; color: var(--fg-subtle); }
+
+    .field-group { display: flex; flex-direction: column; gap: 7px; }
+    .field-label { font-size: 12.5px; font-weight: 500; color: var(--fg); }
+    .field-help { font-size: 12px; color: var(--fg-subtle); line-height: 1.45; }
+    .drawer-note { font-size: 12.5px; color: var(--fg-muted); line-height: 1.5; }
+
+    .drawer-model-box {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 11px 12px; border-radius: 11px; background: var(--surface-grouped);
+      border: 1px solid var(--edge-subtle);
+    }
+    .drawer-model-name { font-size: 13.5px; font-weight: 600; color: var(--fg); }
+    .drawer-model-sub { font-size: 12px; color: var(--fg-subtle); margin-top: 2px; }
+
+    .seg-choice {
+      display: flex; gap: 4px; padding: 3px; border-radius: 10px;
+      background: var(--surface-grouped); border: 1px solid var(--edge-subtle);
+    }
+    .seg-col { flex-direction: column; }
+    .seg-choice-btn {
+      flex: 1; border: none; background: transparent; padding: 7px 10px; border-radius: 7px;
+      font-size: 12.5px; font-weight: 500; color: var(--fg-muted); cursor: pointer; text-align: center;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .seg-col .seg-choice-btn { text-align: left; }
+    .seg-choice-btn:hover { color: var(--fg); }
+    .seg-choice-btn.is-active {
+      background: var(--surface-panel); color: var(--fg);
+      box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+    }
+
+    .static-value-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 9px 12px; border-radius: 9px; border: 1px solid var(--edge);
+      font-size: 13px; color: var(--fg);
+    }
+
+    .toggle-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 11px 12px; border-radius: 11px; border: 1px solid var(--edge-subtle);
+      background: var(--surface-grouped); cursor: pointer;
+    }
+    .ui-switch {
+      appearance: none; -webkit-appearance: none; width: 34px; height: 20px; border-radius: 999px;
+      background: var(--edge-strong); position: relative; cursor: pointer; flex-shrink: 0;
+      transition: background-color 160ms ease;
+    }
+    .ui-switch::after {
+      content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+      border-radius: 50%; background: #fff; transition: transform 160ms ease;
+    }
+    .ui-switch:checked { background: var(--accent); }
+    .ui-switch:checked::after { transform: translateX(14px); }
+
+    .text-input {
+      width: 100%; height: 36px; padding: 0 11px; border-radius: 9px;
+      border: 1px solid var(--edge); background: var(--surface-panel); font-size: 13px; outline: none;
+    }
+    .text-input:focus { border-color: var(--accent); }
+    .drawer-inline-actions { display: flex; align-items: center; gap: 8px; }
+
+    .drawer-prov-list { display: flex; flex-direction: column; gap: 8px; }
+    .drawer-prov-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 11px 12px; border-radius: 11px; border: 1px solid var(--edge);
+      background: var(--surface-panel);
+    }
+    .drawer-prov-name { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 500; }
+    .drawer-prov-meta { font-size: 11.5px; color: var(--fg-subtle); margin-top: 2px; padding-left: 14px; }
+
+    .cloud-balance-card {
+      padding: 14px 15px; border-radius: 12px;
+      background: var(--surface-grouped); border: 1px solid var(--edge);
+    }
+    .cloud-balance-top { display: flex; align-items: center; justify-content: space-between; }
+    .cloud-balance-label { font-size: 12px; color: var(--fg-muted); }
+    .cloud-balance-num { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; margin-top: 6px; }
+    .cloud-balance-unit { font-size: 13px; font-weight: 500; color: var(--fg-subtle); }
+    .cloud-balance-desc { font-size: 12px; color: var(--fg-subtle); margin-top: 6px; line-height: 1.45; }
+
+    .used-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .used-chip {
+      border: 1px solid var(--edge); background: var(--surface-grouped); color: var(--fg);
+      font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    }
+    .used-chip:hover { border-color: var(--accent); color: var(--accent-fg); }
+
+    /* Snackbar */
+    .snackbar {
+      position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%) translateY(8px);
+      z-index: 50; padding: 8px 14px; border-radius: 10px;
+      background: var(--fg); color: var(--surface-panel);
+      font-size: 12.5px; font-weight: 500; opacity: 0; pointer-events: none;
+      transition: opacity 180ms ease, transform 180ms ease;
+    }
+    .snackbar.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (max-width: 640px) {
+      .page-main { padding: 18px 14px 28px; }
+      .cap-row { flex-direction: column; align-items: stretch; gap: 10px; }
+      .cap-row-right { justify-content: space-between; }
+      .quick-search { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="proto-root">
+    <!-- Prototype switcher bar -->
+    <div class="proto-bar">
+      <div class="proto-bar-left">
+        <span class="proto-badge">原型预览</span>
+        <div class="proto-seg" role="tablist" aria-label="设计方案切换">
+          <button type="button" class="proto-seg-btn is-active" data-layout="list" role="tab" aria-selected="true">方案 A · 静默列表 + 检视抽屉（推荐）</button>
+          <button type="button" class="proto-seg-btn" data-layout="cards" role="tab" aria-selected="false">方案 B · 能力卡片总览</button>
+        </div>
+      </div>
+      <button type="button" class="proto-theme-btn" id="themeToggle" aria-label="切换浅色/深色模式">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        <span id="themeLabel">深色</span>
+      </button>
+    </div>
+
+    <!-- Simulated settings canvas -->
+    <div class="page-shell">
+      <main class="page-main" id="pageMain">
+        <header class="page-header">
+          <div class="page-header-text">
+            <h1 class="page-title">模型与能力</h1>
+            <p class="page-subtitle">为不同用途分配默认模型，或管理已连接的服务账户。</p>
+          </div>
+          <div class="page-header-actions">
+            <button type="button" class="btn-ghost" id="btnDocs">
+              查看文档
+              <svg class="ico-xs" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></svg>
+            </button>
+            <button type="button" class="btn-primary" id="btnAddService">
+              <svg class="ico-xs" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              添加服务
+            </button>
+          </div>
+        </header>
+
+        <section class="services-strip" aria-label="已连接的服务">
+          <div class="services-strip-label">服务账户</div>
+          <div class="services-pills" id="servicesPills"></div>
+        </section>
+
+        <div class="toolbar">
+          <div class="filter-tabs" id="filterTabs" role="tablist" aria-label="能力分类筛选"></div>
+          <div class="quick-search">
+            <svg class="ico-xs search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="text" id="globalFilter" placeholder="筛选能力或模型…" autocomplete="off" />
+          </div>
+        </div>
+
+        <div id="capabilitiesContainer" class="capabilities-container"></div>
+
+        <footer class="page-footnote">
+          <span>点击模型名可快速切换，点击右侧参数图标调整默认配置，所有修改自动保存。</span>
+        </footer>
+      </main>
+
+      <!-- Slide-over Inspector Drawer -->
+      <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+      <aside class="inspector-drawer" id="inspectorDrawer" aria-hidden="true">
+        <div class="drawer-header">
+          <div class="drawer-title-wrap">
+            <div class="drawer-icon" id="drawerIcon"></div>
+            <div>
+              <h2 class="drawer-title" id="drawerTitle">设置</h2>
+              <p class="drawer-subtitle" id="drawerSubtitle"></p>
+            </div>
+          </div>
+          <button type="button" class="icon-btn" id="drawerClose" aria-label="关闭抽屉">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="drawer-tabs" id="drawerTabs" hidden></div>
+        <div class="drawer-body" id="drawerBody"></div>
+        <div class="drawer-footer" id="drawerFooter">
+          <span class="drawer-save-hint" id="drawerSaveHint">修改自动保存</span>
+          <button type="button" class="btn-secondary" id="drawerDone">完成</button>
+        </div>
+      </aside>
+
+      <!-- Floating Command-style Model Picker Popover -->
+      <div class="picker-popover" id="pickerPopover" hidden role="dialog" aria-label="选择模型">
+        <div class="picker-search-wrap">
+          <svg class="ico-xs" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input type="text" id="pickerSearch" placeholder="搜索模型或服务商…" autocomplete="off" />
+        </div>
+        <div class="picker-list" id="pickerList"></div>
+        <div class="picker-footer">
+          <button type="button" class="picker-add-btn" id="pickerAddProvider">
+            <svg class="ico-xs" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            连接更多服务商…
+          </button>
+        </div>
+      </div>
+
+      <div class="snackbar" id="snackbar" role="status" aria-live="polite" hidden></div>
+    </div>
+  </div>
+
+  <script>
+  (function () {
+    const ICONS = {
+      chat: '<svg class="ico" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+      browser: '<svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+      vision: '<svg class="ico" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
+      image: '<svg class="ico" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
+      video: '<svg class="ico" viewBox="0 0 24 24"><rect width="14" height="12" x="2" y="6" rx="2"/><path d="m22 8-6 4 6 4V8Z"/></svg>',
+      music: '<svg class="ico" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+      transcription: '<svg class="ico" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>',
+      speech: '<svg class="ico" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
+      conversation: '<svg class="ico" viewBox="0 0 24 24"><path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3"/></svg>',
+      background: '<svg class="ico" viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>',
+      sliders: '<svg class="ico-sm" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>',
+      chevDown: '<svg class="ico-xs" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
+      check: '<svg class="ico-xs" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+      cloud: '<svg class="ico" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>',
+      key: '<svg class="ico" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/></svg>',
+      plus: '<svg class="ico-xs" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>'
+    };
+
+    const state = {
+      layout: 'list',
+      dark: false,
+      filter: 'all',
+      query: '',
+      pickerCapId: null,
+      pickerQuery: '',
+      drawer: null,
+      providers: [
+        { id: 'xopc-cloud', name: 'XOPC Cloud', type: 'cloud', connected: true, meta: '2,480 Credits', modelsCount: 14, auth: 'OAuth 已登录', keyHint: '官方托管 · 统一计费' },
+        { id: 'openai', name: 'OpenAI', type: 'apikey', connected: true, meta: '12 模型', modelsCount: 12, auth: 'API Key', keyHint: 'sk-proj-••••••••4f9a' },
+        { id: 'dashscope-cn', name: '阿里云百炼', type: 'apikey', connected: true, meta: '8 模型', modelsCount: 8, auth: 'API Key', keyHint: 'sk-••••••••91c2' },
+        { id: 'anthropic', name: 'Anthropic', type: 'apikey', connected: false, meta: '未连接', modelsCount: 6, auth: 'API Key', keyHint: '' },
+        { id: 'mureka-cn', name: 'Mureka 中国站', type: 'apikey', connected: false, meta: '未连接', modelsCount: 2, auth: 'API Key', keyHint: '' }
+      ],
+      groups: [
+        { id: 'text', label: '文本' },
+        { id: 'visual', label: '视觉与创作' },
+        { id: 'voice', label: '语音' },
+        { id: 'background', label: '后台' }
+      ],
+      capabilities: [
+        {
+          id: 'chat', group: 'text', title: '对话与任务', desc: '日常对话、代码协作与复杂任务交办',
+          modelId: 'xopc-cloud/gpt-6.2-sol', canInherit: false,
+          params: { thinking: '中', fallback: 'openai/gpt-5.4-mini' },
+          options: [
+            { id: 'xopc-cloud/gpt-6.2-sol', label: 'GPT-6.2 Sol', provider: 'xopc-cloud', tag: '推荐' },
+            { id: 'xopc-cloud/claude-4.5-sonnet', label: 'Claude 4.5 Sonnet', provider: 'xopc-cloud', tag: '推理' },
+            { id: 'openai/gpt-5.4', label: 'GPT-5.4', provider: 'openai', tag: '旗舰' },
+            { id: 'openai/gpt-5.4-mini', label: 'GPT-5.4 Mini', provider: 'openai', tag: '快速' },
+            { id: 'dashscope-cn/qwen3-max', label: 'Qwen3 Max', provider: 'dashscope-cn', tag: '中文优' }
+          ]
+        },
+        {
+          id: 'browser', group: 'text', title: '浏览器操作', desc: '网页浏览、表单操作与多步自动化',
+          modelId: 'inherit', canInherit: true, inheritLabel: '跟随对话模型',
+          params: { confirmSensitive: true },
+          options: [
+            { id: 'xopc-cloud/gpt-6.2-sol', label: 'GPT-6.2 Sol', provider: 'xopc-cloud', tag: '推荐' },
+            { id: 'openai/gpt-5.4-mini', label: 'GPT-5.4 Mini', provider: 'openai', tag: '低延迟' },
+            { id: 'dashscope-cn/qwen3-vl-plus', label: 'Qwen3-VL Plus', provider: 'dashscope-cn', tag: '视觉定位' }
+          ]
+        },
+        {
+          id: 'vision', group: 'visual', title: '看图', desc: '理解照片、截图、图表与文档画面',
+          modelId: 'xopc-cloud/gpt-6.2-sol', canInherit: true, inheritLabel: '跟随对话模型',
+          params: { detail: '自动' },
+          options: [
+            { id: 'xopc-cloud/gpt-6.2-sol', label: 'GPT-6.2 Sol', provider: 'xopc-cloud', tag: '多模态' },
+            { id: 'openai/gpt-5.4', label: 'GPT-5.4', provider: 'openai', tag: '高精度' },
+            { id: 'dashscope-cn/qwen3-vl-plus', label: 'Qwen3-VL Plus', provider: 'dashscope-cn', tag: 'OCR 强' }
+          ]
+        },
+        {
+          id: 'image', group: 'visual', title: '生成图片', desc: '根据自然语言描述创作与编辑图片',
+          modelId: 'xopc-cloud/gpt-image-1.5', canInherit: false,
+          params: { ratio: '1:1', quality: '高清' },
+          options: [
+            { id: 'xopc-cloud/gpt-image-1.5', label: 'GPT Image 1.5', provider: 'xopc-cloud', tag: '推荐' },
+            { id: 'xopc-cloud/flux-pro-2', label: 'FLUX.2 Pro', provider: 'xopc-cloud', tag: '写实' },
+            { id: 'dashscope-cn/wanx-2.5', label: '通义万相 2.5', provider: 'dashscope-cn', tag: '中文排版' }
+          ]
+        },
+        {
+          id: 'video', group: 'visual', title: '生成视频', desc: '文生视频和图生视频片段',
+          modelId: 'xopc-cloud/video-v2', canInherit: false,
+          params: { duration: '自动', resolution: '1080p' },
+          options: [
+            { id: 'xopc-cloud/video-v2', label: 'XOPC Cloud Video', provider: 'xopc-cloud', tag: '默认' },
+            { id: 'dashscope-cn/wan-video-2.1', label: 'Wan 2.1 Video', provider: 'dashscope-cn', tag: '电影感' }
+          ]
+        },
+        {
+          id: 'music', group: 'visual', title: '创作音乐', desc: '生成带歌词的完整歌曲和纯音乐',
+          modelId: 'xopc-cloud/music-v1', canInherit: false,
+          params: { mode: '歌曲' },
+          options: [
+            { id: 'xopc-cloud/music-v1', label: 'XOPC Cloud Music', provider: 'xopc-cloud', price: '600 Credits/首' },
+            { id: 'mureka-cn/mureka-o1', label: 'Mureka O1', provider: 'mureka-cn', tag: '需连接' }
+          ]
+        },
+        {
+          id: 'transcription', group: 'voice', title: '录音与听写', desc: '聊天听写与笔记录音实时转文字',
+          modelId: 'openai/whisper-large-v3', canInherit: false,
+          params: { streaming: true },
+          options: [
+            { id: 'openai/whisper-large-v3', label: 'Whisper Large v3', provider: 'openai', tag: '多语种' },
+            { id: 'dashscope-cn/paraformer-v2', label: 'Paraformer v2', provider: 'dashscope-cn', tag: '中文实时' }
+          ]
+        },
+        {
+          id: 'speech', group: 'voice', title: '文字转语音', desc: '自然朗读消息，自定义音色与语速',
+          modelId: 'dashscope-cn/cosyvoice-v2', canInherit: false,
+          params: { voice: '温润女声 · 知秋', speed: '1.0x' },
+          options: [
+            { id: 'dashscope-cn/cosyvoice-v2', label: 'CosyVoice v2', provider: 'dashscope-cn', tag: '自然中文' },
+            { id: 'openai/gpt-4o-mini-tts', label: 'GPT-4o mini TTS', provider: 'openai', tag: '多情感' }
+          ]
+        },
+        {
+          id: 'conversation', group: 'voice', title: '实时语音对话', desc: '低延迟实时通话、打断与音频设备',
+          modelId: null, canInherit: false,
+          params: { device: '系统默认麦克风' },
+          options: [
+            { id: 'openai/gpt-realtime', label: 'GPT Realtime', provider: 'openai', tag: '超低延迟' },
+            { id: 'xopc-cloud/higgs-realtime', label: 'Higgs Realtime', provider: 'xopc-cloud', tag: '拟真声线' }
+          ]
+        },
+        {
+          id: 'background', group: 'background', title: '自动与后台任务', desc: '定时巡检、自动化工作流与无人值守执行',
+          modelId: 'inherit', canInherit: true, inheritLabel: '跟随对话模型',
+          params: { lowCostPrefer: true },
+          options: [
+            { id: 'openai/gpt-5.4-mini', label: 'GPT-5.4 Mini', provider: 'openai', tag: '高性价比' },
+            { id: 'xopc-cloud/gpt-6.2-sol', label: 'GPT-6.2 Sol', provider: 'xopc-cloud', tag: '高可靠' },
+            { id: 'dashscope-cn/qwen3-flash', label: 'Qwen3 Flash', provider: 'dashscope-cn', tag: '极速' }
+          ]
+        }
+      ]
+    };
+
+    const $ = (sel, root = document) => root.querySelector(sel);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    function getProvider(id) {
+      return state.providers.find(p => p.id === id);
+    }
+
+    function resolveCapModel(cap) {
+      if (!cap.modelId) return { unconfigured: true };
+      if (cap.modelId === 'inherit') {
+        const chatCap = state.capabilities.find(c => c.id === 'chat');
+        const chatOpt = chatCap.options.find(o => o.id === chatCap.modelId);
+        const prov = chatOpt ? getProvider(chatOpt.provider) : null;
+        return { inherited: true, label: chatOpt ? chatOpt.label : 'GPT-6.2 Sol', provider: prov, option: chatOpt };
+      }
+      const opt = cap.options.find(o => o.id === cap.modelId);
+      const prov = opt ? getProvider(opt.provider) : null;
+      const needsConn = prov && !prov.connected;
+      return { inherited: false, unconfigured: false, needsConn, label: opt ? opt.label : cap.modelId, provider: prov, option: opt };
+    }
+
+    function getParamSummary(cap) {
+      const p = cap.params || {};
+      switch (cap.id) {
+        case 'chat': return '思考深度：' + p.thinking + ' · 已设回退';
+        case 'browser': return p.confirmSensitive ? '敏感操作需确认' : '全自动执行';
+        case 'vision': return '解析精度：' + p.detail;
+        case 'image': return p.ratio + ' · ' + p.quality;
+        case 'video': return p.resolution + ' · ' + (p.duration === '自动' ? '自动时长' : p.duration);
+        case 'music': return '默认' + p.mode;
+        case 'transcription': return p.streaming ? '流式实时听写' : '录音后转写';
+        case 'speech': return p.voice + ' · ' + p.speed;
+        case 'conversation': return cap.modelId ? p.device : '点击选择模型启用';
+        case 'background': return p.lowCostPrefer ? '优先经济路由' : '标准执行';
+        default: return '';
+      }
+    }
+
+    let snackTimer = null;
+    function showSnack(msg) {
+      const el = $('#snackbar');
+      el.textContent = msg;
+      el.hidden = false;
+      el.classList.remove('is-show');
+      void el.offsetWidth;
+      el.classList.add('is-show');
+      clearTimeout(snackTimer);
+      snackTimer = setTimeout(() => {
+        el.classList.remove('is-show');
+        setTimeout(() => { el.hidden = true; }, 180);
+      }, 2200);
+    }
+
+    function renderServicesStrip() {
+      const connected = state.providers.filter(p => p.connected);
+      const html = connected.map(p => `
+        <button type="button" class="service-pill" data-open-provider="${esc(p.id)}">
+          <span class="dot dot-ok"></span>
+          <span class="service-pill-name">${esc(p.name)}</span>
+          <span class="service-pill-meta">${esc(p.meta)}</span>
+        </button>
+      `).join('') + `
+        <button type="button" class="service-pill service-pill-ghost" id="stripAddService">
+          ${ICONS.plus}
+          <span>管理 / 添加</span>
+        </button>
+      `;
+      $('#servicesPills').innerHTML = html;
+      $('#stripAddService').addEventListener('click', () => openDrawer({ type: 'addProvider' }));
+      document.querySelectorAll('[data-open-provider]').forEach(btn => {
+        btn.addEventListener('click', () => openDrawer({ type: 'provider', id: btn.dataset.openProvider }));
+      });
+    }
+
+    function renderFilterTabs() {
+      const counts = { all: state.capabilities.length };
+      state.groups.forEach(g => {
+        counts[g.id] = state.capabilities.filter(c => c.group === g.id).length;
+      });
+      const tabs = [{ id: 'all', label: '全部' }, ...state.groups];
+      $('#filterTabs').innerHTML = tabs.map(t => `
+        <button type="button" class="filter-tab ${state.filter === t.id ? 'is-active' : ''}" data-filter="${esc(t.id)}" role="tab" aria-selected="${state.filter === t.id}">
+          <span>${esc(t.label)}</span>
+          <span class="filter-count">${counts[t.id]}</span>
+        </button>
+      `).join('');
+      document.querySelectorAll('[data-filter]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.filter = btn.dataset.filter;
+          closePicker();
+          renderFilterTabs();
+          renderCapabilities();
+        });
+      });
+    }
+
+    function matchesQuery(cap) {
+      const q = state.query.trim().toLowerCase();
+      if (!q) return true;
+      const res = resolveCapModel(cap);
+      const hay = [cap.title, cap.desc, res.label || '', res.provider ? res.provider.name : ''].join(' ').toLowerCase();
+      return hay.includes(q);
+    }
+
+    function renderCapabilities() {
+      const container = $('#capabilitiesContainer');
+      const visibleGroups = state.groups.filter(g => state.filter === 'all' || state.filter === g.id);
+      const sections = visibleGroups.map(g => {
+        const items = state.capabilities.filter(c => c.group === g.id && matchesQuery(c));
+        return { group: g, items };
+      }).filter(s => s.items.length > 0);
+
+      if (sections.length === 0) {
+        container.innerHTML = '<div class="empty-state"><p class="empty-title">没有匹配的能力或模型</p><p class="empty-desc">换个关键词试试，或清空筛选条件。</p></div>';
+        return;
+      }
+
+      if (state.layout === 'list') {
+        container.innerHTML = sections.map(({ group, items }) => `
+          <section class="cap-section">
+            ${state.filter === 'all' ? `<h2 class="section-heading">${esc(group.label)}</h2>` : ''}
+            <div class="cap-list">
+              ${items.map(renderListRow).join('')}
+            </div>
+          </section>
+        `).join('');
+      } else {
+        container.innerHTML = sections.map(({ group, items }) => `
+          <section class="cap-section">
+            ${state.filter === 'all' ? `<h2 class="section-heading">${esc(group.label)}</h2>` : ''}
+            <div class="cap-grid">
+              ${items.map(renderGridCard).join('')}
+            </div>
+          </section>
+        `).join('');
+      }
+
+      container.querySelectorAll('[data-pick-model]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const id = btn.dataset.pickModel;
+          if (state.pickerCapId === id) closePicker();
+          else openPicker(id, btn);
+        });
+      });
+
+      container.querySelectorAll('[data-open-cap]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          closePicker();
+          openDrawer({ type: 'capability', id: btn.dataset.openCap, tab: 'params' });
+        });
+      });
+    }
+
+    function renderProviderChip(res) {
+      if (res.unconfigured) return '';
+      if (res.needsConn) return '<span class="meta-pill meta-warn">待连接</span>';
+      if (res.option && res.option.price) return `<span class="meta-pill">${esc(res.option.price)}</span>`;
+      return '';
+    }
+
+    function renderListRow(cap) {
+      const res = resolveCapModel(cap);
+      const isActiveDrawer = state.drawer && state.drawer.type === 'capability' && state.drawer.id === cap.id;
+      const isPickerOpen = state.pickerCapId === cap.id;
+      const statusDotClass = res.unconfigured ? 'dot-muted' : res.needsConn ? 'dot-warn' : 'dot-ok';
+      const providerShort = res.provider ? res.provider.name : '';
+
+      return `
+        <div class="cap-row ${isActiveDrawer ? 'is-selected' : ''}" data-row-cap="${esc(cap.id)}">
+          <div class="cap-row-left">
+            <div class="cap-icon ${res.unconfigured ? 'is-muted' : ''}">${ICONS[cap.id] || ICONS.chat}</div>
+            <div class="cap-info">
+              <div class="cap-title-line">
+                <span class="cap-title">${esc(cap.title)}</span>
+                ${res.inherited ? '<span class="inherit-tag">跟随对话</span>' : ''}
+                ${res.needsConn ? '<span class="meta-pill meta-warn">需配置密钥</span>' : ''}
+              </div>
+              <p class="cap-desc">${esc(cap.desc)}</p>
+            </div>
+          </div>
+          <div class="cap-row-right">
+            ${renderProviderChip(res)}
+            <button type="button" class="model-trigger ${res.unconfigured ? 'is-empty' : ''} ${isPickerOpen ? 'is-open' : ''}" data-pick-model="${esc(cap.id)}" aria-expanded="${isPickerOpen}">
+              <span class="dot ${statusDotClass}"></span>
+              <span class="model-trigger-text">
+                <span class="model-name">${res.unconfigured ? '选择模型' : esc(res.label)}</span>
+                ${!res.unconfigured && providerShort ? `<span class="model-prov">${esc(providerShort)}</span>` : ''}
+              </span>
+              <span class="chev">${ICONS.chevDown}</span>
+            </button>
+            <button type="button" class="gear-btn ${isActiveDrawer ? 'is-active' : ''}" data-open-cap="${esc(cap.id)}" title="参数与服务设置" aria-label="${esc(cap.title)} 参数设置">
+              ${ICONS.sliders}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderGridCard(cap) {
+      const res = resolveCapModel(cap);
+      const isActiveDrawer = state.drawer && state.drawer.type === 'capability' && state.drawer.id === cap.id;
+      const isPickerOpen = state.pickerCapId === cap.id;
+      const statusDotClass = res.unconfigured ? 'dot-muted' : res.needsConn ? 'dot-warn' : 'dot-ok';
+      const summary = getParamSummary(cap);
+
+      return `
+        <article class="cap-card ${isActiveDrawer ? 'is-selected' : ''}">
+          <div class="cap-card-top">
+            <div class="cap-card-head">
+              <div class="cap-icon ${res.unconfigured ? 'is-muted' : ''}">${ICONS[cap.id] || ICONS.chat}</div>
+              <div>
+                <div class="cap-title-line">
+                  <span class="cap-title">${esc(cap.title)}</span>
+                  ${res.inherited ? '<span class="inherit-tag">跟随对话</span>' : ''}
+                </div>
+                <p class="cap-desc">${esc(cap.desc)}</p>
+              </div>
+            </div>
+            <button type="button" class="gear-btn ${isActiveDrawer ? 'is-active' : ''}" data-open-cap="${esc(cap.id)}" title="参数与服务设置">
+              ${ICONS.sliders}
+            </button>
+          </div>
+
+          <div class="cap-card-model">
+            <button type="button" class="card-model-btn ${res.unconfigured ? 'is-empty' : ''} ${isPickerOpen ? 'is-open' : ''}" data-pick-model="${esc(cap.id)}">
+              <div class="card-model-main">
+                <span class="dot ${statusDotClass}"></span>
+                <span class="card-model-name">${res.unconfigured ? '点击启用模型' : esc(res.label)}</span>
+              </div>
+              <div class="card-model-sub">
+                <span>${res.unconfigured ? '未配置' : esc(res.provider ? res.provider.name : '')}</span>
+                ${res.option && res.option.price ? `<span class="dot-sep">·</span><span>${esc(res.option.price)}</span>` : ''}
+                <span class="chev">${ICONS.chevDown}</span>
+              </div>
+            </button>
+          </div>
+
+          <div class="cap-card-foot">
+            <span class="cap-card-summary">${esc(summary)}</span>
+            <button type="button" class="link-subtle" data-open-cap="${esc(cap.id)}">调整参数</button>
+          </div>
+        </article>
+      `;
+    }
+
+    function openPicker(capId, anchorEl) {
+      state.pickerCapId = capId;
+      state.pickerQuery = '';
+      const pop = $('#pickerPopover');
+      const search = $('#pickerSearch');
+      search.value = '';
+      renderPickerList();
+      pop.hidden = false;
+
+      const shellRect = $('.page-shell').getBoundingClientRect();
+      const rect = anchorEl.getBoundingClientRect();
+      const popWidth = 304;
+      const popHeight = Math.min(350, pop.scrollHeight || 310);
+
+      let left = rect.right - shellRect.left - popWidth;
+      if (left < 12) left = 12;
+      if (left + popWidth > shellRect.width - 12) left = shellRect.width - popWidth - 12;
+
+      let top = rect.bottom - shellRect.top + 6;
+      if (top + popHeight > shellRect.height - 12) {
+        top = Math.max(12, rect.top - shellRect.top - popHeight - 6);
+      }
+
+      pop.style.left = left + 'px';
+      pop.style.top = top + 'px';
+      renderCapabilities();
+      setTimeout(() => search.focus(), 10);
+    }
+
+    function closePicker() {
+      if (!state.pickerCapId) return;
+      state.pickerCapId = null;
+      $('#pickerPopover').hidden = true;
+      renderCapabilities();
+    }
+
+    function renderPickerList() {
+      const cap = state.capabilities.find(c => c.id === state.pickerCapId);
+      if (!cap) return;
+      const q = state.pickerQuery.trim().toLowerCase();
+      const list = $('#pickerList');
+      let html = '';
+
+      if (cap.canInherit && (!q || '跟随默认对话'.includes(q))) {
+        const chatCap = state.capabilities.find(c => c.id === 'chat');
+        const chatOpt = chatCap.options.find(o => o.id === chatCap.modelId);
+        const selected = cap.modelId === 'inherit';
+        html += `
+          <div class="picker-group">
+            <button type="button" class="picker-item ${selected ? 'is-selected' : ''}" data-select-model="inherit">
+              <div class="picker-item-main">
+                <span class="picker-item-name">跟随「对话与任务」默认模型</span>
+                <span class="picker-item-sub">当前为 ${esc(chatOpt ? chatOpt.label : '')}</span>
+              </div>
+              ${selected ? `<span class="picker-check">${ICONS.check}</span>` : ''}
+            </button>
+          </div>
+        `;
+      }
+
+      const byProv = new Map();
+      cap.options.forEach(opt => {
+        const prov = getProvider(opt.provider);
+        const hay = (opt.label + ' ' + (prov ? prov.name : '') + ' ' + (opt.tag || '')).toLowerCase();
+        if (q && !hay.includes(q)) return;
+        if (!byProv.has(opt.provider)) byProv.set(opt.provider, []);
+        byProv.get(opt.provider).push(opt);
+      });
+
+      if (!html && byProv.size === 0) {
+        html = '<div class="picker-empty">没有找到匹配的模型</div>';
+      } else {
+        byProv.forEach((opts, provId) => {
+          const prov = getProvider(provId);
+          html += `<div class="picker-group">
+            <div class="picker-group-label">
+              <span>${esc(prov ? prov.name : provId)}</span>
+              ${prov && !prov.connected ? '<span class="picker-unconn">未连接</span>' : ''}
+            </div>
+            ${opts.map(opt => {
+              const selected = cap.modelId === opt.id;
+              const meta = opt.price || opt.tag || '';
+              return `
+                <button type="button" class="picker-item ${selected ? 'is-selected' : ''}" data-select-model="${esc(opt.id)}">
+                  <div class="picker-item-main">
+                    <span class="picker-item-name">${esc(opt.label)}</span>
+                    ${meta ? `<span class="picker-item-tag">${esc(meta)}</span>` : ''}
+                  </div>
+                  ${selected ? `<span class="picker-check">${ICONS.check}</span>` : ''}
+                </button>
+              `;
+            }).join('')}
+          </div>`;
+        });
+      }
+
+      list.innerHTML = html;
+      list.querySelectorAll('[data-select-model]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const val = btn.dataset.selectModel;
+          cap.modelId = val;
+          const opt = cap.options.find(o => o.id === val);
+          const prov = opt ? getProvider(opt.provider) : null;
+          closePicker();
+          renderCapabilities();
+          if (state.drawer && state.drawer.type === 'capability' && state.drawer.id === cap.id) {
+            renderDrawer();
+          }
+          if (prov && !prov.connected) {
+            showSnack('已选择 ' + opt.label + '，请连接 ' + prov.name + ' 密钥');
+            openDrawer({ type: 'provider', id: prov.id });
+          } else {
+            const label = val === 'inherit' ? '跟随对话模型' : (opt ? opt.label : val);
+            showSnack(cap.title + '已切换为 ' + label);
+          }
+        });
+      });
+    }
+
+    function openDrawer(config) {
+      state.drawer = config;
+      const drawer = $('#inspectorDrawer');
+      const backdrop = $('#drawerBackdrop');
+      renderDrawer();
+      backdrop.hidden = false;
+      drawer.setAttribute('aria-hidden', 'false');
+      requestAnimationFrame(() => {
+        backdrop.classList.add('is-open');
+        drawer.classList.add('is-open');
+      });
+      renderCapabilities();
+    }
+
+    function closeDrawer() {
+      if (!state.drawer) return;
+      const drawer = $('#inspectorDrawer');
+      const backdrop = $('#drawerBackdrop');
+      backdrop.classList.remove('is-open');
+      drawer.classList.remove('is-open');
+      drawer.setAttribute('aria-hidden', 'true');
+      setTimeout(() => { backdrop.hidden = true; }, 220);
+      state.drawer = null;
+      renderCapabilities();
+    }
+
+    function renderDrawer() {
+      if (!state.drawer) return;
+      const { type, id, tab } = state.drawer;
+      const tabsEl = $('#drawerTabs');
+      const bodyEl = $('#drawerBody');
+      const hintEl = $('#drawerSaveHint');
+
+      if (type === 'capability') {
+        const cap = state.capabilities.find(c => c.id === id);
+        if (!cap) return;
+        const res = resolveCapModel(cap);
+        $('#drawerIcon').innerHTML = ICONS[cap.id] || ICONS.chat;
+        $('#drawerTitle').textContent = cap.title;
+        $('#drawerSubtitle').textContent = cap.desc;
+        hintEl.textContent = '修改自动保存';
+
+        const activeTab = tab || 'params';
+        tabsEl.hidden = false;
+        tabsEl.innerHTML = `
+          <button type="button" class="drawer-tab ${activeTab === 'params' ? 'is-active' : ''}" data-dtab="params">模型与参数</button>
+          <button type="button" class="drawer-tab ${activeTab === 'services' ? 'is-active' : ''}" data-dtab="services">关联服务</button>
+        `;
+        tabsEl.querySelectorAll('[data-dtab]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.drawer.tab = btn.dataset.dtab;
+            renderDrawer();
+          });
+        });
+
+        if (activeTab === 'params') {
+          bodyEl.innerHTML = `
+            <div class="field-group">
+              <label class="field-label">当前默认模型</label>
+              <div class="drawer-model-box">
+                <div>
+                  <div class="drawer-model-name">${res.unconfigured ? '尚未配置模型' : esc(res.label)}</div>
+                  <div class="drawer-model-sub">${res.unconfigured ? '点击右侧快速挑选一个可用模型' : (res.inherited ? '当前跟随「对话与任务」默认模型' : esc(res.provider ? res.provider.name : ''))}</div>
+                </div>
+                <button type="button" class="btn-secondary btn-sm" id="drawerPickModel">切换模型</button>
+              </div>
+            </div>
+            ${renderCapParamsFields(cap)}
+          `;
+          $('#drawerPickModel').addEventListener('click', (e) => openPicker(cap.id, e.currentTarget));
+          bindCapParamInputs(cap, bodyEl);
+        } else {
+          const relProvIds = [...new Set(cap.options.map(o => o.provider))];
+          const relProvs = relProvIds.map(pid => getProvider(pid)).filter(Boolean);
+          bodyEl.innerHTML = `
+            <p class="drawer-note">以下服务商支持「${esc(cap.title)}」能力。管理密钥后，对应的模型会自动出现在可选列表中。</p>
+            <div class="drawer-prov-list">
+              ${relProvs.map(p => `
+                <div class="drawer-prov-item">
+                  <div>
+                    <div class="drawer-prov-name">
+                      <span class="dot ${p.connected ? 'dot-ok' : 'dot-muted'}"></span>
+                      <span>${esc(p.name)}</span>
+                    </div>
+                    <div class="drawer-prov-meta">${p.connected ? esc(p.meta) + ' · ' + esc(p.auth) : '未连接 · 点击配置 API Key'}</div>
+                  </div>
+                  <button type="button" class="btn-secondary btn-sm" data-switch-prov="${esc(p.id)}">${p.connected ? '管理' : '连接'}</button>
+                </div>
+              `).join('')}
+            </div>
+          `;
+          bodyEl.querySelectorAll('[data-switch-prov]').forEach(btn => {
+            btn.addEventListener('click', () => openDrawer({ type: 'provider', id: btn.dataset.switchProv }));
+          });
+        }
+      } else if (type === 'provider') {
+        const prov = getProvider(id);
+        if (!prov) return;
+        $('#drawerIcon').innerHTML = prov.type === 'cloud' ? ICONS.cloud : ICONS.key;
+        $('#drawerTitle').textContent = prov.name;
+        $('#drawerSubtitle').textContent = prov.connected ? '已连接 · ' + prov.auth : '尚未配置连接凭证';
+        tabsEl.hidden = true;
+        hintEl.textContent = prov.connected ? '连接状态正常' : '保存后即可使用该服务模型';
+
+        const usedBy = state.capabilities.filter(c => {
+          const r = resolveCapModel(c);
+          return !r.unconfigured && r.provider && r.provider.id === prov.id;
+        });
+
+        bodyEl.innerHTML = `
+          ${prov.type === 'cloud' ? `
+            <div class="cloud-balance-card">
+              <div class="cloud-balance-top">
+                <span class="cloud-balance-label">可用 Credits 余额</span>
+                <span class="meta-pill meta-ok">已连接</span>
+              </div>
+              <div class="cloud-balance-num">2,480 <span class="cloud-balance-unit">Credits</span></div>
+              <div class="cloud-balance-desc">覆盖文本、视觉、视频与音乐全能力，按实际用量扣除，无需分别管理多份密钥。</div>
+            </div>
+          ` : `
+            <div class="field-group">
+              <label class="field-label" for="provKeyInput">API Key</label>
+              <input id="provKeyInput" class="text-input" type="password" value="${esc(prov.connected ? 'sk-demo-masked-key-value' : '')}" placeholder="粘贴 ${esc(prov.name)} API Key…" />
+              <p class="field-help">${prov.connected ? '当前已保存密钥（' + esc(prov.keyHint) + '），留空不变或输入新密钥覆盖。' : '保存后将自动拉取可用模型列表。'}</p>
+            </div>
+            <div class="drawer-inline-actions">
+              <button type="button" class="btn-primary btn-sm" id="saveProvKey">${prov.connected ? '更新密钥' : '保存并连接'}</button>
+              ${prov.connected ? '<button type="button" class="btn-ghost-danger btn-sm" id="disconnectProv">断开连接</button>' : ''}
+            </div>
+          `}
+          <div class="field-group" style="margin-top:20px;">
+            <label class="field-label">当前使用此服务的能力（${usedBy.length}）</label>
+            ${usedBy.length ? `
+              <div class="used-chips">
+                ${usedBy.map(c => `<button type="button" class="used-chip" data-jump-cap="${esc(c.id)}">${esc(c.title)}</button>`).join('')}
+              </div>
+            ` : '<p class="field-help">暂无能力默认指向此服务。</p>'}
+          </div>
+        `;
+
+        bodyEl.querySelectorAll('[data-jump-cap]').forEach(btn => {
+          btn.addEventListener('click', () => openDrawer({ type: 'capability', id: btn.dataset.jumpCap, tab: 'params' }));
+        });
+        const saveBtn = $('#saveProvKey');
+        if (saveBtn) {
+          saveBtn.addEventListener('click', () => {
+            prov.connected = true;
+            prov.meta = prov.modelsCount + ' 模型';
+            prov.keyHint = 'sk-••••••••new1';
+            renderServicesStrip();
+            renderCapabilities();
+            renderDrawer();
+            showSnack('已连接 ' + prov.name);
+          });
+        }
+        const discBtn = $('#disconnectProv');
+        if (discBtn) {
+          discBtn.addEventListener('click', () => {
+            prov.connected = false;
+            prov.meta = '未连接';
+            renderServicesStrip();
+            renderCapabilities();
+            renderDrawer();
+            showSnack('已断开 ' + prov.name);
+          });
+        }
+      } else if (type === 'addProvider') {
+        $('#drawerIcon').innerHTML = ICONS.cloud;
+        $('#drawerTitle').textContent = '管理服务账户';
+        $('#drawerSubtitle').textContent = '连接云服务或自带 API Key，按需组合模型。';
+        tabsEl.hidden = true;
+        hintEl.textContent = '支持 OpenAI 兼容端点与本地 Ollama';
+
+        bodyEl.innerHTML = `
+          <div class="drawer-prov-list">
+            ${state.providers.map(p => `
+              <div class="drawer-prov-item">
+                <div>
+                  <div class="drawer-prov-name">
+                    <span class="dot ${p.connected ? 'dot-ok' : 'dot-muted'}"></span>
+                    <span>${esc(p.name)}</span>
+                  </div>
+                  <div class="drawer-prov-meta">${p.connected ? esc(p.meta) + ' · ' + esc(p.keyHint) : '未连接 · ' + p.modelsCount + ' 个可用模型'}</div>
+                </div>
+                <button type="button" class="btn-secondary btn-sm" data-manage-prov="${esc(p.id)}">${p.connected ? '管理' : '连接'}</button>
+              </div>
+            `).join('')}
+          </div>
+        `;
+        bodyEl.querySelectorAll('[data-manage-prov]').forEach(btn => {
+          btn.addEventListener('click', () => openDrawer({ type: 'provider', id: btn.dataset.manageProv }));
+        });
+      }
+    }
+
+    function renderCapParamsFields(cap) {
+      const p = cap.params || {};
+      if (cap.id === 'chat') {
+        return `
+          <div class="field-group">
+            <label class="field-label">默认推理深度</label>
+            <div class="seg-choice" data-param="thinking">
+              ${['低', '中', '高'].map(v => `<button type="button" class="seg-choice-btn ${p.thinking === v ? 'is-active' : ''}" data-val="${v}">${v}</button>`).join('')}
+            </div>
+            <p class="field-help">平衡回答速度与复杂推理质量，可在单次对话中临时覆盖。</p>
+          </div>
+          <div class="field-group">
+            <label class="field-label">故障回退模型</label>
+            <div class="static-value-row"><span>GPT-5.4 Mini · OpenAI</span><span class="meta-pill">自动切换</span></div>
+            <p class="field-help">主模型限流或不可用时自动无缝接管。</p>
+          </div>
+        `;
+      }
+      if (cap.id === 'video') {
+        return `
+          <div class="field-group">
+            <label class="field-label">默认时长</label>
+            <div class="seg-choice" data-param="duration">
+              ${['自动', '5s', '10s'].map(v => `<button type="button" class="seg-choice-btn ${p.duration === v ? 'is-active' : ''}" data-val="${v}">${v}</button>`).join('')}
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label">默认分辨率</label>
+            <div class="seg-choice" data-param="resolution">
+              ${['720p', '1080p'].map(v => `<button type="button" class="seg-choice-btn ${p.resolution === v ? 'is-active' : ''}" data-val="${v}">${v}</button>`).join('')}
+            </div>
+          </div>
+        `;
+      }
+      if (cap.id === 'music') {
+        return `
+          <div class="field-group">
+            <label class="field-label">默认创作类型</label>
+            <div class="seg-choice" data-param="mode">
+              ${['歌曲', '纯音乐'].map(v => `<button type="button" class="seg-choice-btn ${p.mode === v ? 'is-active' : ''}" data-val="${v}">${v}</button>`).join('')}
+            </div>
+            <p class="field-help">聊天中未明确指定类型时默认采用此设置。</p>
+          </div>
+        `;
+      }
+      if (cap.id === 'image') {
+        return `
+          <div class="field-group">
+            <label class="field-label">默认画幅比例</label>
+            <div class="seg-choice" data-param="ratio">
+              ${['1:1', '16:9', '9:16'].map(v => `<button type="button" class="seg-choice-btn ${p.ratio === v ? 'is-active' : ''}" data-val="${v}">${v}</button>`).join('')}
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label">画质偏好</label>
+            <div class="seg-choice" data-param="quality">
+              ${['标准', '高清'].map(v => `<button type="button" class="seg-choice-btn ${p.quality === v ? 'is-active' : ''}" data-val="${v}">${v}</button>`).join('')}
+            </div>
+          </div>
+        `;
+      }
+      if (cap.id === 'speech') {
+        return `
+          <div class="field-group">
+            <label class="field-label">默认音色</label>
+            <div class="seg-choice seg-col" data-param="voice">
+              ${['温润女声 · 知秋', '沉稳男声 · 云深', '清亮旁白 · 晨光'].map(v => `<button type="button" class="seg-choice-btn ${p.voice === v ? 'is-active' : ''}" data-val="${v}">${v}</button>`).join('')}
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label">朗读语速</label>
+            <div class="seg-choice" data-param="speed">
+              ${['0.9x', '1.0x', '1.15x', '1.3x'].map(v => `<button type="button" class="seg-choice-btn ${p.speed === v ? 'is-active' : ''}" data-val="${v}">${v}</button>`).join('')}
+            </div>
+          </div>
+        `;
+      }
+      if (cap.id === 'transcription') {
+        return `
+          <div class="field-group">
+            <label class="toggle-row">
+              <div>
+                <div class="field-label" style="margin:0">实时流式听写</div>
+                <p class="field-help" style="margin-top:2px">边说边出字，适合长段语音输入</p>
+              </div>
+              <input type="checkbox" class="ui-switch" data-bool-param="streaming" ${p.streaming ? 'checked' : ''} />
+            </label>
+          </div>
+        `;
+      }
+      if (cap.id === 'browser' || cap.id === 'background') {
+        const isBrowser = cap.id === 'browser';
+        const key = isBrowser ? 'confirmSensitive' : 'lowCostPrefer';
+        return `
+          <div class="field-group">
+            <label class="toggle-row">
+              <div>
+                <div class="field-label" style="margin:0">${isBrowser ? '敏感操作前询问确认' : '后台任务优先经济模型'}</div>
+                <p class="field-help" style="margin-top:2px">${isBrowser ? '提交表单、支付或删除操作前暂停确认' : '避免定时任务消耗过多高价推理额度'}</p>
+              </div>
+              <input type="checkbox" class="ui-switch" data-bool-param="${key}" ${p[key] ? 'checked' : ''} />
+            </label>
+          </div>
+        `;
+      }
+      return '<p class="drawer-note">当前能力使用默认执行策略，无需额外配置参数。</p>';
+    }
+
+    function bindCapParamInputs(cap, root) {
+      root.querySelectorAll('[data-param]').forEach(group => {
+        const key = group.dataset.param;
+        group.querySelectorAll('[data-val]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            cap.params[key] = btn.dataset.val;
+            renderDrawer();
+            renderCapabilities();
+            showSnack('已更新「' + cap.title + '」参数');
+          });
+        });
+      });
+      root.querySelectorAll('[data-bool-param]').forEach(inp => {
+        inp.addEventListener('change', () => {
+          cap.params[inp.dataset.boolParam] = inp.checked;
+          renderCapabilities();
+          showSnack('已更新「' + cap.title + '」设置');
+        });
+      });
+    }
+
+    document.querySelectorAll('[data-layout]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.layout = btn.dataset.layout;
+        document.querySelectorAll('[data-layout]').forEach(b => {
+          const active = b.dataset.layout === state.layout;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-selected', String(active));
+        });
+        closePicker();
+        renderCapabilities();
+      });
+    });
+
+    $('#themeToggle').addEventListener('click', () => {
+      state.dark = !state.dark;
+      document.documentElement.classList.toggle('dark', state.dark);
+      $('#themeLabel').textContent = state.dark ? '浅色' : '深色';
+    });
+
+    $('#globalFilter').addEventListener('input', (e) => {
+      state.query = e.target.value;
+      closePicker();
+      renderCapabilities();
+    });
+
+    $('#pickerSearch').addEventListener('input', (e) => {
+      state.pickerQuery = e.target.value;
+      renderPickerList();
+    });
+
+    $('#pickerAddProvider').addEventListener('click', () => {
+      closePicker();
+      openDrawer({ type: 'addProvider' });
+    });
+
+    $('#btnAddService').addEventListener('click', () => openDrawer({ type: 'addProvider' }));
+    $('#btnDocs').addEventListener('click', () => showSnack('将打开模型配置文档'));
+    $('#drawerClose').addEventListener('click', closeDrawer);
+    $('#drawerDone').addEventListener('click', closeDrawer);
+    $('#drawerBackdrop').addEventListener('click', closeDrawer);
+
+    document.addEventListener('click', (e) => {
+      const pop = $('#pickerPopover');
+      if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('[data-pick-model]')) {
+        closePicker();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (state.pickerCapId) closePicker();
+        else if (state.drawer) closeDrawer();
+      }
+    });
+
+    renderServicesStrip();
+    renderFilterTabs();
+    renderCapabilities();
+  })();
+  </script>
+</body>
+</html>

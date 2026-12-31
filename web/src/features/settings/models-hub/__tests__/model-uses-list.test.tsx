@@ -17,9 +17,9 @@ vi.mock('@/features/settings/image-generation-api', () => ({fetchImageCatalog: a
 vi.mock('../provider-setup-api', () => ({ fetchModelSetup: api.fetch, previewModelSetup: api.preview, applyModelSetup: api.apply }));
 vi.mock('@/features/settings/global-defaults-api', () => ({ fetchGlobalDefaults: api.defaults }));
 vi.mock('@/features/gateway/gateway-config-swr', () => ({ useGatewayConfigSwr: () => ({ data: api.voiceConfig() }), revalidateGatewayConfig: vi.fn(async () => {}) }));
-vi.mock('@/components/ui/popover-select', () => ({ PopoverSelect: ({ options, value, disabled, ariaLabel, selectedLabel, onChange }: {
-  options: Array<{ value: string; label: string }>; value: string; disabled: boolean; ariaLabel: string; selectedLabel?: string; onChange: (ref: string) => void;
-}) => <fieldset aria-label={ariaLabel} data-value={value}><legend>{selectedLabel}</legend>{options.map(option => <button key={option.value} data-value={option.value} disabled={disabled} onClick={() => onChange(option.value)}>{option.label}</button>)}</fieldset> }));
+vi.mock('@/components/ui/popover-select', () => ({ PopoverSelect: ({ options, value, disabled, ariaLabel, selectedLabel, onChange, footer }: {
+  options: Array<{ value: string; label: string }>; value: string; disabled: boolean; ariaLabel: string; selectedLabel?: unknown; onChange: (ref: string) => void; footer?: unknown;
+}) => <fieldset aria-label={ariaLabel} data-value={value}><legend>{selectedLabel as never}</legend>{options.map(option => <button key={option.value} data-value={option.value} disabled={disabled} onClick={() => onChange(option.value)}>{option.label}</button>)}{(typeof footer === 'function' ? (footer as (close: () => void) => never)(() => {}) : footer) as never}</fieldset> }));
 
 import { ModelUsesList, modelUseOptions } from '../model-uses-list';
 import type { ConnectedProvidersData } from '../connected-providers-grid';
@@ -139,7 +139,7 @@ it('opens settings and service management from distinct controls', async () => {
   expect(container.querySelectorAll('[aria-label^="选择 "]')).toHaveLength(8);
   expect(container.querySelector('a')).toBeNull();
   const row = container.querySelector('[data-capability="speech"]')!;
-  await act(async () => [...row.querySelectorAll('button')].find(button => button.textContent === '设置')!.click());
+  await act(async () => row.querySelector<HTMLButtonElement>('button[aria-label^="设置 "]')!.click());
   expect(settings).toHaveBeenCalledExactlyOnceWith('speech');
   await act(async () => row.querySelector<HTMLButtonElement>('button[aria-label^="管理服务"]')!.click());
   expect(connect).toHaveBeenCalledExactlyOnceWith('speech');
@@ -155,8 +155,18 @@ it('keeps a legacy implicit speech model and presents it as a default model', as
   await render();
   const speech = container.querySelector('[aria-label="选择 文字转语音"]');
   expect(speech?.getAttribute('data-value')).toBe(`${cloud}/default`);
-  expect(speech?.querySelector('legend')?.textContent).toBe('默认模型');
+  expect(speech?.querySelector('legend')?.textContent).toContain('默认模型');
   expect(api.apply).not.toHaveBeenCalled();
+});
+
+it('filters visible groups by activeSection and searchQuery', async () => {
+  await act(async () => root.render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><ModelUsesList data={data} zh activeSection="vision" onChange={() => {}} /></SWRConfig>));
+  expect(container.querySelector('[data-capability="vision"]')).not.toBeNull();
+  expect(container.querySelector('[data-capability="chat"]')).toBeNull();
+
+  await act(async () => root.render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><ModelUsesList data={data} zh activeSection="all" searchQuery="录音" onChange={() => {}} /></SWRConfig>));
+  expect(container.querySelector('[data-capability="transcription"]')).not.toBeNull();
+  expect(container.querySelector('[data-capability="chat"]')).toBeNull();
 });
 
 it('gives an unconnected capability one direct connection action instead of an empty picker', async () => {

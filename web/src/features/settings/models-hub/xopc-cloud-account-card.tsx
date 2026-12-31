@@ -28,14 +28,16 @@ export interface XopcCloudAccountMessages {
   tokenUsage: string;
 }
 
-function formatCredits(micro: string): string {
+export const XOPC_CLOUD_ACCOUNT_SUMMARY_SWR_KEY = '/api/models/xopc-cloud/account-summary';
+
+export function formatCloudCredits(micro: string): string {
   const roundedMicro = ((BigInt(micro) + 500n) / 1000n) * 1000n;
   return creditDecimal(String(roundedMicro));
 }
 
-async function fetchAccountSummary(): Promise<CloudAccountSummary> {
+export async function fetchCloudAccountSummary(): Promise<CloudAccountSummary> {
   const response = await fetchJson<{ ok: true; payload: CloudAccountSummary }>(
-    apiUrl('/api/models/xopc-cloud/account-summary'),
+    apiUrl(XOPC_CLOUD_ACCOUNT_SUMMARY_SWR_KEY),
   );
   return cloudAccountSummarySchema.parse(response.payload);
 }
@@ -44,8 +46,8 @@ export function XopcCloudAccountCard({ labels, children }: { labels: XopcCloudAc
   const language = useLocaleStore((state) => state.language);
   const locale = language === 'zh' ? 'zh-CN' : 'en-US';
   const { data, error, isLoading, isValidating, mutate } = useSWR(
-    '/api/models/xopc-cloud/account-summary',
-    fetchAccountSummary,
+    XOPC_CLOUD_ACCOUNT_SUMMARY_SWR_KEY,
+    fetchCloudAccountSummary,
     { refreshInterval: 60_000, revalidateOnFocus: true },
   );
 
@@ -76,7 +78,7 @@ export function XopcCloudAccountCard({ labels, children }: { labels: XopcCloudAc
 
   const number = new Intl.NumberFormat(locale);
   const usageSummary = labels.usageSummary
-    .replace('{{credits}}', formatCredits(data.usage.chargedCreditMicro))
+    .replace('{{credits}}', formatCloudCredits(data.usage.chargedCreditMicro))
     .replace('{{requests}}', number.format(data.usage.requests));
 
   return (
@@ -109,19 +111,19 @@ export function XopcCloudAccountCard({ labels, children }: { labels: XopcCloudAc
         <div>
           <p className="text-xs font-medium text-fg-subtle">{labels.availableCredits}</p>
           <p className="mt-1 text-2xl font-semibold tracking-tight text-fg">
-            {formatCredits(data.balance.availableCreditMicro)}
+            {formatCloudCredits(data.balance.availableCreditMicro)}
             <span className="ml-2 text-sm font-medium text-fg-muted">Credits</span>
           </p>
           {data.balance.availableCreditMicro === '0' ? (
             <p className="mt-1 text-sm font-medium text-danger">{labels.zeroBalance}</p>
           ) : null}
           <div className="mt-2 space-y-1 text-xs text-fg-muted">
-            <div>{labels.purchased}: {formatCredits(data.balance.purchasedCreditMicro)} Credits</div>
-            <div>{labels.granted}: {formatCredits(data.balance.grantedCreditMicro)} Credits</div>
-            <div>{labels.reserved}: {formatCredits(String(BigInt(data.balance.usageReservedCreditMicro) + BigInt(data.balance.refundReservedCreditMicro)))} Credits</div>
+            <div>{labels.purchased}: {formatCloudCredits(data.balance.purchasedCreditMicro)} Credits</div>
+            <div>{labels.granted}: {formatCloudCredits(data.balance.grantedCreditMicro)} Credits</div>
+            <div>{labels.reserved}: {formatCloudCredits(String(BigInt(data.balance.usageReservedCreditMicro) + BigInt(data.balance.refundReservedCreditMicro)))} Credits</div>
           </div>
           {data.balance.expiring[0] ? <p className="mt-2 text-xs text-warning-fg">
-            {labels.expiring.replace('{{credits}}', formatCredits(data.balance.expiring[0].creditMicro))
+            {labels.expiring.replace('{{credits}}', formatCloudCredits(data.balance.expiring[0].creditMicro))
               .replace('{{date}}', new Date(data.balance.expiring[0].expiresAt).toLocaleDateString(locale))}
           </p> : null}
         </div>

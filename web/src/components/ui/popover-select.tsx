@@ -110,6 +110,7 @@ export function PopoverSelect({
   loading = false,
   statusMessage,
   selectedLabel,
+  footer,
 }: {
   value: string;
   options: PopoverSelectOption[];
@@ -136,6 +137,7 @@ export function PopoverSelect({
   loading?: boolean;
   statusMessage?: string;
   selectedLabel?: ReactNode;
+  footer?: ReactNode | ((close: () => void) => ReactNode);
 }) {
   const [open, setOpen] = useState(false);
   const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
@@ -333,6 +335,11 @@ export function PopoverSelect({
               );
             })}
           </div>
+          {footer ? (
+            <div className="mt-1 shrink-0 border-t border-edge-subtle pt-1">
+              {typeof footer === 'function' ? footer(() => setOpen(false)) : footer}
+            </div>
+          ) : null}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
