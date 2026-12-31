@@ -537,9 +537,13 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/browser/setup-other')?.id).not.toBe('browser-setup');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/status')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/profile/clear-site')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/profile/reset-managed')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser-other/profile/reset-managed')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser/playbooks')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/playbooks/pb-1')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/chrome-attach/discover')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/chrome-attach/open-debug-page')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser-other/chrome-attach/open-debug-page')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser-other/playbooks')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser-profile/clear-site')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/conv-1/viewport')?.id).toBe('browser');

@@ -257,48 +257,66 @@ function isValidExactHost(raw: string): boolean {
   }
 }
 
-export function validateBrowserSettings(state: BrowserSettingsState): string | null {
+export function validateBrowserSettings(state: BrowserSettingsState, zh = false): string | null {
   if ((state.driverKind === 'managed_chrome' || state.driverKind === 'playwright')
     && state.profileStorage === 'named'
     && (!/^[a-z0-9][a-z0-9._-]{0,47}$/i.test(state.profileName.trim()) || state.profileName.trim() === 'ephemeral')) {
-    return 'Enter a browser profile name using letters, digits, dots, underscores or hyphens.';
+    return zh
+      ? '配置名称仅支持字母、数字、点、下划线或连字符，且不能为 ephemeral。'
+      : 'Enter a browser profile name using letters, digits, dots, underscores or hyphens.';
   }
   if (state.driverKind === 'chrome_attach' && state.attachPort.trim()) {
     const port = Number(state.attachPort.trim());
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      return 'Attach port must be an integer between 1 and 65535.';
+      return zh
+        ? '远程调试端口必须为 1 到 65535 之间的整数。'
+        : 'Attach port must be an integer between 1 and 65535.';
     }
   }
   if (state.driverKind === 'cdp') {
     try {
       const endpoint = new URL(state.cdpEndpoint);
       if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:' && endpoint.protocol !== 'ws:' && endpoint.protocol !== 'wss:') {
-        return 'CDP endpoint must use http, https, ws, or wss.';
+        return zh
+          ? 'CDP 地址必须使用 http、https、ws 或 wss 协议。'
+          : 'CDP endpoint must use http, https, ws, or wss.';
       }
     } catch {
-      return 'Enter a valid CDP endpoint URL.';
+      return zh ? '请输入有效的 CDP 地址。' : 'Enter a valid CDP endpoint URL.';
     }
   }
   for (const host of state.allowedPrivateHosts.split('\n').map((s) => s.trim()).filter(Boolean)) {
     if (!isValidExactHost(host)) {
-      return `Invalid private host "${host}". Use a hostname or IP without scheme, port, or wildcards.`;
+      return zh
+        ? `无效的私网主机「${host}」，请仅填写主机名或 IP（不含协议、端口或通配符）。`
+        : `Invalid private host "${host}". Use a hostname or IP without scheme, port, or wildcards.`;
     }
   }
-  for (const [label, text] of [
-    ['allowlist domain', state.domainAllowlist],
-    ['denylist domain', state.domainDenylist],
-    ['local Chrome domain', state.localChromeDomains],
+  for (const [labelEn, labelZh, text] of [
+    ['allowlist domain', '白名单域名', state.domainAllowlist],
+    ['denylist domain', '黑名单域名', state.domainDenylist],
+    ['local Chrome domain', '本机 Chrome 路由域名', state.localChromeDomains],
   ] as const) {
     for (const rule of text.split('\n').map((s) => s.trim()).filter(Boolean)) {
       if (!isValidDomainRule(rule)) {
-        return `Invalid ${label} "${rule}". Use a hostname, IP, or *.example.com wildcard without scheme or path.`;
+        return zh
+          ? `无效的${labelZh}「${rule}」，请填写域名、IP 或 *.example.com（不含协议或路径）。`
+          : `Invalid ${labelEn} "${rule}". Use a hostname, IP, or *.example.com wildcard without scheme or path.`;
       }
     }
   }
-  if (!Number.isInteger(state.maxNodes) || state.maxNodes < 20 || state.maxNodes > 500) return 'Max nodes must be between 20 and 500.';
-  if (!Number.isInteger(state.maxCharacters) || state.maxCharacters < 1_000 || state.maxCharacters > 50_000) return 'Max characters must be between 1,000 and 50,000.';
-  if (!Number.isInteger(state.actionTimeoutMs) || state.actionTimeoutMs < 1_000 || state.actionTimeoutMs > 120_000) return 'Action timeout must be between 1,000 and 120,000 ms.';
-  if (!Number.isInteger(state.sessionTimeoutMs) || state.sessionTimeoutMs < 60_000 || state.sessionTimeoutMs > 3_600_000) return 'Session timeout must be between 60,000 and 3,600,000 ms.';
+  if (!Number.isInteger(state.maxNodes) || state.maxNodes < 20 || state.maxNodes > 500) {
+    return zh ? '语义节点上限必须在 20 到 500 之间。' : 'Max nodes must be between 20 and 500.';
+  }
+  if (!Number.isInteger(state.maxCharacters) || state.maxCharacters < 1_000 || state.maxCharacters > 50_000) {
+    return zh ? '文本字符上限必须在 1,000 到 50,000 之间。' : 'Max characters must be between 1,000 and 50,000.';
+  }
+  if (!Number.isInteger(state.actionTimeoutMs) || state.actionTimeoutMs < 1_000 || state.actionTimeoutMs > 120_000) {
+    return zh ? '单步操作超时必须在 1 到 120 秒之间。' : 'Action timeout must be between 1 and 120 seconds.';
+  }
+  if (!Number.isInteger(state.sessionTimeoutMs) || state.sessionTimeoutMs < 60_000 || state.sessionTimeoutMs > 3_600_000) {
+    return zh ? '会话空闲超时必须在 1 到 60 分钟之间。' : 'Session timeout must be between 1 and 60 minutes.';
+  }
   return null;
 }
 

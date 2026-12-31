@@ -1,12 +1,21 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
 
-const { browserExtDoctor } = vi.hoisted(() => ({
+const { browserExtDoctor, openChromeRemoteDebuggingPage } = vi.hoisted(() => ({
   browserExtDoctor: vi.fn(async () => ({
     installed: false,
     bundledAvailable: true,
     needsRefresh: false,
+  })),
+  openChromeRemoteDebuggingPage: vi.fn(async () => ({
+    brand: 'chrome' as const,
+    url: 'chrome://inspect/#remote-debugging',
+    openedDirectly: true,
+    method: 'applescript' as const,
   })),
 }));
 
@@ -17,6 +26,14 @@ vi.mock('../../../../browser/providers/browser-ext-install.js', () => ({
     data: Buffer.from('extension archive'),
   }),
 }));
+
+vi.mock('../../../../browser/managed-chrome/index.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../browser/managed-chrome/index.js')>();
+  return {
+    ...actual,
+    openChromeRemoteDebuggingPage,
+  };
+});
 
 import { ConfigSchema } from '../../../../config/schema.js';
 import type { AuthenticatedRouteDeps } from '../deps.js';
@@ -143,5 +160,74 @@ describe('browser routes', () => {
     }).request('/api/browser/extension/archive');
 
     expect(response.status).toBe(403);
+  });
+
+  it('opens the Chrome remote debugging page for a local owner and blocks paired devices', async () => {
+    openChromeRemoteDebuggingPage.mockClear();
+    const okResponse = await createApp().request('/api/browser/chrome-attach/open-debug-page', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: 'edge' }),
+    });
+    expect(okResponse.status).toBe(200);
+    expect(await okResponse.json()).toEqual({
+      ok: true,
+      payload: {
+        brand: 'chrome',
+        url: 'chrome://inspect/#remote-debugging',
+        openedDirectly: true,
+        method: 'applescript',
+      },
+    });
+    expect(openChromeRemoteDebuggingPage).toHaveBeenCalledWith({ channel: 'edge' });
+
+    const forbidden = await createApp({
+      kind: 'device', principalId: 'phone', deviceId: 'phone', scopes: [],
+    }).request('/api/browser/chrome-attach/open-debug-page', { method: 'POST' });
+    expect(forbidden.status).toBe(403);
+  });
+
+  it('rejects managed profile reset when driver is not managed_chrome or caller lacks admin scope', async () => {
+    const wrongDriver = await createApp().request('/api/browser/profile/reset-managed', { method: 'POST' });
+    expect(wrongDriver.status).toBe(409);
+
+    const forbidden = await createApp({
+      kind: 'device', principalId: 'phone', deviceId: 'phone', scopes: [],
+    }).request('/api/browser/profile/reset-managed', { method: 'POST' });
+    expect(forbidden.status).toBe(403);
+  });
+
+  it('resets a persistent managed_chrome profile inside the configured profiles root', async () => {
+    const rootDir = mkdtempSync(join(tmpdir(), 'xopc-managed-reset-'));
+    const profileDir = join(rootDir, 'work');
+    mkdirSync(profileDir, { recursive: true });
+    writeFileSync(join(profileDir, 'Cookies'), 'cookie-data');
+    try {
+      const app = new Hono();
+      app.use('*', async (c, next) => {
+        setGatewayPrincipal(c, { kind: 'owner', principalId: 'local-owner', scopes: ['gateway.admin'] });
+        await next();
+      });
+      registerBrowserRoutes(app, {
+        service: {
+          currentConfig: ConfigSchema.parse({
+            browser: {
+              enabled: true,
+              driver: { kind: 'managed_chrome' },
+              profile: { storage: 'named', name: 'work', dir: rootDir },
+            },
+          }),
+        },
+        strictRateLimitMiddleware: async (_c, next) => next(),
+      } as AuthenticatedRouteDeps);
+
+      const response = await app.request('/api/browser/profile/reset-managed', { method: 'POST' });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true, payload: { slug: 'work', cleared: true } });
+      expect(existsSync(profileDir)).toBe(false);
+      expect(existsSync(rootDir)).toBe(true);
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
   });
 });

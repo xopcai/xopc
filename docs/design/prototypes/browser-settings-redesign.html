@@ -1,0 +1,1094 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>浏览器控制设置页 · 优化交互原型</title>
+  <style>
+    :root {
+      --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+      --surface-page: #FFFFFF;
+      --surface-base: #F5F5F7;
+      --surface-panel: #FFFFFF;
+      --surface-inset: #E8E9ED;
+      --surface-hover: #EFEFF1;
+      --fg: #141518;
+      --fg-muted: #52555E;
+      --fg-subtle: #666A75;
+      --edge: #E5E6EA;
+      --edge-subtle: #EAEBEF;
+      --accent: #2C5FE8;
+      --accent-hover: #2353D6;
+      --accent-soft: #EEF4FF;
+      --accent-fg: #1F4FD1;
+      --on-accent: #FFFFFF;
+      --success: #176141;
+      --success-soft: #E6F5EC;
+      --warning: #7A4B00;
+      --warning-solid: #D9820B;
+      --warning-soft: #FFF2D2;
+      --danger: #A12632;
+      --danger-soft: #FDECEC;
+    }
+
+    html.dark {
+      --surface-page: #18191E;
+      --surface-base: #202229;
+      --surface-panel: #262831;
+      --surface-inset: #2E313B;
+      --surface-hover: #2B2D37;
+      --fg: #F3F4F6;
+      --fg-muted: #A8ACB6;
+      --fg-subtle: #8F94A0;
+      --edge: #323540;
+      --edge-subtle: #2C2F39;
+      --accent: #749AFF;
+      --accent-hover: #8DACFF;
+      --accent-soft: #1C2844;
+      --accent-fg: #AEC4FF;
+      --on-accent: #0D1220;
+      --success: #52D094;
+      --success-soft: #143225;
+      --warning: #F5B84B;
+      --warning-solid: #E89D24;
+      --warning-soft: #382A12;
+      --danger: #F8808A;
+      --danger-soft: #3B181C;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--surface-page);
+      color: var(--fg);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select { font-family: inherit; }
+
+    .proto-bar {
+      position: sticky; top: 0; z-index: 10;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 8px 16px;
+      background: var(--surface-base);
+      border-bottom: 1px solid var(--edge);
+    }
+    .proto-bar-left, .proto-bar-right { display: flex; align-items: center; gap: 8px; }
+    .proto-badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 8px; border-radius: 999px;
+      background: var(--accent-soft); color: var(--accent-fg);
+      font-size: 11px; font-weight: 600;
+    }
+    .proto-badge svg { width: 12px; height: 12px; }
+    .proto-hint { font-size: 11.5px; color: var(--fg-subtle); }
+    .proto-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      height: 26px; padding: 0 10px; border-radius: 8px;
+      border: 1px solid var(--edge); background: var(--surface-panel); color: var(--fg);
+      font-size: 11.5px; cursor: pointer;
+    }
+    .proto-chip:hover { background: var(--surface-hover); }
+    .proto-chip.icon-only { width: 28px; padding: 0; justify-content: center; }
+    .proto-chip svg { width: 14px; height: 14px; }
+
+    .page { max-width: 760px; margin: 0 auto; padding: 20px 18px 40px; display: flex; flex-direction: column; gap: 14px; }
+    .page-head { display: flex; align-items: center; justify-content: space-between; }
+    .page-title { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+    .autosave { display: inline-flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 12px; color: var(--fg-subtle); }
+
+    .card {
+      background: var(--surface-base);
+      border-radius: 16px;
+      padding: 16px 18px;
+    }
+    .card-flush { padding: 0; overflow: hidden; }
+    .card-pad { padding: 16px 18px; }
+    .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+    .card-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--fg); }
+    .card-desc { margin: 3px 0 0; font-size: 12px; color: var(--fg-muted); }
+
+    .master-card { padding: 14px 18px; }
+    .master-row { display: flex; align-items: center; gap: 12px; }
+    .master-icon {
+      width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--surface-inset); color: var(--fg-muted);
+    }
+    .master-icon svg { width: 20px; height: 20px; }
+    .master-text { flex: 1; min-width: 0; }
+
+    .switch {
+      width: 42px; height: 24px; border-radius: 999px; border: 0; padding: 2px;
+      background: color-mix(in srgb, var(--fg-muted) 32%, transparent);
+      display: inline-flex; align-items: center; cursor: pointer; flex-shrink: 0;
+      transition: background .15s ease;
+    }
+    .switch.on { background: var(--accent); }
+    .switch-knob {
+      width: 20px; height: 20px; border-radius: 999px; background: #fff;
+      transform: translateX(0); transition: transform .15s ease;
+    }
+    .switch.on .switch-knob { transform: translateX(18px); }
+
+    .disabled-card { text-align: center; padding: 28px 20px; }
+    .disabled-title { font-size: 14px; font-weight: 600; }
+    .disabled-desc { font-size: 12.5px; color: var(--fg-muted); margin: 6px auto 14px; max-width: 420px; }
+
+    .tabs {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 4px; border-radius: 12px;
+      background: var(--surface-base); align-self: flex-start;
+    }
+    .tab {
+      display: inline-flex; align-items: center; gap: 6px;
+      border: 0; background: transparent; color: var(--fg-muted);
+      padding: 7px 14px; border-radius: 9px; font-size: 13px; font-weight: 500;
+      cursor: pointer; transition: background .12s, color .12s;
+    }
+    .tab:hover { color: var(--fg); }
+    .tab.active {
+      background: var(--surface-panel); color: var(--fg); font-weight: 600;
+      box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+    }
+    .tab-dot { width: 7px; height: 7px; border-radius: 999px; }
+    .tab-dot.ok { background: var(--success); }
+    .tab-dot.warn { background: var(--warning-solid); }
+    .tab-count {
+      padding: 0 6px; border-radius: 999px; font-size: 11px;
+      background: var(--surface-inset); color: var(--fg-muted);
+    }
+
+    .tab-panel { display: flex; flex-direction: column; gap: 14px; }
+
+    .mode-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 560px) { .mode-grid { grid-template-columns: 1fr; } }
+    .mode-card {
+      text-align: left; padding: 13px 14px; border-radius: 12px;
+      border: 1.5px solid var(--edge); background: var(--surface-panel); color: var(--fg);
+      cursor: pointer; transition: border-color .14s, background .14s;
+    }
+    .mode-card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--edge)); }
+    .mode-card.active {
+      border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface-panel));
+    }
+    .mode-card-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+    .mode-icon {
+      width: 30px; height: 30px; border-radius: 8px;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--surface-base); color: var(--fg-muted);
+    }
+    .mode-card.active .mode-icon { background: var(--accent-soft); color: var(--accent-fg); }
+    .mode-icon svg { width: 16px; height: 16px; }
+    .mode-card-title { font-size: 13.5px; font-weight: 600; margin-bottom: 4px; }
+    .mode-card-desc { font-size: 12px; color: var(--fg-muted); line-height: 1.45; }
+
+    .sub-block { margin-top: 14px; }
+    .field-label { display: block; font-size: 12.5px; font-weight: 550; color: var(--fg); margin-bottom: 7px; }
+    .seg-control {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+      padding: 4px; border-radius: 11px; background: var(--surface-inset);
+    }
+    .seg-control.seg-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .seg-btn {
+      border: 0; border-radius: 8px; padding: 8px 10px;
+      background: transparent; color: var(--fg-muted); font-size: 12.5px; font-weight: 500;
+      cursor: pointer; text-align: center;
+    }
+    .seg-btn.active { background: var(--surface-panel); color: var(--fg); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
+    .seg-tag { display: inline-block; margin-left: 4px; font-size: 11px; font-weight: 500; color: var(--fg-subtle); }
+
+    .inset-disclosure { border-top: 1px solid var(--edge-subtle); margin-top: 14px; }
+    .card-flush .inset-disclosure { margin-top: 0; }
+    .disclosure-btn {
+      width: 100%; border: 0; background: transparent; color: var(--fg);
+      padding: 13px 4px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      font-size: 13px; font-weight: 600; cursor: pointer; text-align: left;
+    }
+    .card-flush .disclosure-btn { padding: 14px 18px; }
+    .disclosure-right { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+    .disclosure-summary { font-size: 12px; font-weight: 400; color: var(--fg-subtle); }
+    .chev { width: 16px; height: 16px; color: var(--fg-muted); transition: transform .15s; display: inline-flex; }
+    .chev.open { transform: rotate(180deg); }
+    .chev svg { width: 16px; height: 16px; }
+    .disclosure-body { padding: 4px 2px 10px; }
+    .card-flush .disclosure-body { padding: 0 18px 18px; }
+
+    .status-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .status-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .status-icon { width: 16px; height: 16px; display: inline-flex; }
+    .status-icon.ok { color: var(--success); }
+    .status-icon.warn { color: var(--warning-solid); }
+    .status-icon svg { width: 16px; height: 16px; }
+    .status-subtitle { margin: 5px 0 0; font-size: 12px; color: var(--fg-muted); }
+
+    .polling-hint { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--fg-subtle); }
+    .pulse-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--accent); animation: pulse 1.6s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
+
+    .pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 550;
+    }
+    .pill svg { width: 11px; height: 11px; }
+    .pill-accent { background: var(--accent-soft); color: var(--accent-fg); }
+    .pill-neutral { background: var(--surface-inset); color: var(--fg-muted); }
+    .pill-success { background: var(--success-soft); color: var(--success); }
+    .pill-warning { background: var(--warning-soft); color: var(--warning); }
+
+    .btn-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 34px; padding: 0 13px; border-radius: 10px;
+      font-size: 12.5px; font-weight: 550; cursor: pointer; border: 1px solid transparent;
+      transition: background .12s, border-color .12s;
+    }
+    .btn-sm { height: 30px; padding: 0 11px; font-size: 12px; }
+    .btn-icon { width: 30px; height: 30px; padding: 0; }
+    .btn-ic { width: 14px; height: 14px; display: inline-flex; }
+    .btn-ic svg, .btn-icon svg { width: 14px; height: 14px; }
+    .btn-primary { background: var(--accent); color: var(--on-accent); }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { background: var(--surface-panel); color: var(--fg); border-color: var(--edge); }
+    .btn-secondary:hover { background: var(--surface-hover); }
+    .btn-ghost { background: transparent; color: var(--fg-muted); }
+    .btn-ghost:hover { background: var(--surface-hover); color: var(--fg); }
+
+    .stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .stat-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    @media (max-width: 560px) { .stat-grid, .stat-grid-4 { grid-template-columns: 1fr 1fr; } }
+    .stat-box { background: var(--surface-panel); border: 1px solid var(--edge-subtle); border-radius: 10px; padding: 9px 12px; }
+    .stat-label { font-size: 11.5px; color: var(--fg-subtle); }
+    .stat-val { margin-top: 4px; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 550; }
+    .stat-val.ok { color: var(--success); }
+    .stat-val.warn { color: var(--fg-muted); }
+    .dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
+    .dot.ok { background: var(--success); }
+    .dot.warn { background: var(--warning-solid); }
+
+    .guide-box {
+      margin-top: 10px; padding: 13px 14px; border-radius: 12px;
+      background: var(--surface-panel); border: 1px solid var(--edge-subtle);
+      font-size: 12.5px; color: var(--fg-muted);
+    }
+    .guide-steps { display: flex; flex-direction: column; gap: 7px; }
+    .guide-step { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .step-num {
+      width: 18px; height: 18px; border-radius: 999px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--surface-inset); color: var(--fg); font-size: 11px; font-weight: 600;
+    }
+    .inline-code-btn {
+      border: 0; background: var(--accent-soft); color: var(--accent-fg);
+      font-family: var(--font-mono); font-size: 12px; padding: 2px 7px; border-radius: 6px;
+      cursor: pointer;
+    }
+    .inline-code-btn:hover { text-decoration: underline; }
+
+    .notice {
+      margin-top: 12px; padding: 9px 12px; border-radius: 10px; font-size: 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .notice-success { background: var(--success-soft); color: var(--success); }
+    .notice-danger { background: var(--danger-soft); color: var(--danger); }
+    .notice-link {
+      border: 0; background: transparent; color: inherit; font-weight: 650; font-size: 12px;
+      cursor: pointer; text-decoration: underline; padding: 0;
+    }
+
+    .field-stack { display: flex; flex-direction: column; gap: 14px; }
+    .field-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .field-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 560px) { .field-grid-2, .field-grid-3 { grid-template-columns: 1fr; } }
+    .input {
+      width: 100%; height: 36px; padding: 0 11px; border-radius: 9px;
+      border: 1px solid var(--edge); background: var(--surface-panel); color: var(--fg); font-size: 13px;
+    }
+    .input:focus { outline: none; border-color: var(--accent); }
+
+    .toggle-row, .inline-action-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+    .toggle-title { font-size: 13px; font-weight: 600; color: var(--fg); }
+    .toggle-desc { font-size: 12px; color: var(--fg-muted); margin-top: 2px; }
+    .divider { height: 1px; background: var(--edge-subtle); margin: 12px 0; }
+
+    .head-with-icon { display: flex; align-items: flex-start; gap: 10px; }
+    .soft-icon {
+      width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--accent-soft); color: var(--accent-fg);
+    }
+    .soft-icon svg { width: 17px; height: 17px; }
+
+    .vault-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .seg-mini { display: inline-flex; gap: 3px; padding: 3px; border-radius: 9px; background: var(--surface-inset); }
+    .seg-mini-btn {
+      border: 0; background: transparent; color: var(--fg-muted);
+      padding: 5px 10px; border-radius: 7px; font-size: 12px; font-weight: 500; cursor: pointer;
+    }
+    .seg-mini-btn.active { background: var(--surface-panel); color: var(--fg); font-weight: 600; }
+    .search-wrap { position: relative; min-width: 190px; flex: 1; max-width: 240px; }
+    .search-ic { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--fg-subtle); display: inline-flex; }
+    .search-ic svg { width: 14px; height: 14px; }
+    .search-input { height: 32px; padding-left: 30px; font-size: 12.5px; }
+
+    .list-stack { display: flex; flex-direction: column; gap: 8px; }
+    .list-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 11px 13px; border-radius: 11px;
+      background: var(--surface-panel); border: 1px solid var(--edge-subtle);
+    }
+    .list-main { min-width: 0; flex: 1; }
+    .list-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .list-title { font-size: 13px; font-weight: 600; }
+    .list-sub { font-size: 11.5px; color: var(--fg-subtle); margin-top: 2px; }
+    .list-desc { font-size: 12px; color: var(--fg-muted); margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script>
+    (() => {
+      const state = {
+        theme: 'light',
+        enabled: true,
+        activeTab: 'connection',
+        mode: 'my_chrome',
+        chromeProtocol: 'chrome_attach',
+        customDriver: 'cdp',
+        attachReady: false,
+        extensionReady: false,
+        detailsOpen: null,
+        attachOptionsOpen: false,
+        managedOptionsOpen: false,
+        customEngineOpen: false,
+        copied: false,
+        toast: null,
+        testing: false,
+        vaultSubtab: 'credentials',
+        vaultQuery: '',
+        domainMode: 'open',
+        paymentTakeover: true,
+        visualFallback: true,
+        startMinimized: true,
+        windowMode: 'headed',
+        actionTimeoutSec: 30,
+        sessionTimeoutMin: 15,
+        saveStatus: 'saved',
+      };
+
+      let saveTimer = null;
+      let copyTimer = null;
+
+      function markSaved() {
+        state.saveStatus = 'saving';
+        render();
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => {
+          state.saveStatus = 'saved';
+          render();
+        }, 350);
+      }
+
+      function currentDriverKind() {
+        if (state.mode === 'managed') return 'managed_chrome';
+        if (state.mode === 'my_chrome') return state.chromeProtocol;
+        return state.customDriver;
+      }
+
+      function isReady() {
+        if (!state.enabled) return false;
+        const dk = currentDriverKind();
+        if (dk === 'managed_chrome' || dk === 'electron' || dk === 'playwright') return true;
+        if (dk === 'chrome_attach') return state.attachReady;
+        if (dk === 'extension') return state.extensionReady;
+        return false;
+      }
+
+      function driverDisplayName(dk) {
+        return {
+          managed_chrome: '内置托管浏览器（真实 Chrome · 独立隔离）',
+          chrome_attach: '附着本机 Chrome（原生远程调试 · 零重登）',
+          extension: 'Chrome 扩展桥接（复用已有标签页）',
+          electron: 'Electron 内嵌浏览器',
+          playwright: 'Playwright Chromium（兼容模式）',
+          cdp: '自定义 CDP 浏览器',
+        }[dk];
+      }
+
+      const icons = {
+        globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>',
+        shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>',
+        alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+        checkCircle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>',
+        external: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+        copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
+        check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+        refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>',
+        plug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="m2 22 3-3"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m18 3-4 4h6l-4 4"/></svg>',
+        chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+        key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg>',
+        book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>',
+        sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+        moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>',
+        sparkles: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>',
+        plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>',
+        search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+        trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>',
+        laptop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="12" x="3" y="4" rx="2"/><line x1="2" x2="22" y1="20" y2="20"/></svg>',
+        chrome: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><line x1="21.17" x2="12" y1="8" y2="8"/><line x1="3.95" x2="8.54" y1="6.06" y2="14"/><line x1="10.88" x2="21.94" y1="21.94" y2="14"/></svg>',
+      };
+
+      const vaultItems = [
+        { origin: 'https://kyfw.12306.cn', label: '12306 个人账号', user: '138****8820', policy: 'ask', policyLabel: '操作前确认', totp: false },
+        { origin: 'https://github.com', label: 'GitHub', user: 'micjoyce', policy: 'auto', policyLabel: '自动填入', totp: true },
+        { origin: 'https://pay.example-bank.com', label: '招行网银', user: '6225****9012', policy: 'manual', policyLabel: '仅手动接管', totp: true },
+      ];
+
+      const playbooks = [
+        { name: '机票价格对比查询', origin: 'https://flights.ctrip.com', version: 'v3', ok: 12, drifted: false, desc: '按出发地/目的地与日期筛选直飞航班并提取最低价。' },
+        { name: '差旅报销单提交', origin: 'https://oa.company.internal', version: 'v2', ok: 4, drifted: true, desc: '页面改版检测到按钮变化，下次执行将自动重新学习。' },
+      ];
+
+      function renderConnectionTab() {
+        const dk = currentDriverKind();
+        const ready = isReady();
+        const detailsExpanded = state.detailsOpen === null ? !ready : state.detailsOpen;
+        const isPolling = !ready && (dk === 'chrome_attach' || dk === 'extension');
+
+        return `
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">连接方式</h2>
+                <p class="card-desc">选择 AI 执行网页任务时使用的浏览器环境</p>
+              </div>
+            </div>
+
+            <div class="mode-grid">
+              <button type="button" class="mode-card ${state.mode === 'managed' ? 'active' : ''}" data-action="set-mode" data-value="managed">
+                <div class="mode-card-top">
+                  <span class="mode-icon">${icons.laptop}</span>
+                  <span class="pill pill-accent">推荐</span>
+                </div>
+                <div class="mode-card-title">内置托管浏览器</div>
+                <div class="mode-card-desc">独立隔离的真实 Chrome，后台执行不抢焦点，遇到登录/支付自动贴靠接管。</div>
+              </button>
+
+              <button type="button" class="mode-card ${state.mode === 'my_chrome' ? 'active' : ''}" data-action="set-mode" data-value="my_chrome">
+                <div class="mode-card-top">
+                  <span class="mode-icon">${icons.chrome}</span>
+                  <span class="pill pill-neutral">复用登录态</span>
+                </div>
+                <div class="mode-card-title">连接我的 Chrome</div>
+                <div class="mode-card-desc">附着到日常使用的 Chrome，新开独立标签页执行任务，免重复登录。</div>
+              </button>
+            </div>
+
+            ${state.mode === 'my_chrome' ? `
+              <div class="sub-block">
+                <div class="field-label">Chrome 连接协议</div>
+                <div class="seg-control">
+                  <button type="button" class="seg-btn ${state.chromeProtocol === 'chrome_attach' ? 'active' : ''}" data-action="set-protocol" data-value="chrome_attach">
+                    原生远程调试 Chrome 136+ <span class="seg-tag">推荐 · 免装扩展</span>
+                  </button>
+                  <button type="button" class="seg-btn ${state.chromeProtocol === 'extension' ? 'active' : ''}" data-action="set-protocol" data-value="extension">
+                    Chrome 扩展桥接 <span class="seg-tag">远程 / 旧版</span>
+                  </button>
+                </div>
+              </div>
+
+              ${state.chromeProtocol === 'chrome_attach' ? `
+                <div class="inset-disclosure">
+                  <button type="button" class="disclosure-btn" data-action="toggle-attach-options" aria-expanded="${state.attachOptionsOpen}">
+                    <span>附着选项</span>
+                    <span class="disclosure-right">
+                      <span class="disclosure-summary">自动发现本机 Chrome</span>
+                      <span class="chev ${state.attachOptionsOpen ? 'open' : ''}">${icons.chevron}</span>
+                    </span>
+                  </button>
+                  ${state.attachOptionsOpen ? `
+                    <div class="disclosure-body">
+                      <div class="field-grid-2">
+                        <label class="field">
+                          <span class="field-label">目标浏览器</span>
+                          <select class="input">
+                            <option>自动发现（Chrome / Edge / Brave）</option>
+                            <option>Google Chrome</option>
+                            <option>Microsoft Edge</option>
+                            <option>Brave Browser</option>
+                          </select>
+                        </label>
+                        <label class="field">
+                          <span class="field-label">远程调试端口（可选）</span>
+                          <input class="input" placeholder="留空自动发现，如 9222" />
+                        </label>
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+              ` : ''}
+            ` : ''}
+
+            ${state.mode === 'managed' ? `
+              <div class="inset-disclosure">
+                <button type="button" class="disclosure-btn" data-action="toggle-managed-options" aria-expanded="${state.managedOptionsOpen}">
+                  <span>运行选项与登录态</span>
+                  <span class="disclosure-right">
+                    <span class="disclosure-summary">${state.windowMode === 'headless' ? '无头后台' : state.startMinimized ? '后台静默 · 接管贴靠' : '始终显示窗口'}</span>
+                    <span class="chev ${state.managedOptionsOpen ? 'open' : ''}">${icons.chevron}</span>
+                  </span>
+                </button>
+                ${state.managedOptionsOpen ? `
+                  <div class="disclosure-body">
+                    <div class="toggle-row">
+                      <div>
+                        <div class="toggle-title">后台静默启动（接管时贴靠唤起）</div>
+                        <div class="toggle-desc">自主操作时不抢占焦点；需要扫码、登录或支付时自动置顶。</div>
+                      </div>
+                      <button type="button" class="switch ${state.startMinimized ? 'on' : ''}" data-action="toggle-minimized" role="switch" aria-checked="${state.startMinimized}"><span class="switch-knob"></span></button>
+                    </div>
+                    <div class="divider"></div>
+                    <div class="inline-action-row">
+                      <div>
+                        <div class="toggle-title">清理托管浏览器登录数据</div>
+                        <div class="toggle-desc">按站点清除已保存的 Cookie 与本地登录态（不影响日常 Chrome）。</div>
+                      </div>
+                      <button type="button" class="btn btn-secondary btn-sm" data-action="clear-managed-site">清理指定站点…</button>
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+            ` : ''}
+
+            <div class="inset-disclosure">
+              <button type="button" class="disclosure-btn" data-action="toggle-custom-engine" aria-expanded="${state.customEngineOpen}">
+                <span>兼容与开发者引擎</span>
+                <span class="disclosure-right">
+                  <span class="disclosure-summary">${state.mode === 'custom' ? driverDisplayName(state.customDriver) : 'Electron / Playwright / CDP'}</span>
+                  <span class="chev ${state.customEngineOpen ? 'open' : ''}">${icons.chevron}</span>
+                </span>
+              </button>
+              ${state.customEngineOpen ? `
+                <div class="disclosure-body">
+                  <div class="seg-control seg-3">
+                    ${[
+                      ['electron', 'Electron 内嵌'],
+                      ['playwright', 'Playwright 兼容'],
+                      ['cdp', '自定义 CDP'],
+                    ].map(([val, lbl]) => `
+                      <button type="button" class="seg-btn ${state.mode === 'custom' && state.customDriver === val ? 'active' : ''}" data-action="set-custom-driver" data-value="${val}">${lbl}</button>
+                    `).join('')}
+                  </div>
+                  ${state.mode === 'custom' && state.customDriver === 'cdp' ? `
+                    <label class="field" style="margin-top:12px;">
+                      <span class="field-label">自定义 CDP 地址</span>
+                      <input class="input" value="http://127.0.0.1:9222" />
+                    </label>
+                  ` : ''}
+                </div>
+              ` : ''}
+            </div>
+          </section>
+
+          <section class="card card-flush">
+            <div class="card-pad">
+              <div class="status-header">
+                <div>
+                  <div class="status-title-row">
+                    <span class="status-icon ${ready ? 'ok' : 'warn'}">${ready ? icons.checkCircle : icons.alert}</span>
+                    <h2 class="card-title">连接状态</h2>
+                    <span class="pill ${ready ? 'pill-success' : 'pill-warning'}">${ready ? '已就绪' : '需要处理'}</span>
+                    ${isPolling ? `<span class="polling-hint"><span class="pulse-dot"></span>自动检测中</span>` : ''}
+                  </div>
+                  <p class="status-subtitle">${driverDisplayName(dk)}</p>
+                </div>
+                <div class="btn-group">
+                  <button type="button" class="btn btn-ghost" data-action="refresh-status">
+                    <span class="btn-ic">${icons.refresh}</span>刷新
+                  </button>
+                  <button type="button" class="btn btn-secondary" data-action="test-connection" ${state.testing ? 'disabled' : ''}>
+                    <span class="btn-ic">${icons.plug}</span>${state.testing ? '测试中…' : '测试连接'}
+                  </button>
+                </div>
+              </div>
+
+              ${state.toast ? `
+                <div class="notice notice-${state.toast.tone}">
+                  <span>${state.toast.text}</span>
+                  ${state.toast.demoAction ? `<button type="button" class="notice-link" data-action="simulate-chrome-enabled">模拟：已在 Chrome 开启开关 →</button>` : ''}
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="inset-disclosure">
+              <button type="button" class="disclosure-btn" data-action="toggle-details" aria-expanded="${detailsExpanded}">
+                <span>安装与连接详情</span>
+                <span class="disclosure-right">
+                  <span class="disclosure-summary">${ready ? '连接正常' : '已自动展开引导'}</span>
+                  <span class="chev ${detailsExpanded ? 'open' : ''}">${icons.chevron}</span>
+                </span>
+              </button>
+              ${detailsExpanded ? `
+                <div class="disclosure-body">
+                  ${renderStatusDetail(dk, ready)}
+                </div>
+              ` : ''}
+            </div>
+          </section>
+        `;
+      }
+
+      function renderStatusDetail(dk, ready) {
+        if (dk === 'chrome_attach') {
+          if (ready) {
+            return `
+              <div class="stat-grid">
+                <div class="stat-box">
+                  <div class="stat-label">本机 Chrome 远程调试</div>
+                  <div class="stat-val ok"><span class="dot ok"></span>已发现 1 个实例</div>
+                </div>
+                <div class="stat-box">
+                  <div class="stat-label">目标浏览器</div>
+                  <div class="stat-val ok"><span class="dot ok"></span>Google Chrome (127.0.0.1:9222)</div>
+                </div>
+              </div>
+              <div class="btn-group" style="margin-top:12px;">
+                <button type="button" class="btn btn-secondary" data-action="open-debug-page">
+                  <span class="btn-ic">${icons.external}</span>打开远程调试页
+                </button>
+                <button type="button" class="btn btn-ghost" data-action="copy-debug-url">
+                  <span class="btn-ic">${state.copied ? icons.check : icons.copy}</span>${state.copied ? '已复制地址' : '复制地址'}
+                </button>
+              </div>
+            `;
+          }
+          return `
+            <div class="stat-grid">
+              <div class="stat-box">
+                <div class="stat-label">本机 Chrome 远程调试</div>
+                <div class="stat-val warn"><span class="dot warn"></span>未检测到已开启的 Chrome</div>
+              </div>
+            </div>
+            <div class="guide-box">
+              <div class="guide-steps">
+                <div class="guide-step"><span class="step-num">1</span><span>点击打开 <button type="button" class="inline-code-btn" data-action="open-debug-page">chrome://inspect/#remote-debugging</button></span></div>
+                <div class="guide-step"><span class="step-num">2</span><span>勾选「允许对此浏览器进行远程调试」，切回本页后会自动变成「已就绪」</span></div>
+              </div>
+              <div class="btn-group" style="margin-top:12px;">
+                <button type="button" class="btn btn-primary" data-action="open-debug-page">
+                  <span class="btn-ic">${icons.external}</span>打开远程调试页
+                </button>
+                <button type="button" class="btn btn-ghost" data-action="copy-debug-url">
+                  <span class="btn-ic">${state.copied ? icons.check : icons.copy}</span>${state.copied ? '已复制地址' : '复制地址'}
+                </button>
+              </div>
+            </div>
+          `;
+        }
+
+        if (dk === 'extension') {
+          return `
+            <div class="stat-grid stat-grid-4">
+              <div class="stat-box"><div class="stat-label">扩展文件</div><div class="stat-val ok"><span class="dot ok"></span>已安装</div></div>
+              <div class="stat-box"><div class="stat-label">本机自动发现</div><div class="stat-val ok"><span class="dot ok"></span>已就绪</div></div>
+              <div class="stat-box"><div class="stat-label">安全通道</div><div class="stat-val ok"><span class="dot ok"></span>实时加密</div></div>
+              <div class="stat-box"><div class="stat-label">Chrome 连接</div><div class="stat-val ${ready ? 'ok' : 'warn'}"><span class="dot ${ready ? 'ok' : 'warn'}"></span>${ready ? '已连接' : '等待扩展连接'}</div></div>
+            </div>
+            <div class="btn-group" style="margin-top:12px;">
+              <button type="button" class="btn ${ready ? 'btn-secondary' : 'btn-primary'}" data-action="open-ext-page">
+                <span class="btn-ic">${icons.external}</span>打开扩展页
+              </button>
+              <button type="button" class="btn btn-ghost" data-action="simulate-ext-connect">${ready ? '断开模拟' : '模拟扩展已连接'}</button>
+            </div>
+          `;
+        }
+
+        if (dk === 'managed_chrome') {
+          return `
+            <div class="stat-grid">
+              <div class="stat-box">
+                <div class="stat-label">本机浏览器</div>
+                <div class="stat-val ok"><span class="dot ok"></span>Google Chrome（系统安装）</div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-label">网络安全隔离</div>
+                <div class="stat-val ok"><span class="dot ok"></span>本地防越权代理已启用</div>
+              </div>
+            </div>
+          `;
+        }
+
+        return `<div class="guide-box">当前使用自定义引擎（${driverDisplayName(dk)}），点击上方「测试连接」验证连通性。</div>`;
+      }
+
+      function renderAssetsTab() {
+        const filtered = vaultItems.filter(it =>
+          !state.vaultQuery || (it.label + it.origin + it.user).toLowerCase().includes(state.vaultQuery.toLowerCase())
+        );
+        return `
+          <section class="card">
+            <div class="card-head">
+              <div class="head-with-icon">
+                <span class="soft-icon">${icons.key}</span>
+                <div>
+                  <div class="status-title-row">
+                    <h2 class="card-title">凭据库</h2>
+                    <span class="pill pill-success">${icons.shield} 系统钥匙串保护</span>
+                  </div>
+                  <p class="card-desc">密码加密保存在本机网关，接管时快捷填入或按站点授权助手使用。</p>
+                </div>
+              </div>
+              <div class="btn-group">
+                <button type="button" class="btn btn-secondary btn-sm">导入 CSV</button>
+                <button type="button" class="btn btn-primary btn-sm"><span class="btn-ic">${icons.plus}</span>添加凭据</button>
+              </div>
+            </div>
+
+            <div class="vault-toolbar">
+              <div class="seg-mini">
+                ${[['credentials', '站点凭据 (3)'], ['personal', '个人资料 (2)'], ['audit', '使用审计']].map(([k, l]) => `
+                  <button type="button" class="seg-mini-btn ${state.vaultSubtab === k ? 'active' : ''}" data-action="set-vault-tab" data-value="${k}">${l}</button>
+                `).join('')}
+              </div>
+              <div class="search-wrap">
+                <span class="search-ic">${icons.search}</span>
+                <input class="input search-input" placeholder="搜索网站或账号…" value="${state.vaultQuery}" data-action="vault-search" />
+              </div>
+            </div>
+
+            <div class="list-stack">
+              ${state.vaultSubtab === 'credentials' ? filtered.map(it => `
+                <div class="list-item">
+                  <div class="list-main">
+                    <div class="list-title-row">
+                      <span class="list-title">${it.label}</span>
+                      <span class="pill ${it.policy === 'auto' ? 'pill-success' : it.policy === 'manual' ? 'pill-warning' : 'pill-neutral'}">${it.policyLabel}</span>
+                      ${it.totp ? '<span class="pill pill-neutral">2FA</span>' : ''}
+                    </div>
+                    <div class="list-sub">${it.origin} · ${it.user}</div>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-sm">编辑</button>
+                </div>
+              `).join('') : state.vaultSubtab === 'personal' ? `
+                <div class="list-item"><div class="list-main"><div class="list-title">本人 · 姓名 / 手机号 / 常用地址</div><div class="list-sub">3 项结构化资料，填表前均需确认</div></div><button type="button" class="btn btn-ghost btn-sm">管理</button></div>
+              ` : `
+                <div class="list-item"><div class="list-main"><div class="list-title">自动填入密码 · GitHub</div><div class="list-sub">今天 08:42 · 会话「检查 PR 状态」</div></div><span class="pill pill-success">已授权</span></div>
+              `}
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <div class="head-with-icon">
+                <span class="soft-icon">${icons.book}</span>
+                <div>
+                  <h2 class="card-title">站点程序记忆</h2>
+                  <p class="card-desc">沉淀高频网站的已验证步骤，页面改版时自动自愈（不保存密码）。</p>
+                </div>
+              </div>
+              <span class="pill pill-neutral">2 个配方 · 1 个待自愈</span>
+            </div>
+            <div class="list-stack">
+              ${playbooks.map(pb => `
+                <div class="list-item">
+                  <div class="list-main">
+                    <div class="list-title-row">
+                      <span class="list-title">${pb.name}</span>
+                      <span class="pill pill-neutral">${pb.version}</span>
+                      ${pb.drifted ? '<span class="pill pill-warning">已漂移</span>' : `<span class="pill pill-success">成功 ${pb.ok} 次</span>`}
+                    </div>
+                    <div class="list-sub">${pb.origin}</div>
+                    <div class="list-desc">${pb.desc}</div>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-icon" title="删除">${icons.trash}</button>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+        `;
+      }
+
+      function renderSecurityTab() {
+        return `
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">访问安全与域名路由</h2>
+                <p class="card-desc">控制助手可访问的站点范围以及高风险操作的确认规则。</p>
+              </div>
+            </div>
+
+            <div class="field-stack">
+              <div class="field">
+                <span class="field-label">域名策略模式</span>
+                <div class="seg-control">
+                  <button type="button" class="seg-btn ${state.domainMode === 'open' ? 'active' : ''}" data-action="set-domain-mode" data-value="open">开放访问（拦截黑名单与支付页）</button>
+                  <button type="button" class="seg-btn ${state.domainMode === 'allowlist' ? 'active' : ''}" data-action="set-domain-mode" data-value="allowlist">严格白名单（仅允许指定域名）</button>
+                </div>
+              </div>
+
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">支付与结账页强制人工接管</div>
+                  <div class="toggle-desc">命中支付宝、微信支付、Stripe 或结账确认页时始终暂停并交由你本人操作。</div>
+                </div>
+                <button type="button" class="switch ${state.paymentTakeover ? 'on' : ''}" data-action="toggle-payment" role="switch" aria-checked="${state.paymentTakeover}"><span class="switch-knob"></span></button>
+              </div>
+
+              <div class="field-grid-3">
+                <label class="field">
+                  <span class="field-label">跨域导航</span>
+                  <select class="input"><option selected>允许</option><option>操作前确认</option><option>拒绝</option></select>
+                </label>
+                <label class="field">
+                  <span class="field-label">高影响动作</span>
+                  <select class="input"><option>允许</option><option selected>操作前确认</option><option>拒绝</option></select>
+                </label>
+                <label class="field">
+                  <span class="field-label">文件上传</span>
+                  <select class="input"><option>允许</option><option selected>操作前确认</option><option>拒绝</option></select>
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">页面理解与超时限制</h2>
+                <p class="card-desc">使用更直观的秒 / 分钟单位配置，底层仍以毫秒持久化。</p>
+              </div>
+            </div>
+
+            <div class="field-stack">
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">需要时附加页面截图</div>
+                  <div class="toggle-desc">当页面结构难以纯文本理解时自动截取视觉画面辅助判断。</div>
+                </div>
+                <button type="button" class="switch ${state.visualFallback ? 'on' : ''}" data-action="toggle-visual" role="switch" aria-checked="${state.visualFallback}"><span class="switch-knob"></span></button>
+              </div>
+              <div class="field-grid-2">
+                <label class="field">
+                  <span class="field-label">单步操作超时（秒）</span>
+                  <input type="number" class="input" value="${state.actionTimeoutSec}" min="1" max="120" />
+                </label>
+                <label class="field">
+                  <span class="field-label">会话空闲超时（分钟）</span>
+                  <input type="number" class="input" value="${state.sessionTimeoutMin}" min="1" max="60" />
+                </label>
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function render() {
+        document.documentElement.classList.toggle('dark', state.theme === 'dark');
+        const app = document.getElementById('app');
+        const ready = isReady();
+
+        app.innerHTML = `
+          <div class="proto-bar">
+            <div class="proto-bar-left">
+              <span class="proto-badge">${icons.sparkles} 交互原型</span>
+              <span class="proto-hint">可切换模式、点击「打开远程调试页」或关闭总开关体验</span>
+            </div>
+            <div class="proto-bar-right">
+              <button type="button" class="proto-chip" data-action="toggle-demo-ready">
+                状态模拟：${state.attachReady ? '已就绪' : '需要处理'}
+              </button>
+              <button type="button" class="proto-chip icon-only" data-action="toggle-theme" title="切换浅色/深色">
+                ${state.theme === 'dark' ? icons.sun : icons.moon}
+              </button>
+            </div>
+          </div>
+
+          <main class="page">
+            <header class="page-head">
+              <div>
+                <h1 class="page-title">浏览器控制</h1>
+                <div class="autosave">
+                  <span class="dot ${state.saveStatus === 'saved' ? 'ok' : 'warn'}"></span>
+                  ${state.saveStatus === 'saved' ? '已自动保存' : '正在保存…'}
+                </div>
+              </div>
+            </header>
+
+            <section class="card master-card">
+              <div class="master-row">
+                <span class="master-icon">${icons.globe}</span>
+                <div class="master-text">
+                  <div class="toggle-title">启用浏览器控制</div>
+                  <div class="toggle-desc">让 AI 帮你访问网页、整理信息或完成表单操作。</div>
+                </div>
+                <button type="button" class="switch ${state.enabled ? 'on' : ''}" data-action="toggle-enabled" role="switch" aria-checked="${state.enabled}">
+                  <span class="switch-knob"></span>
+                </button>
+              </div>
+            </section>
+
+            ${!state.enabled ? `
+              <section class="card disabled-card">
+                <div class="disabled-title">浏览器控制已关闭</div>
+                <p class="disabled-desc">你的连接方式、凭据库和安全策略配置已保留，重新开启开关即可立即恢复使用。</p>
+                <button type="button" class="btn btn-secondary btn-sm" data-action="enable-and-vault">查看已保存的凭据库（3）</button>
+              </section>
+            ` : `
+              <nav class="tabs" role="tablist">
+                <button type="button" role="tab" class="tab ${state.activeTab === 'connection' ? 'active' : ''}" data-action="set-tab" data-value="connection">
+                  连接与状态
+                  <span class="tab-dot ${ready ? 'ok' : 'warn'}"></span>
+                </button>
+                <button type="button" role="tab" class="tab ${state.activeTab === 'assets' ? 'active' : ''}" data-action="set-tab" data-value="assets">
+                  凭据与站点记忆 <span class="tab-count">5</span>
+                </button>
+                <button type="button" role="tab" class="tab ${state.activeTab === 'security' ? 'active' : ''}" data-action="set-tab" data-value="security">
+                  安全与高级
+                </button>
+              </nav>
+
+              <div class="tab-panel">
+                ${state.activeTab === 'connection' ? renderConnectionTab()
+                  : state.activeTab === 'assets' ? renderAssetsTab()
+                  : renderSecurityTab()}
+              </div>
+            `}
+          </main>
+        `;
+      }
+
+      document.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-action]');
+        if (!btn) return;
+        const action = btn.dataset.action;
+        const value = btn.dataset.value;
+
+        if (action === 'toggle-theme') {
+          state.theme = state.theme === 'dark' ? 'light' : 'dark';
+          render();
+        } else if (action === 'toggle-demo-ready') {
+          state.attachReady = !state.attachReady;
+          state.extensionReady = state.attachReady;
+          state.detailsOpen = null;
+          state.toast = null;
+          render();
+        } else if (action === 'toggle-enabled') {
+          state.enabled = !state.enabled;
+          markSaved();
+        } else if (action === 'enable-and-vault') {
+          state.enabled = true;
+          state.activeTab = 'assets';
+          markSaved();
+        } else if (action === 'set-tab') {
+          state.activeTab = value;
+          render();
+        } else if (action === 'set-mode') {
+          state.mode = value;
+          state.detailsOpen = null;
+          state.toast = null;
+          markSaved();
+        } else if (action === 'set-protocol') {
+          state.chromeProtocol = value;
+          state.detailsOpen = null;
+          state.toast = null;
+          markSaved();
+        } else if (action === 'set-custom-driver') {
+          state.mode = 'custom';
+          state.customDriver = value;
+          state.detailsOpen = null;
+          state.toast = null;
+          markSaved();
+        } else if (action === 'toggle-attach-options') {
+          state.attachOptionsOpen = !state.attachOptionsOpen;
+          render();
+        } else if (action === 'toggle-managed-options') {
+          state.managedOptionsOpen = !state.managedOptionsOpen;
+          render();
+        } else if (action === 'toggle-custom-engine') {
+          state.customEngineOpen = !state.customEngineOpen;
+          render();
+        } else if (action === 'toggle-details') {
+          const current = state.detailsOpen === null ? !isReady() : state.detailsOpen;
+          state.detailsOpen = !current;
+          render();
+        } else if (action === 'toggle-minimized') {
+          state.startMinimized = !state.startMinimized;
+          markSaved();
+        } else if (action === 'toggle-payment') {
+          state.paymentTakeover = !state.paymentTakeover;
+          markSaved();
+        } else if (action === 'toggle-visual') {
+          state.visualFallback = !state.visualFallback;
+          markSaved();
+        } else if (action === 'set-domain-mode') {
+          state.domainMode = value;
+          markSaved();
+        } else if (action === 'set-vault-tab') {
+          state.vaultSubtab = value;
+          render();
+        } else if (action === 'open-debug-page') {
+          state.toast = {
+            tone: 'success',
+            text: '已在 Chrome 中打开远程调试页，请开启「允许对此浏览器进行远程调试」。',
+            demoAction: !state.attachReady,
+          };
+          render();
+        } else if (action === 'simulate-chrome-enabled') {
+          state.attachReady = true;
+          state.detailsOpen = null;
+          state.toast = { tone: 'success', text: '已自动检测到本机 Chrome（127.0.0.1:9222），连接已就绪。' };
+          render();
+        } else if (action === 'copy-debug-url') {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText('chrome://inspect/#remote-debugging').catch(() => {});
+          }
+          state.copied = true;
+          render();
+          clearTimeout(copyTimer);
+          copyTimer = setTimeout(() => { state.copied = false; render(); }, 1800);
+        } else if (action === 'open-ext-page') {
+          state.toast = { tone: 'success', text: '已在 Chrome 中直接打开 chrome://extensions/。' };
+          render();
+        } else if (action === 'simulate-ext-connect') {
+          state.extensionReady = !state.extensionReady;
+          state.detailsOpen = null;
+          render();
+        } else if (action === 'refresh-status') {
+          state.toast = { tone: 'success', text: isReady() ? '状态已刷新：连接正常。' : '状态已刷新：尚未检测到已开启远程调试的 Chrome。' };
+          render();
+        } else if (action === 'test-connection') {
+          state.testing = true;
+          render();
+          setTimeout(() => {
+            state.testing = false;
+            state.toast = isReady()
+              ? { tone: 'success', text: '连接测试通过（耗时 142 ms）。' }
+              : { tone: 'danger', text: '无法连接到本机 Chrome，请先打开远程调试页并勾选允许调试。' };
+            render();
+          }, 450);
+        } else if (action === 'clear-managed-site') {
+          state.toast = { tone: 'success', text: '示例：打开「清理托管浏览器指定站点登录数据」弹窗。' };
+          render();
+        }
+      });
+
+      document.addEventListener('input', (e) => {
+        if (e.target.dataset.action === 'vault-search') {
+          state.vaultQuery = e.target.value;
+          const pos = e.target.selectionStart;
+          render();
+          const el = document.querySelector('[data-action="vault-search"]');
+          if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+        }
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

@@ -503,10 +503,10 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
               {keyProtection ? (
                 <span
                   title={keyProtection.detail}
-                  className={`inline-flex h-5 items-center gap-1 rounded-full border px-2 text-[10px] font-medium ${
+                  className={`inline-flex h-5 items-center gap-1 rounded-full px-2 text-[10px] font-medium ${
                     keyProtection.backend === 'os_keychain'
-                      ? 'border-emerald-500/30 bg-emerald-500/10 text-success'
-                      : 'border-edge bg-surface-inset text-fg-muted'
+                      ? 'bg-success-soft text-success'
+                      : 'border border-edge bg-surface-inset text-fg-muted'
                   }`}
                 >
                   <ShieldCheck className="size-3" aria-hidden />

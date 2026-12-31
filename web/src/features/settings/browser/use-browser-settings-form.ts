@@ -28,6 +28,7 @@ const browserSettingsFormReducer = createFormDraftReducer<BrowserSettingsState>(
 
 export function useBrowserSettingsForm(
   saveErrorFallback: string,
+  zh = false,
 ): UseBrowserSettingsFormResult {
   const token = useGatewayStore((st) => st.conversationId);
   const hasToken = Boolean(token);
@@ -85,7 +86,11 @@ export function useBrowserSettingsForm(
     }
   }, [saveErrorFallback]);
 
-  const autosave = useAutosave({ value: form, dirty, onSave: save, validate: validateBrowserSettings });
+  const validate = useCallback(
+    (snapshot: BrowserSettingsState) => validateBrowserSettings(snapshot, zh),
+    [zh],
+  );
+  const autosave = useAutosave({ value: form, dirty, onSave: save, validate });
 
   return {
     hasToken,

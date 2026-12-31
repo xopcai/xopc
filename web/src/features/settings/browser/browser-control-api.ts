@@ -60,6 +60,8 @@ export type ManagedChromeDoctorStatus = {
   electronFallbackAvailable?: boolean;
 };
 
+export type ChromeAttachChannel = 'auto' | 'chrome' | 'edge' | 'brave' | 'chromium';
+
 export type ChromeAttachDiscoverStatus = {
   available: boolean;
   endpoints: Array<{
@@ -67,6 +69,13 @@ export type ChromeAttachDiscoverStatus = {
     port: number;
     source: 'devtools_active_port' | 'http_json_version';
   }>;
+};
+
+export type ChromeAttachOpenDebugPageResult = {
+  brand: string;
+  url: string;
+  openedDirectly: boolean;
+  method: 'applescript' | 'launch_browser';
 };
 
 export type ElectronDriverStatus = {
@@ -127,6 +136,16 @@ export function discoverChromeAttach(): Promise<ApiResult<ChromeAttachDiscoverSt
   return fetchJson(apiUrl('/api/browser/chrome-attach/discover'));
 }
 
+export function openChromeRemoteDebuggingPage(
+  channel?: ChromeAttachChannel,
+): Promise<ApiResult<ChromeAttachOpenDebugPageResult>> {
+  return fetchJson(apiUrl('/api/browser/chrome-attach/open-debug-page'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(channel ? { channel } : {}),
+  });
+}
+
 export function testBrowserConnection(): Promise<ApiResult<{ driverKind: BrowserDriverKind; durationMs: number }>> {
   return fetchJson(apiUrl('/api/browser/test'), { method: 'POST' });
 }
@@ -147,11 +166,17 @@ export function installBrowserExtension(force = false): Promise<ApiResult<{
 export function openBrowserExtension(action: 'chrome' | 'folder' | 'both'): Promise<ApiResult<{
   extensionDir: string;
   browser?: 'chrome' | 'edge';
+  url?: string;
+  openedDirectly?: boolean;
 }>> {
   return fetchJson(apiUrl('/api/browser/extension/open'), {
     method: 'POST',
     body: JSON.stringify({ action }),
   });
+}
+
+export function resetManagedBrowserProfile(): Promise<ApiResult<{ slug: string; cleared: boolean }>> {
+  return fetchJson(apiUrl('/api/browser/profile/reset-managed'), { method: 'POST' });
 }
 
 export type BrowserInstallPhase = 'starting' | 'downloading' | 'verifying' | 'extracting' | 'running' | 'ready';

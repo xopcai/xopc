@@ -11,6 +11,7 @@ import {
   discoverUserChromeDebugEndpoints,
   findManagedChromeBinaryForConfig,
   launchManagedChromeSession,
+  openChromeRemoteDebuggingPage,
   parseDevToolsActivePort,
   shutdownAllManagedChrome,
 } from '../index.js';
@@ -59,6 +60,93 @@ describe('Native Chrome Attach (DevToolsActivePort discovery & non-destructive a
         source: 'http_json_version',
       },
     ]);
+  });
+
+  it('opens chrome://inspect/#remote-debugging directly via AppleScript on macOS and falls back cleanly', async () => {
+    const scripts: string[] = [];
+    const launches: Array<{ command: string; args: readonly string[] }> = [];
+
+    const direct = await openChromeRemoteDebuggingPage({
+      platform: 'darwin',
+      channel: 'chrome',
+      resolveBinary: async () => ({
+        brand: 'chrome',
+        executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        source: 'system',
+      }),
+      runAppleScript: async (script) => {
+        scripts.push(script);
+        return { ok: true };
+      },
+      launchDetached: (command, args) => {
+        launches.push({ command, args });
+      },
+    });
+
+    expect(direct).toEqual({
+      brand: 'chrome',
+      url: 'chrome://inspect/#remote-debugging',
+      openedDirectly: true,
+      method: 'applescript',
+    });
+    expect(scripts[0]).toContain('tell application "Google Chrome"');
+    expect(scripts[0]).toContain('chrome://inspect/#remote-debugging');
+    expect(launches).toEqual([]);
+
+    const fallback = await openChromeRemoteDebuggingPage({
+      platform: 'darwin',
+      channel: 'edge',
+      resolveBinary: async () => ({
+        brand: 'edge',
+        executablePath: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+        source: 'system',
+      }),
+      runAppleScript: async () => ({ ok: false, error: 'Not authorized to send Apple events' }),
+      launchDetached: (command, args) => {
+        launches.push({ command, args });
+      },
+    });
+
+    expect(fallback).toEqual({
+      brand: 'edge',
+      url: 'edge://inspect/#remote-debugging',
+      openedDirectly: false,
+      method: 'launch_browser',
+    });
+    expect(launches).toEqual([{ command: 'open', args: ['-a', 'Microsoft Edge'] }]);
+  });
+
+  it('activates the resolved browser binary on Windows/Linux and rejects missing or Playwright-only binaries', async () => {
+    const launches: Array<{ command: string; args: readonly string[] }> = [];
+    const winResult = await openChromeRemoteDebuggingPage({
+      platform: 'win32',
+      channel: 'auto',
+      resolveBinary: async () => ({
+        brand: 'chrome',
+        executablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+        source: 'system',
+      }),
+      launchDetached: (command, args) => {
+        launches.push({ command, args });
+      },
+    });
+
+    expect(winResult).toEqual({
+      brand: 'chrome',
+      url: 'chrome://inspect/#remote-debugging',
+      openedDirectly: false,
+      method: 'launch_browser',
+    });
+    expect(launches).toEqual([
+      { command: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', args: [] },
+    ]);
+
+    await expect(
+      openChromeRemoteDebuggingPage({
+        platform: 'linux',
+        resolveBinary: async () => undefined,
+      }),
+    ).rejects.toThrow(/No installed Chrome/);
   });
 
   describe('real Chrome non-destructive attach E2E', () => {

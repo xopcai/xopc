@@ -1,3 +1,4 @@
+import { execFile, spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
@@ -6,7 +7,11 @@ import type { Browser, BrowserContext, Page } from 'playwright-core';
 
 import { createLogger } from '../../utils/logger.js';
 import { loadPlaywrightCoreModule } from '../providers/playwright-doctor.js';
-import type { ManagedChromeBrand } from './chrome-binary.js';
+import {
+  resolveManagedChromeBinary,
+  type ManagedChromeBrand,
+  type ResolvedChromeBinary,
+} from './chrome-binary.js';
 import { focusChromeWindowForPage, type WindowAnchorBounds } from './chrome-process.js';
 
 const log = createLogger('NativeChromeAttach');
@@ -280,4 +285,175 @@ export async function connectUserChromeSession(
     await browser.close().catch(() => {});
     throw err;
   }
+}
+
+export interface OpenBrowserInternalPageOptions {
+  /** Internal page path after `<scheme>://`, e.g. `inspect/#remote-debugging` or `extensions/`. */
+  pagePath: 'inspect/#remote-debugging' | 'extensions/';
+  channel?: NativeChromeAttachChannel;
+  platform?: NodeJS.Platform;
+  /** Injectable binary resolver for deterministic unit tests. */
+  resolveBinary?: (channel: NativeChromeAttachChannel) => Promise<ResolvedChromeBinary | undefined>;
+  /** Injectable AppleScript runner for deterministic unit tests (macOS). */
+  runAppleScript?: (script: string) => Promise<{ ok: boolean; error?: string }>;
+  /** Injectable detached process launcher for deterministic unit tests. */
+  launchDetached?: (command: string, args: readonly string[]) => void;
+}
+
+export type OpenChromeRemoteDebuggingOptions = Omit<OpenBrowserInternalPageOptions, 'pagePath'>;
+
+export interface OpenChromeRemoteDebuggingResult {
+  brand: ManagedChromeBrand;
+  url: string;
+  /**
+   * True when the browser navigated directly to the internal page
+   * (macOS AppleScript tab creation). False when Chromium's CLI scheme filter prevents
+   * direct `chrome://` launch and the browser was instead focused for paste-and-go.
+   */
+  openedDirectly: boolean;
+  method: 'applescript' | 'launch_browser';
+}
+
+interface ChromeAttachTargetSpec {
+  appName: string;
+  scheme: 'chrome' | 'edge';
+}
+
+const CHROME_ATTACH_TARGET_SPECS: Record<'chrome' | 'edge' | 'brave' | 'chromium', ChromeAttachTargetSpec> = {
+  chrome: {
+    appName: 'Google Chrome',
+    scheme: 'chrome',
+  },
+  edge: {
+    appName: 'Microsoft Edge',
+    scheme: 'edge',
+  },
+  brave: {
+    appName: 'Brave Browser',
+    scheme: 'chrome',
+  },
+  chromium: {
+    appName: 'Chromium',
+    scheme: 'chrome',
+  },
+};
+
+function spawnDetached(command: string, args: readonly string[]): void {
+  const child = spawn(command, [...args], { stdio: 'ignore', detached: true });
+  child.on('error', (err) => {
+    log.error(
+      { err, command, phase: 'open_chrome_internal_page' },
+      `Failed to launch browser for internal page: ${err.message}`,
+    );
+  });
+  child.unref();
+}
+
+async function runOsascript(script: string): Promise<{ ok: boolean; error?: string }> {
+  return await new Promise((resolve) => {
+    execFile('osascript', ['-e', script], { timeout: 5_000 }, (err) => {
+      if (err) {
+        resolve({ ok: false, error: err.message });
+        return;
+      }
+      resolve({ ok: true });
+    });
+  });
+}
+
+function buildMacOpenTabAppleScript(appName: string, url: string): string {
+  return [
+    `tell application "${appName}"`,
+    '  activate',
+    '  if (count of windows) is 0 then',
+    '    make new window',
+    `    set URL of active tab of front window to "${url}"`,
+    '  else',
+    `    make new tab at end of tabs of front window with properties {URL:"${url}"}`,
+    '  end if',
+    'end tell',
+  ].join('\n');
+}
+
+/**
+ * Open a Chromium internal page (`chrome://inspect/#remote-debugging` or `chrome://extensions/`).
+ *
+ * Chromium blocks `chrome://` URLs passed on the command line for security reasons, so on macOS
+ * we first attempt AppleScript tab creation (which navigates directly to the internal page),
+ * falling back to bringing the browser to front on permission failure or non-macOS platforms.
+ */
+export async function openBrowserInternalPage(
+  options: OpenBrowserInternalPageOptions,
+): Promise<OpenChromeRemoteDebuggingResult> {
+  const channel = options.channel ?? 'auto';
+  const platform = options.platform ?? process.platform;
+  const resolveBinary = options.resolveBinary
+    ?? ((ch: NativeChromeAttachChannel) => resolveManagedChromeBinary({
+      channel: ch,
+      platform,
+      // Never fall back to Playwright's bundled testing browser when attaching to the user's daily browser.
+      resolvePlaywrightBinary: async () => undefined,
+    }));
+  const binary = await resolveBinary(channel);
+  if (!binary || binary.source === 'playwright') {
+    throw new Error(
+      'No installed Chrome, Edge, Brave, or Chromium browser was found on this computer.',
+    );
+  }
+
+  const normalizedBrand: 'chrome' | 'edge' | 'brave' | 'chromium' =
+    binary.brand === 'edge' || binary.brand === 'brave' || binary.brand === 'chromium'
+      ? binary.brand
+      : 'chrome';
+  const spec = CHROME_ATTACH_TARGET_SPECS[normalizedBrand];
+  const url = `${spec.scheme}://${options.pagePath}`;
+  const launch = options.launchDetached ?? spawnDetached;
+
+  if (platform === 'darwin') {
+    const execScript = options.runAppleScript ?? runOsascript;
+    const scriptResult = await execScript(buildMacOpenTabAppleScript(spec.appName, url));
+    if (scriptResult.ok) {
+      log.info(
+        { brand: normalizedBrand, url, method: 'applescript' },
+        `Opened ${url} directly in ${spec.appName}`,
+      );
+      return {
+        brand: normalizedBrand,
+        url,
+        openedDirectly: true,
+        method: 'applescript',
+      };
+    }
+    log.warn(
+      { brand: normalizedBrand, url, errorMessage: scriptResult.error, phase: 'open_chrome_internal_page' },
+      `AppleScript direct open fell back to app activation: ${scriptResult.error ?? 'unknown error'}`,
+    );
+    launch('open', ['-a', spec.appName]);
+    return {
+      brand: normalizedBrand,
+      url,
+      openedDirectly: false,
+      method: 'launch_browser',
+    };
+  }
+
+  launch(binary.executablePath, []);
+  return {
+    brand: normalizedBrand,
+    url,
+    openedDirectly: false,
+    method: 'launch_browser',
+  };
+}
+
+/**
+ * Open the browser's remote-debugging configuration page (`chrome://inspect/#remote-debugging`).
+ */
+export async function openChromeRemoteDebuggingPage(
+  options: OpenChromeRemoteDebuggingOptions = {},
+): Promise<OpenChromeRemoteDebuggingResult> {
+  return await openBrowserInternalPage({
+    ...options,
+    pagePath: 'inspect/#remote-debugging',
+  });
 }

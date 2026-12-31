@@ -1,5 +1,7 @@
 /** Browser Control status and driver diagnostics. */
 import { randomUUID } from 'node:crypto';
+import { existsSync, rmSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { bodyLimit } from 'hono/body-limit';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { Context, Hono } from 'hono';
@@ -14,7 +16,13 @@ import {
   launchUnifiedPlaywrightSession,
 } from '../../../browser/cdp-relay/session-launcher.js';
 import { checkBrowserReadiness } from '../../../browser/readiness.js';
-import { discoverUserChromeDebugEndpoints } from '../../../browser/managed-chrome/index.js';
+import {
+  discoverUserChromeDebugEndpoints,
+  openChromeRemoteDebuggingPage,
+  resolveManagedChromeProfile,
+  shutdownAllManagedChrome,
+  type NativeChromeAttachChannel,
+} from '../../../browser/managed-chrome/index.js';
 import { getSharedSitePlaybookStore, toPlaybookSummary } from '../../../browser/playbooks/playbook-store.js';
 import { BrowserProfileBusy, clearBrowserProfileSite, defaultBrowserProfilePath, parseProfileOrigin, resolveBrowserProfilePath } from '../../../browser/profile-storage.js';
 import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
@@ -32,8 +40,12 @@ import {
   getBrowserTabBinding,
   setBrowserTabBinding,
 } from '../../../storage/sqlite/browser-tab-binding-repository.js';
+import { resolveStateDir } from '../../../config/paths.js';
+import { createLogger } from '../../../utils/logger.js';
 import { registerBrowserInteractionRoutes } from './browser-interactions.js';
 import { registerBrowserVaultRoutes } from './browser-vault.js';
+
+const log = createLogger('Hono:Browser');
 
 interface ExtensionStatusPayload {
   running: boolean;
@@ -293,6 +305,36 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     } catch (error) {
       if (error instanceof BrowserProfileBusy) return c.json({ error: error.message }, 409);
       return c.json({ error: 'Unable to update the saved browser profile.' }, 500);
+    }
+  });
+
+  authenticated.post('/api/browser/profile/reset-managed', strictRateLimitMiddleware, async (c) => {
+    if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'gateway.admin')) {
+      return c.json({ ok: false, error: 'Forbidden' }, 403);
+    }
+    const config = service.currentConfig.browser;
+    if (config.driver.kind !== 'managed_chrome' || config.profile?.storage === 'temporary') {
+      return c.json({ ok: false, error: 'The configured managed browser does not use a persistent profile.' }, 409);
+    }
+    const profile = resolveManagedChromeProfile(config, 'reset');
+    if (profile.ephemeral) {
+      return c.json({ ok: false, error: 'Temporary profiles reset automatically.' }, 409);
+    }
+    const profilesRoot = resolve(config.profile?.dir?.trim() || join(resolveStateDir(), 'chrome-profiles'));
+    const rel = relative(profilesRoot, profile.userDataDir);
+    if (!rel || rel.startsWith('..') || resolve(profilesRoot, rel) !== profile.userDataDir) {
+      return c.json({ ok: false, error: 'Refusing to clear a profile path outside the managed profiles directory.' }, 400);
+    }
+    try {
+      await shutdownAllManagedChrome();
+      const cleared = existsSync(profile.userDataDir);
+      if (cleared) {
+        rmSync(profile.userDataDir, { recursive: true, force: true });
+      }
+      log.info({ slug: profile.slug, cleared, userDataDir: profile.userDataDir }, 'Managed Chrome profile reset');
+      return c.json({ ok: true, payload: { slug: profile.slug, cleared } });
+    } catch (error) {
+      return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500);
     }
   });
 
@@ -814,6 +856,30 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
         })),
       },
     });
+  });
+
+  authenticated.post('/api/browser/chrome-attach/open-debug-page', strictRateLimitMiddleware, async (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Local Chrome remote debugging');
+    }
+    if (!isLocalOwnerRequest(c, service)) {
+      return c.json({ ok: false, error: 'Local owner access required.' }, 403);
+    }
+    const body = await c.req.json().catch(() => ({})) as { channel?: unknown };
+    const allowedChannels: ReadonlyArray<NativeChromeAttachChannel> = ['auto', 'chrome', 'edge', 'brave', 'chromium'];
+    const configuredChannel = service.currentConfig.browser.driver.kind === 'chrome_attach'
+      ? service.currentConfig.browser.driver.channel
+      : 'auto';
+    const channel: NativeChromeAttachChannel =
+      typeof body.channel === 'string' && allowedChannels.includes(body.channel as NativeChromeAttachChannel)
+        ? body.channel as NativeChromeAttachChannel
+        : configuredChannel;
+    try {
+      const payload = await openChromeRemoteDebuggingPage({ channel });
+      return c.json({ ok: true, payload });
+    } catch (error) {
+      return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);
+    }
   });
 
   authenticated.get('/api/browser/tabs', (c) => {

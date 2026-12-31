@@ -97,6 +97,8 @@ describe('browser config API', () => {
     expect(validateBrowserSettings({ ...state, maxNodes: 501 })).toMatch(/Max nodes/i);
     expect(validateBrowserSettings({ ...state, domainDenylist: 'https://evil.com/path' })).toMatch(/Invalid denylist domain/i);
     expect(validateBrowserSettings({ ...state, allowedPrivateHosts: '*.internal' })).toMatch(/Invalid private host/i);
+    expect(validateBrowserSettings({ ...state, actionTimeoutMs: 500 }, true)).toContain('单步操作超时');
+    expect(validateBrowserSettings({ ...state, sessionTimeoutMs: 30_000 }, true)).toContain('会话空闲超时');
     expect(validateBrowserSettings({
       ...state,
       domainPolicyMode: 'allowlist',

@@ -724,24 +724,18 @@ export function resolveWindowsExtensionManager(
   return windowsExtensionManagerCandidates(env).find(({ executablePath }) => existsSync(executablePath)) ?? null;
 }
 
-function openBrowserExtensionManager(): ExtensionManagerBrowser | undefined {
-  const chromeUrl = 'chrome://extensions/';
-  if (process.platform === 'darwin') {
-    spawnDetached('open', ['-a', 'Google Chrome', chromeUrl]);
-    return 'chrome';
-  }
-  if (process.platform === 'win32') {
-    const target = resolveWindowsExtensionManager();
-    if (!target) {
-      throw new Error(
-        'No compatible browser found. Install Google Chrome or Microsoft Edge, then try again.',
-      );
-    }
-    spawnDetached(target.executablePath, [target.url]);
-    return target.browser;
-  }
-  spawnDetached('xdg-open', [chromeUrl]);
-  return 'chrome';
+async function openBrowserExtensionManager(): Promise<{
+  browser: ExtensionManagerBrowser;
+  url: string;
+  openedDirectly: boolean;
+}> {
+  const { openBrowserInternalPage } = await import('../managed-chrome/native-chrome-attach.js');
+  const opened = await openBrowserInternalPage({ pagePath: 'extensions/' });
+  return {
+    browser: opened.brand === 'edge' ? 'edge' : 'chrome',
+    url: opened.url,
+    openedDirectly: opened.openedDirectly,
+  };
 }
 
 function revealFolderInFileManager(dir: string): void {
@@ -763,7 +757,12 @@ function revealFolderInFileManager(dir: string): void {
 export async function openBrowserExtensionInstallUi(opts: {
   action: BrowserExtensionOpenAction;
   cacheDir?: string;
-}): Promise<{ extensionDir: string; browser?: ExtensionManagerBrowser }> {
+}): Promise<{
+  extensionDir: string;
+  browser?: ExtensionManagerBrowser;
+  url?: string;
+  openedDirectly?: boolean;
+}> {
   const doctor = await browserExtDoctor({ cacheDir: opts.cacheDir });
   const dir = doctor.extensionDir;
   if (!dir) {
@@ -771,12 +770,17 @@ export async function openBrowserExtensionInstallUi(opts: {
   }
 
   let browser: ExtensionManagerBrowser | undefined;
+  let url: string | undefined;
+  let openedDirectly: boolean | undefined;
   if (opts.action === 'chrome' || opts.action === 'both') {
-    browser = openBrowserExtensionManager();
+    const opened = await openBrowserExtensionManager();
+    browser = opened.browser;
+    url = opened.url;
+    openedDirectly = opened.openedDirectly;
   }
   if (opts.action === 'folder' || opts.action === 'both') {
     revealFolderInFileManager(dir);
   }
 
-  return { extensionDir: dir, browser };
+  return { extensionDir: dir, browser, url, openedDirectly };
 }
