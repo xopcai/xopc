@@ -8,6 +8,10 @@ Measure from the first release workflow trigger to public npm verification, publ
 
 The [December 27 batch](https://github.com/xopcai/xopc/actions/runs/52128283462) completed dispatch in 12 minutes 56 seconds. Its [iOS preparation](https://github.com/xopcai/xopc/actions/runs/52120726126) occupied the macOS build runner for 49.2 minutes, including 16.6 minutes of simulator testing and 19.7 minutes of signed archive and export. The [npm workflow](https://github.com/xopcai/xopc/actions/runs/52128694087) waited 11.2 minutes for public registry and tarball verification. A cold release from an arbitrary commit has no 25-minute guarantee.
 
+The December 31 `0.0.614` batch spent 14 minutes 33 seconds between the first candidate dispatch and the corrected dispatch. HarmonyOS compilation and two skill-install tests failed in the first candidate. The corrected cloud candidate finished in 16 minutes 37 seconds, while local Apple preparation took about 36 minutes from that dispatch. Local Electron waited for each application's notarization in sequence before submitting the two DMGs. [First candidate](https://github.com/xopcai/xopc/actions/runs/52926623133) · [Corrected candidate](https://github.com/xopcai/xopc/actions/runs/52928491254)
+
+After tagging, Android published in about one minute, the local TestFlight upload took under two minutes, and npm and GHCR finished in 13 minutes. npm took about 11 minutes 30 seconds to make the verified package public after acknowledging the write. Huawei registered the signed package in under 10 seconds. Its parser was still processing after two 10-minute polling windows. [npm and GHCR](https://github.com/xopcai/xopc/actions/runs/52933586025) · [HarmonyOS submission](https://github.com/xopcai/xopc/actions/runs/52933587073) · [HarmonyOS resume](https://github.com/xopcai/xopc/actions/runs/52935264275)
+
 ## Prepare and verify
 
 Commit the planned versions on `main`. Use `node scripts/bump-patch-version.mjs`, `pnpm run sync:browser-ext-version`, `node scripts/apps/mobile-native/bump-patch-version.mjs` and `pnpm run mobile:ios:generate` as applicable. Update HarmonyOS `versionName` and `versionCode` in `apps/mobile-harmony/AppScope/app.json5`. Commit the generated iOS project.
@@ -120,7 +124,11 @@ Run macOS Electron (x64 + arm64) and iOS TestFlight directly on a local Apple Si
    node scripts/release-batch.mjs --candidate RUN_ID --status
    ```
 
-`release:local-apple` strips local HTTP proxy env vars by default (`--keep-proxy` opts back in) to avoid proxy EOF/TLS drops during Apple notarization, TestFlight upload, and GitHub Release uploads, stores persistent local build caches under `~/.cache/xopc-release-local/`, never modifies the macOS Keychain search list, and records `local-apple-receipt.json` so `release-batch.mjs --status` reports all five lanes together.
+For version preparation on Apple Silicon, use `XOPC_IOS_XCFRAMEWORK=arm64 pnpm run mobile:ios:generate` to build the device and Apple Silicon simulator slices used by the local release.
+
+`release:local-apple` prepares macOS and iOS concurrently when Electron can sign with an installed keychain identity. After the shared Electron build, each architecture packages and notarizes independently, then submits its DMG as soon as it is ready. The final updater manifest and checksums use the stapled DMGs. If Electron Builder needs to import a P12, the signing steps that share the keychain search list run serially, while DMG notarization can overlap the next package build. Local macOS and TestFlight uploads run concurrently and record their outcomes in `local-apple-receipt.json`.
+
+Local preparation caches are under `~/.cache/xopc-release-local/`. The script strips shell HTTP proxy environment variables by default. Use `--keep-proxy` to pass them through.
 
 ### Local pre-release preflight
 
@@ -131,6 +139,8 @@ pnpm run release:preflight
 ```
 
 Use `pnpm run release:preflight -- --quick` to skip full TypeScript typechecking when iterating rapidly.
+
+Preflight also compiles the unsigned HarmonyOS debug HAP when `hvigorw` and the app's `oh_modules` are available. Use `--harmony-native` to require that check, or `--no-harmony-native` to omit it. Set `HARMONY_TOOLS_DIR` when the command-line tools are outside `PATH`. The cloud candidate still builds, signs, and verifies the release APP.
 
 ### Watch and recover candidate runs
 
@@ -145,6 +155,10 @@ node scripts/watch-release-candidate.mjs --retry IOS_RUN ELECTRON_RUN HARMONY_RU
 The watcher retries failed jobs on their original run, so it can keep the same candidate SHA and reuse completed work. Run one watcher per batch. Stop it with Ctrl-C when pausing recovery. Any submitted retry continues on GitHub. For an ambiguous retry response, check the run and attempt on GitHub before issuing another request.
 
 The npm candidate can use all six test shards from a push or manual main CI run at the exact same SHA as soon as the `Test` job and all six test shards succeed (without waiting for unrelated CI jobs). If those test jobs are still running, the candidate waits up to ten minutes while npm packaging proceeds, and falls back immediately if any test shard fails or evidence is unavailable. npm public verification keeps retrying temporary registry errors and stops immediately on a package identity or checksum mismatch. The clean-package installation and startup checks always run when building a fresh npm candidate.
+
+Electron and Android candidates use the source SHA as their concurrency key. A corrected candidate can start while the previous SHA's builds finish.
+
+The Huawei batch waits up to 25 minutes for the registered package to parse and logs its status about once a minute. Once the package is ready, the workflow verifies its identity, binds the internal group, and submits it. If parsing times out, reuse the package ID from the receipt. The polling window avoids redispatching just to check a package that already exists. Huawei controls parsing and review times.
 
 ### Migrating HarmonyOS native builds to Linux
 

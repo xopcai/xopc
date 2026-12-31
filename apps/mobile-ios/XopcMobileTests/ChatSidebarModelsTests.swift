@@ -246,7 +246,6 @@ final class SidebarConnectSummaryStoreTests: XCTestCase {
         XCTAssertEqual(sheet.filteredItems(store.visibleConnections, query: "").count, 3)
     }
 
-
     @MainActor
     func testSidebarConnectSummaryStoreCountsAndPreviewOrder() {
         let store = SidebarConnectSummaryStore()

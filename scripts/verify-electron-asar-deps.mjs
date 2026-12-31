@@ -30,9 +30,9 @@ function findAppAsarFiles(dir, acc = []) {
   return acc;
 }
 
-function findDefaultAsar(releaseDir = join(root, 'dist/release')) {
+function findDefaultAsar(releaseDir = resolve(root, process.env.XOPC_ELECTRON_RELEASE_OUTPUT || 'dist/release')) {
   const asars = findAppAsarFiles(releaseDir);
-  if (asars.length === 0) throw new Error('No packaged app.asar found under dist/release/');
+  if (asars.length === 0) throw new Error(`No packaged app.asar found under ${releaseDir}`);
   asars.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
   return asars[0];
 }
@@ -113,7 +113,8 @@ function main() {
     verifyUnpackedAppLayout(asarPath);
     const resources = dirname(asarPath);
     const application = asarPath.includes('Contents/Resources/') ? resolve(resources, '../..') : dirname(resources);
-    const finished = writeFinishedDesktopInventory(resources, application, join(root, 'dist/release'));
+    const releaseDir = resolve(root, process.env.XOPC_ELECTRON_RELEASE_OUTPUT || 'dist/release');
+    const finished = writeFinishedDesktopInventory(resources, application, releaseDir);
     console.log(`[verify-electron-asar-deps] OK — final artifact inventory: ${finished.files.length} files, ${finished.packages.length} dependency records`);
     // ASAR extraction uses host separators; logical manifest paths remain portable.
     const read = path => readFileSync(join(tmp, path));

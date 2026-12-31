@@ -8,6 +8,7 @@ import {
   isExpectedMacosUploadFile,
   nextLocalIosBuildNumber,
   sanitizeDirectEnv,
+  selectMacKeychainIdentity,
   selectProvisioningProfile,
   verifyStagingChecksums,
   writeStagingChecksums,
@@ -27,6 +28,24 @@ afterEach(() => {
 });
 
 describe('release-local-apple helpers', () => {
+  it('selects the unique installed Developer ID for the release team', () => {
+    const fingerprint = 'A'.repeat(40);
+    const other = 'B'.repeat(40);
+    const identity = `1) ${fingerprint} "Developer ID Application: Example (TEAM123456)"`;
+    const identities = [
+      identity,
+      identity,
+      `2) ${other} "Apple Distribution: Example (TEAM123456)"`,
+      `3) ${other} "Developer ID Application: Other (TEAM000000)"`,
+    ].join('\n');
+    expect(selectMacKeychainIdentity(identities, 'TEAM123456')).toBe(fingerprint);
+    expect(selectMacKeychainIdentity(identities, '')).toBeUndefined();
+    expect(selectMacKeychainIdentity(
+      identities + `\n4) ${other} "Developer ID Application: Another (TEAM123456)"`,
+      'TEAM123456',
+    )).toBeUndefined();
+  });
+
   it('strips proxy variables by default and preserves them with keepProxy', () => {
     const input = {
       PATH: '/usr/bin',

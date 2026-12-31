@@ -99,7 +99,9 @@ extension ConnectAppsSheet {
 
     var categoryItems: [CapabilityCatalogItem] {
         store.visibleConnections.filter { item in
-            if case let .store(id) = selectedCategory { return item.storeCategory == id }
+            if case let .store(id) = selectedCategory {
+                return item.storeCategory == id
+            }
             return true
         }
     }

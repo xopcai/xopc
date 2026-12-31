@@ -6,7 +6,7 @@
  * GitHub Actions macOS runner capacity.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -111,8 +111,10 @@ async function main() {
   const args = rawArgs[0] === '--' ? rawArgs.slice(1) : rawArgs;
   const { values } = parseArgs({
     args,
+    allowNegative: true,
     options: {
       quick: { type: 'boolean', default: false },
+      'harmony-native': { type: 'boolean' },
       json: { type: 'boolean', default: false },
       concurrency: { type: 'string' },
     },
@@ -146,6 +148,18 @@ async function main() {
       cmd: 'swiftlint',
       args: ['lint', '--strict', '--config', '.swiftlint.yml'],
       cwd: iosDir,
+    });
+  }
+  const harmonyDir = resolve(root, 'apps/mobile-harmony');
+  const hvigor = process.env.HARMONY_TOOLS_DIR ? resolve(process.env.HARMONY_TOOLS_DIR, 'bin/hvigorw') : 'hvigorw';
+  const harmonyAvailable = commandExists(hvigor) && existsSync(resolve(harmonyDir, 'oh_modules'));
+  if (values['harmony-native'] ?? harmonyAvailable) {
+    checks.push({
+      name: 'harmony:assemble-hap',
+      cmd: hvigor,
+      args: ['assembleHap', '--mode', 'module', '-p', 'module=entry@default', '-p', 'product=default',
+        '-p', 'buildMode=debug', '--no-daemon'],
+      cwd: harmonyDir,
     });
   }
 

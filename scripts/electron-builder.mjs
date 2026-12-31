@@ -22,7 +22,7 @@
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { prepareElectronPackDir } from './prepare-electron-pack-dir.mjs';
@@ -44,6 +44,13 @@ const extra = process.argv.slice(2);
 const electronPlatform = extra.includes('--mac') ? 'darwin' : extra.includes('--win') ? 'win32' : extra.includes('--linux') ? 'linux' : process.platform;
 const electronArch = extra.includes('--arm64') ? 'arm64' : extra.includes('--x64') ? 'x64' : process.arch;
 const env = loadElectronSigningEnv(root, process.env, electronPlatform);
+const installedMacIdentity = env.XOPC_ELECTRON_MAC_KEYCHAIN_IDENTITY;
+if (electronPlatform === 'darwin' && installedMacIdentity) {
+  if (!/^[A-Fa-f0-9]{40}$/.test(installedMacIdentity)) throw new Error('Invalid macOS keychain identity fingerprint');
+  delete env.CSC_LINK;
+  delete env.CSC_KEY_PASSWORD;
+  env.CSC_NAME = installedMacIdentity;
+}
 if (electronPlatform === 'win32' && env.XOPC_WINDOWS_SIGNING_PROVIDER === 'signpath') {
   throw new Error('SignPath production signing is disabled until its artifact allowlist, reviewer approval and credentials are configured; no PFX fallback is allowed');
 }
@@ -69,9 +76,8 @@ if (process.env['ELECTRON_BUILDER_KEEP_PROXY'] !== '1') {
 env.ELECTRON_MIRROR ??= 'https://npmmirror.com/mirrors/electron/';
 env.ELECTRON_BUILDER_BINARIES_MIRROR ??= 'https://npmmirror.com/mirrors/electron-builder-binaries/';
 
-// Pack dir uses ${env.XOPC_ELECTRON_RELEASE_OUTPUT} for `directories.output` so artifacts
-// land under repo's dist/release even though the pack dir is in os.tmpdir().
-env.XOPC_ELECTRON_RELEASE_OUTPUT = join(root, 'dist/release');
+// Resolve relative to the repository before running Electron Builder from its temporary pack directory.
+env.XOPC_ELECTRON_RELEASE_OUTPUT = resolve(root, env.XOPC_ELECTRON_RELEASE_OUTPUT || 'dist/release');
 
 const hasPublishFlag = extra.some((a) => a === '--publish' || a.startsWith('--publish='));
 const publishArgs =
@@ -102,6 +108,7 @@ if (exitCode === 0 && process.env['XOPC_ELECTRON_SKIP_ASAR_VERIFY'] !== '1') {
   const verify = spawnSync(process.execPath, ['scripts/verify-electron-asar-deps.mjs'], {
     stdio: 'inherit',
     cwd: root,
+    env,
   });
   if ((verify.status ?? 1) !== 0) {
     process.exit(verify.status ?? 1);

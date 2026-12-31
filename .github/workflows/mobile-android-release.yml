@@ -16,7 +16,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: mobile-android-release-${{ github.ref }}
+  group: mobile-android-release-${{ inputs.prepare_only && format('candidate-{0}', github.sha) || github.ref }}
   cancel-in-progress: false
 
 jobs:

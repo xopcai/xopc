@@ -18,9 +18,16 @@ export async function registerAgcTestPackage(appId, objectId, fileName) {
 
 export async function waitAgcTestPackage(appId, pkgId) {
   if (typeof pkgId !== 'string' || !/^[\w-]{1,64}$/.test(pkgId)) throw new Error('A valid AGC package ID is required.');
-  console.log(`AGC test package ID: ${pkgId}`);
+  const timeoutMinutes = Number(process.env.HARMONY_PACKAGE_PARSE_TIMEOUT_MINUTES ?? 10);
+  if (!Number.isInteger(timeoutMinutes) || timeoutMinutes < 1 || timeoutMinutes > 30) {
+    throw new Error('HARMONY_PACKAGE_PARSE_TIMEOUT_MINUTES must be an integer from 1 to 30.');
+  }
+  console.log(`Waiting for AGC test package ${pkgId} to parse (up to ${timeoutMinutes} min).`);
   const path = `/api/publish/v3/package/compile/status?${new URLSearchParams({ appId, pkgIds: pkgId })}`;
-  for (let attempt = 0; attempt < 40; attempt++) {
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMinutes * 60_000;
+  let nextProgressAt = startedAt + 60_000;
+  for (;;) {
     const data = await agcRequest(path, { label: 'AGC package parsing status', retry: true });
     const state = data.pkgStateList?.find((item) => item.pkgId === pkgId);
     if (state?.successStatus === 0) {
@@ -31,7 +38,14 @@ export async function waitAgcTestPackage(appId, pkgId) {
       const code = /^\d+$/.test(state.errorCode) ? state.errorCode : 'unknown';
       throw new Error(`Huawei could not parse package ${pkgId} (service code ${code}).`);
     }
-    if (attempt < 39) await delay(15_000);
+    const now = Date.now();
+    if (now >= deadline) break;
+    if (now >= nextProgressAt) {
+      const progress = state ? 'still parsing' : 'status not returned';
+      console.log(`AGC package ${pkgId} after ${Math.floor((now - startedAt) / 60_000)} min: ${progress}.`);
+      nextProgressAt = now + 60_000;
+    }
+    await delay(Math.min(15_000, deadline - now));
   }
   throw new Error(`Huawei is still processing package ${pkgId}. Run the wait command with this package ID to resume.`);
 }

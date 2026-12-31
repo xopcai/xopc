@@ -12,7 +12,7 @@
  *   pnpm run release:local-apple -- --prepare --publish [--only macos|ios]
  */
 
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   copyFileSync,
@@ -21,6 +21,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -28,7 +29,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
 import { parse as parseDotenv } from 'dotenv';
 
 import { hasAppleCredentials } from './app-store-release-status.mjs';
@@ -45,6 +46,7 @@ const EXTRA_LOCAL_KEYS = [
   'XOPC_IOS_SHARE_PROFILE_UUID',
 ];
 const IOS_BUILD_NUMBER_RE = /^[1-9][0-9]{0,3}(\.(0|[1-9][0-9]?)){1,2}$/;
+const execFileAsync = promisify(execFile);
 
 /** Strip local HTTP proxy variables by default so large Apple/GitHub uploads go direct. */
 export function sanitizeDirectEnv(env = process.env, { keepProxy = false } = {}) {
@@ -238,6 +240,32 @@ function runAsyncCommand(cmd, args, { cwd, env } = {}) {
   });
 }
 
+async function waitForLocalTasks(tasks) {
+  const results = await Promise.allSettled(tasks);
+  const failures = results.flatMap((result) => result.status === 'rejected'
+    ? [result.reason instanceof Error ? result.reason.message : String(result.reason)]
+    : []);
+  if (failures.length > 0) throw new Error([...new Set(failures)].join('\n'));
+}
+
+export function selectMacKeychainIdentity(identities, teamId) {
+  if (!/^[A-Z0-9]{10}$/.test(teamId ?? '')) return undefined;
+  const fingerprints = new Set();
+  for (const line of identities.split('\n')) {
+    const match = /^\s*\d+\) ([A-Fa-f0-9]{40}) "Developer ID Application: .+ \(([A-Z0-9]{10})\)"$/.exec(line.trimEnd());
+    if (match?.[2] === teamId) fingerprints.add(match[1].toUpperCase());
+  }
+  return fingerprints.size === 1 ? fingerprints.values().next().value : undefined;
+}
+
+function useInstalledMacIdentity(env) {
+  if (!env.CSC_LINK || env.CSC_NAME || env.CSC_KEYCHAIN || process.env.CSC_LINK || process.env.XOPC_CSC_LINK) return;
+  const security = spawnSync('security', ['find-identity', '-v', '-p', 'codesigning'], { env, encoding: 'utf8' });
+  if (security.status !== 0) return;
+  const identity = selectMacKeychainIdentity(security.stdout, env.APPLE_TEAM_ID);
+  if (identity) env.XOPC_ELECTRON_MAC_KEYCHAIN_IDENTITY = identity;
+}
+
 function resolveRepoSlug(root, env) {
   const origin = runCommand('git', ['remote', 'get-url', 'origin'], { cwd: root, env, stdio: 'pipe' });
   const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(origin);
@@ -316,14 +344,12 @@ async function prepareMacosElectron({ root, env, cacheDir, stageDir, sha, npmVer
     XOPC_LINK_DAEMON_TARGETS: 'x86_64-apple-darwin,aarch64-apple-darwin',
   };
 
-  // Clear stale local installers from previous versions before packaging.
-  rmSync(join(root, 'dist/release'), { recursive: true, force: true });
-
-  runCommand('pnpm', ['run', 'build:ci'], { cwd: root, env: buildEnv });
-  runCommand('pnpm', ['run', 'electron:vite:build:package'], { cwd: root, env: buildEnv });
-  runCommand('pnpm', ['run', 'electron:server:build'], { cwd: root, env: buildEnv });
-  runCommand('pnpm', ['run', 'electron:extensions:build'], { cwd: root, env: buildEnv });
-  runCommand('pnpm', ['run', 'electron:native:build'], { cwd: root, env: buildEnv });
+  const releaseDir = join(root, 'dist/release');
+  for (const script of ['build:ci', 'electron:vite:build:package', 'electron:server:build',
+    'electron:extensions:build', 'electron:native:build']) {
+    await runAsyncCommand('pnpm', ['run', script], { cwd: root, env: buildEnv });
+  }
+  runCommand(process.execPath, ['scripts/verify-electron-gateway-compatibility.mjs'], { cwd: root, env: buildEnv });
 
   for (const requiredPath of [
     'dist/gateway/static/root/index.html',
@@ -337,46 +363,67 @@ async function prepareMacosElectron({ root, env, cacheDir, stageDir, sha, npmVer
     }
   }
 
-  const manifestTmp = mkdtempSync(join(tmpdir(), 'xopc-local-mac-manifest-'));
+  const packRoot = mkdtempSync(join(root, 'dist/release-macos-'));
+  const arches = ['x64', 'arm64'];
+  const archDir = (arch) => join(packRoot, arch);
+  const dmgName = (arch) => `xopc-${npmVersion}-${arch}.dmg`;
   try {
-    console.log('--> Packaging macOS x64...');
-    runCommand('bash', ['scripts/build-electron-with-retry.sh', '--mac', '--x64'], { cwd: root, env: buildEnv });
-    copyFileSync(join(root, 'dist/release/latest-mac.yml'), join(manifestTmp, 'latest-mac-x64.yml'));
+    const packageArch = async (arch) => {
+      console.log(`--> Packaging macOS ${arch}...`);
+      await runAsyncCommand('bash', ['scripts/build-electron-with-retry.sh', '--mac', `--${arch}`], {
+        cwd: root,
+        env: {
+          ...buildEnv,
+          XOPC_ELECTRON_RELEASE_OUTPUT: archDir(arch),
+          XOPC_ELECTRON_SKIP_COMPAT_CHECK: '1',
+        },
+      });
+    };
+    const notarizeDmg = async (arch) => {
+      const dmg = join(archDir(arch), dmgName(arch));
+      console.log(`--> Submitting macOS ${arch} DMG for notarization...`);
+      runCommand('codesign', ['--verify', '--strict', dmg], { cwd: root, env: buildEnv });
+      await runAsyncCommand(process.execPath, [
+        'scripts/notarize-electron-artifact.mjs', 'submit', dmg,
+        join(reportsDir, `xopc-notary-${arch}.json`), '--wait',
+      ], { cwd: root, env: buildEnv });
+      await stapleWithRetry(dmg, buildEnv);
+    };
 
-    console.log('--> Packaging macOS arm64...');
-    runCommand('bash', ['scripts/build-electron-with-retry.sh', '--mac', '--arm64'], {
-      cwd: root,
-      env: { ...buildEnv, XOPC_ELECTRON_SKIP_COMPAT_CHECK: '1' },
-    });
+    const x64Package = packageArch('x64');
+    // Electron Builder can modify the user keychain search list when importing a P12.
+    const arm64Package = buildEnv.CSC_LINK && !buildEnv.XOPC_ELECTRON_MAC_KEYCHAIN_IDENTITY
+      ? x64Package.then(() => packageArch('arm64'))
+      : packageArch('arm64');
+    await waitForLocalTasks([
+      x64Package.then(() => notarizeDmg('x64')),
+      arm64Package.then(() => notarizeDmg('arm64')),
+    ]);
+
+    rmSync(releaseDir, { recursive: true, force: true });
+    mkdirSync(releaseDir);
+    for (const arch of arches) {
+      const zip = `xopc-${npmVersion}-${arch}.zip`;
+      for (const file of [dmgName(arch), zip, `dependency-inventory-darwin-${arch}.json`]) {
+        renameSync(join(archDir(arch), file), join(releaseDir, file));
+      }
+      const appDir = arch === 'x64' ? 'mac' : 'mac-arm64';
+      renameSync(join(archDir(arch), appDir), join(releaseDir, appDir));
+    }
     runCommand(process.execPath, [
       'scripts/merge-macos-electron-latest-yml.mjs',
-      join(manifestTmp, 'latest-mac-x64.yml'),
-      join(root, 'dist/release/latest-mac.yml'),
-      join(root, 'dist/release/latest-mac.yml'),
+      join(archDir('x64'), 'latest-mac.yml'),
+      join(archDir('arm64'), 'latest-mac.yml'),
+      join(releaseDir, 'latest-mac.yml'),
     ], { cwd: root, env: buildEnv });
   } finally {
-    rmSync(manifestTmp, { recursive: true, force: true });
+    rmSync(packRoot, { recursive: true, force: true });
   }
 
-  console.log('--> Submitting x64 & arm64 DMGs for Apple notarization in parallel (direct network)...');
-  await Promise.all(['x64', 'arm64'].map(async (arch) => {
-    const dmg = join(root, `dist/release/xopc-${npmVersion}-${arch}.dmg`);
-    if (!existsSync(dmg)) throw new Error(`Missing built DMG: ${dmg}`);
-    runCommand('codesign', ['--verify', '--strict', dmg], { cwd: root, env: buildEnv });
-    await runAsyncCommand(process.execPath, [
-      'scripts/notarize-electron-artifact.mjs',
-      'submit',
-      dmg,
-      join(reportsDir, `xopc-notary-${arch}.json`),
-      '--wait',
-    ], { cwd: root, env: buildEnv });
-    await stapleWithRetry(dmg, buildEnv);
-  }));
+  runCommand(process.execPath, ['scripts/refresh-electron-mac-artifacts.mjs', releaseDir], { cwd: root, env: buildEnv });
 
-  runCommand(process.execPath, ['scripts/refresh-electron-mac-artifacts.mjs', 'dist/release'], { cwd: root, env: buildEnv });
-
-  for (const arch of ['x64', 'arm64']) {
-    const dmg = join(root, `dist/release/xopc-${npmVersion}-${arch}.dmg`);
+  for (const arch of arches) {
+    const dmg = join(releaseDir, dmgName(arch));
     const mountDir = mkdtempSync(join(tmpdir(), `xopc-local-verify-${arch}-`));
     try {
       runCommand('hdiutil', ['attach', dmg, '-readonly', '-nobrowse', '-mountpoint', mountDir, '-quiet'], { env: buildEnv });
@@ -516,7 +563,7 @@ async function prepareIos({ root, env, cacheDir, stageDir, sha, iosVersion, expl
   const iosDir = join(root, 'apps/mobile-ios');
   runCommand('swiftformat', ['XopcMobile', 'XopcMobileTests', 'XopcMobileUITests', '--lint'], { cwd: iosDir, env });
   runCommand('swiftlint', ['lint', '--strict', '--config', '.swiftlint.yml'], { cwd: iosDir, env });
-  runCommand('pnpm', ['run', 'mobile:ios:generate'], {
+  await runAsyncCommand('pnpm', ['run', 'mobile:ios:generate'], {
     cwd: root,
     env: { ...env, XOPC_IOS_XCFRAMEWORK: skipTests ? 'device' : 'arm64' },
   });
@@ -532,7 +579,7 @@ async function prepareIos({ root, env, cacheDir, stageDir, sha, iosVersion, expl
   if (!skipTests) {
     const sim = findAvailableIphoneSimulator(env);
     console.log(`--> Running XopcMobileTests on local simulator: ${sim.name} (${sim.udid})...`);
-    runCommand('xcodebuild', [
+    await runAsyncCommand('xcodebuild', [
       '-skipPackagePluginValidation',
       '-onlyUsePackageVersionsFromResolvedFile',
       '-clonedSourcePackagesDirPath', swiftPackagesDir,
@@ -557,7 +604,7 @@ async function prepareIos({ root, env, cacheDir, stageDir, sha, iosVersion, expl
     const exportOptionsJson = join(workDir, 'ExportOptions.json');
     const exportOptionsPlist = join(workDir, 'ExportOptions.plist');
 
-    runCommand('xcodebuild', [
+    await runAsyncCommand('xcodebuild', [
       '-skipPackagePluginValidation',
       '-onlyUsePackageVersionsFromResolvedFile',
       '-clonedSourcePackagesDirPath', swiftPackagesDir,
@@ -590,7 +637,7 @@ async function prepareIos({ root, env, cacheDir, stageDir, sha, iosVersion, expl
       manageAppVersionAndBuildNumber: false,
     }, null, 2));
     runCommand('plutil', ['-convert', 'xml1', '-o', exportOptionsPlist, exportOptionsJson], { env });
-    runCommand('xcodebuild', [
+    await runAsyncCommand('xcodebuild', [
       '-exportArchive',
       '-archivePath', archivePath,
       '-exportPath', exportPath,
@@ -642,12 +689,12 @@ async function publishMacosElectron({ root, env, stageDir, sha, npmVersion, rece
     );
   }
   console.log(`\n==> [macOS Electron] Uploading ${identity.files.length} verified assets to ${repo} release ${tag} (direct network)...`);
-  runCommand('bash', ['scripts/upload-electron-release-assets.sh', repo, tag, macStageDir], { cwd: root, env });
+  await runAsyncCommand('bash', ['scripts/upload-electron-release-assets.sh', repo, tag, macStageDir], { cwd: root, env });
 
   let homebrewUpdated = false;
   if (env.HOMEBREW_TAP_TOKEN) {
     console.log(`--> Updating Homebrew tap cask for ${tag}...`);
-    runCommand(process.execPath, ['scripts/update-homebrew-cask.mjs', '--tag', tag, '--release-dir', macStageDir, '--push'], {
+    await runAsyncCommand(process.execPath, ['scripts/update-homebrew-cask.mjs', '--tag', tag, '--release-dir', macStageDir, '--push'], {
       cwd: root,
       env,
     });
@@ -682,26 +729,24 @@ async function publishIos({ stageDir, env, sha, iosVersion, receiptPath }) {
     appleReceipt = await uploadTestFlight(readFileSync(ipaPath), identity, { env });
   } else if (env.APPLE_ID && env.APPLE_APP_SPECIFIC_PASSWORD) {
     method = 'altool';
-    const result = spawnSync('xcrun', [
-      'altool',
-      '--upload-app',
-      '--type', 'ios',
-      '-f', ipaPath,
-      '-u', env.APPLE_ID,
-      '-p', env.APPLE_APP_SPECIFIC_PASSWORD,
-      '--output-format', 'json',
-    ], { env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-    if (result.status !== 0) {
-      throw new Error(`xcrun altool upload failed:\n${redactSecrets(result.stderr || result.stdout, env)}`);
+    let output;
+    try {
+      const { stdout } = await execFileAsync('xcrun', [
+        'altool', '--upload-app', '--type', 'ios', '-f', ipaPath,
+        '-u', env.APPLE_ID, '-p', '@env:APPLE_APP_SPECIFIC_PASSWORD', '--output-format', 'json',
+      ], { env, maxBuffer: 16 * 1024 * 1024 });
+      output = stdout;
+    } catch (error) {
+      throw new Error(`xcrun altool upload failed:\n${redactSecrets(error.stderr || error.stdout || error.code, env)}`);
     }
     try {
-      appleReceipt = JSON.parse(result.stdout);
+      appleReceipt = JSON.parse(output);
       if (Array.isArray(appleReceipt?.['product-errors']) && appleReceipt['product-errors'].length > 0) {
         throw new Error(`altool reported product-errors: ${JSON.stringify(appleReceipt['product-errors'])}`);
       }
     } catch (error) {
       if (error instanceof Error && error.message.startsWith('altool reported product-errors:')) throw error;
-      appleReceipt = { rawOutput: redactSecrets(result.stdout, env).slice(0, 500) };
+      appleReceipt = { rawOutput: redactSecrets(output, env).slice(0, 500) };
     }
   } else {
     throw new Error(
@@ -857,8 +902,10 @@ async function main() {
   const runIos = !args.only || args.only === 'ios';
 
   if (args.prepare) {
+    if (runMacos) useInstalledMacIdentity(env);
+    const tasks = [];
     if (runIos) {
-      await prepareIos({
+      tasks.push(prepareIos({
         root,
         env,
         cacheDir,
@@ -867,20 +914,21 @@ async function main() {
         iosVersion,
         explicitBuildNumber: args['ios-build-number'],
         skipTests: Boolean(args['skip-ios-tests']),
-      });
+      }));
     }
     if (runMacos) {
-      await prepareMacosElectron({ root, env, cacheDir, stageDir, sha, npmVersion });
+      const prepare = () => prepareMacosElectron({ root, env, cacheDir, stageDir, sha, npmVersion });
+      const importsCertificate = env.CSC_LINK && !env.XOPC_ELECTRON_MAC_KEYCHAIN_IDENTITY;
+      tasks.push(importsCertificate && tasks[0] ? tasks[0].then(prepare, prepare) : prepare());
     }
+    await waitForLocalTasks(tasks);
   }
 
   if (args.publish) {
-    if (runIos) {
-      await publishIos({ stageDir, env, sha, iosVersion, receiptPath });
-    }
-    if (runMacos) {
-      await publishMacosElectron({ root, env, stageDir, sha, npmVersion, receiptPath });
-    }
+    const tasks = [];
+    if (runIos) tasks.push(publishIos({ stageDir, env, sha, iosVersion, receiptPath }));
+    if (runMacos) tasks.push(publishMacosElectron({ root, env, stageDir, sha, npmVersion, receiptPath }));
+    await waitForLocalTasks(tasks);
   }
 }
 
