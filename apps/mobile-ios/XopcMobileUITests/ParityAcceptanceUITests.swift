@@ -3702,10 +3702,10 @@ final class MobileLayoutParityUITests: XCTestCase {
             let add = app.buttons["capability-add-\(category)"]
             if category == "skills" {
                 XCTAssertTrue(add.exists)
-                XCTAssertGreaterThan(add.frame.midX, header.frame.midX)
+                XCTAssertGreaterThan(add.frame.minY, header.frame.maxY)
                 add.tap()
                 XCTAssertTrue(app.buttons["capability-row-sample"].waitForExistence(timeout: 5))
-                app.buttons["skill-mine"].tap()
+                app.buttons["secondary-search-back"].tap()
                 XCTAssertTrue(app.switches["skill-toggle-meeting-skill"].waitForExistence(timeout: 5))
             }
             XCTAssertEqual(app.buttons["capability-chat-setup-\(category)"].exists, category == "skills" || category == "agents")

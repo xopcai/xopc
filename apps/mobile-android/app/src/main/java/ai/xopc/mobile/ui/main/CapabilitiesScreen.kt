@@ -279,8 +279,12 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
     searchOpen = false
   }
 
-  BackHandler(enabled = category != CapabilityCategory.Devices && (searchOpen || query.isNotBlank())) {
-    closeSearch()
+  BackHandler(enabled = category != CapabilityCategory.Devices && (searchOpen || query.isNotBlank() || (skills && market))) {
+    if (searchOpen || query.isNotBlank()) closeSearch()
+    else if (skills && market) {
+      closeSearch()
+      market = false
+    }
   }
 
   LaunchedEffect(deviceScope, category) {
@@ -294,9 +298,13 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
         backTag = "capability-back",
         onBack = {
           if (category != CapabilityCategory.Devices && (searchOpen || query.isNotBlank())) closeSearch()
+          else if (skills && market) {
+            closeSearch()
+            market = false
+          }
           else onExit()
         },
-        title = stringResource(category.title),
+        title = stringResource(if (skills && market) R.string.skill_market_tab else category.title),
       )
     },
   ) { headerTopPadding ->
@@ -534,7 +542,7 @@ private fun SkillLibrary(
   var pending by remember(market) { mutableStateOf(market) }
   var error by remember(market) { mutableStateOf(false) }
   var saving by remember { mutableStateOf(false) }
-  var undo by remember { mutableStateOf<CapabilityItem?>(null) }
+  var undo by remember(market) { mutableStateOf<CapabilityItem?>(null) }
   val latestPanel by rememberUpdatedState(onPanel)
   LaunchedEffect(market, filter, page, query, retry, revision, title) {
     list.scrollToItem(0)
@@ -589,12 +597,6 @@ private fun SkillLibrary(
   }
   Box(modifier) {
     Column(Modifier.fillMaxSize()) {
-      SegmentedTabs(
-        options = listOf(SegmentOption(false, stringResource(R.string.skill_mine), "skill-mine"),
-          SegmentOption(true, title, "capability-add-skills")),
-        selected = market, onSelect = { if (market != it) onSelect(it, false) },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-      )
       if (!expanded && query.isNotBlank()) ActiveSearchChip(
         query = query,
         onEdit = onExpand,
@@ -612,7 +614,8 @@ private fun SkillLibrary(
       XopcPullToRefreshBox(isRefreshing = !market && loading && catalog != null,
         onRefresh = { if (market) retry++ else onRefresh() }, modifier = Modifier.weight(1f)) {
         LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("capability-catalog-skills"),
-          contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = if (undo != null) 144.dp else 84.dp)) {
+          contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = if (undo != null) 144.dp else 84.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp)) {
           if (busy) item { CapabilityListSkeleton() }
           if (!busy && (broken || market && result?.incomplete == true)) item {
             XopcInlineBanner(message = stringResource(if (broken) R.string.capability_load_failed else R.string.capability_partial),
@@ -678,7 +681,33 @@ private fun SkillLibrary(
         shape = CircleShape,
         color = floatingPillSurfaceColor(colors),
       ) {
-        Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
+        Row(
+          Modifier.padding(4.dp),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          if (!market) {
+            TextButton(
+              onClick = { onSelect(true, false) },
+              modifier = Modifier
+                .height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp)
+                .testTag("capability-add-skills"),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+              colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface),
+            ) {
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                ActionIcon(R.drawable.action_capabilities, size = 17.dp)
+                Text(
+                  title,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
           DockCreateButton(stringResource(R.string.skill_create), "capability-chat-setup-skills") {
             onCollapse()
             onCreate(prompt)

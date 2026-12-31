@@ -247,11 +247,21 @@ struct CapabilitiesView: View {
                 )
             }
         }
-        .mobileSearchBack(category != .devices && (searchOpen || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) {
-            searchOpen = false
-            query = ""
+        .mobileSearchBack(
+            category != .devices && (
+                searchOpen ||
+                    !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                    (category == .skills && market)
+            )
+        ) {
+            if searchOpen || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                searchOpen = false
+                query = ""
+            } else if category == .skills, market {
+                selectSkills(false)
+            }
         }
-        .mobilePageTitle(Text(category.title))
+        .mobilePageTitle(category == .skills && market ? Text("skill_market_tab") : Text(category.title))
         .onAppear { load() }
         .onChange(of: locale.identifier) { reloadCatalog() }
         .onChange(of: configuration) { reloadCatalog() }
@@ -647,8 +657,27 @@ private extension CapabilitiesView {
                 onSubmit: { searchOpen = false }, onCollapse: collapseSearchKeepingFilter,
                 onClose: { searchOpen = false; query = "" }
             ) {
-                DockCreateButton(title: "skill_create", action: startSetup)
-                    .padding(4).accessibilityIdentifier("capability-chat-setup-skills")
+                HStack(spacing: 4) {
+                    if !market {
+                        Button {
+                            selectSkills(true)
+                        } label: {
+                            Label("skill_market_tab", systemImage: "square.grid.2x2")
+                                .lineLimit(1)
+                                .foregroundStyle(mobileTheme.foreground)
+                                .padding(.horizontal, 12)
+                                .frame(height: MobileDockLayout.controlHeight - 8)
+                                .contentShape(.capsule)
+                        }
+                        .accessibilityIdentifier("capability-add-skills")
+                    }
+                    DockCreateButton(title: "skill_create", action: startSetup)
+                        .accessibilityIdentifier("capability-chat-setup-skills")
+                }
+                .buttonStyle(.plain)
+                .font(.subheadline.weight(.semibold))
+                .padding(4)
+                .frame(height: MobileDockLayout.controlHeight)
             }
         }
     }
@@ -656,6 +685,7 @@ private extension CapabilitiesView {
     func selectSkills(_ store: Bool, keepQuery: Bool = false) {
         guard market != store else { return }
         searchOpen = false
+        undoSkill = nil
         if !keepQuery {
             query = ""
         }
@@ -672,11 +702,6 @@ private extension CapabilitiesView {
 
     var skillLibrary: some View {
         VStack(spacing: 8) {
-            SegmentedTabs(options: [
-                SegmentOption(id: false, title: "skill_mine", accessibilityID: "skill-mine"),
-                SegmentOption(id: true, title: "skill_market_tab", accessibilityID: "capability-add-skills")
-            ], selected: market, label: "capability_skills") { selectSkills($0) }
-                .padding(.horizontal, 18)
             if !searchOpen, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 HStack {
                     ActiveSearchChip(
@@ -706,6 +731,7 @@ private extension CapabilitiesView {
                     skillContent
                 }
                 .padding(.horizontal, 18)
+                .padding(.top, 4)
                 .padding(.bottom, 16)
             }
             .id(marketKey)
@@ -1130,7 +1156,7 @@ struct CapabilitySettingsPanel<Icon: View>: View {
         .padding(.vertical, 12)
         .background(theme.canvas)
         .overlay(alignment: .bottom) {
-            if isSubmitting && !hasFooter {
+            if isSubmitting, !hasFooter {
                 MobileSubmittingHairline()
             }
         }

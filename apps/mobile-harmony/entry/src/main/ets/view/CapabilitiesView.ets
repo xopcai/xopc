@@ -32,7 +32,7 @@ import {
   XopcUndoBar,
 } from './MobileComponents';
 import { loadSkillStore, setSkillEnabled, SkillCategory, SkillStorePage } from '../repository/skillLibrary';
-import { XopcSegmentedTabs } from './SegmentedTabs';
+import { SEGMENTED_PAGE_TAP_SLOP_VP } from './SegmentedTabs';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 
 const categories: string[] = ['skills', 'connections', 'devices', 'agents', 'channels'];
@@ -106,6 +106,10 @@ export struct XopcCapabilitiesView {
   private handleBack(): boolean {
     if (this.supportsSearch && (this.searchOpen || this.query.trim().length > 0)) {
       this.closeSearch();
+      return true;
+    }
+    if (this.category === 'skills' && this.market) {
+      this.selectMarket(false);
       return true;
     }
     return false;
@@ -372,7 +376,7 @@ export struct XopcCapabilitiesView {
   @Builder
   header() {
     XopcPageHeader({
-      heading: this.title(this.category),
+      heading: this.category === 'skills' && this.market ? $r('app.string.skill_market_tab') : this.title(this.category),
       showStaticTitle: true,
       backVisible: true,
       backId: 'capability-back',
@@ -462,6 +466,8 @@ export struct XopcCapabilitiesView {
   private selectMarket(market: boolean, keepQuery: boolean = false): void {
     if (market === this.market) return;
     this.collapseSearch();
+    clearTimeout(this.undoTimer);
+    this.undoSkill = undefined;
     this.market = market;
     if (!keepQuery) this.query = '';
     this.marketFilter = '';
@@ -557,8 +563,23 @@ export struct XopcCapabilitiesView {
 
   @Builder
   private capabilityDockAction() {
-    Row() {
+    Row({ space: 4 }) {
       if (this.category === 'skills') {
+        if (!this.market) {
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.square_grid_2x2')).fontSize(17).fontColor([this.colors.secondary])
+              Text($r('app.string.skill_market_tab')).fontSize(14).fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }.justifyContent(FlexAlign.Center)
+          }.id('cap-native-open-skills').height(ROOT_DOCK_CONTROL_HEIGHT_VP - 8).padding({ left: 12, right: 12 })
+            .borderRadius(20).backgroundColor(Color.Transparent)
+            .clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.skill_market_tab'))
+            .onClick((): void => {
+              this.selectMarket(true);
+            }, SEGMENTED_PAGE_TAP_SLOP_VP)
+        }
         XopcDockCreateButton({
           label: $r('app.string.skill_create'),
           accessibleLabel: $r('app.string.skill_create'),
@@ -600,14 +621,6 @@ export struct XopcCapabilitiesView {
   @Builder
   private skillLibrary() {
     Column({ space: 8 }) {
-      XopcSegmentedTabs({
-        options: [
-          { key: 'mine', label: $r('app.string.skill_mine'), testId: 'skill-mine' },
-          { key: 'market', label: $r('app.string.skill_market_tab'), testId: 'cap-native-open-skills' },
-        ],
-        selectedKey: this.market ? 'market' : 'mine',
-        onSelect: (key: string): void => { this.selectMarket(key === 'market'); },
-      })
       if (!this.searchOpen && this.query.trim()) {
         Row() {
           XopcActiveSearchChip({
@@ -683,7 +696,7 @@ export struct XopcCapabilitiesView {
             }
           }
         }
-      }.width('100%').layoutWeight(1).contentEndOffset(this.undoSkill ? 12 : 78).scrollBar(BarState.Off)
+      }.width('100%').layoutWeight(1).contentStartOffset(4).contentEndOffset(this.undoSkill ? 12 : 78).scrollBar(BarState.Off)
       if (this.undoSkill) {
         Column() {
           XopcUndoBar({

@@ -2319,13 +2319,13 @@ class MainScreenTest {
       }
       if (kind == "skills") {
         val setup = composeTestRule.onNodeWithTag("capability-add-$kind").assertIsDisplayed()
-        assertTrue(setup.fetchSemanticsNode().boundsInRoot.right >=
+        assertTrue(setup.fetchSemanticsNode().boundsInRoot.top >
           composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.capability_skills))
-            .fetchSemanticsNode().boundsInRoot.right)
+            .fetchSemanticsNode().boundsInRoot.bottom)
         setup.performClick()
         composeTestRule.onNodeWithText("Meetings").performClick()
         composeTestRule.onNodeWithTag("capability-row-sample").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("skill-mine").performClick()
+        composeTestRule.onNodeWithTag("capability-back").performClick()
         composeTestRule.onNodeWithTag("skill-toggle-skills").assertIsDisplayed()
       }
       if (kind == "connections") {
