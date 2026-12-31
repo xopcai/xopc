@@ -78,6 +78,255 @@ function readLatestTurnOutcome(
   };
 }
 
+export type MessageExcerptBudget = {
+  headChars: number;
+  tailChars: number;
+  maxHeadings: number;
+  maxOutlineChars: number;
+};
+
+// Recency-decayed budgets: latest turn gets the lion's share (weighted toward the tail for
+// conclusions and next-step offers); earlier turns shrink progressively into compact context.
+export const MESSAGE_EXCERPT_BUDGETS: ReadonlyArray<{
+  user: MessageExcerptBudget;
+  assistant: MessageExcerptBudget;
+}> = [
+  {
+    user: { headChars: 600, tailChars: 600, maxHeadings: 0, maxOutlineChars: 0 },
+    assistant: { headChars: 650, tailChars: 1550, maxHeadings: 8, maxOutlineChars: 260 },
+  },
+  {
+    user: { headChars: 350, tailChars: 250, maxHeadings: 0, maxOutlineChars: 0 },
+    assistant: { headChars: 350, tailChars: 500, maxHeadings: 4, maxOutlineChars: 140 },
+  },
+  {
+    user: { headChars: 200, tailChars: 150, maxHeadings: 0, maxOutlineChars: 0 },
+    assistant: { headChars: 200, tailChars: 250, maxHeadings: 0, maxOutlineChars: 0 },
+  },
+];
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+function isSentenceEnd(text: string, index: number): boolean {
+  const ch = text[index];
+  if (ch === '。' || ch === '！' || ch === '？') return true;
+  if (ch === '.' || ch === '!' || ch === '?') {
+    const next = text[index + 1];
+    return !next || /[\s"'”’」』）)\]]/u.test(next);
+  }
+  return false;
+}
+
+function skipClosingPunctuation(text: string, start: number, limit: number): number {
+  let pos = start;
+  while (pos < limit && /["'”’」』）)\]*_`]/u.test(text[pos]!)) pos++;
+  return pos;
+}
+
+function findHeadCut(text: string, target: number): number {
+  const minCut = Math.floor(target * 0.55);
+
+  const paraBreak = text.lastIndexOf('\n\n', target);
+  if (paraBreak >= minCut) return pullBackDanglingHeadTail(text, paraBreak, Math.floor(target * 0.3));
+
+  const lineBreak = text.lastIndexOf('\n', target);
+  if (lineBreak >= minCut) return pullBackDanglingHeadTail(text, lineBreak, Math.floor(target * 0.3));
+
+  for (let i = target - 1; i >= minCut; i--) {
+    if (isSentenceEnd(text, i)) {
+      return skipClosingPunctuation(text, i + 1, Math.min(text.length, target + 4));
+    }
+  }
+
+  for (let i = target - 1; i >= minCut; i--) {
+    if (/[，、；,;:\s]/u.test(text[i]!)) return i + 1;
+  }
+
+  return target > 0 && isHighSurrogate(text.charCodeAt(target - 1)) ? target - 1 : target;
+}
+
+/**
+ * Avoid leaving an orphaned heading or horizontal rule at the end of `head` with no body below it;
+ * moving it into the omitted middle lets `extractMiddleHeadings` surface it in `Covered sections`.
+ */
+function pullBackDanglingHeadTail(text: string, cut: number, minRemaining: number): number {
+  let end = cut;
+  while (end > minRemaining) {
+    const trimmedEnd = text.slice(0, end).trimEnd().length;
+    if (trimmedEnd <= minRemaining) break;
+    const lineStart = text.lastIndexOf('\n', trimmedEnd - 1) + 1;
+    const lastLine = text.slice(lineStart, trimmedEnd).trim();
+    if (!/^(?:#{1,6}\s+\S|[-*_]{3,}$)/u.test(lastLine)) break;
+    const candidate = lineStart > 0 ? text.slice(0, lineStart).trimEnd().length : 0;
+    if (candidate < minRemaining) break;
+    end = candidate;
+  }
+  return end;
+}
+
+function findTailStart(text: string, tailChars: number, minStart: number): number {
+  const rawStart = Math.max(minStart, text.length - tailChars);
+  const maxStart = Math.min(text.length, rawStart + Math.floor(tailChars * 0.45));
+
+  // If rawStart already begins at a clean paragraph boundary, keep it as-is.
+  if (rawStart === 0 || text.slice(Math.max(0, rawStart - 2), rawStart) === '\n\n') {
+    let pos = rawStart;
+    while (pos < text.length && /\s/u.test(text[pos]!)) pos++;
+    return pos;
+  }
+
+  const paraBreak = text.indexOf('\n\n', rawStart);
+  if (paraBreak !== -1 && paraBreak <= maxStart) {
+    let pos = paraBreak + 2;
+    while (pos < text.length && /\s/u.test(text[pos]!)) pos++;
+    return pos;
+  }
+
+  const lineBreak = text.indexOf('\n', rawStart);
+  if (lineBreak !== -1 && lineBreak <= maxStart) {
+    let pos = lineBreak + 1;
+    while (pos < text.length && /\s/u.test(text[pos]!)) pos++;
+    return pos;
+  }
+
+  for (let i = rawStart; i < maxStart; i++) {
+    if (isSentenceEnd(text, i)) {
+      let pos = skipClosingPunctuation(text, i + 1, text.length);
+      while (pos < text.length && /\s/u.test(text[pos]!)) pos++;
+      return pos;
+    }
+  }
+
+  for (let i = rawStart; i < maxStart; i++) {
+    if (/[，、；,;\s]/u.test(text[i]!)) {
+      let pos = i + 1;
+      while (pos < text.length && /\s/u.test(text[pos]!)) pos++;
+      return pos;
+    }
+  }
+
+  return rawStart < text.length && isLowSurrogate(text.charCodeAt(rawStart)) ? rawStart + 1 : rawStart;
+}
+
+function cleanHeadingTitle(raw: string): string {
+  const cleaned = raw
+    .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
+    .replace(/~~|__/gu, '')
+    .replace(/[*`]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  if (cleaned.length <= 48) return cleaned;
+  let end = 47;
+  if (isHighSurrogate(cleaned.charCodeAt(end - 1))) end--;
+  return cleaned.slice(0, end).trimEnd() + '…';
+}
+
+function updateFenceState(line: string, currentFence: '`' | '~' | null): '`' | '~' | null {
+  const match = /^\s*(`{3,}|~{3,})/u.exec(line);
+  if (!match) return currentFence;
+  const ch = match[1]![0] as '`' | '~';
+  if (currentFence === null) return ch;
+  return currentFence === ch ? null : currentFence;
+}
+
+function extractMiddleHeadings(
+  fullText: string,
+  headEnd: number,
+  tailStart: number,
+  maxHeadings: number,
+  maxOutlineChars: number,
+): { shown: string[]; moreCount: number } {
+  if (maxHeadings <= 0 || maxOutlineChars <= 0) return { shown: [], moreCount: 0 };
+
+  let fence: '`' | '~' | null = null;
+  for (const line of fullText.slice(0, headEnd).split('\n')) {
+    fence = updateFenceState(line, fence);
+  }
+
+  // If headEnd landed mid-line, skip that partial leading fragment before scanning line-start headings.
+  let scanStart = headEnd;
+  if (scanStart > 0 && fullText[scanStart - 1] !== '\n') {
+    const nextNl = fullText.indexOf('\n', scanStart);
+    if (nextNl === -1 || nextNl >= tailStart) return { shown: [], moreCount: 0 };
+    scanStart = nextNl + 1;
+  }
+
+  // If tailStart landed mid-line, exclude that partial trailing fragment.
+  let scanEnd = tailStart;
+  if (scanEnd < fullText.length && fullText[scanEnd] !== '\n' && fullText[scanEnd - 1] !== '\n') {
+    const prevNl = fullText.lastIndexOf('\n', scanEnd - 1);
+    if (prevNl < scanStart) return { shown: [], moreCount: 0 };
+    scanEnd = prevNl;
+  }
+
+  const all: string[] = [];
+  const seen = new Set<string>();
+  for (const line of fullText.slice(scanStart, scanEnd).split('\n')) {
+    const nextFence = updateFenceState(line, fence);
+    if (nextFence !== fence) {
+      fence = nextFence;
+      continue;
+    }
+    if (fence !== null) continue;
+    const match = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/u.exec(line);
+    if (!match) continue;
+    const title = cleanHeadingTitle(match[1]!);
+    if (!title || seen.has(title)) continue;
+    seen.add(title);
+    all.push(title);
+  }
+
+  const shown: string[] = [];
+  let usedChars = 0;
+  for (const title of all) {
+    const addition = (shown.length > 0 ? 3 : 0) + title.length;
+    if (shown.length >= maxHeadings || (shown.length > 0 && usedChars + addition > maxOutlineChars)) break;
+    shown.push(title);
+    usedChars += addition;
+  }
+  return { shown, moreCount: Math.max(0, all.length - shown.length) };
+}
+
+export function excerptSuggestionMessage(
+  text: string,
+  role: 'user' | 'assistant',
+  turnAge: number,
+): string {
+  const tier = MESSAGE_EXCERPT_BUDGETS[Math.min(Math.max(turnAge, 0), MESSAGE_EXCERPT_BUDGETS.length - 1)]!;
+  const budget = tier[role];
+  const maxChars = budget.headChars + budget.tailChars;
+  if (text.length <= maxChars) return text;
+
+  const headEnd = findHeadCut(text, budget.headChars);
+  const tailStart = findTailStart(text, budget.tailChars, headEnd);
+  if (tailStart <= headEnd) return text;
+
+  const head = text.slice(0, headEnd).trimEnd();
+  const tail = text.slice(tailStart).trimStart();
+  const omittedChars = text.slice(headEnd, tailStart).trim().length;
+  if (!head || !tail || omittedChars === 0) return text;
+
+  const { shown, moreCount } = extractMiddleHeadings(
+    text,
+    headEnd,
+    tailStart,
+    budget.maxHeadings,
+    budget.maxOutlineChars,
+  );
+  const sectionsNote = shown.length > 0
+    ? `. Covered sections: ${shown.join(' / ')}${moreCount > 0 ? ` (+${moreCount} more)` : ''}`
+    : '';
+  const marker = `[... system preview omitted ${omittedChars} chars from middle; full message was delivered to user${sectionsNote} ...]`;
+  if (omittedChars <= marker.length) return text;
+  return `${head}\n\n${marker}\n\n${tail}`;
+}
+
 export function readSuggestionSnapshot(
   conversationId: string,
 ): SuggestionSnapshot | null {
@@ -130,12 +379,7 @@ export function readSuggestionSnapshot(
       const text = (typeof message.content === 'string' ? message.content : message.content
         .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')).trim();
       if (!text) return [];
-      if (index === 0 && message.role === 'assistant') {
-        // Preserve more of the tail on the latest reply so next-step recommendations and open questions stay intact.
-        return [{ role: message.role, text: text.length > 1600 ? text.slice(0, 500) + '…' + text.slice(-1099) : text }];
-      }
-      // Preserve final conclusions and questions at the end of long replies.
-      return [{ role: message.role, text: text.length > 1600 ? text.slice(0, 800) + '…' + text.slice(-799) : text }];
+      return [{ role: message.role, text: excerptSuggestionMessage(text, message.role, index) }];
     });
     if (pair.length !== 2 || pair[0].role !== 'user' || pair[1].role !== 'assistant') {
       if (index === 0) return null;
