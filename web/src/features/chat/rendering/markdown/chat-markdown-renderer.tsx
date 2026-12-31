@@ -212,12 +212,36 @@ const schema = { ...defaultSchema, attributes: { ...defaultSchema.attributes,
 } };
 const baseRehype = [rehypeChatLinks, [rehypeSanitize, schema], rehypeChatImageGroups] as NonNullable<BlockProps['rehypePlugins']>;
 const baseRehypeWithWorkspace = [rehypeChatLinks, [rehypeSanitize, schema], rehypeChatFileMentions, rehypeChatImageGroups] as NonNullable<BlockProps['rehypePlugins']>;
-const REMARK_PLUGINS_DEFAULT = [...Object.values(defaultRemarkPlugins), [remarkChatContent, { breaks: false }]] as NonNullable<BlockProps['remarkPlugins']>;
-const REMARK_PLUGINS_BREAKS = [...Object.values(defaultRemarkPlugins), [remarkChatContent, { breaks: true }]] as NonNullable<BlockProps['remarkPlugins']>;
+type RemarkPluggable = NonNullable<BlockProps['remarkPlugins']>[number];
+
+function disableSingleTilde(plugin: RemarkPluggable): RemarkPluggable {
+  if (Array.isArray(plugin)) {
+    const [fn, options, ...rest] = plugin;
+    return [
+      fn,
+      { ...(typeof options === 'object' && options !== null ? options : {}), singleTilde: false },
+      ...rest,
+    ] as RemarkPluggable;
+  }
+  return [plugin, { singleTilde: false }] as RemarkPluggable;
+}
+
+const BASE_REMARK_PLUGINS = Object.entries(defaultRemarkPlugins).map(([key, plugin]) =>
+  key === 'gfm' ? disableSingleTilde(plugin) : plugin,
+);
+const chatCjkRemarkPluginsAfter = cjk.remarkPluginsAfter.map(plugin => disableSingleTilde(plugin));
+const chatCjk = {
+  ...cjk,
+  remarkPluginsAfter: chatCjkRemarkPluginsAfter,
+  remarkPlugins: [...cjk.remarkPluginsBefore, ...chatCjkRemarkPluginsAfter],
+};
+const REMEND_OPTIONS = { singleTilde: false };
+const REMARK_PLUGINS_DEFAULT = [...BASE_REMARK_PLUGINS, [remarkChatContent, { breaks: false }]] as NonNullable<BlockProps['remarkPlugins']>;
+const REMARK_PLUGINS_BREAKS = [...BASE_REMARK_PLUGINS, [remarkChatContent, { breaks: true }]] as NonNullable<BlockProps['remarkPlugins']>;
 const STATIC_PLUGINS_PLAIN = {};
-const STATIC_PLUGINS_NO_MATH = { cjk };
+const STATIC_PLUGINS_NO_MATH = { cjk: chatCjk };
 const STATIC_PLUGINS_WITH_MATH = {
-  cjk,
+  cjk: chatCjk,
   math: {
     name: 'katex' as const,
     type: 'math' as const,
@@ -229,7 +253,7 @@ const STATIC_PLUGINS_MATH_NO_CJK = {
   math: STATIC_PLUGINS_WITH_MATH.math,
 };
 const STREAMING_PLUGINS_WITH_MATH = {
-  cjk,
+  cjk: chatCjk,
   math: {
     name: 'katex' as const,
     type: 'math' as const,
@@ -446,7 +470,7 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
           breaks ? 'markdown-breaks' : '', onWorkspaceFileOpen ? 'markdown-workspace-links' : '', className].filter(Boolean).join(' ');
   const renderMarkdown = (source: string, classes: string, key?: number) => (
     <Streamdown key={key} className={classes}
-          mode={mode} isAnimating={streaming} animated={false} parseIncompleteMarkdown={streaming}
+          mode={mode} isAnimating={streaming} animated={false} parseIncompleteMarkdown={streaming} remend={REMEND_OPTIONS}
           components={components} plugins={plugins} controls={false} BlockComponent={ChatBlock}
           parseMarkdownIntoBlocksFn={mode === 'static' ? STATIC_NOOP_BLOCKS : chatBlocks} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}
           urlTransform={defaultUrlTransform}>

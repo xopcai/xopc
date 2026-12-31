@@ -578,4 +578,34 @@ describe('React chat Markdown', () => {
     expect(container.querySelector('[role="status"]')).not.toBeNull();
   });
 
+  it('requires double tildes for strikethrough so single-tilde ranges and approximations stay literal', () => {
+    const renderFresh = (key: string, content: string, streaming = false) => act(() => root.render(
+      <StrictMode><MemoryRouter><ChatMarkdownRenderer key={key} content={content} streaming={streaming} /></MemoryRouter></StrictMode>,
+    ));
+    const cjkSample = '### 三、迁移执行步骤（预计 35~45 分钟，真正写入停服窗口仅 **~2~3 分钟**）\n\n对比 ~/.xopc/a 和 ~/.xopc/b，以及 ~~已废弃方案~~。';
+    for (const streaming of [false, true]) {
+      renderFresh(`cjk-${streaming}`, cjkSample, streaming);
+      expect(container.querySelector('h3 strong')?.textContent).toBe('~2~3 分钟');
+      expect(container.querySelector('h3 del')).toBeNull();
+      expect(container.textContent).toContain('预计 35~45 分钟');
+      expect(container.textContent).toContain('对比 ~/.xopc/a 和 ~/.xopc/b');
+      expect(container.querySelector('del')?.textContent).toBe('已废弃方案');
+    }
+
+    const asciiSample = 'Estimated 35~45 min, write downtime **~2~3 min**, ~~deprecated~~.';
+    renderFresh('ascii-static', asciiSample, false);
+    expect(container.querySelector('strong')?.textContent).toBe('~2~3 min');
+    expect(container.querySelectorAll('del')).toHaveLength(1);
+    expect(container.querySelector('del')?.textContent).toBe('deprecated');
+
+    // Mid-stream prefixes with single tildes must not flash strikethrough or escape bare URLs.
+    renderFresh('mid-tilde', '真正写入停服窗口仅 **~2~', true);
+    expect(container.querySelector('strong')?.textContent).toBe('~2~');
+    expect(container.querySelector('del')).toBeNull();
+
+    renderFresh('mid-url-del', '查看 https://example.com/a~b 与 ~~已废', true);
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('https://example.com/a~b');
+    expect(container.querySelector('del')?.textContent).toBe('已废');
+  });
+
 });

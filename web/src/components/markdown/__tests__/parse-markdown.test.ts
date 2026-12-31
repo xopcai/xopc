@@ -111,4 +111,15 @@ describe('parseMarkdown', () => {
   ])('preserves standard emphasis behavior for %s', (markdown, expected) => {
     expect(parseMarkdown(markdown)).toBe(expected);
   });
+
+  it('requires double tildes for strikethrough and preserves single-tilde ranges and paths', () => {
+    const html = parseMarkdown(
+      '### 三、迁移执行步骤（预计 35~45 分钟，真正写入停服窗口仅 **~2~3 分钟**）\n\n对比 ~/.xopc/a 和 ~/.xopc/b，以及 ~~已废弃~~。',
+    );
+    expect(html).toContain('<strong>~2~3 分钟</strong>');
+    expect(html).toContain('预计 35~45 分钟');
+    expect(html).toContain('对比 ~/.xopc/a 和 ~/.xopc/b');
+    expect(html).toContain('<del>已废弃</del>');
+    expect(html).not.toContain('<del>2</del>');
+  });
 });

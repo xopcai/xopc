@@ -1,4 +1,8 @@
-import { marked } from 'marked';
+import { Marked } from 'marked';
+
+import { doubleTildeStrikethroughExtension } from '@/components/markdown/double-tilde-del';
+
+const speakableMarkdown = new Marked(doubleTildeStrikethroughExtension);
 
 const CODE_FENCE_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~/g;
 const FIRST_CHUNK_LIMIT = 160;
@@ -25,7 +29,7 @@ export function buildSpeakableText(markdown: string): string {
   if (typeof DOMParser === 'undefined') {
     text = fallbackMarkdownToText(withoutCode);
   } else {
-    const html = marked.parse(withoutCode, { gfm: true, breaks: false }) as string;
+    const html = speakableMarkdown.parse(withoutCode, { gfm: true, breaks: false }) as string;
     const doc = new DOMParser().parseFromString(`<main>${html}</main>`, 'text/html');
     doc.querySelectorAll('pre, script, style').forEach((node) => node.remove());
     doc.querySelectorAll('img').forEach((image) => image.replaceWith(image.alt || ''));

@@ -40,4 +40,10 @@ describe('read aloud text', () => {
     expect(detectSpeechLanguage('这是一个中文回答。', 'en')).toBe('zh-CN');
     expect(detectSpeechLanguage('This is an English answer.', 'zh')).toBe('en-US');
   });
+
+  it('preserves single-tilde numeric ranges instead of turning ~2~3 into 23', () => {
+    const result = buildSpeakableText('迁移执行步骤（预计 35~45 分钟，真正写入停服窗口仅 **~2~3 分钟**）');
+    expect(result).toContain('35~45 分钟');
+    expect(result).toContain('~2~3 分钟');
+  });
 });

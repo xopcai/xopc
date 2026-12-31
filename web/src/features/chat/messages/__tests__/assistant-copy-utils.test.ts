@@ -23,4 +23,10 @@ describe('assistant copy presentation', () => {
     expect(getAssistantCopyMarkdown(visible)).toBe('**最终结果**');
     expect(getAssistantCopyPlainText(visible)).not.toContain('private thought');
   });
+
+  it('preserves single-tilde ranges when copying as plain text', () => {
+    const text = '迁移执行步骤（预计 35~45 分钟，真正写入停服窗口仅 **~2~3 分钟**）';
+    const blocks = [{ type: 'text' as const, text, presentation: 'answer' as const }];
+    expect(getAssistantCopyPlainText(blocks)).toBe('迁移执行步骤（预计 35~45 分钟，真正写入停服窗口仅 ~2~3 分钟）');
+  });
 });

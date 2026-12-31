@@ -13,6 +13,7 @@ import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
 
 import { appLinksExtension } from './app-links';
+import { doubleTildeStrikethroughExtension } from './double-tilde-del';
 
 hljs.registerLanguage('bash', bash);
 hljs.registerLanguage('css', css);
@@ -31,6 +32,7 @@ hljs.registerAliases(['sh', 'shell', 'zsh'], { languageName: 'bash' });
 function createMarkdownParser(renderChart?: (token: Tokens.Code) => string): Marked {
   return new Marked(
     appLinksExtension,
+    doubleTildeStrikethroughExtension,
     markedMath,
     markedHighlight({
       emptyLangClass: 'hljs',
