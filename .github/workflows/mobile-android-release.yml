@@ -245,6 +245,7 @@ jobs:
           files: release-assets/*
           generate_release_notes: true
           fail_on_unmatched_files: true
+          make_latest: false
           body: |
             Native Android release. Package: `ai.xopc.xopc`.
             Signed with the existing Production Android certificate. Data from the retired client is not migrated; pair again if needed.
