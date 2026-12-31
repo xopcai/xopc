@@ -311,6 +311,9 @@ export class GatewayService {
       this.realtime.broker.publish(`session:${conversationId}`, 'browser.live.updated', payload);
       this.realtime.broker.publish('sessions', 'browser.live.updated', payload);
     },
+    onTakeoverChanged: (conversationId, view) => {
+      this.publishBrowserInteractionEvent(conversationId, 'browser_takeover', view);
+    },
   });
   readonly realtime = new RealtimeRuntime(
     this.endpointTools,

@@ -7,8 +7,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   browserAssistance,
   getBrowserResumeInput,
+  pendingBrowserAssistanceDismissals,
   queueBrowserAssistance,
+  refreshBrowserAssistancePin,
   requireBrowserAssistance,
+  resolveBrowserAssistanceHardExpiresAt,
+  sweepExpiredBrowserAssistance,
+  toBrowserTakeoverView,
 } from '../assistance.js';
 import { SessionInputCoordinator } from '../../gateway/service/session-input-coordinator.js';
 import { transcriptRowsToClientHistory } from '../../session/client-history.js';
@@ -211,5 +216,40 @@ describe('browser assistance handback resume', () => {
     expect(executed[1]?.isBrowserResume).toBe(true);
     expect(executed[2]?.isBrowserResume).toBe(false);
     expect(executed[2]?.content).toBe('Follow-up question after browser task');
+  });
+
+  it('keeps takeover actionable past soft pinDeadlineAt and expires it on hard-expiry sweep', () => {
+    const conversation = setupDb();
+    const wait = requireBrowserAssistance(conversation.key, 'origin-run-expire', 'tc-expire', {
+      browserSessionId: 'pw-expire',
+      reason: 'Confirm action in browser',
+      url: 'https://console.example.test/rules',
+      title: 'Console',
+    });
+
+    const hardExpiresAt = resolveBrowserAssistanceHardExpiresAt(wait);
+    expect(wait.pinDeadlineAt).toBeDefined();
+    expect(hardExpiresAt).toBeGreaterThan(wait.pinDeadlineAt!);
+
+    // Past soft pinDeadlineAt but before hardExpiresAt: still actionable in takeover view.
+    const afterPinView = toBrowserTakeoverView(wait, wait.pinDeadlineAt! + 1_000);
+    expect(afterPinView.phase).toBe('pending');
+    expect(afterPinView.expiresAt).toBe(hardExpiresAt);
+
+    // Refreshing pin extends pinDeadlineAt but never beyond hardExpiresAt.
+    const refreshed = refreshBrowserAssistancePin(conversation.key, wait.id, hardExpiresAt - 1_000);
+    expect(refreshed?.pinDeadlineAt).toBe(hardExpiresAt);
+
+    // Sweep before hardExpiresAt does nothing.
+    expect(sweepExpiredBrowserAssistance(hardExpiresAt - 1)).toEqual([]);
+    expect(browserAssistance(conversation.key)?.status).toBe('open');
+
+    // Sweep at hardExpiresAt cancels the wait and records a dismissal intent.
+    const expired = sweepExpiredBrowserAssistance(hardExpiresAt);
+    expect(expired).toHaveLength(1);
+    expect(expired[0]?.id).toBe(wait.id);
+    expect(expired[0]?.status).toBe('cancelled');
+    expect(toBrowserTakeoverView(expired[0]!, hardExpiresAt).phase).toBe('expired');
+    expect(pendingBrowserAssistanceDismissals().some(([id]) => id === wait.id)).toBe(true);
   });
 });

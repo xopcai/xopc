@@ -45,8 +45,10 @@ export interface BrowserAssistance {
   version: number;
   createdAt: number;
   updatedAt?: number;
-  /** Soft pin deadline until which Cloud Cell refuses idle quiesce while waiting for human takeover. */
+  /** Soft pin deadline until which the live browser session stays pinned while waiting for human takeover. */
   pinDeadlineAt?: number;
+  /** Hard expiry timestamp after which an unhandled open wait is automatically cancelled. */
+  hardExpiresAt?: number;
   status: 'open' | 'queued' | 'resuming' | 'completed' | 'cancelled';
   queuedInputId?: string;
   taskRunId?: string;
@@ -54,11 +56,27 @@ export interface BrowserAssistance {
 }
 
 const DEFAULT_ASSISTANCE_PIN_TTL_MS = 10 * 60_000;
+const DEFAULT_ASSISTANCE_HARD_TTL_MS = 2 * 60 * 60_000;
 
 export function resolveBrowserAssistancePinTtlMs(env: NodeJS.ProcessEnv = process.env): number {
   const raw = Number(env.XOPC_BROWSER_ASSISTANCE_PIN_TTL_MS);
   if (Number.isFinite(raw) && raw >= 60_000 && raw <= 60 * 60_000) return Math.floor(raw);
   return DEFAULT_ASSISTANCE_PIN_TTL_MS;
+}
+
+export function resolveBrowserAssistanceHardTtlMs(env: NodeJS.ProcessEnv = process.env): number {
+  const pinTtlMs = resolveBrowserAssistancePinTtlMs(env);
+  const raw = Number(env.XOPC_BROWSER_ASSISTANCE_HARD_TTL_MS);
+  if (Number.isFinite(raw) && raw >= 5 * 60_000 && raw <= 24 * 60 * 60_000) {
+    return Math.max(pinTtlMs, Math.floor(raw));
+  }
+  return Math.max(pinTtlMs, DEFAULT_ASSISTANCE_HARD_TTL_MS);
+}
+
+export function resolveBrowserAssistanceHardExpiresAt(
+  wait: Pick<BrowserAssistance, 'createdAt' | 'hardExpiresAt'>,
+): number {
+  return wait.hardExpiresAt ?? (wait.createdAt + resolveBrowserAssistanceHardTtlMs());
 }
 
 export class BrowserAssistanceError extends Error {
@@ -99,6 +117,8 @@ export function rebindBrowserAssistanceSession(
     const wait = browserAssistance(conversationId);
     if (!wait || wait.id !== waitId || wait.status !== 'open') return undefined;
     const now = Date.now();
+    const hardExpiresAt = resolveBrowserAssistanceHardExpiresAt(wait);
+    if (now >= hardExpiresAt) return undefined;
     const next: BrowserAssistance = {
       ...wait,
       checkpoint: {
@@ -107,7 +127,9 @@ export function rebindBrowserAssistanceSession(
         ...(updates?.url ? { url: updates.url } : {}),
         ...(updates?.title ? { title: updates.title } : {}),
       },
-      pinDeadlineAt: now + (updates?.pinTtlMs ?? resolveBrowserAssistancePinTtlMs()),
+      pinDeadlineAt: Math.min(now + (updates?.pinTtlMs ?? resolveBrowserAssistancePinTtlMs()), hardExpiresAt),
+      hardExpiresAt,
+      updatedAt: Math.max(now, (wait.updatedAt ?? wait.createdAt) + 1),
       version: wait.version + 1,
     };
     waits.set(conversationId, next);
@@ -144,7 +166,7 @@ export function toBrowserTakeoverView(wait: BrowserAssistance, nowMs = Date.now(
       : wait.checkpoint.category === 'payment' ? 'payment'
         : wait.checkpoint.category === 'login' || wait.checkpoint.category === 'mfa' ? 'login'
           : 'other');
-  const expiresAt = wait.pinDeadlineAt ?? (wait.createdAt + resolveBrowserAssistancePinTtlMs());
+  const expiresAt = resolveBrowserAssistanceHardExpiresAt(wait);
   let phase: BrowserTakeoverPhase;
   if (wait.status === 'completed' || wait.status === 'queued' || wait.status === 'resuming') {
     phase = 'completed';
@@ -177,6 +199,103 @@ export function toBrowserTakeoverView(wait: BrowserAssistance, nowMs = Date.now(
     createdAt: wait.createdAt,
     updatedAt: wait.updatedAt ?? wait.createdAt,
   };
+}
+
+export function refreshBrowserAssistancePin(
+  conversationId: string,
+  assistanceId?: string,
+  nowMs = Date.now(),
+): BrowserAssistance | undefined {
+  if (!isXopcDatabaseOpen()) return undefined;
+  return runSqliteWriteTransaction(() => {
+    const wait = browserAssistance(conversationId);
+    if (!wait || wait.status !== 'open' || (assistanceId && wait.id !== assistanceId)) return undefined;
+    const hardExpiresAt = resolveBrowserAssistanceHardExpiresAt(wait);
+    if (nowMs >= hardExpiresAt) return undefined;
+    const nextPinDeadlineAt = Math.min(nowMs + resolveBrowserAssistancePinTtlMs(), hardExpiresAt);
+    if (wait.pinDeadlineAt !== undefined && wait.pinDeadlineAt >= nextPinDeadlineAt) return wait;
+    const next: BrowserAssistance = {
+      ...wait,
+      pinDeadlineAt: nextPinDeadlineAt,
+      hardExpiresAt,
+      updatedAt: Math.max(nowMs, (wait.updatedAt ?? wait.createdAt) + 1),
+    };
+    waits.set(conversationId, next);
+    return next;
+  });
+}
+
+function finalizeExpiredTaskRun(wait: BrowserAssistance): void {
+  if (!wait.taskRunId) return;
+  const runs = new TaskRunRepository();
+  const run = runs.get(wait.taskRunId);
+  if (!run || !['queued', 'running', 'waiting', 'verifying'].includes(run.status)) return;
+  for (const item of runs.listActiveWaits(run.taskId)) {
+    if (item.condition.browserAssistanceId === wait.id) {
+      runs.resolveWait({ waitId: item.id, actor: { kind: 'system' }, resolution: { expired: true } });
+    }
+  }
+  runs.finalize({
+    runId: run.id,
+    expectedVersion: run.version,
+    actor: { kind: 'system' },
+    terminalCode: 'browser_assistance_expired',
+    receipt: {
+      status: 'cancelled',
+      summary: 'Browser assistance timed out',
+      changes: [],
+      evidence: [],
+      verification: { status: 'unverified', checks: [] },
+      remainingWork: [],
+      needsUser: false,
+      completionVerdict: 'not_achieved',
+    },
+  });
+}
+
+function expireOpenWaitInTransaction(wait: BrowserAssistance, nowMs: number): BrowserAssistance {
+  stagedVaultSaves.clear(wait.conversationId);
+  finalizeExpiredTaskRun(wait);
+  dismissalIntents.set(wait.id, { waitId: wait.id, conversationId: wait.conversationId, settledAt: nowMs });
+  const next: BrowserAssistance = {
+    ...wait,
+    status: 'cancelled',
+    updatedAt: Math.max(nowMs, (wait.updatedAt ?? wait.createdAt) + 1),
+    version: wait.version + 1,
+  };
+  waits.set(wait.conversationId, next);
+  return next;
+}
+
+export function expireBrowserAssistanceIfNeeded(
+  conversationId: string,
+  nowMs = Date.now(),
+): BrowserAssistance | undefined {
+  if (!isXopcDatabaseOpen()) return undefined;
+  return runSqliteWriteTransaction(() => {
+    const wait = browserAssistance(conversationId);
+    if (!wait || wait.status !== 'open') return undefined;
+    if (nowMs < resolveBrowserAssistanceHardExpiresAt(wait)) return undefined;
+    return expireOpenWaitInTransaction(wait, nowMs);
+  });
+}
+
+export function sweepExpiredBrowserAssistance(
+  nowMs = Date.now(),
+  shouldSkip?: (conversationId: string) => boolean,
+): BrowserAssistance[] {
+  if (!isXopcDatabaseOpen()) return [];
+  const expired: BrowserAssistance[] = [];
+  runSqliteWriteTransaction(() => {
+    for (const wait of [...waits.values()]) {
+      if (wait.status !== 'open') continue;
+      if (shouldSkip?.(wait.conversationId)) continue;
+      if (browserAssistance(wait.conversationId)?.id !== wait.id) continue;
+      if (nowMs < resolveBrowserAssistanceHardExpiresAt(wait)) continue;
+      expired.push(expireOpenWaitInTransaction(wait, nowMs));
+    }
+  });
+  return expired;
 }
 
 export function updateBrowserAssistancePhase(
@@ -255,6 +374,7 @@ export function requireBrowserAssistance(
       createdAt: now,
       updatedAt: now,
       pinDeadlineAt: now + resolveBrowserAssistancePinTtlMs(),
+      hardExpiresAt: now + resolveBrowserAssistanceHardTtlMs(),
       taskRunId: origin?.taskRunId,
       objectiveInputId: current?.queuedInputId === origin?.id ? current?.objectiveInputId : origin?.id,
     };
@@ -420,6 +540,7 @@ export function finishBrowserAssistance(input: SessionInput, outcome: BrowserAss
       id: randomUUID(),
       queuedInputId: undefined,
       pinDeadlineAt: now + resolveBrowserAssistancePinTtlMs(),
+      hardExpiresAt: now + resolveBrowserAssistanceHardTtlMs(),
       version: wait.version + 1,
     };
     markTaskWaiting(next);
@@ -450,6 +571,7 @@ export function reconcileBrowserAssistance(): string[] {
           queuedInputId: undefined,
           id: randomUUID(),
           pinDeadlineAt: now + resolveBrowserAssistancePinTtlMs(),
+          hardExpiresAt: now + resolveBrowserAssistanceHardTtlMs(),
           version: wait.version + 1,
         };
         markTaskWaiting(next);

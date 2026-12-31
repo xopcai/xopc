@@ -12,6 +12,8 @@ import {
 import {
   browserAssistance,
   BrowserAssistanceError,
+  expireBrowserAssistanceIfNeeded,
+  refreshBrowserAssistancePin,
   toBrowserTakeoverView,
   updateBrowserAssistancePhase,
 } from '../../../browser/assistance.js';
@@ -597,14 +599,50 @@ export function registerBrowserInteractionRoutes(authenticated: Hono, deps: Auth
       return c.json({ ok: false, code: 'TAKEOVER_CLOSED', error: 'This takeover request is no longer active.' }, 409);
     }
 
-    const updated = updateBrowserAssistancePhase(conversationId, assistanceId, 'controlling') ?? wait;
+    const expired = expireBrowserAssistanceIfNeeded(conversationId);
+    if (expired) {
+      const expiredView = toBrowserTakeoverView(expired);
+      publishTakeover(conversationId, expiredView);
+      return c.json({
+        ok: false,
+        code: 'TAKEOVER_EXPIRED',
+        error: 'This takeover request has expired.',
+        payload: { takeover: expiredView },
+      }, 409);
+    }
+
+    const principal = getGatewayPrincipal(c);
+    const actorKey = clientId ? `${principal.principalId}:${clientId}` : undefined;
+    let activeWait = wait;
+    if (
+      !activeWait.checkpoint.extensionTab
+      && typeof service.managedBrowserLive?.available === 'function'
+      && !service.managedBrowserLive.available(conversationId)
+      && typeof service.recoverManagedBrowserAssistance === 'function'
+    ) {
+      try {
+        await service.recoverManagedBrowserAssistance(conversationId, assistanceId, actorKey, principal.deviceId);
+        const latest = browserAssistance(conversationId);
+        if (!latest || latest.id !== assistanceId || latest.status !== 'open') {
+          return c.json({ ok: false, code: 'TAKEOVER_CLOSED', error: 'This takeover request is no longer active.' }, 409);
+        }
+        activeWait = latest;
+      } catch (error) {
+        if (error instanceof ManagedBrowserLiveError) {
+          return c.json({ ok: false, code: error.code, error: error.message }, error.status as 409);
+        }
+        throw error;
+      }
+    }
+
+    refreshBrowserAssistancePin(conversationId, assistanceId);
+    const updated = updateBrowserAssistancePhase(conversationId, assistanceId, 'controlling') ?? activeWait;
     const view = toBrowserTakeoverView(updated);
     publishTakeover(conversationId, view);
 
     let controlStatus: unknown;
-    if (autoAcquireControl && clientId && !wait.checkpoint.extensionTab) {
+    if (autoAcquireControl && clientId && !updated.checkpoint.extensionTab) {
       try {
-        const principal = getGatewayPrincipal(c);
         controlStatus = await service.managedBrowserLive.takeover(
           conversationId,
           {
@@ -613,7 +651,7 @@ export function registerBrowserInteractionRoutes(authenticated: Hono, deps: Auth
             deviceId: principal.deviceId,
             deviceName: principal.kind === 'device' ? 'Mobile' : 'xopc',
           },
-          wait.checkpoint.browserSessionId,
+          updated.checkpoint.browserSessionId,
           assistanceId,
         );
       } catch (error) {

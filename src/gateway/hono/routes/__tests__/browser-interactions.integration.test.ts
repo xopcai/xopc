@@ -11,6 +11,7 @@ import { finalizeBrowserAssistanceNotice } from '../../../../agent/embedded/turn
 import { createTurnExecutionState } from '../../../../agent/embedded/turn-tool-hooks.js';
 import { runWithEmbeddedExecutionSession } from '../../../../agent/embedded/execution-context.js';
 import { clearBrowserInputFormMemory } from '../../../../browser/input-forms.js';
+import { rebindBrowserAssistanceSession, requireBrowserAssistance } from '../../../../browser/assistance.js';
 import type { BrowserSessionManager } from '../../../../browser/engine/browser-session-manager.js';
 import { BrowserVaultService } from '../../../../browser/vault/browser-vault.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../../../storage/sqlite/connection.js';
@@ -137,6 +138,7 @@ describe('M2: browser_request_input, browser_takeover, Vault Items, and Gateway 
       app,
       conv,
       vault,
+      service,
       sessionManager,
       fillCalls,
       published,
@@ -533,5 +535,66 @@ describe('M2: browser_request_input, browser_takeover, Vault Items, and Gateway 
     releaseFill();
     const req1 = await req1Promise;
     expect(req1.status).toBe(200);
+  });
+
+  it('cold-recovers a reclaimed managed browser session on takeover /open and rejects hard-expired waits', async () => {
+    const f = setupFixture();
+    const wait = requireBrowserAssistance(f.conv.key, 'run-recover', 'tc-recover', {
+      browserSessionId: 'bsess-old',
+      category: 'confirmation',
+      reason: 'Confirm action in browser',
+      url: 'https://console.example.test/rules',
+      title: 'Console',
+    }, false);
+
+    const recoverMock = vi.fn(async () => {
+      rebindBrowserAssistanceSession(f.conv.key, wait.id, 'bsess-new', {
+        url: 'https://console.example.test/rules',
+        title: 'Console',
+      });
+      return { available: true, browserSessionId: 'bsess-new' };
+    });
+    (f.service.managedBrowserLive as unknown as { available: ReturnType<typeof vi.fn> }).available = vi.fn(() => false);
+    (f.service as unknown as { recoverManagedBrowserAssistance: typeof recoverMock }).recoverManagedBrowserAssistance = recoverMock;
+
+    const openRes = await f.app.request(`/api/browser/takeover/${wait.id}/open`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversationId: f.conv.key, clientId: 'web-1', autoAcquireControl: true }),
+    });
+    expect(openRes.status).toBe(200);
+    expect(recoverMock).toHaveBeenCalledTimes(1);
+    const openJson = (await openRes.json()) as { payload: { takeover: { phase: string; browserSessionId: string } } };
+    expect(openJson.payload.takeover.phase).toBe('controlling');
+    expect(openJson.payload.takeover.browserSessionId).toBe('bsess-new');
+    expect(f.service.managedBrowserLive.takeover).toHaveBeenCalledWith(
+      f.conv.key,
+      expect.objectContaining({ actorKey: expect.stringContaining(':web-1') }),
+      'bsess-new',
+      wait.id,
+    );
+
+    // Hard-expired takeover returns 409 TAKEOVER_EXPIRED and broadcasts phase='expired'.
+    const expiredWait = requireBrowserAssistance(f.conv.key, 'run-expired', 'tc-expired', {
+      browserSessionId: 'bsess-exp',
+      category: 'login',
+      reason: 'Sign in',
+      url: 'https://console.example.test/login',
+    }, false);
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue((expiredWait.hardExpiresAt ?? (expiredWait.createdAt + 2 * 60 * 60_000)) + 5_000);
+    try {
+      const expRes = await f.app.request(`/api/browser/takeover/${expiredWait.id}/open`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: f.conv.key, clientId: 'web-1' }),
+      });
+      expect(expRes.status).toBe(409);
+      const expJson = (await expRes.json()) as { code: string; payload: { takeover: { phase: string } } };
+      expect(expJson.code).toBe('TAKEOVER_EXPIRED');
+      expect(expJson.payload.takeover.phase).toBe('expired');
+      expect(f.published.some((e) => e.event === 'browser_takeover' && (e.payload as { assistanceId?: string; phase?: string }).assistanceId === expiredWait.id && (e.payload as { phase?: string }).phase === 'expired')).toBe(true);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

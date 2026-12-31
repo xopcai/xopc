@@ -8,7 +8,11 @@ import type {
   ManagedViewportPreset,
   RemoteFocusInfo,
 } from '@xopcai/browser-control-contract';
-import { browserVaultOrigin, type BrowserActivityDriver } from '@xopcai/gateway-contract';
+import {
+  browserVaultOrigin,
+  type BrowserActivityDriver,
+  type BrowserTakeoverView,
+} from '@xopcai/gateway-contract';
 import {
   BROWSER_PREVIEW_LEASE_MS,
   type BrowserPreviewQuality,
@@ -25,7 +29,14 @@ import {
   saveBrowserOutcomeThumbnail,
 } from './browser-outcome.js';
 import { activeBrowserApproval, cancelBrowserApproval, getBrowserApprovalRect } from './browser-approval.js';
-import { browserAssistance, cancelBrowserAssistance, type BrowserAssistanceCheckpoint } from './assistance.js';
+import {
+  browserAssistance,
+  cancelBrowserAssistance,
+  refreshBrowserAssistancePin,
+  sweepExpiredBrowserAssistance,
+  toBrowserTakeoverView,
+  type BrowserAssistanceCheckpoint,
+} from './assistance.js';
 import type { BrowserAssistanceCategory, BrowserLoginFormHints } from './takeover-detection.js';
 import type {
   BrowserInteractiveInput,
@@ -42,6 +53,7 @@ const log = createLogger('ManagedBrowserLive');
 export const MANAGED_BROWSER_CONTROL_LEASE_MS = 10_000;
 export const MANAGED_BROWSER_BACKGROUND_GRACE_MS = 60_000;
 const SCREENCAST_IDLE_STOP_MS = 15_000;
+const ASSISTANCE_HARD_EXPIRY_SWEEP_INTERVAL_MS = 15_000;
 const MAX_PENDING_INPUTS = 32;
 const MAX_WEBRTC_VIEWERS_PER_CONVERSATION = 2;
 
@@ -217,6 +229,7 @@ interface ManagedLiveEntry {
   lastCleanFrame?: Uint8Array;
   lastCleanFrameAt?: number;
   lastResolvedHintUrl?: string;
+  pinReleasedForWaitId?: string;
   frameWaiters: Set<FrameWaiter>;
   webrtcViewers: Map<string, WebRtcViewerSession>;
   inputQueue: Promise<unknown>;
@@ -241,6 +254,7 @@ export interface ManagedBrowserLiveRuntimeDeps {
   resumeBrowserAssistance: (conversationId: string, waitId: string) => void;
   abortRun?: (conversationId: string, runId?: string) => Promise<void> | void;
   onStatusChanged?: (conversationId: string, status: ManagedBrowserLiveSnapshot) => void;
+  onTakeoverChanged?: (conversationId: string, view: BrowserTakeoverView) => void;
 }
 
 function validateDataChannelEvent(raw: unknown): BrowserInteractiveInput | undefined {
@@ -333,6 +347,7 @@ export class ManagedBrowserLiveRuntime {
   private readonly entries = new Map<string, ManagedLiveEntry>();
   private readonly webrtcByRequestId = new Map<string, WebRtcViewerSession>();
   private readonly sweepTimer: ReturnType<typeof setInterval>;
+  private lastHardExpirySweepAt = 0;
 
   constructor(private readonly deps: ManagedBrowserLiveRuntimeDeps) {
     this.sweepTimer = setInterval(() => this.sweep(), 1000);
@@ -560,10 +575,9 @@ export class ManagedBrowserLiveRuntime {
     });
   }
 
-  isSessionPinned(conversationId: string): boolean {
+  isSessionPinned(conversationId: string, now = Date.now()): boolean {
     const entry = this.entries.get(conversationId);
     if (!entry || entry.closed) return false;
-    const now = Date.now();
     if (entry.controlOwner && entry.controlOwner.leaseExpiresAt > now) return true;
     if (entry.runId && activeBrowserApproval(conversationId, entry.runId)) return true;
     const wait = browserAssistance(conversationId);
@@ -847,6 +861,7 @@ export class ManagedBrowserLiveRuntime {
     entry.takeoverPending = true;
     entry.lastCleanFrame = undefined;
     entry.lastCleanFrameAt = undefined;
+    entry.pinReleasedForWaitId = undefined;
     this.deps.pinSession(conversationId);
     this.deps.setHumanControlled?.(conversationId, true);
     this.emitStatusChanged(conversationId);
@@ -872,6 +887,8 @@ export class ManagedBrowserLiveRuntime {
           url: entry.handle.getUrl() || entry.url,
           title: entry.title,
         });
+      } else {
+        refreshBrowserAssistancePin(conversationId, wait.id);
       }
       entry.controlEpoch += 1;
       entry.lastResolvedHintUrl = undefined;
@@ -965,6 +982,11 @@ export class ManagedBrowserLiveRuntime {
       this.stopFocusProbe(entry);
       this.deps.setHumanControlled?.(conversationId, false);
       this.refreshViewerPrivacy(entry);
+      const wait = browserAssistance(conversationId);
+      if (wait?.status === 'open' && wait.checkpoint.browserSessionId === entry.browserSessionId) {
+        refreshBrowserAssistancePin(conversationId, wait.id);
+        entry.pinReleasedForWaitId = undefined;
+      }
       if (!this.isSessionPinned(conversationId)) this.deps.unpinSession(conversationId);
       const snapshot = this.status(conversationId, actorKey);
       this.emitStatusChanged(conversationId);
@@ -1605,13 +1627,25 @@ export class ManagedBrowserLiveRuntime {
     }
   }
 
-  sweep(): void {
-    const now = Date.now();
+  sweep(now = Date.now(), options?: { forceHardExpirySweep?: boolean }): void {
     for (const entry of [...this.entries.values()]) {
       if (entry.closed) continue;
       this.expireControlLeaseIfNeeded(entry);
       if (entry.controlOwner) {
         this.maybeEmitTakeoverResolvedHint(entry);
+      } else if (!entry.vaultOwner && !entry.takeoverPending && !this.hasActiveViewers(entry.conversationId)) {
+        const wait = browserAssistance(entry.conversationId);
+        if (
+          wait?.status === 'open'
+          && wait.checkpoint.browserSessionId === entry.browserSessionId
+          && wait.pinDeadlineAt !== undefined
+          && now >= wait.pinDeadlineAt
+          && !this.isSessionPinned(entry.conversationId, now)
+          && entry.pinReleasedForWaitId !== wait.id
+        ) {
+          entry.pinReleasedForWaitId = wait.id;
+          this.deps.unpinSession(entry.conversationId);
+        }
       }
       for (const viewer of [...entry.webrtcViewers.values()]) {
         if (viewer.expiresAt <= now || !viewer.peer.isActive() || !this.available(entry.conversationId)) {
@@ -1622,6 +1656,30 @@ export class ManagedBrowserLiveRuntime {
         && entry.webrtcViewers.size === 0
         && now - entry.lastFramePollAt > SCREENCAST_IDLE_STOP_MS) {
         this.stopScreencast(entry);
+      }
+    }
+    if (options?.forceHardExpirySweep || now - this.lastHardExpirySweepAt >= ASSISTANCE_HARD_EXPIRY_SWEEP_INTERVAL_MS) {
+      this.lastHardExpirySweepAt = now;
+      const expiredWaits = sweepExpiredBrowserAssistance(now, (conversationId) => {
+        const entry = this.entries.get(conversationId);
+        if (!entry || entry.closed) return false;
+        return Boolean(
+          (entry.controlOwner && entry.controlOwner.leaseExpiresAt > now)
+          || entry.vaultOwner
+          || entry.takeoverPending,
+        );
+      });
+      for (const expired of expiredWaits) {
+        this.deps.onTakeoverChanged?.(expired.conversationId, toBrowserTakeoverView(expired, now));
+        const entry = this.entries.get(expired.conversationId);
+        if (entry && !entry.closed && !this.deps.isRunActive(expired.conversationId)) {
+          this.clearSource(expired.conversationId);
+        } else {
+          this.deps.unpinSession(expired.conversationId);
+          if (entry && !entry.closed) {
+            this.emitStatusChanged(expired.conversationId);
+          }
+        }
       }
     }
   }

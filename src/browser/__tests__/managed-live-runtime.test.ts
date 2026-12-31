@@ -558,4 +558,71 @@ describe('ManagedBrowserLiveRuntime', () => {
       f.runtime.close();
     }
   });
+
+  it('unpins idle open takeover past pinDeadlineAt and broadcasts expired on hard-expiry sweep', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } = await import('../../storage/sqlite/connection.js');
+    const { createConversation } = await import('../../storage/sqlite/conversation-repository.js');
+    const dir = mkdtempSync(join(tmpdir(), 'xopc-managed-sweep-'));
+    resetXopcDatabaseSingletonForTest();
+    openXopcDatabase(join(dir, 'test.db'));
+    const conv = createConversation({ agentId: 'main', channel: 'webchat', chatId: 'sweep-test' });
+    const f = createFixture();
+    const onTakeoverChanged = vi.fn();
+    const rt = new ManagedBrowserLiveRuntime({
+      isRunActive: () => false,
+      waitForIdle: async () => {},
+      pinSession: f.pinSession,
+      unpinSession: f.unpinSession,
+      setHumanControlled: f.setHumanControlled,
+      resumeBrowserAssistance: f.resumeBrowserAssistance,
+      onTakeoverChanged,
+    });
+    try {
+      rt.setSource(conv.key, {
+        browserSessionId: 'browser-sess-sweep',
+        handle: f.handle,
+        url: 'https://console.example.test/form',
+        title: 'Console',
+      });
+      const wait = requireBrowserAssistance(conv.key, 'run-sweep', 'tc-sweep', {
+        browserSessionId: 'browser-sess-sweep',
+        category: 'confirmation',
+        reason: 'Confirm rule deletion',
+        url: 'https://console.example.test/form',
+      }, false);
+
+      // Before pinDeadlineAt: stays pinned, no unpinSession call.
+      rt.sweep((wait.pinDeadlineAt ?? Date.now()) - 1_000, { forceHardExpirySweep: true });
+      expect(f.unpinSession).not.toHaveBeenCalled();
+
+      // Past pinDeadlineAt with no controlOwner/viewer: unpins once to avoid pinned browser leak.
+      const afterPin = (wait.pinDeadlineAt ?? Date.now()) + 1_000;
+      rt.sweep(afterPin);
+      rt.sweep(afterPin + 1_000);
+      expect(f.unpinSession).toHaveBeenCalledTimes(1);
+      expect(f.unpinSession).toHaveBeenCalledWith(conv.key);
+      expect(onTakeoverChanged).not.toHaveBeenCalled();
+
+      // Past hardExpiresAt: expires the wait, broadcasts phase='expired' once, and clears idle live entry.
+      const afterHard = (wait.hardExpiresAt ?? (wait.createdAt + 2 * 60 * 60_000)) + 1_000;
+      rt.sweep(afterHard, { forceHardExpirySweep: true });
+      rt.sweep(afterHard + 1_000, { forceHardExpirySweep: true });
+      const convCalls = onTakeoverChanged.mock.calls.filter(([cid]) => cid === conv.key);
+      expect(convCalls).toHaveLength(1);
+      expect(convCalls[0]?.[1]).toMatchObject({
+        assistanceId: wait.id,
+        phase: 'expired',
+      });
+      expect(rt.available(conv.key)).toBe(false);
+    } finally {
+      rt.close();
+      f.runtime.close();
+      closeXopcDatabase();
+      resetXopcDatabaseSingletonForTest();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
