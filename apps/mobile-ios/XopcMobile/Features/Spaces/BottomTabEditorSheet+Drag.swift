@@ -139,13 +139,12 @@ extension BottomTabEditorSheet {
                 draggedTab: tab,
                 installedExtensionIDs: installedIDs
             ) {
-                let remaining = destination.tabs.count - 1
-                commit(next, summary: isZh ? "已将「\(label)」移出底栏（\(remaining)/\(BottomTabLayoutEditor.maxBottomTabs)）" : "Removed \(label) (\(remaining)/\(BottomTabLayoutEditor.maxBottomTabs))")
+                commit(next, summary: isZh ? "已移出「\(label)」" : "Removed \(label)")
             } else {
-                statusBanner = isZh ? "底部导航至少保留 \(BottomTabLayoutEditor.minBottomTabs) 项" : "Keep at least \(BottomTabLayoutEditor.minBottomTabs) bottom tabs"
+                statusBanner = isZh ? "至少保留 \(BottomTabLayoutEditor.minBottomTabs) 项" : "Keep at least \(BottomTabLayoutEditor.minBottomTabs) tabs"
             }
         } else if destination.index == 0 {
-            statusBanner = isZh ? "\(tabTitle(for: .ada)) 永久锁定在第 1 位" : "\(tabTitle(for: .ada)) stays locked in slot 1"
+            statusBanner = isZh ? "\(tabTitle(for: .ada)) 固定在第 1 位" : "\(tabTitle(for: .ada)) is locked in slot 1"
         } else if destination.index >= 1, destination.index < destination.tabs.count, destination.index != fromIndex {
             let next = BottomTabLayoutEditor.reorderVisibleTab(
                 layout: layout,
@@ -153,7 +152,7 @@ extension BottomTabEditorSheet {
                 targetIndex: destination.index,
                 installedExtensionIDs: installedIDs
             )
-            commit(next, summary: isZh ? "已调整「\(label)」的位置" : "Reordered \(label)")
+            commit(next, summary: isZh ? "已调整「\(label)」位置" : "Reordered \(label)")
         }
     }
 
@@ -165,12 +164,12 @@ extension BottomTabEditorSheet {
                 draggedTab: .pinnedSpace(extID),
                 installedExtensionIDs: installedIDs
             ) {
-                commit(next, summary: isZh ? "已将「\(label)」移出底栏（\(destination.tabs.count - 1)/\(BottomTabLayoutEditor.maxBottomTabs)）" : "Unpinned \(label)")
+                commit(next, summary: isZh ? "已移出「\(label)」" : "Removed \(label)")
             } else {
-                statusBanner = isZh ? "底部导航至少保留 \(BottomTabLayoutEditor.minBottomTabs) 项" : "Keep at least \(BottomTabLayoutEditor.minBottomTabs) bottom tabs"
+                statusBanner = isZh ? "至少保留 \(BottomTabLayoutEditor.minBottomTabs) 项" : "Keep at least \(BottomTabLayoutEditor.minBottomTabs) tabs"
             }
         } else if destination.index == 0 {
-            statusBanner = isZh ? "\(tabTitle(for: .ada)) 永久锁定在第 1 位" : "\(tabTitle(for: .ada)) stays locked in slot 1"
+            statusBanner = isZh ? "\(tabTitle(for: .ada)) 固定在第 1 位" : "\(tabTitle(for: .ada)) is locked in slot 1"
         } else if destination.addMode, destination.index >= 1, destination.index <= destination.tabs.count {
             if let next = BottomTabLayoutEditor.insertSpaceIntoBottomBar(
                 layout: layout,
@@ -179,7 +178,7 @@ extension BottomTabEditorSheet {
                 installedExtensionIDs: installedIDs
             ) {
                 pendingPinSpaceID = nil
-                commit(next, summary: isZh ? "已将「\(label)」加入底栏第 \(destination.index + 1) 位" : "Added \(label) to slot \(destination.index + 1)")
+                commit(next, summary: isZh ? "已添加「\(label)」" : "Added \(label)")
             }
         } else if destination.index >= 1, destination.index < destination.tabs.count {
             let targetTab = destination.tabs[destination.index]
@@ -191,19 +190,19 @@ extension BottomTabEditorSheet {
             ) {
                 pendingPinSpaceID = nil
                 let summary = isSpacePinned(extID)
-                    ? (isZh ? "已调整「\(label)」的位置" : "Reordered \(label)")
-                    : (isZh ? "已用「\(label)」替换「\(tabTitle(for: targetTab))」" : "Replaced \(tabTitle(for: targetTab)) with \(label)")
+                    ? (isZh ? "已调整「\(label)」位置" : "Reordered \(label)")
+                    : (isZh ? "已替换为「\(label)」" : "Replaced with \(label)")
                 commit(next, summary: summary)
             } else if !isSpacePinned(extID), activePinnedEntries.count >= BottomTabLayoutEditor.maxPinnedSpaces {
                 pendingPinSpaceID = extID
-                statusBanner = isZh ? "最多固定 2 个个人应用，请拖到已有应用槽位替换" : "2/2 apps pinned — drop onto an existing pinned app to replace"
+                statusBanner = isZh ? "最多固定 2 个应用，请拖到应用槽位" : "2/2 apps pinned — drop onto an app slot"
             }
         }
     }
 
     private func finishRelocatedTabDrag(nativeTab: ReplaceableMobileTab, label: String, destination: DragDestination) {
         if destination.index == 0 {
-            statusBanner = isZh ? "\(tabTitle(for: .ada)) 永久锁定在第 1 位" : "\(tabTitle(for: .ada)) stays locked in slot 1"
+            statusBanner = isZh ? "\(tabTitle(for: .ada)) 固定在第 1 位" : "\(tabTitle(for: .ada)) is locked in slot 1"
         } else if destination.addMode, destination.index >= 1, destination.index <= destination.tabs.count {
             if let next = BottomTabLayoutEditor.insertRelocatedNativeTabIntoBottomBar(
                 layout: layout,
@@ -211,7 +210,7 @@ extension BottomTabEditorSheet {
                 insertIndex: destination.index,
                 installedExtensionIDs: installedIDs
             ) {
-                commit(next, summary: isZh ? "已将「\(label)」加入底栏第 \(destination.index + 1) 位" : "Added \(label) to slot \(destination.index + 1)")
+                commit(next, summary: isZh ? "已添加「\(label)」" : "Added \(label)")
             }
         } else if destination.index >= 1, destination.index < destination.tabs.count {
             let targetTab = destination.tabs[destination.index]
@@ -221,7 +220,7 @@ extension BottomTabEditorSheet {
                 targetTab: targetTab,
                 installedExtensionIDs: installedIDs
             ) {
-                commit(next, summary: isZh ? "已用「\(label)」替换「\(tabTitle(for: targetTab))」" : "Replaced \(tabTitle(for: targetTab)) with \(label)")
+                commit(next, summary: isZh ? "已替换为「\(label)」" : "Replaced with \(label)")
             }
         }
     }

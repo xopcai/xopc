@@ -334,20 +334,19 @@ export struct XopcBottomTabEditorSheet {
       if (removeZone) {
         const next = removeVisibleTabFromBottomBar(this.editingLayout(), dragged, installedIds);
         if (next) {
-          const nextCount = tabs.length - 1;
-          this.commit(next, '已将「' + label + '」移出底栏（' + String(nextCount) + '/' + String(MAX_MOBILE_BOTTOM_TABS) + '）');
+          this.commit(next, '已移出「' + label + '」');
         } else {
-          this.statusHint = '底部导航至少保留 ' + String(MIN_MOBILE_BOTTOM_TABS) + ' 项';
+          this.statusHint = '至少保留 ' + String(MIN_MOBILE_BOTTOM_TABS) + ' 项';
         }
         return;
       }
       if (pillIdx === 0) {
-        this.statusHint = this.tabLabel('ada') + ' 永久锁定在第 1 位';
+        this.statusHint = this.tabLabel('ada') + ' 固定在第 1 位';
         return;
       }
       if (pillIdx >= 1 && pillIdx !== fromIdx && pillIdx < tabs.length) {
         const next = reorderVisibleTabInLayout(this.editingLayout(), dragged, pillIdx, installedIds);
-        this.commit(next, '已调整「' + label + '」的位置');
+        this.commit(next, '已调整「' + label + '」位置');
       }
       return;
     }
@@ -356,21 +355,21 @@ export struct XopcBottomTabEditorSheet {
       if (removeZone && this.isSpacePinned(spaceId)) {
         const next = removeVisibleTabFromBottomBar(this.editingLayout(), pinnedSpaceTabId(spaceId), installedIds);
         if (next) {
-          this.commit(next, '已将「' + label + '」移出底栏（' + String(tabs.length - 1) + '/' + String(MAX_MOBILE_BOTTOM_TABS) + '）');
+          this.commit(next, '已移出「' + label + '」');
         } else {
-          this.statusHint = '底部导航至少保留 ' + String(MIN_MOBILE_BOTTOM_TABS) + ' 项';
+          this.statusHint = '至少保留 ' + String(MIN_MOBILE_BOTTOM_TABS) + ' 项';
         }
         return;
       }
       if (pillIdx === 0) {
-        this.statusHint = this.tabLabel('ada') + ' 永久锁定在第 1 位';
+        this.statusHint = this.tabLabel('ada') + ' 固定在第 1 位';
         return;
       }
       if (addMode && pillIdx >= 1 && pillIdx <= tabs.length) {
         const next = insertSpaceIntoBottomBar(this.editingLayout(), spaceId, pillIdx, installedIds);
         if (next) {
           this.pendingPinSpaceId = '';
-          this.commit(next, '已将「' + label + '」加入底栏第 ' + String(pillIdx + 1) + ' 位');
+          this.commit(next, '已添加「' + label + '」');
         }
         return;
       }
@@ -380,13 +379,13 @@ export struct XopcBottomTabEditorSheet {
         if (next) {
           this.pendingPinSpaceId = '';
           if (this.isSpacePinned(spaceId)) {
-            this.commit(next, '已调整「' + label + '」的位置');
+            this.commit(next, '已调整「' + label + '」位置');
           } else {
-            this.commit(next, '已用「' + label + '」替换「' + this.tabLabel(targetTab) + '」');
+            this.commit(next, '已替换为「' + label + '」');
           }
         } else if (!this.isSpacePinned(spaceId) && this.activePinnedEntries().length >= MAX_MOBILE_PINNED_SPACES) {
           this.pendingPinSpaceId = spaceId;
-          this.statusHint = '最多固定 2 个个人应用，请拖到已有应用槽位替换';
+          this.statusHint = '最多固定 2 个应用，请拖到应用槽位';
         }
       }
       return;
@@ -394,7 +393,7 @@ export struct XopcBottomTabEditorSheet {
 
     if (kind === 'relocated-native' && nativeTab) {
       if (pillIdx === 0) {
-        this.statusHint = this.tabLabel('ada') + ' 永久锁定在第 1 位';
+        this.statusHint = this.tabLabel('ada') + ' 固定在第 1 位';
         return;
       }
       if (addMode && pillIdx >= 1 && pillIdx <= tabs.length) {
@@ -405,7 +404,7 @@ export struct XopcBottomTabEditorSheet {
           installedIds,
         );
         if (next) {
-          this.commit(next, '已将「' + label + '」加入底栏第 ' + String(pillIdx + 1) + ' 位');
+          this.commit(next, '已添加「' + label + '」');
         }
         return;
       }
@@ -418,7 +417,7 @@ export struct XopcBottomTabEditorSheet {
           installedIds,
         );
         if (next) {
-          this.commit(next, '已用「' + label + '」替换「' + this.tabLabel(targetTab) + '」');
+          this.commit(next, '已替换为「' + label + '」');
         }
       }
     }
@@ -517,8 +516,32 @@ export struct XopcBottomTabEditorSheet {
   private contextHint(): string {
     if (this.hoverRemoveZone) return this.canRemoveDraggedBarTab() ? '松手移出' : '至少保留 2 项';
     if (this.statusHint) return this.statusHint;
-    if (this.selectedTab) return '轻点下方项目替换';
-    return '拖动排序，可向下移出';
+    if (this.selectedTab) return '点选下方替换「' + this.tabLabel(this.selectedTab as XopcMobileTab) + '」';
+    return '拖动排序 · 拖出移走';
+  }
+
+  private slotIndices(): number[] {
+    const list: number[] = [];
+    for (let i = 0; i < MAX_MOBILE_BOTTOM_TABS; i++) {
+      list.push(i);
+    }
+    return list;
+  }
+
+  @Builder
+  private sixDotGrip() {
+    Column({ space: 3 }) {
+      ForEach([0, 1, 2], (_row: number): void => {
+        Row({ space: 3 }) {
+          Row().width(2.5).height(2.5).borderRadius(1.5).backgroundColor(this.colors.tertiary).opacity(0.55)
+          Row().width(2.5).height(2.5).borderRadius(1.5).backgroundColor(this.colors.tertiary).opacity(0.55)
+        }
+      }, (row: number): string => String(row))
+    }
+    .width(22)
+    .height(34)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
   }
 
   private commit(nextLayout: XopcSpacesLayout, summary: string): void {
@@ -813,42 +836,109 @@ export struct XopcBottomTabEditorSheet {
         })
 
       Column({ space: 12 }) {
+        // Subtle grabber
+        Row() {
+          Row()
+            .width(36)
+            .height(4)
+            .borderRadius(2)
+            .backgroundColor(this.colors.border)
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+
         Row({ space: 12 }) {
           Button({ type: ButtonType.Circle, stateEffect: false }) {
-            SymbolGlyph($r('sys.symbol.xmark')).fontSize(16).fontColor([this.colors.foreground])
+            SymbolGlyph($r('sys.symbol.xmark')).fontSize(15).fontColor([this.colors.secondary])
           }
           .id('bottom-tab-editor-close')
           .accessibilityText('关闭')
-          .width(44).height(44).padding(0)
+          .width(36).height(36).padding(0)
           .backgroundColor(this.colors.input)
           .onClick((): void => { this.closeEditor(); })
 
           Text('编辑底栏')
-            .fontSize(19).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+            .fontSize(17).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+            .textAlign(TextAlign.Center)
             .layoutWeight(1)
 
           Button(this.saving ? '保存中' : '完成', { type: ButtonType.Capsule })
             .id('bottom-tab-editor-done')
-            .height(44).padding({ left: 16, right: 16 })
-            .fontSize(14).fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.onAccent).backgroundColor(this.colors.accent)
+            .height(34).padding({ left: 14, right: 14 })
+            .fontSize(13).fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
             .enabled(!this.saving)
             .onClick((): void => { void this.saveEditor(); })
-        }.width('100%')
+        }.width('100%').alignItems(VerticalAlign.Center)
 
-        // Keep the save failure visible until the next edit or retry.
-        if (this.errorMessage.length > 0) {
-          Text(this.errorMessage)
-            .fontSize(12)
-            .fontColor(this.colors.danger)
-            .width('100%')
-            .padding({ left: 12, right: 12, top: 9, bottom: 9 })
-            .borderRadius(12)
-            .backgroundColor(this.colors.dangerSoft)
-        }
+        // Hero Dock Stage Card
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Row({ space: 4 }) {
+              ForEach(this.slotIndices(), (slotIdx: number): void => {
+                Row()
+                  .width(slotIdx < this.resolvedTabs().length ? 12 : 6)
+                  .height(4)
+                  .borderRadius(2)
+                  .backgroundColor(slotIdx < this.resolvedTabs().length ? this.colors.foreground : this.colors.border)
+                  .opacity(slotIdx < this.resolvedTabs().length ? 0.72 : 0.7)
+                  .animation({ duration: 180, curve: Curve.EaseOut })
+              }, (slotIdx: number): string => String(slotIdx))
+              Text(String(this.resolvedTabs().length) + '/' + String(MAX_MOBILE_BOTTOM_TABS))
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.secondary)
+                .margin({ left: 4 })
+            }
+            .alignItems(VerticalAlign.Center)
+            .layoutWeight(1)
 
-        // Fixed preview pill section (2-5 slots)
-        Column({ space: 8 }) {
+            if (this.selectedTab && this.dragKind.length === 0 && this.resolvedTabs().length > MIN_MOBILE_BOTTOM_TABS) {
+              Text('移出')
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.danger)
+                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                .borderRadius(12)
+                .backgroundColor(this.colors.dangerSoft)
+                .onClick((): void => {
+                  if (this.saving || !this.selectedTab) return;
+                  const target = this.selectedTab as XopcMobileTab;
+                  const tabs = this.resolvedTabs();
+                  if (tabs.includes('more')) {
+                    this.editModern(tabs, target, -1, 'remove');
+                    return;
+                  }
+                  const next = removeVisibleTabFromBottomBar(this.editingLayout(), target, this.installedIds());
+                  if (next) {
+                    const name = this.tabLabel(target);
+                    this.selectedTab = '';
+                    this.pendingPinSpaceId = '';
+                    this.commit(next, '已移出「' + name + '」');
+                  }
+                })
+            } else if (hasBottomTabCustomization(this.editingLayout()) && this.dragKind.length === 0) {
+              Text('重置')
+                .id('bottom-tab-editor-reset')
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.secondary)
+                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                .borderRadius(12)
+                .backgroundColor(this.colors.panel)
+                .onClick((): void => {
+                  this.selectedTab = '';
+                  this.pendingPinSpaceId = '';
+                  this.commit(resetBottomTabsLayout(this.editingLayout()), '已恢复默认');
+                })
+            }
+          }
+          .width('100%')
+          .height(24)
+          .padding({ left: 4, right: 4 })
+          .alignItems(VerticalAlign.Center)
+
+          // Floating Dock Pill (panel layered on input stage)
           Row({ space: 4 }) {
             ForEach(this.resolvedTabs(), (tab: XopcMobileTab): void => {
               if (tab === 'more' && this.isAddModeExternalDrag()) this.addGhostSlot()
@@ -860,22 +950,55 @@ export struct XopcBottomTabEditorSheet {
             }
           }
           .width('100%')
-          .padding(6)
+          .padding(5)
           .borderRadius(30)
-          .backgroundColor(this.colors.input)
+          .backgroundColor(this.colors.panel)
           .onAreaChange((_old: Area, next: Area): void => {
             this.pillBox = this.toRectBox(next);
           })
 
+          // Single fixed-slot contextual status / drag-remove / undo / error footer
           Row({ space: 8 }) {
-            Text(this.undoMessage && !this.statusHint && this.dragKind.length === 0 ? this.undoMessage : this.contextHint())
-              .fontSize(12)
-              .fontColor(this.hoverRemoveZone ? this.colors.danger : this.colors.secondary)
-              .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            if (this.undoLayout && this.dragKind.length === 0) {
-              Button('撤销', { type: ButtonType.Normal, stateEffect: false })
-                .height(44).padding({ left: 8, right: 8 })
-                .fontSize(12).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+            if (this.canShowRemoveZone()) {
+              Text(
+                !this.canRemoveDraggedBarTab()
+                  ? ('至少保留 ' + String(MIN_MOBILE_BOTTOM_TABS) + ' 项')
+                  : (this.hoverRemoveZone ? ('松手移出「' + this.dragLabel + '」') : '向下拖出移走'),
+              )
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(
+                  this.hoverRemoveZone && this.canRemoveDraggedBarTab()
+                    ? this.colors.onAccent
+                    : (this.canRemoveDraggedBarTab() ? this.colors.danger : this.colors.secondary),
+                )
+                .textAlign(TextAlign.Center)
+                .width('100%')
+                .padding({ left: 12, right: 12, top: 4, bottom: 4 })
+                .borderRadius(12)
+                .backgroundColor(
+                  this.hoverRemoveZone && this.canRemoveDraggedBarTab()
+                    ? this.colors.danger
+                    : (this.canRemoveDraggedBarTab() ? this.colors.dangerSoft : this.colors.panel),
+                )
+            } else if (this.errorMessage.length > 0) {
+              Text(this.errorMessage)
+                .fontSize(12)
+                .fontColor(this.colors.danger)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            } else if (this.undoMessage && this.undoLayout && !this.statusHint && !this.selectedTab && this.dragKind.length === 0) {
+              Text(this.undoMessage)
+                .fontSize(12)
+                .fontColor(this.colors.secondary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .flexShrink(1)
+              Text('撤销')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.accent)
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .onClick((): void => {
                   if (!this.undoLayout || this.saving) return;
                   const previous = this.undoLayout;
@@ -883,41 +1006,49 @@ export struct XopcBottomTabEditorSheet {
                   this.undoMessage = '';
                   this.commit(previous, '');
                 })
+            } else {
+              Text(this.contextHint())
+                .fontSize(11)
+                .fontColor(this.hoverRemoveZone ? this.colors.danger : (this.selectedTab ? this.colors.accent : this.colors.secondary))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
-            if (hasBottomTabCustomization(this.editingLayout()) && this.dragKind.length === 0) {
-              Button('重置', { type: ButtonType.Normal, stateEffect: false })
-                .id('bottom-tab-editor-reset')
-                .height(44).padding({ left: 8, right: 8 })
-                .fontSize(12).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
-                .onClick((): void => {
-                  this.selectedTab = '';
-                  this.pendingPinSpaceId = '';
-                  this.commit(resetBottomTabsLayout(this.editingLayout()), '已恢复默认底栏');
-                })
-            }
-          }.width('100%').height(44)
-        }.width('100%')
+          }
+          .width('100%')
+          .height(24)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+        .padding(12)
+        .borderRadius(22)
+        .backgroundColor(this.colors.surface)
 
         // Scrollable lower list (relocated native tabs + custom apps)
         Scroll() {
-          Column({ space: 16 }) {
+          Column({ space: 14 }) {
             if (this.pendingPinSpaceId.length > 0) {
-              Column({ space: 8 }) {
-                Text('选择要替换的应用')
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors.foreground)
-                  .width('100%')
+              Column({ space: 10 }) {
+                Row() {
+                  Text('选择替换位置')
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors.foreground)
+                    .layoutWeight(1)
+                  Text('取消')
+                    .fontSize(12)
+                    .fontColor(this.colors.accent)
+                    .onClick((): void => { this.pendingPinSpaceId = ''; })
+                }.width('100%')
                 Row({ space: 8 }) {
                   ForEach(this.activePinnedEntries(), (entry: XopcSpaceMobilePinEntry): void => {
-                    Button('替换「' + this.spaceName(entry.extensionId) + '」')
+                    Button(this.spaceName(entry.extensionId), { type: ButtonType.Capsule })
                       .layoutWeight(1)
                       .height(34)
                       .fontSize(12)
                       .fontWeight(FontWeight.Medium)
-                      .fontColor(this.colors.onAccent)
-                      .backgroundColor(this.colors.accent)
-                      .borderRadius(10)
+                      .fontColor(this.colors.foreground)
+                      .backgroundColor(this.colors.panel)
                       .enabled(!this.saving)
                       .onClick((): void => {
                         const targetId = this.pendingPinSpaceId;
@@ -926,7 +1057,6 @@ export struct XopcBottomTabEditorSheet {
                           this.editModern(tabs, pinnedSpaceTabId(targetId), tabs.indexOf(pinnedSpaceTabId(entry.extensionId)), 'replace');
                           return;
                         }
-                        const existingName = this.spaceName(entry.extensionId);
                         const next = dropSpaceIntoBottomBar(
                           this.editingLayout(),
                           targetId,
@@ -935,7 +1065,7 @@ export struct XopcBottomTabEditorSheet {
                         ) ?? pinSpaceToLayout(this.editingLayout(), targetId, entry.slot);
                         this.pendingPinSpaceId = '';
                         this.selectedTab = pinnedSpaceTabId(targetId);
-                        this.commit(next, '已用「' + this.spaceName(targetId) + '」替换「' + existingName + '」');
+                        this.commit(next, '已替换为「' + this.spaceName(targetId) + '」');
                       })
                   }, (entry: XopcSpaceMobilePinEntry): string => entry.extensionId)
                 }
@@ -943,16 +1073,17 @@ export struct XopcBottomTabEditorSheet {
               }
               .width('100%')
               .padding(12)
-              .borderRadius(14)
+              .borderRadius(18)
               .backgroundColor(this.colors.accentSoft)
             }
 
             if (this.relocatedTabs().length > 0) {
               Column({ space: 8 }) {
-                Text('可添加')
+                Text('系统入口')
                   .fontSize(12)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.colors.secondary)
+                  .padding({ left: 4, right: 4 })
                   .width('100%')
                 Column() {
                   ForEach(this.relocatedTabs(), (nativeTab: XopcReplaceableMobileTab): void => {
@@ -960,24 +1091,37 @@ export struct XopcBottomTabEditorSheet {
                   }, (nativeTab: XopcReplaceableMobileTab): string => nativeTab)
                 }
                 .width('100%')
-                .borderRadius(16)
-                .backgroundColor(this.colors.panel)
+                .borderRadius(18)
+                .backgroundColor(this.colors.surface)
               }
               .width('100%')
             }
 
             if (this.installedSpaces().length > 0) {
               Column({ space: 8 }) {
-                Text('应用')
-                  .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary).width('100%')
+                Row() {
+                  Text('个人应用')
+                    .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary).layoutWeight(1)
+                  Text(String(this.activePinnedEntries().length) + '/' + String(MAX_MOBILE_PINNED_SPACES))
+                    .fontSize(11).fontWeight(FontWeight.Medium).fontColor(this.colors.tertiary)
+                }
+                .width('100%')
+                .padding({ left: 4, right: 4 })
                 Column({ space: 2 }) {
                   ForEach(this.installedSpaces(), (space: XopcSpaceSummary): void => {
                     this.installedSpaceRow(space)
                   }, (space: XopcSpaceSummary): string => space.extensionId)
-                }.width('100%').borderRadius(16).backgroundColor(this.colors.input)
+                }.width('100%').borderRadius(18).backgroundColor(this.colors.surface)
               }.width('100%')
             } else if (this.relocatedTabs().length === 0) {
-              Text('暂无可添加项').fontSize(13).fontColor(this.colors.secondary).width('100%').textAlign(TextAlign.Center)
+              Text('暂无个人应用')
+                .fontSize(12)
+                .fontColor(this.colors.tertiary)
+                .width('100%')
+                .textAlign(TextAlign.Center)
+                .padding({ top: 14, bottom: 14 })
+                .borderRadius(16)
+                .backgroundColor(this.colors.surface)
             }
 
           }
@@ -991,7 +1135,7 @@ export struct XopcBottomTabEditorSheet {
       }
       .width('100%')
       .height(this.installedSpaces().length > 1 ? '56%' : '46%')
-      .padding({ left: 16, right: 16, top: 16, bottom: 20 })
+      .padding({ left: 20, right: 20, top: 10, bottom: 20 })
       .borderRadius({ topLeft: 24, topRight: 24 })
       .backgroundColor(this.colors.panel)
       .onClick((): void => {})
@@ -1014,14 +1158,8 @@ export struct XopcBottomTabEditorSheet {
     Row({ space: 10 }) {
       // Immediate drag grip handle
       Row() {
-        SymbolGlyph($r('sys.symbol.line_3_horizontal'))
-          .fontSize(14)
-          .fontColor([this.colors.tertiary])
+        this.sixDotGrip()
       }
-      .width(24)
-      .height(34)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center)
       .gesture(
         PanGesture({ distance: 3 })
           .onActionStart((event: GestureEvent): void => {
@@ -1057,22 +1195,22 @@ export struct XopcBottomTabEditorSheet {
             .fontColor([this.colors.secondary])
         }
       }
-      .width(30)
-      .height(30)
-      .borderRadius(8)
-      .backgroundColor(this.colors.grouped)
+      .width(32)
+      .height(32)
+      .borderRadius(10)
+      .backgroundColor(this.colors.panel)
       .justifyContent(FlexAlign.Center)
 
       Text(this.tabLabel(nativeTab))
         .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).layoutWeight(1)
 
-      Text(this.selectedTab ? '替换' : '添加')
+      Text((this.selectedTab || this.resolvedTabs().length >= MAX_MOBILE_BOTTOM_TABS) ? '替换' : '添加')
         .id('bottom-tab-editor-add-' + nativeTab)
         .accessibilityText('添加' + this.tabLabel(nativeTab))
         .fontSize(12)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.colors.accent)
-        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+        .padding({ left: 13, right: 13, top: 6, bottom: 6 })
         .borderRadius(14)
         .backgroundColor(this.colors.accentSoft)
         .onClick((): void => {
@@ -1086,7 +1224,7 @@ export struct XopcBottomTabEditorSheet {
             const added = insertRelocatedNativeTabIntoBottomBar(this.editingLayout(), nativeTab, tabs.length, this.installedIds());
             if (added) {
               this.selectedTab = '';
-              this.commit(added, '已将「' + nativeTabChineseLabel(nativeTab) + '」加入底栏');
+              this.commit(added, '已添加「' + nativeTabChineseLabel(nativeTab) + '」');
               return;
             }
           }
@@ -1098,9 +1236,8 @@ export struct XopcBottomTabEditorSheet {
               this.installedIds(),
             );
             if (replaced) {
-              const targetName = this.tabLabel(this.selectedTab as XopcMobileTab);
               this.selectedTab = '';
-              this.commit(replaced, '已用「' + nativeTabChineseLabel(nativeTab) + '」替换「' + targetName + '」');
+              this.commit(replaced, '已替换为「' + nativeTabChineseLabel(nativeTab) + '」');
               return;
             }
           }
@@ -1110,7 +1247,7 @@ export struct XopcBottomTabEditorSheet {
             this.selectedNativeTab(),
           );
           this.selectedTab = '';
-          this.commit(next, '已将「' + nativeTabChineseLabel(nativeTab) + '」放回底栏');
+          this.commit(next, '已添加「' + nativeTabChineseLabel(nativeTab) + '」');
         })
     }
     .width('100%')
@@ -1150,14 +1287,8 @@ export struct XopcBottomTabEditorSheet {
       Row({ space: 10 }) {
         // Immediate drag grip handle
         Row() {
-          SymbolGlyph($r('sys.symbol.line_3_horizontal'))
-            .fontSize(14)
-            .fontColor([this.colors.tertiary])
+          this.sixDotGrip()
         }
-        .width(24)
-        .height(34)
-        .justifyContent(FlexAlign.Center)
-        .alignItems(VerticalAlign.Center)
         .gesture(
           PanGesture({ distance: 3 })
             .onActionStart((event: GestureEvent): void => {
@@ -1209,18 +1340,31 @@ export struct XopcBottomTabEditorSheet {
             .backgroundColor(this.colors.highlightBg(toneForSpaceSeed(space.extensionId)))
         }
 
-        Text(space.name || space.extensionId)
-          .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+        Row({ space: 6 }) {
+          Text(space.name || space.extensionId)
+            .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+          if (this.isSpacePinned(space.extensionId)) {
+            Text('底栏中')
+              .fontSize(10)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.accent)
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .borderRadius(10)
+              .backgroundColor(this.colors.accentSoft)
+          }
+        }
+        .alignItems(VerticalAlign.Center)
+        .layoutWeight(1)
 
         if (this.isSpacePinned(space.extensionId)) {
           Text('移出')
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.colors.secondary)
-            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .padding({ left: 13, right: 13, top: 6, bottom: 6 })
             .borderRadius(14)
-            .backgroundColor(this.colors.grouped)
+            .backgroundColor(this.colors.panel)
             .onClick((): void => {
               if (this.saving || this.dragKind.length > 0) return;
               const tabs = this.resolvedTabs();
@@ -1239,13 +1383,13 @@ export struct XopcBottomTabEditorSheet {
               this.commit(next, '已移出「' + (space.name || space.extensionId) + '」');
             })
         } else {
-          Text(this.selectedTab ? '替换' : '添加')
+          Text((this.selectedTab || this.resolvedTabs().length >= MAX_MOBILE_BOTTOM_TABS) ? '替换' : '添加')
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.onAccent)
-            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .fontColor(this.colors.accent)
+            .padding({ left: 13, right: 13, top: 6, bottom: 6 })
             .borderRadius(14)
-            .backgroundColor(this.colors.accent)
+            .backgroundColor(this.colors.accentSoft)
             .onClick((): void => {
               if (this.saving || this.dragKind.length > 0) return;
               const tabs = this.resolvedTabs();
@@ -1258,7 +1402,7 @@ export struct XopcBottomTabEditorSheet {
                 const next = pinSpaceToLayout(this.editingLayout(), space.extensionId, slot);
                 this.pendingPinSpaceId = '';
                 this.selectedTab = pinnedSpaceTabId(space.extensionId);
-                this.commit(next, '已固定「' + (space.name || space.extensionId) + '」到底栏');
+                this.commit(next, '已替换为「' + (space.name || space.extensionId) + '」');
               } else if (this.activePinnedEntries().length >= MAX_MOBILE_PINNED_SPACES) {
                 this.pendingPinSpaceId = space.extensionId;
               } else if (tabs.length < MAX_MOBILE_BOTTOM_TABS) {
@@ -1266,7 +1410,7 @@ export struct XopcBottomTabEditorSheet {
                 if (added) {
                   this.pendingPinSpaceId = '';
                   this.selectedTab = '';
-                  this.commit(added, '已将「' + (space.name || space.extensionId) + '」加入底栏');
+                  this.commit(added, '已添加「' + (space.name || space.extensionId) + '」');
                 }
               } else {
                 const targetTab = this.selectedTab ? this.selectedTab as XopcMobileTab : undefined;
@@ -1276,7 +1420,7 @@ export struct XopcBottomTabEditorSheet {
                   : pinSpaceToLayout(this.editingLayout(), space.extensionId, undefined, this.selectedNativeTab());
                 this.pendingPinSpaceId = '';
                 this.selectedTab = '';
-                this.commit(next, '已固定「' + (space.name || space.extensionId) + '」到底栏');
+                this.commit(next, '已固定「' + (space.name || space.extensionId) + '」');
               }
             })
         }

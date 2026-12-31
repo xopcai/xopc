@@ -87,16 +87,10 @@ struct BottomTabEditorSheet: View {
             ZStack(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 12) {
-                        if let errorMessage {
-                            feedbackBanner(text: errorMessage, isError: true)
-                        } else if let undoMessage, let previous = undoLayout, dragSource == nil {
-                            undoBanner(text: undoMessage, previousLayout: previous)
-                        }
-
                         previewSection
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 10)
+                    .padding(.top, 8)
 
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
@@ -130,14 +124,16 @@ struct BottomTabEditorSheet: View {
             .coordinateSpace(name: "bottom-tab-editor-root")
             .onPreferenceChange(EditorPillFrameKey.self) { pillFrame = $0 }
             .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: dragStartFeedback)
-            .navigationTitle(isZh ? "编辑底部导航" : "Edit Bottom Bar")
+            .navigationTitle(isZh ? "编辑底栏" : "Edit Bottom Bar")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if hasCustomization {
                         Button(isZh ? "重置" : "Reset") {
+                            selectedTab = nil
+                            pendingPinSpaceID = nil
                             let next = BottomTabLayoutEditor.resetToDefault(layout: layout)
-                            commit(next, summary: isZh ? "已恢复默认底部导航" : "Restored default bottom bar")
+                            commit(next, summary: isZh ? "已恢复默认" : "Restored default")
                         }
                         .disabled(saving)
                         .accessibilityIdentifier("bottom-tab-editor-reset")

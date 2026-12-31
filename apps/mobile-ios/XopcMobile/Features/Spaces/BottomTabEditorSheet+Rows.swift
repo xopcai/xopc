@@ -3,25 +3,26 @@ import SwiftUI
 extension BottomTabEditorSheet {
     var relocatedNativeSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(isZh ? "已移入侧栏的原生入口（拖入新增/替换）" : "Native Tabs in Sidebar (Drag to Add/Replace)")
-                .font(.caption.weight(.semibold))
+            Text(isZh ? "系统入口" : "Core Tabs")
+                .font(.caption.weight(.medium))
                 .foregroundStyle(mobileTheme.secondary)
+                .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
                 ForEach(Array(resolved.relocatedCoreTabs.enumerated()), id: \.element) { idx, nativeTab in
                     relocatedNativeRow(nativeTab)
                     if idx < resolved.relocatedCoreTabs.count - 1 {
-                        Divider().padding(.leading, 52)
+                        Divider().padding(.leading, 56)
                     }
                 }
             }
-            .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(mobileTheme.border, lineWidth: 0.5))
+            .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 18))
         }
     }
 
     func relocatedNativeRow(_ nativeTab: ReplaceableMobileTab) -> some View {
-        let copy = relocatedNativeRowCopy()
+        let isFull = resolved.visibleBottomTabs.count >= BottomTabLayoutEditor.maxBottomTabs
+        let actionTitle = isFull ? (isZh ? "替换" : "Replace") : (isZh ? "添加" : "Add")
         let isDraggingThis: Bool = {
             if case let .relocatedNative(tab, _) = dragSource {
                 return tab == nativeTab
@@ -30,26 +31,27 @@ extension BottomTabEditorSheet {
         }()
 
         return HStack(spacing: 10) {
-            Image(systemName: "line.3.horizontal")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(mobileTheme.tertiary)
-                .frame(width: 24, height: 34)
+            sixDotGrip
+                .frame(width: 22, height: 34)
                 .contentShape(.rect)
                 .highPriorityGesture(relocatedImmediateDragGesture(nativeTab))
 
             nativeTabGlyph(nativeTab, iconSize: 17, font: .subheadline.weight(.medium))
                 .foregroundStyle(mobileTheme.secondary)
-                .frame(width: 28, height: 28)
-                .background(mobileTheme.grouped, in: RoundedRectangle(cornerRadius: 8))
+                .frame(width: 32, height: 32)
+                .background(mobileTheme.canvas, in: RoundedRectangle(cornerRadius: 10))
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(nativeLabel(nativeTab)).font(.subheadline.weight(.medium)).foregroundStyle(mobileTheme.foreground)
-                Text(copy.subtitle).font(.caption2).foregroundStyle(mobileTheme.tertiary)
-            }
+            Text(nativeLabel(nativeTab))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(mobileTheme.foreground)
+
             Spacer()
-            relocatedTabAction(nativeTab, title: copy.actionTitle)
+
+            relocatedTabAction(nativeTab, title: actionTitle)
         }
-        .padding(.leading, 8).padding(.trailing, 12).padding(.vertical, 10)
+        .padding(.leading, 8)
+        .padding(.trailing, 12)
+        .padding(.vertical, 10)
         .opacity(isDraggingThis ? 0.4 : 1.0)
         .gesture(relocatedLongPressDragGesture(nativeTab))
     }
@@ -68,23 +70,6 @@ extension BottomTabEditorSheet {
         }
     }
 
-    private func relocatedNativeRowCopy() -> (actionTitle: String, subtitle: String) {
-        let isFull = resolved.visibleBottomTabs.count >= BottomTabLayoutEditor.maxBottomTabs
-        if isFull, let sel = selectedTab {
-            let target = tabTitle(for: sel)
-            return (
-                isZh ? "替换「\(target)」" : "Replace \(target)",
-                isZh ? "将替换「\(target)」" : "Replaces \(target)"
-            )
-        }
-        return (
-            !isFull ? (isZh ? "加入底栏" : "Add") : (isZh ? "放回底栏" : "Restore"),
-            !isFull
-                ? (isZh ? "拖动进入底栏即可新增" : "Drag into bottom bar to add")
-                : (isZh ? "拖动进入底栏槽位即可替换" : "Drag onto a slot to replace")
-        )
-    }
-
     private func relocatedTabAction(_ nativeTab: ReplaceableMobileTab, title: String) -> some View {
         Button(title) {
             let tabs = resolved.visibleBottomTabs
@@ -97,7 +82,7 @@ extension BottomTabEditorSheet {
                )
             {
                 selectedTab = nil
-                commit(added, summary: isZh ? "已将「\(nativeLabel(nativeTab))」加入底栏" : "Added \(nativeLabel(nativeTab))")
+                commit(added, summary: isZh ? "已添加「\(nativeLabel(nativeTab))」" : "Added \(nativeLabel(nativeTab))")
                 return
             }
             if let sel = selectedTab,
@@ -109,7 +94,7 @@ extension BottomTabEditorSheet {
                )
             {
                 selectedTab = nil
-                commit(replaced, summary: isZh ? "已用「\(nativeLabel(nativeTab))」替换「\(tabTitle(for: sel))」" : "Replaced \(tabTitle(for: sel))")
+                commit(replaced, summary: isZh ? "已替换为「\(nativeLabel(nativeTab))」" : "Replaced with \(nativeLabel(nativeTab))")
                 return
             }
             let next = BottomTabLayoutEditor.restoreRelocatedNativeTab(
@@ -118,11 +103,15 @@ extension BottomTabEditorSheet {
                 replaceVisibleNativeTab: selectedTab.flatMap(BottomTabLayoutEditor.replaceableTab)
             )
             selectedTab = nil
-            commit(next, summary: isZh ? "已将「\(nativeLabel(nativeTab))」放回底栏" : "Restored \(nativeLabel(nativeTab)) to bottom bar")
+            commit(next, summary: isZh ? "已添加「\(nativeLabel(nativeTab))」" : "Added \(nativeLabel(nativeTab))")
         }
-        .font(.caption.weight(.semibold)).foregroundStyle(mobileTheme.action)
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(mobileTheme.accentSoft, in: Capsule()).buttonStyle(.plain).disabled(saving || dragSource != nil)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(mobileTheme.action)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 6)
+        .background(mobileTheme.accentSoft, in: Capsule())
+        .buttonStyle(.plain)
+        .disabled(saving || dragSource != nil)
     }
 
     func relocatedImmediateDragGesture(_ nativeTab: ReplaceableMobileTab) -> some Gesture {
@@ -177,35 +166,41 @@ extension BottomTabEditorSheet {
 
     var installedSpacesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(isZh ? "可固定的个人应用（拖入新增/替换）" : "Personal Apps (Drag to Add/Replace)")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(mobileTheme.secondary)
+            HStack {
+                Text(isZh ? "个人应用" : "Personal Apps")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(mobileTheme.secondary)
+                Spacer()
+                Text("\(activePinnedEntries.count)/\(BottomTabLayoutEditor.maxPinnedSpaces)")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(mobileTheme.tertiary)
+            }
+            .padding(.horizontal, 4)
 
             if installedSpaces.isEmpty {
-                Text(isZh ? "还没有已安装的个人应用，前往「我的应用」获取或用对话创建。" : "No installed personal apps yet.")
+                Text(isZh ? "暂无个人应用" : "No personal apps yet")
                     .font(.caption)
                     .foregroundStyle(mobileTheme.tertiary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .padding(.horizontal, 14)
                     .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 16))
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(installedSpaces.enumerated()), id: \.element.id) { idx, space in
                         spaceRow(space)
                         if idx < installedSpaces.count - 1 {
-                            Divider().padding(.leading, 54)
+                            Divider().padding(.leading, 58)
                         }
                     }
                 }
-                .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(mobileTheme.border, lineWidth: 0.5))
+                .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 18))
             }
         }
     }
 
     func spaceRow(_ space: SpaceSummary) -> some View {
         let pinEntry = activePinnedEntries.first { $0.extensionId == space.extensionId }
-        let isFull = resolved.visibleBottomTabs.count >= BottomTabLayoutEditor.maxBottomTabs
         let isDraggingThis: Bool = {
             if case let .space(draggedSpace, _) = dragSource {
                 return draggedSpace.extensionId == space.extensionId
@@ -214,10 +209,8 @@ extension BottomTabEditorSheet {
         }()
 
         return HStack(spacing: 10) {
-            Image(systemName: "line.3.horizontal")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(mobileTheme.tertiary)
-                .frame(width: 24, height: 34)
+            sixDotGrip
+                .frame(width: 22, height: 34)
                 .contentShape(.rect)
                 .highPriorityGesture(spaceImmediateDragGesture(space))
 
@@ -226,25 +219,28 @@ extension BottomTabEditorSheet {
                 icon: space.icon,
                 title: space.name,
                 seed: space.extensionId,
-                size: 30,
-                cornerRadius: 9
+                size: 34,
+                cornerRadius: 10
             )
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(space.name).font(.subheadline.weight(.medium)).foregroundStyle(mobileTheme.foreground).lineLimit(1)
+            HStack(spacing: 6) {
+                Text(space.name)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .lineLimit(1)
+
                 if pinEntry != nil {
-                    Text(isZh ? "已固定在底栏" : "Pinned in bottom bar")
-                        .font(.caption2).foregroundStyle(mobileTheme.action)
-                } else {
-                    Text(space.description ?? (space.idea.isEmpty
-                            ? (!isFull
-                                ? (isZh ? "拖动进入底栏即可新增" : "Drag into bottom bar to add")
-                                : (isZh ? "拖动进入底栏槽位即可替换" : "Drag onto a slot to replace"))
-                            : space.idea))
-                        .font(.caption2).foregroundStyle(mobileTheme.tertiary).lineLimit(1)
+                    Text(isZh ? "底栏中" : "Pinned")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(mobileTheme.action)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(mobileTheme.accentSoft.opacity(0.75), in: Capsule())
                 }
             }
+
             Spacer()
+
             spaceRowAction(space: space, isPinned: pinEntry != nil)
         }
         .padding(.leading, 8)
@@ -252,6 +248,17 @@ extension BottomTabEditorSheet {
         .padding(.vertical, 10)
         .opacity(isDraggingThis ? 0.4 : 1.0)
         .gesture(spaceLongPressDragGesture(space))
+    }
+
+    var sixDotGrip: some View {
+        VStack(spacing: 3) {
+            ForEach(0 ..< 3, id: \.self) { _ in
+                HStack(spacing: 3) {
+                    Circle().fill(mobileTheme.tertiary.opacity(0.55)).frame(width: 2.5, height: 2.5)
+                    Circle().fill(mobileTheme.tertiary.opacity(0.55)).frame(width: 2.5, height: 2.5)
+                }
+            }
+        }
     }
 
     func spaceImmediateDragGesture(_ space: SpaceSummary) -> some Gesture {
@@ -307,7 +314,7 @@ extension BottomTabEditorSheet {
     @ViewBuilder
     func spaceRowAction(space: SpaceSummary, isPinned: Bool) -> some View {
         if isPinned {
-            Button(isZh ? "移出" : "Unpin") {
+            Button(isZh ? "移出" : "Remove") {
                 let next = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(
                     layout: layout,
                     draggedTab: .pinnedSpace(space.extensionId),
@@ -319,31 +326,30 @@ extension BottomTabEditorSheet {
                 pendingPinSpaceID = nil
                 commit(next, summary: isZh ? "已移出「\(space.name)」" : "Removed \(space.name)")
             }
-            .font(.caption.weight(.semibold)).foregroundStyle(mobileTheme.secondary)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(mobileTheme.grouped, in: Capsule()).buttonStyle(.plain).disabled(saving || dragSource != nil)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(mobileTheme.secondary)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 6)
+            .background(mobileTheme.canvas, in: Capsule())
+            .buttonStyle(.plain)
+            .disabled(saving || dragSource != nil)
         } else {
             let selectedNative = selectedTab.flatMap(BottomTabLayoutEditor.replaceableTab)
             let selectedPinnedSlot = selectedPinnedSlotIndex()
             let isFull = resolved.visibleBottomTabs.count >= BottomTabLayoutEditor.maxBottomTabs
-            let label: String = {
-                if let slot = selectedPinnedSlot {
-                    return isZh ? "替换槽位 \(slot + 1)" : "Replace \(slot + 1)"
-                }
-                if !isFull, activePinnedEntries.count < BottomTabLayoutEditor.maxPinnedSpaces {
-                    return isZh ? "加入底栏" : "Add"
-                }
-                if let native = selectedNative, activePinnedEntries.count < BottomTabLayoutEditor.maxPinnedSpaces {
-                    return isZh ? "替换「\(nativeLabel(native))」" : "Replace"
-                }
-                return isZh ? "固定" : "Pin"
-            }()
+            let shouldReplace = selectedPinnedSlot != nil || isFull || activePinnedEntries.count >= BottomTabLayoutEditor.maxPinnedSpaces
+            let label = shouldReplace ? (isZh ? "替换" : "Replace") : (isZh ? "添加" : "Add")
+
             Button(label) {
                 handlePinTap(space: space, selectedPinnedSlot: selectedPinnedSlot, selectedNative: selectedNative)
             }
-            .font(.caption.weight(.semibold)).foregroundStyle(mobileTheme.onAction)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(mobileTheme.action, in: Capsule()).buttonStyle(.plain).disabled(saving || dragSource != nil)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(mobileTheme.action)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 6)
+            .background(mobileTheme.accentSoft, in: Capsule())
+            .buttonStyle(.plain)
+            .disabled(saving || dragSource != nil)
         }
     }
 
@@ -358,7 +364,7 @@ extension BottomTabEditorSheet {
             let next = BottomTabLayoutEditor.pinSpace(layout: layout, extensionID: space.extensionId, targetSlot: selectedPinnedSlot)
             pendingPinSpaceID = nil
             selectedTab = .pinnedSpace(space.extensionId)
-            commit(next, summary: isZh ? "已固定「\(space.name)」到底栏" : "Pinned \(space.name)")
+            commit(next, summary: isZh ? "已替换为「\(space.name)」" : "Replaced with \(space.name)")
         } else if activePinnedEntries.count >= BottomTabLayoutEditor.maxPinnedSpaces {
             pendingPinSpaceID = space.extensionId
         } else if tabs.count < BottomTabLayoutEditor.maxBottomTabs,
@@ -371,7 +377,7 @@ extension BottomTabEditorSheet {
         {
             pendingPinSpaceID = nil
             selectedTab = nil
-            commit(added, summary: isZh ? "已将「\(space.name)」加入底栏" : "Added \(space.name)")
+            commit(added, summary: isZh ? "已添加「\(space.name)」" : "Added \(space.name)")
         } else {
             let next = selectedTab.flatMap {
                 BottomTabLayoutEditor.dropSpaceIntoBottomBar(
@@ -383,33 +389,8 @@ extension BottomTabEditorSheet {
             } ?? BottomTabLayoutEditor.pinSpace(layout: layout, extensionID: space.extensionId, displacedNativeTab: selectedNative)
             pendingPinSpaceID = nil
             selectedTab = nil
-            commit(next, summary: isZh ? "已固定「\(space.name)」到底栏" : "Pinned \(space.name)")
+            commit(next, summary: isZh ? "已固定「\(space.name)」" : "Pinned \(space.name)")
         }
-    }
-
-    func undoBanner(text: String, previousLayout: SpacesLayout) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(mobileTheme.action)
-            Text(text).font(.caption.weight(.medium)).foregroundStyle(mobileTheme.foreground).frame(maxWidth: .infinity, alignment: .leading)
-            Button(isZh ? "撤销" : "Undo") {
-                undoLayout = nil
-                undoMessage = nil
-                commit(previousLayout, summary: nil)
-            }
-            .font(.caption.weight(.semibold)).foregroundStyle(mobileTheme.action).buttonStyle(.plain).disabled(saving)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(mobileTheme.border, lineWidth: 0.5))
-    }
-
-    func feedbackBanner(text: String, isError: Bool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: isError ? "exclamationmark.circle" : "info.circle").foregroundStyle(isError ? mobileTheme.danger : mobileTheme.action)
-            Text(text).font(.caption).foregroundStyle(isError ? mobileTheme.danger : mobileTheme.foreground).frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(isError ? mobileTheme.dangerSoft : mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
     }
 
     func commit(_ nextLayout: SpacesLayout, summary: String?) {

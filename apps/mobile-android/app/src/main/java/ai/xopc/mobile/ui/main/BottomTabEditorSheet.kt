@@ -6,7 +6,9 @@ import ai.xopc.mobile.gateway.SpaceScheduleResolver
 import ai.xopc.mobile.gateway.SpaceSummary
 import ai.xopc.mobile.gateway.SpacesLayout
 import android.graphics.Bitmap
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,7 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,9 +50,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -263,15 +268,15 @@ internal fun BottomTabEditorSheet(
         if (removeZone) {
           val next = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(currentLayout, source.tab, ids)
           if (next != null) {
-            commit(next, "已将「${source.label}」移出底栏（${tabs.size - 1}/${BottomTabLayoutEditor.MAX_BOTTOM_TABS}）")
+            commit(next, "已移出「${source.label}」")
           } else {
-            statusBanner = "底部导航至少保留 ${BottomTabLayoutEditor.MIN_BOTTOM_TABS} 项"
+            statusBanner = "至少保留 ${BottomTabLayoutEditor.MIN_BOTTOM_TABS} 项"
           }
         } else if (pillIdx == 0) {
-          statusBanner = "$adaLabel 永久锁定在第 1 位"
+          statusBanner = "$adaLabel 固定在第 1 位"
         } else if (pillIdx in 1..tabs.lastIndex && pillIdx != source.fromIndex) {
           val next = BottomTabLayoutEditor.reorderVisibleTab(currentLayout, source.tab, pillIdx, ids)
-          commit(next, "已调整「${source.label}」的位置")
+          commit(next, "已调整「${source.label}」位置")
         }
       }
 
@@ -280,46 +285,46 @@ internal fun BottomTabEditorSheet(
         if (removeZone && isSpacePinned(extId)) {
           val next = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(currentLayout, MobileTab.PinnedSpace(extId), ids)
           if (next != null) {
-            commit(next, "已将「${source.label}」移出底栏（${tabs.size - 1}/${BottomTabLayoutEditor.MAX_BOTTOM_TABS}）")
+            commit(next, "已移出「${source.label}」")
           } else {
-            statusBanner = "底部导航至少保留 ${BottomTabLayoutEditor.MIN_BOTTOM_TABS} 项"
+            statusBanner = "至少保留 ${BottomTabLayoutEditor.MIN_BOTTOM_TABS} 项"
           }
         } else if (pillIdx == 0) {
-          statusBanner = "$adaLabel 永久锁定在第 1 位"
+          statusBanner = "$adaLabel 固定在第 1 位"
         } else if (addMode && pillIdx in 1..tabs.size) {
           val next = BottomTabLayoutEditor.insertSpaceIntoBottomBar(currentLayout, extId, pillIdx, ids)
           if (next != null) {
             pendingPinSpaceId = null
-            commit(next, "已将「${source.label}」加入底栏第 ${pillIdx + 1} 位")
+            commit(next, "已添加「${source.label}」")
           }
         } else if (pillIdx in 1..tabs.lastIndex) {
           val targetTab = tabs[pillIdx]
           val next = BottomTabLayoutEditor.dropSpaceIntoBottomBar(currentLayout, extId, targetTab, ids)
           if (next != null) {
             pendingPinSpaceId = null
-            val summary = if (isSpacePinned(extId)) "已调整「${source.label}」的位置"
-            else "已用「${source.label}」替换「${tabLabel(targetTab)}」"
+            val summary = if (isSpacePinned(extId)) "已调整「${source.label}」位置"
+            else "已替换为「${source.label}」"
             commit(next, summary)
           } else if (!isSpacePinned(extId) && latestActivePins.size >= BottomTabLayoutEditor.MAX_PINNED_SPACES) {
             pendingPinSpaceId = extId
-            statusBanner = "最多固定 2 个个人应用，请拖到已有应用槽位替换"
+            statusBanner = "最多固定 2 个应用，请拖到应用槽位"
           }
         }
       }
 
       is EditorDragSource.RelocatedNative -> {
         if (pillIdx == 0) {
-          statusBanner = "$adaLabel 永久锁定在第 1 位"
+          statusBanner = "$adaLabel 固定在第 1 位"
         } else if (addMode && pillIdx in 1..tabs.size) {
           val next = BottomTabLayoutEditor.insertRelocatedNativeTabIntoBottomBar(currentLayout, source.nativeTab, pillIdx, ids)
           if (next != null) {
-            commit(next, "已将「${source.label}」加入底栏第 ${pillIdx + 1} 位")
+            commit(next, "已添加「${source.label}」")
           }
         } else if (pillIdx in 1..tabs.lastIndex) {
           val targetTab = tabs[pillIdx]
           val next = BottomTabLayoutEditor.dropRelocatedNativeTabIntoBottomBar(currentLayout, source.nativeTab, targetTab, ids)
           if (next != null) {
-            commit(next, "已用「${source.label}」替换「${tabLabel(targetTab)}」")
+            commit(next, "已替换为「${source.label}」")
           }
         }
       }
@@ -332,59 +337,61 @@ internal fun BottomTabEditorSheet(
     if (source != null) {
       if (hoverRemoveZone) {
         if (!canRemoveDragged(source)) {
-          return "底部导航至少保留 ${BottomTabLayoutEditor.MIN_BOTTOM_TABS} 项，无法继续移出" to scheme.onSurfaceVariant
+          return "至少保留 ${BottomTabLayoutEditor.MIN_BOTTOM_TABS} 项" to scheme.onSurfaceVariant
         }
-        return "松手移出「${source.label}」（底栏将变为 ${tabs.size - 1}/${BottomTabLayoutEditor.MAX_BOTTOM_TABS}）" to scheme.error
+        return "松手移出「${source.label}」" to scheme.error
       }
       if (hoverPillIndex == 0) {
-        return "$adaLabel 永久锁定在第 1 位" to scheme.onSurfaceVariant
+        return "$adaLabel 固定在第 1 位" to scheme.onSurfaceVariant
       }
       if (isAddModeExternalDrag(source) && hoverPillIndex in 1..tabs.size) {
-        return "松手新增「${source.label}」到第 ${hoverPillIndex + 1} 位（${tabs.size + 1}/${BottomTabLayoutEditor.MAX_BOTTOM_TABS}）" to scheme.primary
+        return "放入第 ${hoverPillIndex + 1} 位" to scheme.primary
       }
       if (hoverPillIndex in 1..tabs.lastIndex) {
         val targetTab = tabs[hoverPillIndex]
         val targetName = tabLabel(targetTab)
         return when (source) {
           is EditorDragSource.BarTab -> {
-            if (hoverPillIndex == source.fromIndex) "左右拖动调整顺序，向下拖出移出底栏" to scheme.onSurfaceVariant
-            else "松手将「${source.label}」移至第 ${hoverPillIndex + 1} 位" to scheme.primary
+            if (hoverPillIndex == source.fromIndex) "左右排序 · 下滑移出" to scheme.onSurfaceVariant
+            else "移至第 ${hoverPillIndex + 1} 位" to scheme.primary
           }
           is EditorDragSource.SpaceItem -> {
             val extId = source.space.extensionId
             when {
               isSpacePinned(extId) && targetTab == MobileTab.PinnedSpace(extId) ->
-                "左右拖动可调顺序，向下拖出可移出底栏" to scheme.onSurfaceVariant
+                "左右排序 · 下滑移出" to scheme.onSurfaceVariant
               isSpacePinned(extId) ->
-                "松手将「${source.label}」移至第 ${hoverPillIndex + 1} 位" to scheme.primary
+                "移至第 ${hoverPillIndex + 1} 位" to scheme.primary
               targetTab is MobileTab.PinnedSpace ->
-                "松手用「${source.label}」替换「$targetName」" to scheme.primary
+                "替换「$targetName」" to scheme.primary
               activePinnedEntries.size >= BottomTabLayoutEditor.MAX_PINNED_SPACES ->
-                "最多固定 2 个个人应用，请拖到已有应用槽位替换" to scheme.error
+                "拖到已有应用槽位替换" to scheme.error
               else ->
-                "底栏已满 5 项，松手用「${source.label}」替换「$targetName」" to scheme.primary
+                "替换「$targetName」" to scheme.primary
             }
           }
           is EditorDragSource.RelocatedNative ->
-            "底栏已满 5 项，松手用「${source.label}」替换「$targetName」" to scheme.primary
+            "替换「$targetName」" to scheme.primary
         }
       }
       return when {
-        source is EditorDragSource.BarTab -> "左右拖动调整顺序，向下拖出移出底栏" to scheme.onSurfaceVariant
-        isAddModeExternalDrag(source) -> "拖到上方底栏即可新增（当前 ${tabs.size}/${BottomTabLayoutEditor.MAX_BOTTOM_TABS}）" to scheme.onSurfaceVariant
-        else -> "拖到上方底栏槽位即可替换（满 5 项）" to scheme.onSurfaceVariant
+        source is EditorDragSource.BarTab -> "左右排序 · 下滑移出" to scheme.onSurfaceVariant
+        isAddModeExternalDrag(source) -> "拖入上方底栏添加" to scheme.onSurfaceVariant
+        else -> "拖至上方槽位替换" to scheme.onSurfaceVariant
       }
     }
 
-    val text = statusBanner ?: selectedTab?.let { sel ->
-      "已选中「${tabLabel(sel)}」：点下方入口替换此槽位，或直接拖动排序/向下移出"
-    } ?: "支持 2～5 项：拖出即减少，拖入即新增，满 5 项时替换（个人应用最多 2 个）"
-    return text to scheme.onSurfaceVariant
+    statusBanner?.let { return it to scheme.onSurfaceVariant }
+    selectedTab?.let { sel ->
+      return "点选下方替换「${tabLabel(sel)}」" to scheme.primary
+    }
+    return "拖动排序 · 拖出移走" to scheme.onSurfaceVariant.copy(alpha = 0.7f)
   }
 
   XopcBottomSheet(
     drawerHeightFraction = if (installedSpaces.size > 1) 0.56f else 0.46f,
     onDismissRequest = onDismiss,
+    sheetGesturesEnabled = dragSource == null,
   ) {
     Box(
       modifier = Modifier
@@ -396,398 +403,545 @@ internal fun BottomTabEditorSheet(
         modifier = Modifier
           .fillMaxWidth()
           .navigationBarsPadding()
-          .padding(horizontal = 16.dp),
+          .padding(horizontal = XopcDesignTokens.SheetPaddingX),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        // Header
+        // Subtle grabber
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Box(
+            modifier = Modifier
+              .width(36.dp)
+              .height(4.dp)
+              .clip(CircleShape)
+              .background(scheme.outlineVariant.copy(alpha = 0.75f)),
+          )
+        }
+
+        // Minimal balanced header
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          if (hasCustomization) {
-            TextButton(
-              onClick = { commit(BottomTabLayoutEditor.resetToDefault(layout), "已恢复默认底部导航") },
-              enabled = !saving,
-              modifier = Modifier.testTag("bottom-tab-editor-reset"),
-            ) { Text("重置") }
-          } else {
-            Spacer(Modifier.size(48.dp, 1.dp))
+          Box(modifier = Modifier.width(64.dp), contentAlignment = Alignment.CenterStart) {
+            if (hasCustomization) {
+              Surface(
+                shape = CircleShape,
+                color = scheme.background,
+                modifier = Modifier
+                  .clip(CircleShape)
+                  .clickable(enabled = !saving) {
+                    selectedTab = null
+                    pendingPinSpaceId = null
+                    commit(BottomTabLayoutEditor.resetToDefault(layout), "已恢复默认")
+                  }
+                  .testTag("bottom-tab-editor-reset"),
+              ) {
+                Text(
+                  "重置",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = scheme.onSurfaceVariant,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+              }
+            }
           }
+
           Text(
-            text = "编辑底部导航",
+            text = "编辑底栏",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurface,
             modifier = Modifier.weight(1f),
             textAlign = TextAlign.Center,
           )
-          TextButton(
-            onClick = onDismiss,
-            modifier = Modifier.testTag("bottom-tab-editor-done"),
-          ) { Text("完成", fontWeight = FontWeight.SemiBold) }
-        }
 
-        if (errorMessage != null) {
-          Surface(shape = RoundedCornerShape(12.dp), color = scheme.errorContainer) {
-            Text(
-              errorMessage!!,
-              style = MaterialTheme.typography.bodySmall,
-              color = scheme.onErrorContainer,
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-            )
-          }
-        } else if (undoMessage != null && undoLayout != null && dragSource == null) {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = scheme.surfaceContainerLow,
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
+          Box(modifier = Modifier.width(64.dp), contentAlignment = Alignment.CenterEnd) {
+            Surface(
+              shape = CircleShape,
+              color = scheme.primaryContainer,
+              modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onDismiss)
+                .testTag("bottom-tab-editor-done"),
             ) {
-              Text(undoMessage.orEmpty(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-              TextButton(
-                onClick = {
-                  val prev = undoLayout ?: return@TextButton
-                  undoLayout = null
-                  undoMessage = null
-                  commit(prev, null)
-                },
-                enabled = !saving,
-              ) { Text("撤销") }
+              Text(
+                "完成",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.primary,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+              )
             }
           }
         }
 
-        // Fixed preview pill section (2-5 slots)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-              "当前底部导航（拖动排序/移出）",
-              style = MaterialTheme.typography.labelMedium,
-              color = scheme.onSurfaceVariant,
-              modifier = Modifier.weight(1f),
-            )
-            Text(
-              "${resolved.visibleBottomTabs.size}/${BottomTabLayoutEditor.MAX_BOTTOM_TABS} · 应用 ${activePinnedEntries.size}/${BottomTabLayoutEditor.MAX_PINNED_SPACES}",
-              style = MaterialTheme.typography.labelSmall,
-              color = scheme.onSurfaceVariant,
-            )
-          }
-
-          Surface(
-            shape = CircleShape,
-            color = scheme.surfaceContainerLow,
+        // Hero Dock Stage Card
+        Surface(
+          shape = RoundedCornerShape(22.dp),
+          color = scheme.background,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
             modifier = Modifier
               .fillMaxWidth()
-              .then(
-                if (dragSource != null && hoverPillIndex >= 1) Modifier.border(1.5.dp, scheme.primary, CircleShape)
-                else Modifier,
-              )
-              .onGloballyPositioned { pillWindowRect = it.boundsInWindow() }
-              .testTag("bottom-tab-editor-preview"),
+              .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            val tabs = resolved.visibleBottomTabs
-            val showAddGhost = isAddModeExternalDrag(dragSource)
-            val visualCount = if (showAddGhost) tabs.size + 1 else tabs.size
-            val stepPx = if (pillWindowRect.width > 1f && visualCount > 0) {
-              pillWindowRect.width / visualCount
-            } else 0f
-
+            // Micro capacity bar & contextual action
             Row(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 24.dp)
+                .padding(horizontal = 4.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              tabs.forEachIndexed { index, tab ->
-                val isAda = tab == MobileTab.Ada
-                val isSelected = selectedTab == tab && dragSource == null
-                val label = tabLabel(tab)
-                val barDrag = dragSource as? EditorDragSource.BarTab
-                val isBeingDraggedFromBar = barDrag?.tab == tab
-                val isExternalHover = !showAddGhost && dragSource != null && dragSource !is EditorDragSource.BarTab && hoverPillIndex == index
-                val acceptsExternal = isExternalHover && slotAcceptsExternalDrop(dragSource, tab)
-
-                val targetShiftPx = when {
-                  barDrag != null && !hoverRemoveZone && hoverPillIndex >= 1 && barDrag.fromIndex >= 1 && index != 0 -> {
-                    val fromIdx = barDrag.fromIndex
-                    val toIdx = hoverPillIndex
-                    when {
-                      fromIdx == toIdx -> 0f
-                      index == fromIdx -> (toIdx - fromIdx) * stepPx
-                      fromIdx < toIdx && index in (fromIdx + 1)..toIdx -> -stepPx
-                      fromIdx > toIdx && index in toIdx until fromIdx -> stepPx
-                      else -> 0f
-                    }
-                  }
-                  showAddGhost && !hoverRemoveZone && hoverPillIndex >= 1 && index != 0 -> {
-                    if (index in hoverPillIndex until tabs.size) stepPx else 0f
-                  }
-                  else -> 0f
-                }
-                val animatedShiftX by animateFloatAsState(targetValue = targetShiftPx, label = "tabShiftX")
-
-                var slotOrigin by remember(tab) { mutableStateOf(Offset.Zero) }
-
-                Box(
-                  modifier = Modifier
-                    .weight(1f)
-                    .graphicsLayer { translationX = animatedShiftX }
-                    .onGloballyPositioned { slotOrigin = it.positionInWindow() },
-                  contentAlignment = Alignment.TopEnd,
-                ) {
+              val slotCount = resolved.visibleBottomTabs.size
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                repeat(BottomTabLayoutEditor.MAX_BOTTOM_TABS) { i ->
+                  val filled = i < slotCount
+                  val dotWidth by animateDpAsState(
+                    targetValue = if (filled) 12.dp else 6.dp,
+                    label = "slotDotWidth",
+                  )
                   Box(
                     modifier = Modifier
-                      .fillMaxWidth()
-                      .heightIn(min = 48.dp)
-                      .scale(if (acceptsExternal) 1.06f else 1f)
-                      .alpha(
-                        when {
-                          isBeingDraggedFromBar && hoverRemoveZone -> 0.35f
-                          isBeingDraggedFromBar -> 0.5f
-                          isAda && dragSource != null -> 0.5f
-                          else -> 1f
-                        },
-                      )
+                      .width(dotWidth)
+                      .height(4.dp)
                       .clip(CircleShape)
                       .background(
-                        when {
-                          isBeingDraggedFromBar && hoverRemoveZone -> scheme.errorContainer
-                          isBeingDraggedFromBar || acceptsExternal || isSelected -> scheme.primaryContainer
-                          isExternalHover -> scheme.surfaceVariant
-                          else -> Color.Transparent
-                        },
-                      )
-                      .then(
-                        when {
-                          isBeingDraggedFromBar && hoverRemoveZone -> Modifier.border(1.5.dp, scheme.error, CircleShape)
-                          isBeingDraggedFromBar || acceptsExternal || isSelected -> Modifier.border(1.5.dp, scheme.primary, CircleShape)
-                          else -> Modifier
-                        },
-                      )
-                      .then(
-                        if (!isAda) {
-                          Modifier.pointerInput(tab) {
-                            var currentWindowPos = Offset.Zero
-                            detectDragGestures(
-                              onDragStart = { startOffset ->
-                                if (latestSaving) return@detectDragGestures
-                                val liveIdx = latestResolved.visibleBottomTabs.indexOf(tab)
-                                if (liveIdx < 1) return@detectDragGestures
-                                haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
-                                statusBanner = null
-                                selectedTab = null
-                                val src = EditorDragSource.BarTab(tab = tab, fromIndex = liveIdx, label = tabLabel(tab))
-                                dragSource = src
-                                currentWindowPos = slotOrigin + startOffset
-                                updateDragHover(currentWindowPos, src)
-                              },
-                              onDrag = { change, dragAmount ->
-                                val src = dragSource as? EditorDragSource.BarTab ?: return@detectDragGestures
-                                if (src.tab != tab) return@detectDragGestures
-                                change.consume()
-                                currentWindowPos += dragAmount
-                                updateDragHover(currentWindowPos, src)
-                              },
-                              onDragEnd = {
-                                if ((dragSource as? EditorDragSource.BarTab)?.tab == tab) finishDrag()
-                              },
-                              onDragCancel = {
-                                if ((dragSource as? EditorDragSource.BarTab)?.tab == tab) clearDrag()
-                              },
-                            )
-                          }
-                        } else Modifier,
-                      )
-                      .clickable {
-                        if (dragSource != null) return@clickable
-                        if (isAda) {
-                          statusBanner = "$adaLabel 永久锁定在第 1 位"
-                        } else {
-                          statusBanner = null
-                          selectedTab = if (selectedTab == tab) null else tab
-                        }
+                        if (filled) scheme.onSurface.copy(alpha = 0.72f)
+                        else scheme.outlineVariant.copy(alpha = 0.65f),
+                      ),
+                  )
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  "$slotCount/${BottomTabLayoutEditor.MAX_BOTTOM_TABS}",
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Medium,
+                  color = scheme.onSurfaceVariant,
+                )
+              }
+
+              val activeSel = selectedTab
+              if (activeSel != null && dragSource == null && slotCount > BottomTabLayoutEditor.MIN_BOTTOM_TABS) {
+                Surface(
+                  shape = CircleShape,
+                  color = scheme.errorContainer.copy(alpha = 0.75f),
+                  modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(enabled = !saving) {
+                      val next = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout, activeSel, installedIds)
+                      if (next != null) {
+                        val name = tabLabel(activeSel)
+                        selectedTab = null
+                        pendingPinSpaceId = null
+                        commit(next, "已移出「$name」")
                       }
-                      .padding(horizontal = 6.dp, vertical = 4.dp),
-                    contentAlignment = Alignment.Center,
-                  ) {
-                    val slotSpace = (tab as? MobileTab.PinnedSpace)?.let {
-                      spacesById[it.spaceId] ?: spaces.firstOrNull { s -> s.id == it.spaceId }
+                    },
+                ) {
+                  Text(
+                    "移出",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.error,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                  )
+                }
+              } else if (activePinnedEntries.size == 2 && dragSource == null) {
+                Surface(
+                  shape = CircleShape,
+                  color = scheme.surface,
+                  modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(enabled = !saving) {
+                      commit(BottomTabLayoutEditor.swapPinnedSpaces(layout), "已互换应用位置")
                     }
-                    Column(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalAlignment = Alignment.CenterHorizontally,
-                      verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                      EditorSlotIcon(tab, label, isSelected || acceptsExternal, assistantAvatar, assistantAppearance, slotSpace)
-                      Text(
-                        label,
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = if (isSelected || acceptsExternal) FontWeight.SemiBold else FontWeight.Medium,
-                        color = when {
-                          isAda -> scheme.onSurfaceVariant.copy(alpha = 0.65f)
-                          isSelected || acceptsExternal -> scheme.primary
-                          else -> scheme.onSurface
-                        },
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                          .fillMaxWidth()
-                          .widthIn(max = 80.dp),
-                      )
+                    .testTag("bottom-tab-editor-swap"),
+                ) {
+                  Text(
+                    "⇄ 互换",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = scheme.primary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                  )
+                }
+              }
+            }
+
+            // Floating Dock Pill (elevated via surface-on-surfaceContainerLow contrast)
+            Surface(
+              shape = CircleShape,
+              color = scheme.surface,
+              modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                  if (dragSource != null && hoverPillIndex >= 1) Modifier.border(1.5.dp, scheme.primary, CircleShape)
+                  else Modifier,
+                )
+                .onGloballyPositioned { pillWindowRect = it.boundsInWindow() }
+                .testTag("bottom-tab-editor-preview"),
+            ) {
+              val tabs = resolved.visibleBottomTabs
+              val showAddGhost = isAddModeExternalDrag(dragSource)
+              val visualCount = if (showAddGhost) tabs.size + 1 else tabs.size
+              val stepPx = if (pillWindowRect.width > 1f && visualCount > 0) {
+                pillWindowRect.width / visualCount
+              } else 0f
+
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                tabs.forEachIndexed { index, tab ->
+                  val isAda = tab == MobileTab.Ada
+                  val isSelected = selectedTab == tab && dragSource == null
+                  val label = tabLabel(tab)
+                  val barDrag = dragSource as? EditorDragSource.BarTab
+                  val isBeingDraggedFromBar = barDrag?.tab == tab
+                  val isExternalHover = !showAddGhost && dragSource != null && dragSource !is EditorDragSource.BarTab && hoverPillIndex == index
+                  val acceptsExternal = isExternalHover && slotAcceptsExternalDrop(dragSource, tab)
+
+                  val targetShiftPx = when {
+                    barDrag != null && !hoverRemoveZone && hoverPillIndex >= 1 && barDrag.fromIndex >= 1 && index != 0 -> {
+                      val fromIdx = barDrag.fromIndex
+                      val toIdx = hoverPillIndex
+                      when {
+                        fromIdx == toIdx -> 0f
+                        index == fromIdx -> (toIdx - fromIdx) * stepPx
+                        fromIdx < toIdx && index in (fromIdx + 1)..toIdx -> -stepPx
+                        fromIdx > toIdx && index in toIdx until fromIdx -> stepPx
+                        else -> 0f
+                      }
                     }
+                    showAddGhost && !hoverRemoveZone && hoverPillIndex >= 1 && index != 0 -> {
+                      if (index in hoverPillIndex until tabs.size) stepPx else 0f
+                    }
+                    else -> 0f
                   }
-                  if (tab is MobileTab.PinnedSpace && dragSource == null) {
+                  val animatedShiftX by animateFloatAsState(targetValue = targetShiftPx, label = "tabShiftX")
+
+                  var slotOrigin by remember(tab) { mutableStateOf(Offset.Zero) }
+
+                  Box(
+                    modifier = Modifier
+                      .weight(1f)
+                      .graphicsLayer { translationX = animatedShiftX }
+                      .onGloballyPositioned { slotOrigin = it.positionInWindow() },
+                    contentAlignment = Alignment.TopEnd,
+                  ) {
                     Box(
                       modifier = Modifier
-                        .offset(x = (-2).dp, y = (-2).dp)
-                        .size(16.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .scale(if (acceptsExternal) 1.06f else 1f)
+                        .alpha(
+                          when {
+                            isBeingDraggedFromBar && hoverRemoveZone -> 0.35f
+                            isBeingDraggedFromBar -> 0.5f
+                            isAda && dragSource != null -> 0.5f
+                            else -> 1f
+                          },
+                        )
                         .clip(CircleShape)
-                        .background(scheme.onSurfaceVariant.copy(alpha = 0.85f))
-                        .clickable(enabled = !saving) {
-                          val next = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout, tab, installedIds)
-                            ?: BottomTabLayoutEditor.unpinSpace(layout, tab.spaceId)
-                          if (selectedTab == tab) selectedTab = null
-                          pendingPinSpaceId = null
-                          commit(next, "已将「$label」移出底栏")
-                        },
+                        .background(
+                          when {
+                            isBeingDraggedFromBar && hoverRemoveZone -> scheme.errorContainer
+                            isBeingDraggedFromBar || acceptsExternal || isSelected -> scheme.primaryContainer
+                            isExternalHover -> scheme.surfaceContainerHigh
+                            else -> Color.Transparent
+                          },
+                        )
+                        .then(
+                          when {
+                            isBeingDraggedFromBar && hoverRemoveZone -> Modifier.border(1.5.dp, scheme.error, CircleShape)
+                            isBeingDraggedFromBar || acceptsExternal || isSelected -> Modifier.border(1.5.dp, scheme.primary, CircleShape)
+                            else -> Modifier
+                          },
+                        )
+                        .then(
+                          if (!isAda) {
+                            Modifier.pointerInput(tab) {
+                              var currentWindowPos = Offset.Zero
+                              detectDragGestures(
+                                onDragStart = { startOffset ->
+                                  if (latestSaving) return@detectDragGestures
+                                  val liveIdx = latestResolved.visibleBottomTabs.indexOf(tab)
+                                  if (liveIdx < 1) return@detectDragGestures
+                                  haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                                  statusBanner = null
+                                  selectedTab = null
+                                  val src = EditorDragSource.BarTab(tab = tab, fromIndex = liveIdx, label = tabLabel(tab))
+                                  dragSource = src
+                                  currentWindowPos = slotOrigin + startOffset
+                                  updateDragHover(currentWindowPos, src)
+                                },
+                                onDrag = { change, dragAmount ->
+                                  val src = dragSource as? EditorDragSource.BarTab ?: return@detectDragGestures
+                                  if (src.tab != tab) return@detectDragGestures
+                                  change.consume()
+                                  currentWindowPos += dragAmount
+                                  updateDragHover(currentWindowPos, src)
+                                },
+                                onDragEnd = {
+                                  if ((dragSource as? EditorDragSource.BarTab)?.tab == tab) finishDrag()
+                                },
+                                onDragCancel = {
+                                  if ((dragSource as? EditorDragSource.BarTab)?.tab == tab) clearDrag()
+                                },
+                              )
+                            }
+                          } else Modifier,
+                        )
+                        .clickable {
+                          if (dragSource != null) return@clickable
+                          if (isAda) {
+                            statusBanner = "$adaLabel 固定在第 1 位"
+                          } else {
+                            statusBanner = null
+                            selectedTab = if (selectedTab == tab) null else tab
+                          }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                       contentAlignment = Alignment.Center,
                     ) {
-                      Text("×", fontSize = 10.sp, color = scheme.surface, fontWeight = FontWeight.Bold)
+                      val slotSpace = (tab as? MobileTab.PinnedSpace)?.let {
+                        spacesById[it.spaceId] ?: spaces.firstOrNull { s -> s.id == it.spaceId }
+                      }
+                      Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                      ) {
+                        EditorSlotIcon(tab, label, isSelected || acceptsExternal, assistantAvatar, assistantAppearance, slotSpace)
+                        Text(
+                          label,
+                          fontSize = 10.sp,
+                          lineHeight = 12.sp,
+                          fontWeight = if (isSelected || acceptsExternal) FontWeight.SemiBold else FontWeight.Medium,
+                          color = when {
+                            isAda -> scheme.onSurfaceVariant.copy(alpha = 0.72f)
+                            isSelected || acceptsExternal -> scheme.primary
+                            else -> scheme.onSurface
+                          },
+                          textAlign = TextAlign.Center,
+                          maxLines = 1,
+                          softWrap = false,
+                          overflow = TextOverflow.Ellipsis,
+                          modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 80.dp),
+                        )
+                      }
                     }
+
+                    if (isAda) {
+                      MiniLockGlyph(
+                        tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.offset(x = (-5).dp, y = 4.dp),
+                      )
+                    } else if (tab is MobileTab.PinnedSpace && dragSource == null) {
+                      Box(
+                        modifier = Modifier
+                          .offset(x = (-1).dp, y = (-1).dp)
+                          .size(16.dp)
+                          .clip(CircleShape)
+                          .background(scheme.surfaceContainerHigh)
+                          .clickable(enabled = !saving) {
+                            val next = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout, tab, installedIds)
+                              ?: BottomTabLayoutEditor.unpinSpace(layout, tab.spaceId)
+                            if (selectedTab == tab) selectedTab = null
+                            pendingPinSpaceId = null
+                            commit(next, "已移出「$label」")
+                          },
+                        contentAlignment = Alignment.Center,
+                      ) {
+                        Text("×", fontSize = 10.sp, color = scheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                      }
+                    }
+                  }
+                }
+
+                if (showAddGhost) {
+                  val ghostTargetShiftPx = if (!hoverRemoveZone && hoverPillIndex in 1..tabs.size) {
+                    (hoverPillIndex - tabs.size) * stepPx
+                  } else 0f
+                  val animatedGhostShiftX by animateFloatAsState(targetValue = ghostTargetShiftPx, label = "addGhostShiftX")
+                  Box(
+                    modifier = Modifier
+                      .weight(1f)
+                      .heightIn(min = 48.dp)
+                      .graphicsLayer { translationX = animatedGhostShiftX }
+                      .clip(CircleShape)
+                      .background(if (hoverPillIndex >= 1) scheme.primaryContainer else Color.Transparent)
+                      .border(1.5.dp, scheme.primary, CircleShape),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Text(
+                      text = if (hoverPillIndex >= 1) "+ 放入" else "+ 新增",
+                      fontSize = 10.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      color = scheme.primary,
+                      maxLines = 1,
+                    )
                   }
                 }
               }
+            }
 
-              if (showAddGhost) {
-                val ghostTargetShiftPx = if (!hoverRemoveZone && hoverPillIndex in 1..tabs.size) {
-                  (hoverPillIndex - tabs.size) * stepPx
-                } else 0f
-                val animatedGhostShiftX by animateFloatAsState(targetValue = ghostTargetShiftPx, label = "addGhostShiftX")
-                Box(
-                  modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .graphicsLayer { translationX = animatedGhostShiftX }
-                    .clip(CircleShape)
-                    .background(if (hoverPillIndex >= 1) scheme.primaryContainer else Color.Transparent)
-                    .border(1.5.dp, scheme.primary, CircleShape),
-                  contentAlignment = Alignment.Center,
-                ) {
+            // Single fixed-slot contextual status / drag-remove / undo footer (no layout jumps)
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 24.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              when {
+                canShowRemoveZone(dragSource) -> {
+                  val removable = canRemoveDragged(dragSource)
+                  Surface(
+                    shape = CircleShape,
+                    color = when {
+                      hoverRemoveZone && removable -> scheme.error
+                      removable -> scheme.errorContainer.copy(alpha = 0.8f)
+                      else -> scheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                  ) {
+                    Text(
+                      text = when {
+                        !removable -> "至少保留 ${BottomTabLayoutEditor.MIN_BOTTOM_TABS} 项"
+                        hoverRemoveZone -> "松手移出「${dragSource?.label.orEmpty()}」"
+                        else -> "向下拖出移走"
+                      },
+                      fontSize = 11.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      color = when {
+                        hoverRemoveZone && removable -> scheme.onError
+                        removable -> scheme.error
+                        else -> scheme.onSurfaceVariant
+                      },
+                      textAlign = TextAlign.Center,
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                  }
+                }
+
+                errorMessage != null -> {
                   Text(
-                    text = if (hoverPillIndex >= 1) "+ 放入" else "+ 新增",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.primary,
+                    errorMessage.orEmpty(),
+                    fontSize = 12.sp,
+                    color = scheme.error,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+
+                undoMessage != null && undoLayout != null && dragSource == null && selectedTab == null && statusBanner == null -> {
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                  ) {
+                    Text(
+                      undoMessage.orEmpty(),
+                      fontSize = 12.sp,
+                      color = scheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                      "撤销",
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      color = scheme.primary,
+                      modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = !saving) {
+                          val prev = undoLayout ?: return@clickable
+                          undoLayout = null
+                          undoMessage = null
+                          commit(prev, null)
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                  }
+                }
+
+                else -> {
+                  val (hintText, hintColor) = dragContextHint()
+                  Text(
+                    hintText,
+                    fontSize = 11.sp,
+                    fontWeight = if (dragSource != null || selectedTab != null) FontWeight.Medium else FontWeight.Normal,
+                    color = hintColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
               }
             }
           }
-
-          // Drag-out remove zone when dragging from the bottom bar
-          if (canShowRemoveZone(dragSource)) {
-            val removable = canRemoveDragged(dragSource)
-            Surface(
-              shape = RoundedCornerShape(14.dp),
-              color = when {
-                hoverRemoveZone && removable -> scheme.error
-                removable -> scheme.errorContainer
-                else -> scheme.surfaceVariant
-              },
-              modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                  if (removable) Modifier.border(1.dp, scheme.error.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                  else Modifier,
-                ),
-            ) {
-              Text(
-                text = when {
-                  !removable -> "底部导航至少保留 ${BottomTabLayoutEditor.MIN_BOTTOM_TABS} 项，无法继续移出"
-                  hoverRemoveZone -> "松手移出「${dragSource?.label.orEmpty()}」（剩余 ${resolved.visibleBottomTabs.size - 1} 项）"
-                  else -> "拖到下方移出底栏"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = when {
-                  hoverRemoveZone && removable -> scheme.onError
-                  removable -> scheme.error
-                  else -> scheme.onSurfaceVariant
-                },
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-              )
-            }
-          }
-
-          val (hintText, hintColor) = dragContextHint()
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Text(
-              hintText,
-              style = MaterialTheme.typography.bodySmall,
-              fontWeight = if (dragSource != null) FontWeight.Medium else FontWeight.Normal,
-              color = hintColor,
-              modifier = Modifier.weight(1f),
-            )
-            if (activePinnedEntries.size == 2 && dragSource == null) {
-              Surface(
-                shape = CircleShape,
-                color = scheme.primaryContainer,
-                modifier = Modifier
-                  .clip(CircleShape)
-                  .clickable(enabled = !saving) {
-                    commit(BottomTabLayoutEditor.swapPinnedSpaces(layout), "已互换两个应用的位置")
-                  }
-                  .testTag("bottom-tab-editor-swap"),
-              ) {
-                Text(
-                  "⇄ 互换顺序",
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.SemiBold,
-                  color = scheme.primary,
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                )
-              }
-            }
-          }
         }
 
-        // Scrollable lower lists
+        // Scrollable lower palette
         Column(
           modifier = Modifier
             .fillMaxWidth()
             .weight(1f, fill = false)
             .verticalScroll(rememberScrollState(), enabled = dragSource == null)
-            .padding(bottom = 24.dp),
-          verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(bottom = 20.dp),
+          verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-          // Full slot prompt
+          // Compact 2/2 replace prompt
           val pendingSpace = pendingPinSpaceId?.let { id -> installedSpaces.firstOrNull { it.extensionId == id } }
           if (pendingSpace != null) {
-            Surface(shape = RoundedCornerShape(14.dp), color = scheme.primaryContainer.copy(alpha = 0.7f)) {
-              Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                  "已固定 2 个个人应用，选择要替换为「${pendingSpace.name}」的位置：",
-                  style = MaterialTheme.typography.labelMedium,
-                  color = scheme.onPrimaryContainer,
-                )
+            Surface(shape = RoundedCornerShape(18.dp), color = scheme.primaryContainer.copy(alpha = 0.55f)) {
+              Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                  Text(
+                    "选择替换位置 · ${pendingSpace.name}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = scheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                  )
+                  Text(
+                    "取消",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.primary,
+                    modifier = Modifier
+                      .clip(CircleShape)
+                      .clickable { pendingPinSpaceId = null }
+                      .padding(horizontal = 6.dp, vertical = 2.dp),
+                  )
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                   activePinnedEntries.forEach { entry ->
-                    val existingName = spaceLabels[entry.extensionId] ?: entry.extensionId
+                    val existingSpace = spacesById[entry.extensionId]
+                    val existingName = existingSpace?.name ?: spaceLabels[entry.extensionId] ?: entry.extensionId
                     Surface(
-                      shape = RoundedCornerShape(10.dp),
-                      color = scheme.primary,
+                      shape = CircleShape,
+                      color = scheme.surface,
                       modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CircleShape)
                         .clickable(enabled = !saving) {
                           val next = BottomTabLayoutEditor.dropSpaceIntoBottomBar(
                             layout,
@@ -797,18 +951,31 @@ internal fun BottomTabEditorSheet(
                           ) ?: BottomTabLayoutEditor.pinSpace(layout, pendingSpace.extensionId, targetSlot = entry.slot)
                           pendingPinSpaceId = null
                           selectedTab = MobileTab.PinnedSpace(pendingSpace.extensionId)
-                          commit(next, "已用「${pendingSpace.name}」替换「$existingName」")
+                          commit(next, "已替换为「${pendingSpace.name}」")
                         },
                     ) {
-                      Text(
-                        "替换「$existingName」",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                      )
+                      Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                      ) {
+                        SpaceAppIcon(
+                          iconUrl = existingSpace?.iconUrl,
+                          icon = existingSpace?.icon,
+                          label = existingName,
+                          seed = entry.extensionId,
+                          size = 18.dp,
+                          cornerRadius = 5.dp,
+                        )
+                        Text(
+                          existingName,
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.SemiBold,
+                          color = scheme.onSurface,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                      }
                     }
                   }
                 }
@@ -819,20 +986,21 @@ internal fun BottomTabEditorSheet(
           // Relocated native tabs section
           if (resolved.relocatedCoreTabs.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Text("已移入侧栏的原生入口（拖入新增/替换）", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+              Text(
+                "系统入口",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+              )
               Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = scheme.surfaceContainerLow,
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.background,
               ) {
                 Column(Modifier.fillMaxWidth()) {
                   resolved.relocatedCoreTabs.forEachIndexed { index, nativeTab ->
                     val isFull = resolved.visibleBottomTabs.size >= BottomTabLayoutEditor.MAX_BOTTOM_TABS
-                    val selectedForReplace = selectedTab?.takeIf { isFull }
-                    val actionLabel = when {
-                      selectedForReplace != null -> "替换「${tabLabel(selectedForReplace)}」"
-                      !isFull -> "加入底栏"
-                      else -> "放回底栏"
-                    }
+                    val actionLabel = if (isFull) "替换" else "添加"
                     val isDraggingThis = (dragSource as? EditorDragSource.RelocatedNative)?.nativeTab == nativeTab
                     var rowOrigin by remember(nativeTab) { mutableStateOf(Offset.Zero) }
                     var handleOrigin by remember(nativeTab) { mutableStateOf(Offset.Zero) }
@@ -870,12 +1038,12 @@ internal fun BottomTabEditorSheet(
                             },
                           )
                         }
-                        .padding(start = 6.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                        .padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                       verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                      DragGripHandle(
-                        tint = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+                      SixDotDragHandle(
+                        tint = scheme.onSurfaceVariant.copy(alpha = 0.38f),
                         modifier = Modifier
                           .onGloballyPositioned { handleOrigin = it.positionInWindow() }
                           .pointerInput(nativeTab) {
@@ -908,23 +1076,18 @@ internal fun BottomTabEditorSheet(
                           },
                       )
                       Box(
-                        modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(scheme.surfaceVariant),
+                        modifier = Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(scheme.surface),
                         contentAlignment = Alignment.Center,
                       ) {
                         NativeTabIcon(nativeTab, scheme.onSurfaceVariant)
                       }
-                      Column(Modifier.weight(1f)) {
-                        Text(nativeLabel(nativeTab), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        Text(
-                          when {
-                            selectedForReplace != null -> "将替换「${tabLabel(selectedForReplace)}」"
-                            !isFull -> "拖动进入底栏即可新增"
-                            else -> "拖动进入底栏槽位即可替换"
-                          },
-                          style = MaterialTheme.typography.labelSmall,
-                          color = scheme.onSurfaceVariant,
-                        )
-                      }
+                      Text(
+                        nativeLabel(nativeTab),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                      )
                       Surface(
                         shape = CircleShape,
                         color = scheme.primaryContainer,
@@ -934,7 +1097,7 @@ internal fun BottomTabEditorSheet(
                             val added = BottomTabLayoutEditor.insertRelocatedNativeTabIntoBottomBar(layout, nativeTab, tabs.size, installedIds)
                             if (added != null) {
                               selectedTab = null
-                              commit(added, "已将「${nativeLabel(nativeTab)}」加入底栏")
+                              commit(added, "已添加「${nativeLabel(nativeTab)}」")
                               return@clickable
                             }
                           }
@@ -943,7 +1106,7 @@ internal fun BottomTabEditorSheet(
                             val replaced = BottomTabLayoutEditor.dropRelocatedNativeTabIntoBottomBar(layout, nativeTab, sel, installedIds)
                             if (replaced != null) {
                               selectedTab = null
-                              commit(replaced, "已用「${nativeLabel(nativeTab)}」替换「${tabLabel(sel)}」")
+                              commit(replaced, "已替换为「${nativeLabel(nativeTab)}」")
                               return@clickable
                             }
                           }
@@ -953,7 +1116,7 @@ internal fun BottomTabEditorSheet(
                             selectedTab?.let(BottomTabLayoutEditor::replaceableTab),
                           )
                           selectedTab = null
-                          commit(next, "已将「${nativeLabel(nativeTab)}」放回底栏")
+                          commit(next, "已添加「${nativeLabel(nativeTab)}」")
                         },
                       ) {
                         Text(
@@ -961,12 +1124,12 @@ internal fun BottomTabEditorSheet(
                           style = MaterialTheme.typography.labelSmall,
                           fontWeight = FontWeight.SemiBold,
                           color = scheme.primary,
-                          modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                          modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
                         )
                       }
                     }
                     if (index < resolved.relocatedCoreTabs.lastIndex) {
-                      HorizontalDivider(modifier = Modifier.padding(start = 54.dp), color = scheme.outlineVariant)
+                      HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = scheme.outlineVariant.copy(alpha = 0.6f))
                     }
                   }
                 }
@@ -974,22 +1137,40 @@ internal fun BottomTabEditorSheet(
             }
           }
 
-          // User apps section
+          // Personal apps section
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("可固定的个人应用（拖入新增/替换）", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                "个人应用",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+              )
+              Text(
+                "${activePinnedEntries.size}/${BottomTabLayoutEditor.MAX_PINNED_SPACES}",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.75f),
+              )
+            }
             if (installedSpaces.isEmpty()) {
-              Surface(shape = RoundedCornerShape(16.dp), color = scheme.surface) {
+              Surface(shape = RoundedCornerShape(16.dp), color = scheme.background) {
                 Text(
-                  "还没有已安装的个人应用，前往「我的应用」获取或用对话创建。",
+                  "暂无个人应用",
                   style = MaterialTheme.typography.bodySmall,
-                  color = scheme.onSurfaceVariant,
-                  modifier = Modifier.fillMaxWidth().padding(14.dp),
+                  color = scheme.onSurfaceVariant.copy(alpha = 0.75f),
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp, horizontal = 14.dp),
                 )
               }
             } else {
               Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = scheme.surfaceContainerLow,
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.background,
               ) {
                 Column(Modifier.fillMaxWidth()) {
                   installedSpaces.forEachIndexed { index, space ->
@@ -1036,12 +1217,12 @@ internal fun BottomTabEditorSheet(
                             },
                           )
                         }
-                        .padding(start = 6.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                        .padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                       verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                      DragGripHandle(
-                        tint = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+                      SixDotDragHandle(
+                        tint = scheme.onSurfaceVariant.copy(alpha = 0.38f),
                         modifier = Modifier
                           .onGloballyPositioned { handleOrigin = it.positionInWindow() }
                           .pointerInput(space.extensionId) {
@@ -1078,26 +1259,42 @@ internal fun BottomTabEditorSheet(
                         icon = space.icon,
                         label = space.name.ifBlank { space.extensionId },
                         seed = space.extensionId.ifBlank { space.id },
-                        size = 30.dp,
-                        cornerRadius = 9.dp,
+                        size = 34.dp,
+                        cornerRadius = 10.dp,
                       )
-                      Column(Modifier.weight(1f)) {
-                        Text(space.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                      Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      ) {
                         Text(
-                          if (pinEntry != null) "已固定在底栏"
-                          else space.description ?: space.idea.ifBlank {
-                            if (!isFull) "拖动进入底栏即可新增" else "拖动进入底栏槽位即可替换"
-                          },
-                          style = MaterialTheme.typography.labelSmall,
-                          color = if (pinEntry != null) scheme.primary else scheme.onSurfaceVariant,
+                          space.name,
+                          style = MaterialTheme.typography.bodyMedium,
+                          fontWeight = FontWeight.Medium,
+                          color = scheme.onSurface,
                           maxLines = 1,
                           overflow = TextOverflow.Ellipsis,
+                          modifier = Modifier.weight(1f, fill = false),
                         )
+                        if (pinEntry != null) {
+                          Surface(
+                            shape = CircleShape,
+                            color = scheme.primaryContainer.copy(alpha = 0.7f),
+                          ) {
+                            Text(
+                              "底栏中",
+                              fontSize = 10.sp,
+                              fontWeight = FontWeight.Medium,
+                              color = scheme.primary,
+                              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                          }
+                        }
                       }
                       if (pinEntry != null) {
                         Surface(
                           shape = CircleShape,
-                          color = scheme.surfaceVariant,
+                          color = scheme.surface,
                           modifier = Modifier.clip(CircleShape).clickable(enabled = !saving && dragSource == null) {
                             val next = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(
                               layout,
@@ -1109,18 +1306,23 @@ internal fun BottomTabEditorSheet(
                             commit(next, "已移出「${space.name}」")
                           },
                         ) {
-                          Text("移出", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = scheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                          Text(
+                            "移出",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                          )
                         }
                       } else {
-                        val btnLabel = when {
-                          selectedPinnedSlot != null -> "替换槽位 ${selectedPinnedSlot + 1}"
-                          !isFull && activePinnedEntries.size < BottomTabLayoutEditor.MAX_PINNED_SPACES -> "加入底栏"
-                          selectedNative != null && activePinnedEntries.size < BottomTabLayoutEditor.MAX_PINNED_SPACES -> "替换「${nativeLabel(selectedNative)}」"
-                          else -> "固定"
+                        val btnLabel = if (selectedPinnedSlot != null || isFull || activePinnedEntries.size >= BottomTabLayoutEditor.MAX_PINNED_SPACES) {
+                          "替换"
+                        } else {
+                          "添加"
                         }
                         Surface(
                           shape = CircleShape,
-                          color = scheme.primary,
+                          color = scheme.primaryContainer,
                           modifier = Modifier.clip(CircleShape).clickable(enabled = !saving && dragSource == null) {
                             val tabs = resolved.visibleBottomTabs
                             when {
@@ -1128,7 +1330,7 @@ internal fun BottomTabEditorSheet(
                                 val next = BottomTabLayoutEditor.pinSpace(layout, space.extensionId, targetSlot = selectedPinnedSlot)
                                 pendingPinSpaceId = null
                                 selectedTab = MobileTab.PinnedSpace(space.extensionId)
-                                commit(next, "已固定「${space.name}」到底栏")
+                                commit(next, "已替换为「${space.name}」")
                               }
                               activePinnedEntries.size >= BottomTabLayoutEditor.MAX_PINNED_SPACES -> {
                                 pendingPinSpaceId = space.extensionId
@@ -1138,7 +1340,7 @@ internal fun BottomTabEditorSheet(
                                 if (added != null) {
                                   pendingPinSpaceId = null
                                   selectedTab = null
-                                  commit(added, "已将「${space.name}」加入底栏")
+                                  commit(added, "已添加「${space.name}」")
                                 }
                               }
                               else -> {
@@ -1147,17 +1349,23 @@ internal fun BottomTabEditorSheet(
                                 } ?: BottomTabLayoutEditor.pinSpace(layout, space.extensionId, displacedNativeTab = selectedNative)
                                 pendingPinSpaceId = null
                                 selectedTab = null
-                                commit(next, "已固定「${space.name}」到底栏")
+                                commit(next, "已固定「${space.name}」")
                               }
                             }
                           },
                         ) {
-                          Text(btnLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = scheme.onPrimary, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                          Text(
+                            btnLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.primary,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                          )
                         }
                       }
                     }
                     if (index < installedSpaces.lastIndex) {
-                      HorizontalDivider(modifier = Modifier.padding(start = 54.dp), color = scheme.outlineVariant)
+                      HorizontalDivider(modifier = Modifier.padding(start = 58.dp), color = scheme.outlineVariant.copy(alpha = 0.6f))
                     }
                   }
                 }
@@ -1184,21 +1392,53 @@ internal fun BottomTabEditorSheet(
 }
 
 @Composable
-private fun DragGripHandle(tint: Color, modifier: Modifier = Modifier) {
-  Column(
-    modifier = modifier.size(width = 24.dp, height = 34.dp),
-    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-    horizontalAlignment = Alignment.CenterHorizontally,
+private fun SixDotDragHandle(tint: Color, modifier: Modifier = Modifier) {
+  Box(
+    modifier = modifier.size(width = 22.dp, height = 34.dp),
+    contentAlignment = Alignment.Center,
   ) {
-    repeat(3) {
-      Box(
-        modifier = Modifier
-          .width(12.dp)
-          .height(1.5.dp)
-          .clip(CircleShape)
-          .background(tint),
-      )
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+      repeat(3) {
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+          repeat(2) {
+            Box(
+              modifier = Modifier
+                .size(2.5.dp)
+                .clip(CircleShape)
+                .background(tint),
+            )
+          }
+        }
+      }
     }
+  }
+}
+
+@Composable
+private fun MiniLockGlyph(tint: Color, modifier: Modifier = Modifier) {
+  Canvas(modifier = modifier.size(9.dp)) {
+    val stroke = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
+    val bodyTop = size.height * 0.44f
+    val bodyHeight = size.height * 0.52f
+    val bodyWidth = size.width * 0.78f
+    val bodyLeft = (size.width - bodyWidth) / 2f
+    drawRoundRect(
+      color = tint,
+      topLeft = Offset(bodyLeft, bodyTop),
+      size = Size(bodyWidth, bodyHeight),
+      cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
+    )
+    val shackleWidth = size.width * 0.46f
+    val shackleLeft = (size.width - shackleWidth) / 2f
+    drawArc(
+      color = tint,
+      startAngle = 180f,
+      sweepAngle = 180f,
+      useCenter = false,
+      topLeft = Offset(shackleLeft, size.height * 0.08f),
+      size = Size(shackleWidth, size.height * 0.56f),
+      style = stroke,
+    )
   }
 }
 
