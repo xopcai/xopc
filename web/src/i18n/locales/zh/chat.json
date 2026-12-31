@@ -1260,6 +1260,16 @@
     "mathFailed": "公式无法渲染，已保留源码",
     "codeBlockCopy": "复制",
     "messageCopied": "已复制",
+    "logBlock": {
+      "label": "纯文本日志",
+      "stats": "{lines} 行 · {size}",
+      "streaming": "输出中",
+      "expandAll": "展开全部",
+      "collapse": "收起",
+      "renderAsMarkdown": "按 Markdown 渲染",
+      "omittedLines": "已折叠 {count} 行",
+      "omittedSize": "已折叠 {size}"
+    },
     "chart": {
       "chart": "图表",
       "source": "源码",

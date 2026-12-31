@@ -61,10 +61,25 @@ export function rehypeChatLinks() {
 }
 
 const SAFE_HTML_BREAK_RE = /^<br\s*\/?>$/i;
+/** Guard against splitting giant single-paragraph logs into thousands of React link elements. */
+const MAX_AUTO_LINK_TEXT_CHARS = 16_384;
+
+function totalNodeTextChars(node: { type: string; value?: unknown; children?: unknown[] }): number {
+  if (node.type === 'text' && typeof node.value === 'string') return node.value.length;
+  if (!Array.isArray(node.children)) return 0;
+  let total = 0;
+  for (const child of node.children) {
+    if (child && typeof child === 'object' && 'type' in child) {
+      total += totalNodeTextChars(child as { type: string; value?: unknown; children?: unknown[] });
+    }
+  }
+  return total;
+}
 
 /** Resolve bare web and app links before workspace file detection. */
 export function remarkChatContent({ breaks = false }: { breaks?: boolean } = {}) {
   return (tree: MdRoot) => {
+    const parentTextLength = new WeakMap<object, number>();
     visitParents(tree, (node, ancestors) => {
       if (node.type === 'html') {
         const parent = ancestors.at(-1);
@@ -79,8 +94,19 @@ export function remarkChatContent({ breaks = false }: { breaks?: boolean } = {})
       }
       if (node.type !== 'text' || ancestors.some(n => n.type === 'link' || n.type === 'linkReference')) return;
       const value = node.value;
-      const hasAppLink = /xopc:\/\//i.test(value);
-      const hasDot = value.includes('.');
+      const parent = ancestors.at(-1);
+      let blockChars = value.length;
+      if (parent && 'children' in parent) {
+        let cached = parentTextLength.get(parent);
+        if (cached === undefined) {
+          cached = totalNodeTextChars(parent);
+          parentTextLength.set(parent, cached);
+        }
+        blockChars = Math.max(blockChars, cached);
+      }
+      const skipAutoLinks = blockChars > MAX_AUTO_LINK_TEXT_CHARS;
+      const hasAppLink = !skipAutoLinks && /xopc:\/\//i.test(value);
+      const hasDot = !skipAutoLinks && value.includes('.');
       if (!hasAppLink && !hasDot && !(breaks && value.includes('\n'))) return;
       const appLinks = hasAppLink
         ? Array.from(value.matchAll(/\[([^\]\n]+)\]\((xopc:\/\/[^\s<>]+?)\)|xopc:\/\/[^\s<>\[\]()"'，。；！？、]+/gi), match => {
@@ -109,7 +135,6 @@ export function remarkChatContent({ breaks = false }: { breaks?: boolean } = {})
         cursor = match.end;
       }
       appendText(node.value.slice(cursor));
-      const parent = ancestors.at(-1);
       if (parent && 'children' in parent) {
         parent.children.splice(parent.children.indexOf(node as never), 1, ...output as never[]);
         return SKIP;
@@ -120,13 +145,22 @@ export function remarkChatContent({ breaks = false }: { breaks?: boolean } = {})
 
 export function rehypeChatFileMentions() {
   return (tree: Root) => {
+    const parentTextLength = new WeakMap<Element | Root, number>();
     visitParents(tree, 'text', (node: Text, ancestors) => {
-      if (!node.value.includes('.')) return;
+      if (node.value.length > MAX_AUTO_LINK_TEXT_CHARS || !node.value.includes('.')) return;
+      const parent = ancestors.at(-1);
+      if (!parent || !('children' in parent)) return;
+      let parentTotal = parentTextLength.get(parent);
+      if (parentTotal === undefined) {
+        parentTotal = totalNodeTextChars(parent);
+        parentTextLength.set(parent, parentTotal);
+      }
+      // `breaks: true` or upstream inline plugins can split a giant paragraph into many short text nodes;
+      // guard on the parent block's combined text size so we do not emit hundreds of links.
+      if (parentTotal > MAX_AUTO_LINK_TEXT_CHARS) return;
       if (ancestors.some(n => n.type === 'element' && (['a', 'pre', 'code', 'kbd', 'samp', 'math', 'annotation'].includes(n.tagName) || (n.properties.dataXopcMath !== undefined || n.properties['data-xopc-math'] !== undefined)))) return;
       const matches = collectFileMentionMatches(node.value);
       if (!matches.length) return;
-      const parent = ancestors.at(-1);
-      if (!parent || !('children' in parent)) return;
       const nodes: (Element | Text)[] = [];
       let cursor = 0;
       for (const match of matches) {

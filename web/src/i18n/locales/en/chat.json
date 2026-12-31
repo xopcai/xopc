@@ -1260,6 +1260,16 @@
     "mathFailed": "Formula unavailable; source preserved",
     "codeBlockCopy": "Copy",
     "messageCopied": "Copied",
+    "logBlock": {
+      "label": "raw log",
+      "stats": "{lines} lines · {size}",
+      "streaming": "Streaming",
+      "expandAll": "Expand all",
+      "collapse": "Collapse",
+      "renderAsMarkdown": "Render as Markdown",
+      "omittedLines": "{count} lines hidden",
+      "omittedSize": "{size} hidden"
+    },
     "chart": {
       "chart": "Chart",
       "source": "Source",

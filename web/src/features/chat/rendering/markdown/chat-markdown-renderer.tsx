@@ -31,6 +31,7 @@ import { PartErrorBoundary } from '../part-error-boundary';
 import { createChatBlockParser } from './chat-math-blocks';
 import { MathElement } from '@/components/markdown/math-element';
 import { ChatCodeBlock } from './chat-code-block';
+import { ChatLogBlock } from './chat-log-block';
 import { ChatChartBlock } from './chat-chart-block';
 import { parseGatewayChatImageSource } from './chat-media-image';
 import { isChartFenceClosed } from './chart-fence';
@@ -408,14 +409,16 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   const [budget] = useState(() => new Set<Animation>());
   const [mode] = useState<'streaming' | 'static'>(() => streaming || !content ? 'streaming' : 'static');
   const [chatBlocks] = useState(createChatBlockParser);
+  const [forceMarkdownFor, setForceMarkdownFor] = useState<string | null>(null);
+  const bypassLogFallback = !streaming && forceMarkdownFor === content;
   const literal = useMemo(() => {
     const long = longLiteral(content);
-    if (long) return long;
+    if (long && !(long.kind === 'log' && bypassLogFallback)) return long;
     if (mode === 'static' && !streaming && content.length > 0 && PLAIN_SINGLE_PARAGRAPH_RE.test(content)) {
       return { kind: 'paragraph' as const, text: content };
     }
     return null;
-  }, [content, mode, streaming]);
+  }, [bypassLogFallback, content, mode, streaming]);
   const longTail = useContext(LongHistoryTail);
   const [initialDocument] = useState(() => {
     if (!longTail || literal || mode !== 'static') return;
@@ -427,8 +430,8 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
     return { content, parts: split.parts, tail };
   });
   const [initialBlocks] = useState(() => mode === 'streaming' && !literal ? chatBlocks(content).length : 0);
-  const hasMath = mode === 'streaming' || MATH_CANDIDATE_RE.test(content);
-  const hasCjk = mode === 'streaming' || CJK_CANDIDATE_RE.test(content);
+  const hasMath = !literal && (mode === 'streaming' || MATH_CANDIDATE_RE.test(content));
+  const hasCjk = !literal && (mode === 'streaming' || CJK_CANDIDATE_RE.test(content));
   const plugins = streaming
     ? STREAMING_PLUGINS_WITH_MATH
     : hasMath
@@ -442,7 +445,7 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
     trackImageLink, copy: codeCopy, renderMermaid, mermaidActions, openFile: onWorkspaceFileOpen, openFileExternal: onWorkspaceFileOpenExternal, loadImage: onWorkspaceImageLoad, loadMediaImage: onMediaImageLoad,
   }), [openLink, linkError, streaming, initialBlocks, mathRemaining, streamingMetricsKey, trackImageLink, codeCopy, renderMermaid, mermaidActions, onWorkspaceFileOpen, onWorkspaceFileOpenExternal, onWorkspaceImageLoad, onMediaImageLoad]);
   const remarkPlugins = breaks ? REMARK_PLUGINS_BREAKS : REMARK_PLUGINS_DEFAULT;
-  const needsFragmentScoping = FRAGMENT_CANDIDATE_RE.test(content);
+  const needsFragmentScoping = !literal && FRAGMENT_CANDIDATE_RE.test(content);
   const hasWorkspaceFileOpen = Boolean(onWorkspaceFileOpen);
   const rehypePlugins = useMemo(() => {
     const shared = hasWorkspaceFileOpen ? baseRehypeWithWorkspace : baseRehype;
@@ -482,7 +485,16 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
       <PartErrorBoundary content={content}>
         {literal ? <div className={markdownClass}>
           {literal.kind === 'paragraph' ? <p>{literal.text}</p>
-            : <ChatCodeBlock code={literal.text} language={literal.language} incomplete={literal.incomplete}
+            : literal.kind === 'log' ? (
+              <ChatLogBlock
+                text={literal.text}
+                lineCount={literal.lineCount}
+                streaming={streaming}
+                copy={codeCopy}
+                allowMarkdownFallback={!literal.forced}
+                onRenderAsMarkdown={() => setForceMarkdownFor(content)}
+              />
+            ) : <ChatCodeBlock code={literal.text} language={literal.language} incomplete={literal.incomplete}
                 renderMermaid={false} actions={false} copy={codeCopy} />}
         </div> : initialDocument && initialDocument.content === content && !streaming
           ? initialDocument.parts.length === 1

@@ -608,4 +608,99 @@ describe('React chat Markdown', () => {
     expect(container.querySelector('del')?.textContent).toBe('已废');
   });
 
+  it('bypasses full Markdown for giant bare logs with expand and Markdown fallback controls', () => {
+    const line = '[2026-12-31T10:00:00.123Z] ERROR src/agent/external/turn-runner.ts:412 TypeError: fn_a_b [as run] <unknown> $HOME\n';
+    const bareLog = Array.from({ length: 360 }, (_, idx) => `L${idx + 1} ${line}`).join('') + 'FINAL_EXIT_CODE=1 **done**';
+    render(bareLog, false);
+
+    const logBlock = container.querySelector('[data-chat-log-block="true"]');
+    expect(logBlock).not.toBeNull();
+    expect(logBlock?.getAttribute('data-log-expanded')).toBe('false');
+    // Head + tail preview keeps initial DOM small while surfacing both start and final exit line.
+    expect(logBlock?.textContent).toContain('L1 [2026-12-31');
+    expect(logBlock?.textContent).toContain('FINAL_EXIT_CODE=1');
+    expect(logBlock?.textContent).not.toContain('L180 [2026-12-31');
+
+    // Expanding shows the complete raw log text.
+    const expandBtn = Array.from(logBlock!.querySelectorAll<HTMLButtonElement>('button'))
+      .find(btn => /expand all|展开全部/i.test(btn.textContent ?? ''))!;
+    act(() => expandBtn.click());
+    expect(container.querySelector('[data-chat-log-block="true"]')?.getAttribute('data-log-expanded')).toBe('true');
+    expect(container.querySelector('[data-chat-log-block="true"] pre code')?.textContent).toBe(bareLog);
+
+    // Non-forced logs offer an explicit "Render as Markdown" escape hatch.
+    const markdownBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(btn => /render as markdown|按 markdown 渲染/i.test(btn.textContent ?? ''))!;
+    act(() => markdownBtn.click());
+    expect(container.querySelector('[data-chat-log-block="true"]')).toBeNull();
+    expect(container.querySelector('strong')?.textContent).toBe('done');
+  });
+
+  it('handles 100KB minified single-line JSON and hard-circuits 140KB monolithic logs without fallback', () => {
+    const singleLine = '{"ts":1735610400,"file":"src/agent/turn-runner.ts:42","err":"TypeError: x.y.z"},'.repeat(1300);
+    render(singleLine, false);
+    const singleBlock = container.querySelector('[data-chat-log-block="true"]');
+    expect(singleBlock).not.toBeNull();
+    expect(singleBlock?.querySelectorAll('pre').length).toBe(2);
+
+    const monolithic = '[stderr] src/a_b_c.ts:10 [err] <T> $VAR=1 | fail\n'.repeat(3000);
+    expect(monolithic.length).toBeGreaterThan(131_072);
+    render(monolithic, false);
+    const forcedBlock = container.querySelector('[data-chat-log-block="true"]');
+    expect(forcedBlock).not.toBeNull();
+    const fallbackBtn = Array.from(forcedBlock!.querySelectorAll<HTMLButtonElement>('button'))
+      .find(btn => /render as markdown|按 markdown 渲染/i.test(btn.textContent ?? ''));
+    expect(fallbackBtn).toBeUndefined();
+  });
+
+  it('keeps structured long Markdown reports intact and caps auto-linking inside giant mixed paragraphs', () => {
+    const report = Array.from({ length: 120 }, (_, i) =>
+      `## Section ${i + 1}\n\nParagraph ${i + 1} with [ref](https://example.com/${i}) and details about src/app.ts.\n`,
+    ).join('\n');
+    expect(report.length).toBeGreaterThan(10_000);
+    render(report, false);
+    expect(container.querySelector('[data-chat-log-block="true"]')).toBeNull();
+    expect(container.querySelectorAll('h2').length).toBe(120);
+
+    // Mixed doc: headings keep it in Markdown, while a 20KB bare-log paragraph skips auto-link explosion.
+    const hugeParagraph = 'WARN src/agent/turn-runner.ts:42 api.example.com/v1/runs\n'.repeat(400);
+    const mixed = `## Build Summary\n\nSee src/index.ts for entry.\n\n## Raw Output\n\n${hugeParagraph}`;
+    act(() => root.render(
+      <StrictMode><MemoryRouter>
+        <ChatMarkdownRenderer content={mixed} breaks onWorkspaceFileOpen={() => {}} />
+      </MemoryRouter></StrictMode>,
+    ));
+    expect(container.querySelector('[data-chat-log-block="true"]')).toBeNull();
+    expect(container.querySelectorAll('h2').length).toBe(2);
+    // Only the short paragraph's src/index.ts should become a workspace link, not 400+ log lines.
+    expect(container.querySelectorAll('a').length).toBeLessThan(10);
+    // `breaks: true` still preserves line breaks inside the giant paragraph.
+    expect(container.querySelectorAll('br').length).toBeGreaterThan(300);
+  });
+
+  it('counts trailing-newline logs accurately, ignores ASCII dividers, and resets expand state on new logs', () => {
+    const line = '[stderr] src/worker_a.ts:12 | status=failed | $ENV=prod\n';
+    const dividerLog = '|----------------------------------------|\n' + line.repeat(699);
+    render(dividerLog, false);
+
+    const logBlock = container.querySelector('[data-chat-log-block="true"]')!;
+    expect(logBlock).not.toBeNull();
+    // 1 divider line + 699 log lines = 700 lines (trailing newline must not inflate to 701).
+    expect(logBlock.textContent).toContain('700');
+
+    const expandBtn = Array.from(logBlock.querySelectorAll<HTMLButtonElement>('button'))
+      .find(btn => /expand all|展开全部/i.test(btn.textContent ?? ''))!;
+    act(() => expandBtn.click());
+    expect(container.querySelector('[data-chat-log-block="true"]')?.getAttribute('data-log-expanded')).toBe('true');
+
+    // Streaming append to the same log preserves the user's expanded state.
+    render(dividerLog + '[stderr] src/worker_a.ts:99 | appended\n', true);
+    expect(container.querySelector('[data-chat-log-block="true"]')?.getAttribute('data-log-expanded')).toBe('true');
+
+    // Switching to an unrelated log resets expanded back to collapsed.
+    const otherLog = '[stdout] src/other_service.ts:88 ok=false err=E_CONN\n'.repeat(700);
+    render(otherLog, false);
+    expect(container.querySelector('[data-chat-log-block="true"]')?.getAttribute('data-log-expanded')).toBe('false');
+  });
+
 });
