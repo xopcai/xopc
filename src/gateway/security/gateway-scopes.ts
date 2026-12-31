@@ -64,6 +64,37 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (path === '/api/assistant/activity') return 'tasks.read';
   if (method === 'GET' && path === '/api/proactive/inbox') return 'tasks.read';
   if (method === 'POST' && /^\/api\/proactive\/inbox\/[^/]+\/act$/.test(path)) return 'tasks.write';
+  if (
+    method === 'GET' && (
+      path === '/api/proactivity/following'
+      || path === '/api/proactivity/settings'
+      || path === '/api/proactivity/focus-rules'
+      || path === '/api/proactivity/autonomy-promotions'
+      || path === '/api/proactivity/matters'
+      || /^\/api\/proactivity\/matters\/[^/]+$/.test(path)
+      || /^\/api\/proactivity\/attention\/[^/]+$/.test(path)
+      || /^\/api\/proactivity\/outreach\/[^/]+\/provenance$/.test(path)
+    )
+  ) {
+    return 'tasks.read';
+  }
+  if (
+    (method === 'PATCH' && (
+      path === '/api/proactivity/settings'
+      || /^\/api\/proactivity\/focus-rules\/[^/]+$/.test(path)
+      || /^\/api\/proactivity\/attention\/[^/]+$/.test(path)
+    ))
+    || (method === 'DELETE' && /^\/api\/proactivity\/focus-rules\/[^/]+$/.test(path))
+    || (method === 'POST' && (
+      path === '/api/proactivity/focus-rules'
+      || /^\/api\/proactivity\/autonomy-promotions\/[^/]+\/(?:accept|dismiss|rollback)$/.test(path)
+      || /^\/api\/proactivity\/attention\/[^/]+\/(?:stop|strategy\/rollback)$/.test(path)
+      || /^\/api\/proactivity\/outreach\/[^/]+\/feedback$/.test(path)
+      || /^\/api\/proactivity\/matters\/[^/]+\/(?:lifecycle|takeover|triggers)$/.test(path)
+    ))
+  ) {
+    return 'tasks.write';
+  }
   if (method === 'GET' && path === '/api/chat-schedules') return 'sessions.read';
   if (path === '/api/assistant/schedules' || path.startsWith('/api/assistant/schedules/')) {
     return methodScope(method, 'automations.read', 'automations.write');
@@ -133,6 +164,8 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
     return methodScope(method, 'automations.read', 'automations.write');
   }
 
+  if (path === '/api/voice/reveal-api-key') return 'gateway.admin';
+  if (method === 'GET' && path === '/api/voice/boson') return 'sessions.read';
   if (path === '/api/voice/selection' || path === '/api/voice/catalog/refresh' || path === '/api/voice/boson' || path === '/api/voice/boson/reveal-api-key') return 'voice.configure';
   if (method === 'POST' && path === '/api/media/playback-ticket') return undefined;
   if (path.startsWith('/api/voice') || path.startsWith('/api/media') || path.startsWith('/api/clarifications') || path.startsWith('/api/secret-requests') || (method === 'POST' && path === '/api/screenshot/analyze')) {

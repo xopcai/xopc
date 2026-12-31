@@ -193,6 +193,45 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
         ok: true,
         payload: { id: mobileItem.id, state: 'buffered_digest' },
       });
+
+      // Paired mobile device can read/update proactivity settings and following/promotions; browser extensions cannot, and metrics stay admin-only.
+      const mobileFollowingRes = await fetch(`${base}/api/proactivity/following`, {
+        headers: signedDeviceHeaders(mobileKeys.privateKey, mobileToken, '/api/proactivity/following', 'GET'),
+      });
+      expect(mobileFollowingRes.status).toBe(200);
+
+      const mobilePromotionsRes = await fetch(`${base}/api/proactivity/autonomy-promotions?status=pending`, {
+        headers: signedDeviceHeaders(mobileKeys.privateKey, mobileToken, '/api/proactivity/autonomy-promotions?status=pending', 'GET'),
+      });
+      expect(mobilePromotionsRes.status).toBe(200);
+
+      const mobileSettingsRes = await fetch(`${base}/api/proactivity/settings`, {
+        headers: signedDeviceHeaders(mobileKeys.privateKey, mobileToken, '/api/proactivity/settings', 'GET'),
+      });
+      expect(mobileSettingsRes.status).toBe(200);
+      const mobileSettingsBody = await mobileSettingsRes.json() as { ok: boolean; payload: { revision: number; mode: string } };
+      expect(mobileSettingsBody).toMatchObject({ ok: true, payload: { mode: 'balanced' } });
+
+      const patchSettingsBody = JSON.stringify({ revision: mobileSettingsBody.payload.revision, mode: 'follow_up' });
+      const mobilePatchSettingsRes = await fetch(`${base}/api/proactivity/settings`, {
+        method: 'PATCH',
+        headers: signedDeviceHeaders(mobileKeys.privateKey, mobileToken, '/api/proactivity/settings', 'PATCH', patchSettingsBody, {
+          'Content-Type': 'application/json',
+        }),
+        body: patchSettingsBody,
+      });
+      expect(mobilePatchSettingsRes.status).toBe(200);
+      expect(await mobilePatchSettingsRes.json()).toMatchObject({ ok: true, payload: { mode: 'follow_up' } });
+
+      const mobileMetricsRes = await fetch(`${base}/api/proactivity/metrics`, {
+        headers: signedDeviceHeaders(mobileKeys.privateKey, mobileToken, '/api/proactivity/metrics', 'GET'),
+      });
+      expect(mobileMetricsRes.status).toBe(403);
+
+      const extSettingsRes = await fetch(`${base}/api/proactivity/settings`, {
+        headers: signedDeviceHeaders(extKeys.privateKey, extToken, '/api/proactivity/settings', 'GET'),
+      });
+      expect(extSettingsRes.status).toBe(403);
     } finally {
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));

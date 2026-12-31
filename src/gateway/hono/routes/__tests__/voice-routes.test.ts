@@ -4,14 +4,22 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigSchema } from '../../../../config/schema.js';
 import { STTTranscriptionError } from '../../../../voice/stt/index.js';
 
-const { completeWithResolvedCredentials, transcribe, syncVoiceLanguage, speak } = vi.hoisted(() => ({
+const { completeWithResolvedCredentials, transcribe, syncVoiceLanguage, speak, getDevice, resolveApiKeySource } = vi.hoisted(() => ({
   completeWithResolvedCredentials: vi.fn(),
   transcribe: vi.fn(),
   syncVoiceLanguage: vi.fn(),
   speak: vi.fn(),
+  getDevice: vi.fn(),
+  resolveApiKeySource: vi.fn(),
 }));
 
 vi.mock('../../../../providers/model-call.js', () => ({ completeWithResolvedCredentials }));
+
+vi.mock('../../../../storage/sqlite/device-access-repository.js', () => ({ getDevice }));
+
+vi.mock('../../../../auth/credentials.js', () => ({
+  getCredentialResolver: () => ({ resolveApiKeySource }),
+}));
 
 vi.mock('../../../../voice/stt/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../../voice/stt/index.js')>();
@@ -23,10 +31,21 @@ vi.mock('../../../../voice/tts/index.js', async (importOriginal) => {
   return { ...actual, isTTSAvailable: () => true, speak };
 });
 
+import { setGatewayPrincipal, type GatewayPrincipal } from '../../../security/gateway-principal.js';
+import { DEFAULT_BROWSER_EXTENSION_SCOPES, DEFAULT_MOBILE_SCOPES } from '../../../security/gateway-scopes.js';
+import { gatewayScopes } from '../../middleware/scopes.js';
 import { registerVoiceRoutes } from '../voice.js';
 
-function createApp(options: { refinement?: boolean } = {}) {
+function createApp(options: { refinement?: boolean; principal?: GatewayPrincipal } = {}) {
   const app = new Hono();
+  if (options.principal) {
+    const principal = options.principal;
+    app.use('*', async (c, next) => {
+      setGatewayPrincipal(c, principal);
+      await next();
+    });
+    app.use('*', gatewayScopes());
+  }
   const config = ConfigSchema.parse({});
   config.tools.media = {
     audio: {
@@ -196,5 +215,112 @@ describe('voice transcription routes', () => {
       expect.objectContaining({ enabled: true }),
       expect.objectContaining({ audioOnly: false }),
     );
+  });
+});
+
+describe('boson voice settings access control', () => {
+  beforeEach(() => {
+    getDevice.mockReset();
+    resolveApiKeySource.mockReset();
+    resolveApiKeySource.mockResolvedValue('env');
+  });
+
+  it.each(['android', 'ios', 'harmonyos'] as const)(
+    'allows paired %s devices to read /api/voice/boson while keeping mutations and reveal owner-only',
+    async (platform) => {
+      getDevice.mockReturnValue({ id: `device-${platform}`, platform });
+      const app = createApp({
+        principal: {
+          kind: 'device',
+          principalId: `device-${platform}`,
+          deviceId: `device-${platform}`,
+          scopes: [...DEFAULT_MOBILE_SCOPES],
+        },
+      });
+
+      const readRes = await app.request('/api/voice/boson');
+      expect(readRes.status).toBe(200);
+      await expect(readRes.json()).resolves.toMatchObject({
+        ok: true,
+        payload: { credentialSource: 'env', defaultForNatural: false, voice: 'default', naturalModels: [] },
+      });
+
+      const writeRes = await app.request('/api/voice/boson', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ voice: 'chloe' }),
+      });
+      expect(writeRes.status).toBe(403);
+
+      const revealRes = await app.request('/api/voice/boson/reveal-api-key', { method: 'POST' });
+      expect(revealRes.status).toBe(403);
+    },
+  );
+
+  it('allows legacy paired mobile devices without voice.configure scope to read /api/voice/boson', async () => {
+    getDevice.mockReturnValue({ id: 'legacy-android', platform: 'android' });
+    const app = createApp({
+      principal: {
+        kind: 'device',
+        principalId: 'legacy-android',
+        deviceId: 'legacy-android',
+        scopes: ['sessions.read', 'sessions.write'],
+      },
+    });
+
+    const readRes = await app.request('/api/voice/boson');
+    expect(readRes.status).toBe(200);
+  });
+
+  it('rejects paired chrome extensions from reading /api/voice/boson', async () => {
+    getDevice.mockReturnValue({ id: 'ext-1', platform: 'chrome' });
+    const app = createApp({
+      principal: {
+        kind: 'device',
+        principalId: 'ext-1',
+        deviceId: 'ext-1',
+        scopes: [...DEFAULT_BROWSER_EXTENSION_SCOPES],
+      },
+    });
+
+    const readRes = await app.request('/api/voice/boson');
+    expect(readRes.status).toBe(403);
+  });
+
+  it('keeps /api/voice/reveal-api-key owner-only with no-store caching', async () => {
+    getDevice.mockReturnValue({ id: 'device-android', platform: 'android' });
+    const mobileApp = createApp({
+      principal: {
+        kind: 'device',
+        principalId: 'device-android',
+        deviceId: 'device-android',
+        scopes: [...DEFAULT_MOBILE_SCOPES],
+      },
+    });
+    const mobileReveal = await mobileApp.request('/api/voice/reveal-api-key', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'stt', provider: 'openai' }),
+    });
+    expect(mobileReveal.status).toBe(403);
+
+    const ownerApp = createApp({
+      principal: {
+        kind: 'owner',
+        principalId: 'gateway-owner',
+        scopes: ['gateway.admin'],
+      },
+    });
+    const ownerReveal = await ownerApp.request('/api/voice/reveal-api-key', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'stt', provider: 'openai' }),
+    });
+    expect(ownerReveal.status).toBe(200);
+    expect(ownerReveal.headers.get('cache-control')).toBe('no-store');
+    await expect(ownerReveal.json()).resolves.toMatchObject({
+      ok: true,
+      payload: { kind: 'stt', provider: 'openai', apiKey: 'test', source: 'config' },
+    });
   });
 });

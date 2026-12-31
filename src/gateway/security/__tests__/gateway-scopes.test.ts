@@ -41,9 +41,54 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('POST', '/api/proactive/inbox/item-1/act/extra')).toBe('gateway.admin');
     expect(requiredGatewayScope('GET', '/api/proactive/signals/endpoint')).toBe('gateway.admin');
   });
+  it('allows paired phones to read and update proactivity settings and following state while keeping metrics admin-only', () => {
+    for (const path of [
+      '/api/proactivity/following',
+      '/api/proactivity/settings',
+      '/api/proactivity/focus-rules',
+      '/api/proactivity/autonomy-promotions',
+      '/api/proactivity/matters',
+      '/api/proactivity/matters/task-1',
+      '/api/proactivity/attention/thread-1',
+      '/api/proactivity/outreach/outreach-1/provenance',
+    ]) {
+      expect(requiredGatewayScope('GET', path)).toBe('tasks.read');
+      expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'tasks.read')).toBe(true);
+      expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'tasks.read')).toBe(false);
+    }
+    for (const [method, path] of [
+      ['PATCH', '/api/proactivity/settings'],
+      ['POST', '/api/proactivity/focus-rules'],
+      ['PATCH', '/api/proactivity/focus-rules/rule-1'],
+      ['DELETE', '/api/proactivity/focus-rules/rule-1'],
+      ['POST', '/api/proactivity/autonomy-promotions/promo-1/accept'],
+      ['POST', '/api/proactivity/autonomy-promotions/promo-1/dismiss'],
+      ['POST', '/api/proactivity/autonomy-promotions/promo-1/rollback'],
+      ['PATCH', '/api/proactivity/attention/thread-1'],
+      ['POST', '/api/proactivity/attention/thread-1/stop'],
+      ['POST', '/api/proactivity/attention/thread-1/strategy/rollback'],
+      ['POST', '/api/proactivity/outreach/outreach-1/feedback'],
+      ['POST', '/api/proactivity/matters/task-1/lifecycle'],
+      ['POST', '/api/proactivity/matters/task-1/takeover'],
+      ['POST', '/api/proactivity/matters/task-1/triggers'],
+    ] as const) {
+      expect(requiredGatewayScope(method, path)).toBe('tasks.write');
+      expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'tasks.write')).toBe(true);
+      expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'tasks.write')).toBe(false);
+    }
+    expect(requiredGatewayScope('GET', '/api/proactivity/metrics')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/proactivity/interests')).toBe('gateway.admin');
+    expect(requiredGatewayScope('DELETE', '/api/proactivity/settings')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/proactivity/following')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/proactivity/autonomy-promotions/promo-1/unknown')).toBe('gateway.admin');
+  });
   it('requires voice configuration permission without granting general administration', () => {
+    expect(requiredGatewayScope('GET', '/api/voice/boson')).toBe('sessions.read');
+    expect(requiredGatewayScope('PUT', '/api/voice/boson')).toBe('voice.configure');
     expect(requiredGatewayScope('PUT', '/api/voice/selection')).toBe('voice.configure');
     expect(requiredGatewayScope('POST', '/api/voice/boson/reveal-api-key')).toBe('voice.configure');
+    expect(requiredGatewayScope('POST', '/api/voice/reveal-api-key')).toBe('gateway.admin');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'sessions.read')).toBe(true);
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'voice.configure')).toBe(true);
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'gateway.admin')).toBe(false);
     expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'voice.configure')).toBe(false);

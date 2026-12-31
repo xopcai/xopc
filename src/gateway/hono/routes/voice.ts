@@ -37,7 +37,7 @@ import { resolveStreamingStt, VoiceSessionCreationError } from '../../../voice/r
 import { legacyNaturalModel, resolveOmniRoute, selectedNaturalModel } from '../../../voice/realtime/omniRoute.js';
 import { createGatewayRouteLogger } from '../lib/route-logger.js';
 import { withGatewayConfigWriteLock } from '../lib/config-write-lock.js';
-import { getGatewayPrincipal } from '../../security/gateway-principal.js';
+import { getAssistantOwnerId, getGatewayPrincipal } from '../../security/gateway-principal.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 const log = createGatewayRouteLogger('Voice');
@@ -208,7 +208,7 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
     };
   };
   authenticated.get('/api/voice/boson', async c => {
-    if (getGatewayPrincipal(c).kind !== 'owner') return c.json({ ok: false, error: { message: 'Owner access is required' } }, 403);
+    if (!getAssistantOwnerId(c)) return c.json({ ok: false, error: { message: 'Owner access is required' } }, 403);
     return c.json({ ok: true, payload: await bosonSettings() });
   });
   authenticated.post('/api/voice/boson/reveal-api-key', strictRateLimitMiddleware, async c => {
@@ -442,6 +442,8 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
    * Body: `{ kind: 'stt' | 'tts', provider: string }`
    */
   authenticated.post('/api/voice/reveal-api-key', strictRateLimitMiddleware, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (getGatewayPrincipal(c).kind !== 'owner') return c.json({ ok: false, error: { message: 'Owner access is required' } }, 403);
     let body: { kind?: unknown; provider?: unknown } = {};
     try {
       body = (await c.req.json()) as typeof body;
