@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, readFile, realpath, unlink } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
+import adapterPackage from '../package.json' with { type: 'json' };
 import { runRealtimeInput } from './realtime-run.js';
 
 import {
@@ -51,6 +52,9 @@ function record(value: unknown): Record<string, unknown> {
 function headers(token: string | undefined, accept: string): Record<string, string> {
   return {
     Accept: accept,
+    'X-Xopc-Client-Kind': 'web',
+    'X-Xopc-Client-Version': adapterPackage.version,
+    'X-Xopc-Client-Platform': process.platform,
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };

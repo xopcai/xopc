@@ -42,7 +42,10 @@ async function fixture(mode: 'success' | 'gap' | 'pending' | 'error' | 'reset-in
       return res.end('{"ok":true}');
     }
     if (url === '/api/realtime/tickets') {
-      expect(body.protocolVersion).toBe(REALTIME_PROTOCOL_VERSION);
+      expect(req.headers['x-xopc-client-kind']).toBe('web');
+      expect(req.headers['x-xopc-client-version']).toMatch(/^\d+\.\d+\.\d+/);
+      expect(req.headers['x-xopc-client-platform']).toBe(process.platform);
+      expect(body).toEqual({ clientId: expect.stringMatching(/^eval-/), protocolVersion: REALTIME_PROTOCOL_VERSION });
       return res.end(JSON.stringify({
         payload: {
           ticket: 'x'.repeat(40),
