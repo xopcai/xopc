@@ -66,6 +66,7 @@ export function parseAsyncHandleCompletionMessage(text: string): AsyncHandleTrig
   if (!match) return null;
 
   const [, handleId, kind, status, durationRaw, inner] = match;
+  if (!handleId || inner === undefined) return null;
   const lines = inner.split(/\r?\n/);
   const firstLine = lines[0] ?? '';
   let label = '';

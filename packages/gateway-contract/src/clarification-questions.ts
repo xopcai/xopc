@@ -79,6 +79,7 @@ export function normalizeQuestionAnswers(questions: ClarificationQuestion[], raw
   });
   const answer = questions.map((q, index) => {
     const a = answers[index];
+    if (!a) throw new Error(`Answer required: ${q.id}`);
     const label = q.type === 'single_choice'
       ? q.choices.find(c => c.id === a.choiceId)?.label
       : q.type === 'multi_choice' && a.choiceIds?.length

@@ -408,44 +408,44 @@ export const sessionStatusSchema = z.enum(['active', 'idle', 'archived', 'pinned
 
 export const sessionRoutingMetaSchema = z
   .object({
-    agentId: z.string().optional(),
-    source: z.string().optional(),
-    accountId: z.string().optional(),
-    peerKind: z.string().optional(),
-    peerId: z.string().optional(),
-    threadId: z.string().optional(),
-    scopeId: z.string().optional(),
+    agentId: z.string().exactOptional(),
+    source: z.string().exactOptional(),
+    accountId: z.string().exactOptional(),
+    peerKind: z.string().exactOptional(),
+    peerId: z.string().exactOptional(),
+    threadId: z.string().exactOptional(),
+    scopeId: z.string().exactOptional(),
   })
   .passthrough();
 
 export const sessionActiveScheduleSummarySchema = z.object({
   id: z.string().min(1),
   mode: ChatScheduleModeSchema,
-  nextRunAtMs: z.number().int().positive().nullable().optional(),
+  nextRunAtMs: z.number().int().positive().nullable().exactOptional(),
 });
 
 export const sessionListItemSchema = z
   .object({
-    agentId: z.string().optional(),
-    projectId: z.string().optional(),
+    agentId: z.string().exactOptional(),
+    projectId: z.string().exactOptional(),
     key: z.string(),
-    transcriptId: transcriptIdSchema.optional(),
-    name: z.string().optional(),
-    title: z.string().optional(),
-    displayName: z.string().optional(),
+    transcriptId: transcriptIdSchema.exactOptional(),
+    name: z.string().exactOptional(),
+    title: z.string().exactOptional(),
+    displayName: z.string().exactOptional(),
     messageCount: z.number(),
     updatedAt: z.string(),
-    sourceChannel: z.string().optional(),
-    status: sessionStatusSchema.optional(),
+    sourceChannel: z.string().exactOptional(),
+    status: sessionStatusSchema.exactOptional(),
     usage: z.object({
       calls: z.number().int().nonnegative(),
       unknownCostCalls: z.number().int().nonnegative(),
       totalTokens: z.number().int().nonnegative(),
       knownCostUsd: z.string(),
       costCompleteness: z.enum(['complete', 'partial', 'unknown']),
-    }).optional(),
-    routing: sessionRoutingMetaSchema.optional(),
-    activeSchedule: sessionActiveScheduleSummarySchema.optional(),
+    }).exactOptional(),
+    routing: sessionRoutingMetaSchema.exactOptional(),
+    activeSchedule: sessionActiveScheduleSummarySchema.exactOptional(),
   })
   .passthrough();
 
