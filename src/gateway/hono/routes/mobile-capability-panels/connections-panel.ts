@@ -19,7 +19,7 @@ import { getConnectorDefinition } from '../../../../connectors/catalog.js';
 import { listComposioConnections, revokeComposioConnection } from '../../../../connectors/composio.js';
 import { assertComposioAccessConfigured } from '../../../../connectors/composio-sessions.js';
 import { getInstalledConnectorDefinition, listConnectorInstances } from '../../../../connectors/instances.js';
-import { installConnectorDefinition, updateConnectorConfig } from '../../../../connectors/install.js';
+import { installConnectorDefinition, uninstallConnector, updateConnectorConfig } from '../../../../connectors/install.js';
 import { setConnectorEnabled } from '../../../../connectors/lifecycle.js';
 import { isManagedConnectorServer, materializeConnectorMcpServer } from '../../../../connectors/materialize.js';
 import { connectorPrincipalForSession } from '../../../../connectors/principal.js';
@@ -559,11 +559,20 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
             id: 'remove',
             label: t('移除连接', 'Remove connection'),
             confirmation: t('移除后，助理将无法再使用此 MCP 服务。', 'The assistant will no longer be able to use this MCP server.'),
+            destructive: true,
             advanced: true,
           },
         ],
       };
     }
+
+    const removeConnectorAction = (confirmation: string, advanced = true): PanelAction => ({
+      id: 'remove',
+      label: t('移除连接', 'Remove connection'),
+      confirmation,
+      destructive: true,
+      ...(advanced ? { advanced: true } : {}),
+    });
 
     const definition = getConnectorDefinition(id, service.currentConfig);
     if (definition?.auth.mode !== 'oauth' || definition.auth.provider !== 'composio') {
@@ -590,6 +599,27 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
           if (setup) return setup;
         }
         if (command?.flow) throw new McpDraftError(409, 'The connection setup is unavailable. Reopen the connection.');
+        if (command?.action === 'remove') {
+          if (!instance) throw new McpDraftError(404, 'Connection not found.');
+          await withGatewayConfigWriteLock(service, async () => {
+            const previous = service.currentConfig;
+            const target = listConnectorInstances(previous).find(row => row.connectorId === id);
+            if (!target) throw new McpDraftError(404, 'Connection not found.');
+            const next = structuredClone(previous);
+            uninstallConnector(next, target.instanceId);
+            if (!(await service.saveConfig(next, previous)).saved) throw new McpDraftError(409, 'Connection settings changed.');
+          });
+          if (listConnectorInstances(service.currentConfig).some(row => row.connectorId === id)) {
+            return {
+              ...await connection(c, id, t),
+              message: t('已移除一个连接实例。', 'Removed one connection instance.'),
+            };
+          }
+          return {
+            message: t('连接已移除。', 'Connection removed.'),
+            actions: [{ id: 'done', label: t('完成', 'Done'), dismiss: true }],
+          };
+        }
         if (command?.action === 'save') {
           await withGatewayConfigWriteLock(service, async () => {
             const previous = service.currentConfig;
@@ -658,7 +688,48 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
               label: instance ? t('保存设置', 'Save settings') : t('添加连接', 'Add connection'),
               ...(!instance ? { confirmation: [known.displayName, ...(known.capabilities ?? [])].join('\n') } : {}),
             },
+            ...(instance ? [removeConnectorAction(
+              t('移除后，助理将无法再使用此连接。', 'The assistant will no longer be able to use this connection.'),
+            )] : []),
           ],
+        };
+      }
+      if (instance) {
+        if (command?.action === 'remove') {
+          await withGatewayConfigWriteLock(service, async () => {
+            const previous = service.currentConfig;
+            const target = listConnectorInstances(previous).find(row => row.connectorId === id);
+            if (!target) throw new McpDraftError(404, 'Connection not found.');
+            const next = structuredClone(previous);
+            if (target.materialized.type === 'mcp') {
+              const managed = next.mcp?.servers?.[target.instanceId];
+              if (!managed || !isManagedConnectorServer(managed)) throw new McpDraftError(404, 'Connection not found.');
+              delete next.mcp!.servers![target.instanceId];
+            } else {
+              if (!next.connectors?.instances || !Object.hasOwn(next.connectors.instances, target.instanceId)) {
+                throw new McpDraftError(404, 'Connection not found.');
+              }
+              delete next.connectors.instances[target.instanceId];
+            }
+            if (!(await service.saveConfig(next, previous)).saved) throw new McpDraftError(409, 'Connection settings changed.');
+          });
+          if (listConnectorInstances(service.currentConfig).some(row => row.connectorId === id)) {
+            return {
+              ...await connection(c, id, t),
+              message: t('已移除一个连接实例。', 'Removed one connection instance.'),
+            };
+          }
+          return {
+            message: t('连接已移除。', 'Connection removed.'),
+            actions: [{ id: 'done', label: t('完成', 'Done'), dismiss: true }],
+          };
+        }
+        return {
+          message: t('此连接配置已失效，可移除后重新添加。', 'This connection configuration is unavailable. Remove and re-add it if needed.'),
+          actions: [removeConnectorAction(
+            t('移除后，助理将无法再使用此连接。', 'The assistant will no longer be able to use this connection.'),
+            false,
+          )],
         };
       }
       const principal = getGatewayPrincipal(c).principalId;
@@ -826,28 +897,57 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
       connectorSignIns.delete(flow);
       return connection(c, id, t);
     }
+    if (command?.action === 'remove') {
+      await withGatewayConfigWriteLock(service, async () => {
+        const previous = service.currentConfig;
+        const target = instanceFor(previous);
+        if (!target) throw new McpDraftError(404, 'Connection not found.');
+        const next = structuredClone(previous);
+        uninstallConnector(next, target.instanceId);
+        if (!(await service.saveConfig(next, previous)).saved) throw new McpDraftError(409, 'Connection settings changed.');
+      });
+      return {
+        message: t('连接已移除。', 'Connection removed.'),
+        actions: [{ id: 'done', label: t('完成', 'Done'), dismiss: true }],
+      };
+    }
     if (command?.action.startsWith('disconnect:')) {
       const row = rows.find(candidate => candidate.id === command.action.slice('disconnect:'.length));
       if (!row || definition.auth.mode !== 'oauth' || definition.auth.provider !== 'composio') throw new McpDraftError(404, 'Connection not found.');
       await revokeComposioConnection(row.id);
       return connection(c, id, t);
     }
-    if (rows.length && !instanceFor(service.currentConfig)?.enabled) {
+    const installedInstance = instanceFor(service.currentConfig);
+    const disconnectActions: PanelAction[] = rows.map((row, index) => ({
+      id: 'disconnect:' + row.id,
+      label: rows.length > 1 ? t('断开账号 ', 'Disconnect account ') + (index + 1) : t('断开连接', 'Disconnect'),
+      confirmation: t('断开后，助理将无法使用此账号。', 'The assistant will lose access to this account.'),
+      destructive: true,
+      advanced: true,
+    }));
+    const composioRemoveAction: PanelAction[] = installedInstance ? [removeConnectorAction(
+      rows.length > 0
+        ? t('移除后，助理将无法再使用此连接；已授权账号需单独断开。', 'The assistant will no longer be able to use this connection. Authorized accounts are managed separately.')
+        : t('移除后，助理将无法再使用此连接。', 'The assistant will no longer be able to use this connection.'),
+    )] : [];
+    if (rows.length && !installedInstance?.enabled) {
       return {
         message: t('账号已授权，连接待启用。', 'Account authorized. Enable the connection to use it.'),
-        actions: [{ id: 'enable', label: t('启用连接', 'Enable connection') }],
+        actions: [
+          { id: 'enable', label: t('启用连接', 'Enable connection') },
+          ...disconnectActions,
+          ...composioRemoveAction,
+        ],
       };
     }
     if (rows.length) {
       return {
         message: t('已连接', 'Connected'),
         chatPrompt: useCapability(definition.displayName, id, t),
-        actions: rows.map((row, index) => ({
-          id: 'disconnect:' + row.id,
-          label: rows.length > 1 ? t('断开账号 ', 'Disconnect account ') + (index + 1) : t('断开连接', 'Disconnect'),
-          confirmation: t('断开后，助理将无法使用此账号。', 'The assistant will lose access to this account.'),
-          advanced: true,
-        })),
+        actions: [
+          ...disconnectActions,
+          ...composioRemoveAction,
+        ],
       };
     }
     const composioReady = await assertComposioAccessConfigured().then(() => true, () => false);
@@ -858,7 +958,10 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
           t('在电脑端打开「能力 → 连接 → 应用连接服务」，配置 Composio 或登录 XOPC Cloud。', 'Open Capabilities → Connections → Connection service on your computer and configure Composio or sign in to XOPC Cloud.'),
           t('完成后回到此处点击「连接账号」即可完成授权。', 'Return here and tap Connect account to authorize.'),
         ],
-        actions: [{ id: 'authorize', label: t('连接账号', 'Connect account'), advanced: true }],
+        actions: [
+          { id: 'authorize', label: t('连接账号', 'Connect account'), advanced: true },
+          ...composioRemoveAction,
+        ],
       };
     }
     return {
@@ -867,7 +970,10 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
         t('点击下方「连接账号」，在浏览器登录服务商账号并授权。', 'Tap Connect account to sign in and authorize in your browser.'),
         t('授权完成后返回本应用，状态会自动更新。', 'Return to this app after signing in; the status updates automatically.'),
       ],
-      actions: [{ id: 'authorize', label: t('连接账号', 'Connect account') }],
+      actions: [
+        { id: 'authorize', label: t('连接账号', 'Connect account') },
+        ...composioRemoveAction,
+      ],
     };
   };
 }

@@ -12,6 +12,7 @@ import {
   getStoreConnectorInstallPlan,
   clearStoreConnectorCatalogCache,
   storeConnectorCategoryLabels,
+  storeRecommendedConnectionNames,
   listStoreConnectors,
   parseStoreConnectorCandidateRef,
   searchStoreConnectorInstallCandidates,
@@ -367,5 +368,23 @@ describe('store connector install plans', () => {
     await expect(getStoreConnectorInstallPlan(config(), 'demo-connector')).resolves.toMatchObject({
       definition: { runtime: { serverTemplate: { env: { MAPS_API_KEY: '{{secrets.MAPS_API_KEY}}' } } } },
     });
+  });
+
+  it('caches Store recommended connection names and falls back to empty on failure', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        items: [
+          { name: 'tencent-docs', type: 'connector', displayName: '腾讯文档', description: 'Docs' },
+          { name: 'dida365', type: 'connector', displayName: '滴答清单', description: 'Tasks' },
+        ],
+      }), { headers: { 'Content-Type': 'application/json' } }),
+    );
+    expect(await storeRecommendedConnectionNames(config(), 'zh-CN')).toEqual(['tencent-docs', 'dida365']);
+    expect(await storeRecommendedConnectionNames(config(), 'zh-CN')).toEqual(['tencent-docs', 'dida365']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    clearStoreConnectorCatalogCache();
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    expect(await storeRecommendedConnectionNames(config(), 'zh-CN')).toEqual([]);
   });
 });

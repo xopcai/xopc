@@ -5,6 +5,12 @@ import ai.xopc.mobile.gateway.NoteDraft
 import ai.xopc.mobile.gateway.NoteSnapshot
 import ai.xopc.mobile.gateway.reconcileNoteSave
 
+internal fun NoteDraft.isBlankLocalDraft(): Boolean =
+  id.startsWith("local-") && title.isBlank() && markdown.isBlank()
+
+internal fun visibleNoteDrafts(drafts: List<NoteDraft>): List<NoteDraft> =
+  drafts.filterNot { it.isBlankLocalDraft() }
+
 /** Applies an acknowledged remote save to the latest editor state, not the sent snapshot. */
 internal fun applyNoteSave(notes: NotesUiState, sent: NoteDraft, remote: NoteDetail,
   nextMutationId: String, closeRequested: Boolean): NotesUiState {

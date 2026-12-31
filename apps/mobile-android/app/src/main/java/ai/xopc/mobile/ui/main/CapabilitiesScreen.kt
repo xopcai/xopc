@@ -76,6 +76,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -106,6 +107,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -503,12 +505,35 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
   }
 }
 
-private data class SkillStorePage(
+internal data class SkillStorePage(
   val items: List<CapabilityItem>,
   val categories: List<Pair<String, String>>,
   val totalPages: Int,
   val incomplete: Boolean,
 )
+
+internal fun mergeSkillStorePage(current: SkillStorePage?, incoming: SkillStorePage, page: Int): SkillStorePage {
+  val seen = LinkedHashSet<String>()
+  val merged = ArrayList<CapabilityItem>()
+  if (page > 1 && current != null) {
+    for (item in current.items) {
+      if (seen.add(item.id)) merged += item
+    }
+  }
+  for (item in incoming.items) {
+    if (seen.add(item.id)) merged += item
+  }
+  val categories = incoming.categories.ifEmpty { current?.categories.orEmpty() }
+  return SkillStorePage(
+    items = merged,
+    categories = categories,
+    totalPages = incoming.totalPages,
+    incomplete = if (page > 1 && current != null) current.incomplete || incoming.incomplete else incoming.incomplete,
+  )
+}
+
+internal fun hasMoreSkillStorePages(incoming: SkillStorePage, page: Int): Boolean =
+  incoming.items.isNotEmpty() && page < incoming.totalPages
 
 private fun JSONObject.skillStorePage(): SkillStorePage {
   require(has("items"))
@@ -536,31 +561,79 @@ private fun SkillLibrary(
   val prompt = stringResource(R.string.capability_skill_setup_prompt)
   val list = remember { LazyListState() }
   var filter by remember(market) { mutableStateOf("") }
-  var page by remember(filter, market, query) { mutableStateOf(1) }
+  var loadedPage by remember(market) { mutableStateOf(0) }
   var retry by remember { mutableStateOf(0) }
   var result by remember(market) { mutableStateOf<SkillStorePage?>(null) }
   var pending by remember(market) { mutableStateOf(market) }
+  var loadingMore by remember(market) { mutableStateOf(false) }
   var error by remember(market) { mutableStateOf(false) }
+  var loadMoreError by remember(market) { mutableStateOf(false) }
+  var hasMore by remember(market) { mutableStateOf(false) }
+  var marketGeneration by remember { mutableStateOf(0) }
+  var loadMoreJob by remember { mutableStateOf<Job?>(null) }
   var saving by remember { mutableStateOf(false) }
   var undo by remember(market) { mutableStateOf<CapabilityItem?>(null) }
   val latestPanel by rememberUpdatedState(onPanel)
-  LaunchedEffect(market, filter, page, query, retry, revision, title) {
+  LaunchedEffect(market, filter, query, retry, revision, title) {
+    loadMoreJob?.cancel()
+    loadMoreJob = null
+    loadingMore = false
+    loadMoreError = false
+    marketGeneration++
+    val generation = marketGeneration
     list.scrollToItem(0)
-    if (!market) return@LaunchedEffect
+    if (!market) {
+      loadedPage = 0
+      hasMore = false
+      return@LaunchedEffect
+    }
     pending = true
     error = false
+    hasMore = false
     try {
       if (query.isNotBlank()) delay(350)
-      val values = JSONObject().put("category", filter).put("query", query.trim()).put("page", page.toString())
+      val values = JSONObject().put("category", filter).put("query", query.trim()).put("page", "1")
       val response = latestPanel("skills", "marketplace:browse", JSONObject().put("action", "browse").put("values", values))
       coroutineContext.ensureActive()
-      result = response.skillStorePage()
+      if (generation != marketGeneration) return@LaunchedEffect
+      val incoming = response.skillStorePage()
+      result = mergeSkillStorePage(result, incoming, page = 1)
+      loadedPage = 1
+      hasMore = hasMoreSkillStorePages(incoming, page = 1)
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
-      error = true
+      if (generation == marketGeneration) error = true
     } finally {
-      pending = false
+      if (generation == marketGeneration) pending = false
+    }
+  }
+  fun loadMore() {
+    if (!market || !hasMore || pending || loadingMore || error) return
+    val nextPage = loadedPage + 1
+    val generation = marketGeneration
+    val category = filter
+    val search = query.trim()
+    loadingMore = true
+    loadMoreError = false
+    loadMoreJob?.cancel()
+    loadMoreJob = scope.launch {
+      try {
+        val values = JSONObject().put("category", category).put("query", search).put("page", nextPage.toString())
+        val response = latestPanel("skills", "marketplace:browse", JSONObject().put("action", "browse").put("values", values))
+        coroutineContext.ensureActive()
+        if (generation != marketGeneration) return@launch
+        val incoming = response.skillStorePage()
+        result = mergeSkillStorePage(result, incoming, page = nextPage)
+        loadedPage = nextPage
+        hasMore = hasMoreSkillStorePages(incoming, page = nextPage)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        if (generation == marketGeneration) loadMoreError = true
+      } finally {
+        if (generation == marketGeneration) loadingMore = false
+      }
     }
   }
   LaunchedEffect(undo, loading, saving) {
@@ -594,6 +667,15 @@ private fun SkillLibrary(
   val broken = if (market) error else failed
   val rows = if (market) result?.items.orEmpty() else catalog?.items.orEmpty().filter {
     listOf(it.name, it.id, it.description).any { text -> text.contains(query.trim(), ignoreCase = true) }
+  }
+  val currentLoadMore by rememberUpdatedState(::loadMore)
+  LaunchedEffect(market, hasMore, pending, loadingMore, error, loadMoreError, rows.size) {
+    if (!market || !hasMore || pending || loadingMore || error || loadMoreError) return@LaunchedEffect
+    snapshotFlow {
+      val layout = list.layoutInfo
+      layout.totalItemsCount > 0 &&
+        (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) >= (layout.totalItemsCount - 3).coerceAtLeast(0)
+    }.collect { nearEnd -> if (nearEnd) currentLoadMore() }
   }
   Box(modifier) {
     Column(Modifier.fillMaxSize()) {
@@ -647,10 +729,22 @@ private fun SkillLibrary(
             if (!market && (query.isNotBlank() || rows.isEmpty())) item {
               TextButton(onClick = { onSelect(true, true) }) { Text(stringResource(R.string.skill_search_store)) }
             }
-            if (market && (page > 1 || (result?.totalPages ?: 1) > 1)) item {
-              Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { page-- }, enabled = page > 1) { Text(stringResource(R.string.skill_prev)) }
-                TextButton(onClick = { page++ }, enabled = page < (result?.totalPages ?: 1)) { Text(stringResource(R.string.skill_next)) }
+            if (market && hasMore) item(key = "skill-market-footer") {
+              Box(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("skill-market-load-more"),
+                contentAlignment = Alignment.Center,
+              ) {
+                when {
+                  loadingMore -> CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.onSurfaceVariant,
+                  )
+                  loadMoreError -> TextButton(onClick = ::loadMore) {
+                    Text(stringResource(R.string.capability_retry))
+                  }
+                  else -> Spacer(Modifier.height(32.dp))
+                }
               }
             }
           }
@@ -1268,7 +1362,7 @@ internal fun CapabilitySettingsPanel(name: String, summary: String, origin: Stri
       message = action.optString("confirmation"),
       confirmLabel = capabilityLabel("确认", "Confirm"),
       cancelLabel = capabilityLabel("取消", "Cancel"),
-      destructive = action.optBoolean("destructive", false),
+      destructive = isDestructiveCapabilityAction(action),
     )
   }
 }
@@ -1455,6 +1549,11 @@ private fun CapabilitySubmittingHairline(motionAllowed: Boolean) {
   }
 }
 
+private fun isDestructiveCapabilityAction(action: JSONObject): Boolean {
+  val id = action.optString("id")
+  return action.optBoolean("destructive", false) || id == "remove" || id.startsWith("disconnect:")
+}
+
 @Composable
 private fun CapabilityActionButton(
   action: JSONObject,
@@ -1464,23 +1563,31 @@ private fun CapabilityActionButton(
   onClick: () -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
+  val destructive = isDestructiveCapabilityAction(action)
   val modifier = Modifier.fillMaxWidth().heightIn(min = if (primary) 48.dp else 44.dp)
     .testTag("capability-panel-" + action.getString("id"))
   if (primary) {
+    val container = if (destructive) colors.error else colors.primary
+    val content = if (destructive) colors.onError else colors.onPrimary
     val buttonColors = if (loading) {
       ButtonDefaults.buttonColors(
-        disabledContainerColor = colors.primary.copy(alpha = 0.84f),
-        disabledContentColor = colors.onPrimary,
+        containerColor = container,
+        contentColor = content,
+        disabledContainerColor = container.copy(alpha = 0.84f),
+        disabledContentColor = content,
       )
     } else {
-      ButtonDefaults.buttonColors()
+      ButtonDefaults.buttonColors(
+        containerColor = container,
+        contentColor = content,
+      )
     }
     Button(onClick = onClick, modifier = modifier, enabled = !busy, colors = buttonColors) {
       if (loading) {
         CircularProgressIndicator(
           modifier = Modifier.size(16.dp),
           strokeWidth = 2.dp,
-          color = colors.onPrimary,
+          color = content,
         )
         Spacer(Modifier.size(8.dp))
       }
@@ -1492,12 +1599,16 @@ private fun CapabilityActionButton(
         CircularProgressIndicator(
           modifier = Modifier.size(15.dp),
           strokeWidth = 2.dp,
-          color = colors.primary,
+          color = if (destructive) colors.error else colors.primary,
         )
         Spacer(Modifier.size(8.dp))
       }
       Text(action.getString("label"),
-        color = if (action.value("id") == "pair-cancel") colors.onSurfaceVariant else Color.Unspecified)
+        color = when {
+          action.value("id") == "pair-cancel" -> colors.onSurfaceVariant
+          destructive -> colors.error
+          else -> Color.Unspecified
+        })
     }
   }
 }

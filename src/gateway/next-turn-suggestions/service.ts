@@ -3,12 +3,22 @@ import { randomUUID } from 'node:crypto';
 import type { NextTurnSuggestionResponse } from '@xopcai/gateway-contract';
 
 import type { Config } from '../../config/schema.js';
-import { resolveEffectiveModelIntents, resolveModelSelector } from '../../config/agent-model-intents.js';
+import {
+  resolveEffectiveModelIntents,
+  resolveModelRouteForRole,
+} from '../../config/agent-model-intents.js';
 import { getSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { onUserContextChange } from '../../user-context/changes.js';
 import { createLogger } from '../../utils/logger.js';
-import { generateNextTurnSuggestion, isClosingTurn } from './generator.js';
+import { generateNextTurnSuggestion } from './generator.js';
 import { readSuggestionSnapshot, type SuggestionSnapshot } from './snapshot.js';
+import {
+  canReuseWarmTurnContext,
+  clearAllWarmTurnContexts,
+  clearWarmTurnContext,
+  getWarmTurnContext,
+  type WarmTurnContext,
+} from './warm-context.js';
 
 const log = createLogger('NextTurnSuggestion');
 const STALE_COMPLETION_WINDOW_MS = 15 * 60_000;
@@ -47,6 +57,7 @@ export class NextTurnSuggestionService {
   }
 
   changed(id: string) {
+    clearWarmTurnContext(id);
     const entry = this.latest.get(id);
     if (!entry) return;
     this.latest.delete(id);
@@ -57,6 +68,7 @@ export class NextTurnSuggestionService {
   dispose() {
     this.disposed = true;
     this.unsubscribe();
+    clearAllWarmTurnContexts();
     for (const entry of this.latest.values()) entry.controller.abort();
     this.latest.clear();
   }
@@ -75,10 +87,6 @@ export class NextTurnSuggestionService {
       const snapshot = readSuggestionSnapshot(id);
       if (!snapshot || snapshot.sourceRunId !== sourceRunId) {
         log.debug({ conversationId: id, sourceRunId, phase: 'completed', reason: 'snapshot_unavailable' }, 'Next-turn prediction skipped: snapshot unavailable');
-        return;
-      }
-      if (isClosingTurn(snapshot)) {
-        log.debug({ conversationId: id, sourceRunId, phase: 'completed', reason: 'closing_turn' }, 'Next-turn prediction skipped: closing turn');
         return;
       }
       const previous = this.latest.get(id);
@@ -104,6 +112,35 @@ export class NextTurnSuggestionService {
     }
   }
 
+  private resolvePredictionTarget(
+    config: Config,
+    snapshot: SuggestionSnapshot,
+  ): { modelRef: string | undefined; warmContext?: WarmTurnContext } {
+    const routes = resolveEffectiveModelIntents(config, snapshot.agentId);
+    const explicitSuggestionModel = routes.get('suggestion')?.model;
+    const warm = getWarmTurnContext(snapshot.conversationId, snapshot.transcriptId, snapshot.sourceRunId);
+
+    if (explicitSuggestionModel) {
+      const canUseWarm = warm && warm.modelRef === explicitSuggestionModel && canReuseWarmTurnContext(warm);
+      return {
+        modelRef: explicitSuggestionModel,
+        ...(canUseWarm ? { warmContext: warm } : {}),
+      };
+    }
+
+    if (warm && canReuseWarmTurnContext(warm)) {
+      return { modelRef: warm.modelRef, warmContext: warm };
+    }
+
+    // Default: inherit the main turn model (never silently downgrade to `fast`).
+    const inheritedModel = warm?.modelRef
+      ?? snapshot.lastModelRef
+      ?? getSessionConfig(snapshot.conversationId)?.modelOverride
+      ?? resolveModelRouteForRole(config, snapshot.agentId, 'work').primary;
+
+    return { modelRef: inheritedModel };
+  }
+
   private async predict(snapshot: SuggestionSnapshot, entry: Prediction) {
     const { conversationId, transcriptId, sourceRunId, inputRevision, transcriptCursor, agentId } = snapshot;
     const expiresAt = Date.now() + WIRE_EXPIRES_MS;
@@ -113,18 +150,21 @@ export class NextTurnSuggestionService {
     this.running++;
     try {
       const config = this.deps.getConfig();
-      const routes = resolveEffectiveModelIntents(config, agentId);
-      const model = routes.get('suggestion')?.model ?? routes.get('fast')?.model
-        ?? getSessionConfig(conversationId)?.modelOverride ?? resolveModelSelector(config, agentId, 'fast');
-      if (!model) {
+      const target = this.resolvePredictionTarget(config, snapshot);
+      if (!target.modelRef) {
         log.debug({ conversationId, sourceRunId, agentId, phase: 'predict', reason: 'no_model' }, 'Next-turn prediction skipped: no model resolved');
         return;
       }
-      const prompt = await (this.deps.generate ?? generateNextTurnSuggestion)(snapshot, model, signal);
+      const prompt = await (this.deps.generate ?? generateNextTurnSuggestion)(
+        snapshot,
+        target.modelRef,
+        signal,
+        target.warmContext ? { warmContext: target.warmContext } : undefined,
+      );
       if (!prompt || signal.aborted || !this.enabled() || this.latest.get(conversationId) !== entry
         || this.deps.isAcceptingInput(conversationId)) {
         if (prompt && signal.aborted) {
-          log.debug({ conversationId, sourceRunId, model, timedOut: timeoutSignal.aborted, phase: 'predict', reason: 'aborted' }, 'Next-turn prediction discarded after abort');
+          log.debug({ conversationId, sourceRunId, model: target.modelRef, timedOut: timeoutSignal.aborted, phase: 'predict', reason: 'aborted' }, 'Next-turn prediction discarded after abort');
         }
         return;
       }

@@ -76,9 +76,16 @@ fun GatewayViewModel.loadNotes(search: String = mutableState.value.notes.search,
 internal fun GatewayViewModel.restoreNoteDraft(gatewayId: String) {
   viewModelScope.launch {
     try {
-      val drafts = withContext(Dispatchers.IO) { noteDraftLock.withLock { noteDraftStore.pending(gatewayId) } }
+      val drafts = withContext(Dispatchers.IO) {
+        noteDraftLock.withLock {
+          val pending = noteDraftStore.pending(gatewayId)
+          val (blank, valid) = pending.partition { it.isBlankLocalDraft() }
+          blank.forEach { noteDraftStore.remove(gatewayId, it.id) }
+          valid
+        }
+      }
       if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        val active = it.notes.draft
+        val active = it.notes.draft?.takeUnless { current -> current.isBlankLocalDraft() }
         val merged = drafts.map { saved ->
           active?.takeIf { current -> current.id == saved.id && current.version > saved.version } ?: saved
         }
@@ -114,19 +121,51 @@ internal fun GatewayViewModel.beginNoteDraft(projectId: String?) {
   viewModelScope.launch {
     try {
       val draft = withContext(Dispatchers.IO) { noteDraftLock.withLock {
-        if (previous != null && previous.version != previousSynced) noteDraftStore.save(gatewayId, previous)
-        noteDraftStore.create(gatewayId, projectId)
+        if (previous != null) {
+          if (previous.isBlankLocalDraft()) noteDraftStore.remove(gatewayId, previous.id)
+          else if (previous.version != previousSynced) noteDraftStore.save(gatewayId, previous)
+        }
+        NoteDraft("local-${UUID.randomUUID()}", "", "", UUID.randomUUID().toString(), 1, projectId = projectId)
       } }
       if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
+        val cleanedDrafts = if (previous?.isBlankLocalDraft() == true)
+          it.notes.drafts.filterNot { saved -> saved.id == previous.id }
+        else it.notes.drafts
         it.copy(notes = it.notes.copy(draft = draft, draftLoading = false,
-          draftSavedVersion = draft.version, draftSyncedVersion = 0,
-          drafts = listOf(draft) + it.notes.drafts))
+          draftSavedVersion = 0, draftSyncedVersion = 0,
+          drafts = cleanedDrafts))
       }
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) {
       if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
         it.copy(notes = it.notes.copy(draft = previous, draftLoading = false, draftError = true))
       }
+    }
+  }
+}
+
+fun GatewayViewModel.discardEmptyNoteDraft() {
+  val gatewayId = mutableState.value.profile?.gatewayId ?: return
+  val draft = mutableState.value.notes.draft ?: return
+  if (!draft.isBlankLocalDraft()) return
+  noteDraftJob?.cancel()
+  noteAutoSaveJob?.cancel()
+  noteCloseAfterSave = false
+  mutableState.update { state ->
+    val active = state.notes.draft
+    if (active?.id != draft.id || !active.isBlankLocalDraft()) state
+    else state.copy(notes = state.notes.copy(
+      draft = null,
+      draftError = false,
+      draftLimitReached = false,
+      draftSavedVersion = 0,
+      draftSyncedVersion = 0,
+      drafts = state.notes.drafts.filterNot { saved -> saved.id == draft.id },
+    ))
+  }
+  viewModelScope.launch {
+    runCatching {
+      withContext(Dispatchers.IO) { noteDraftLock.withLock { noteDraftStore.remove(gatewayId, draft.id) } }
     }
   }
 }
@@ -143,13 +182,20 @@ fun GatewayViewModel.openNoteDraft(id: String) {
   viewModelScope.launch {
     try {
       val draft = withContext(Dispatchers.IO) { noteDraftLock.withLock {
-        if (previous != null && previous.version != previousSynced) noteDraftStore.save(gatewayId, previous)
+        if (previous != null) {
+          if (previous.isBlankLocalDraft()) noteDraftStore.remove(gatewayId, previous.id)
+          else if (previous.version != previousSynced) noteDraftStore.save(gatewayId, previous)
+        }
         noteDraftStore.load(gatewayId, id)
       } }
         ?: throw IllegalStateException("NOTE_DRAFT_NOT_FOUND")
       if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
+        val cleanedDrafts = if (previous?.isBlankLocalDraft() == true)
+          it.notes.drafts.filterNot { saved -> saved.id == previous.id }
+        else it.notes.drafts
         it.copy(notes = it.notes.copy(draft = draft, draftLoading = false,
-          draftSavedVersion = draft.version, draftSyncedVersion = 0))
+          draftSavedVersion = draft.version, draftSyncedVersion = 0,
+          drafts = cleanedDrafts))
       }
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) {
@@ -175,20 +221,35 @@ fun GatewayViewModel.beginEditNote() {
     draftError = false, draftConflict = null)) }
   viewModelScope.launch {
     try {
-      val draft = withContext(Dispatchers.IO) { noteDraftLock.withLock {
-        if (previous != null && previous.version != previousSynced) noteDraftStore.save(gatewayId, previous)
-        noteDraftStore.load(gatewayId, detail.id) ?: NoteDraft(detail.id, detail.title,
-          detail.markdown, UUID.randomUUID().toString(), 1, revision).also {
-          noteDraftStore.save(gatewayId, it)
+      val (draft, persisted) = withContext(Dispatchers.IO) { noteDraftLock.withLock {
+        if (previous != null) {
+          if (previous.isBlankLocalDraft()) noteDraftStore.remove(gatewayId, previous.id)
+          else if (previous.version != previousSynced) noteDraftStore.save(gatewayId, previous)
+        }
+        val existing = noteDraftStore.load(gatewayId, detail.id)
+        if (existing != null) {
+          val matchesRemote = existing.title == detail.title && existing.markdown == detail.markdown &&
+            existing.baseRemoteVersion == revision
+          if (matchesRemote) {
+            noteDraftStore.remove(gatewayId, detail.id)
+            existing to false
+          } else {
+            existing to true
+          }
+        } else {
+          NoteDraft(detail.id, detail.title, detail.markdown, UUID.randomUUID().toString(), 1, revision) to false
         }
       } }
       if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
+        val baseDrafts = it.notes.drafts
+          .filterNot { saved -> previous?.isBlankLocalDraft() == true && saved.id == previous.id }
+          .filterNot { saved -> saved.id == draft.id }
         it.copy(notes = it.notes.copy(draft = draft, draftLoading = false,
-          draftSavedVersion = draft.version,
+          draftSavedVersion = if (persisted) draft.version else 0,
           draftSyncedVersion = if (draft.title == detail.title && draft.markdown == detail.markdown &&
             draft.baseRemoteVersion == revision) draft.version else 0,
           draftConflict = detail.takeIf { remote -> draft.baseRemoteVersion != revision },
-          drafts = listOf(draft) + it.notes.drafts.filterNot { saved -> saved.id == draft.id }))
+          drafts = if (persisted) listOf(draft) + baseDrafts else baseDrafts))
       }
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) {
@@ -210,25 +271,41 @@ fun GatewayViewModel.changeNoteDraft(title: String, markdown: String) {
     return
   }
   val next = current.copy(title = title, markdown = markdown, version = current.version + 1)
+  val blankLocal = next.isBlankLocalDraft()
   mutableState.update { it.copy(notes = it.notes.copy(draft = next, draftError = false,
     draftLimitReached = false,
-    drafts = if (it.notes.drafts.any { saved -> saved.id == next.id })
+    draftSavedVersion = if (blankLocal) 0 else it.notes.draftSavedVersion,
+    drafts = if (blankLocal) {
+      it.notes.drafts.filterNot { saved -> saved.id == next.id }
+    } else if (it.notes.drafts.any { saved -> saved.id == next.id }) {
       it.notes.drafts.map { saved -> if (saved.id == next.id) next else saved }
-    else listOf(next) + it.notes.drafts)) }
+    } else {
+      listOf(next) + it.notes.drafts
+    })) }
   noteAutoSaveJob?.cancel()
   noteDraftJob?.cancel()
   noteDraftJob = viewModelScope.launch {
     try {
       withContext(Dispatchers.IO) { noteDraftLock.withLock {
         val latest = mutableState.value.notes.draft?.takeIf { it.id == next.id } ?: return@withLock
-        noteDraftStore.save(gatewayId, latest)
-        if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          val active = it.notes.draft
-          if (active?.id == latest.id && active.version == latest.version)
-            it.copy(notes = it.notes.copy(draftSavedVersion = latest.version)) else it
+        if (latest.isBlankLocalDraft()) {
+          noteDraftStore.remove(gatewayId, latest.id)
+          if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
+            val active = it.notes.draft
+            if (active?.id == latest.id && active.version == latest.version)
+              it.copy(notes = it.notes.copy(draftSavedVersion = 0,
+                drafts = it.notes.drafts.filterNot { saved -> saved.id == latest.id })) else it
+          }
+        } else {
+          noteDraftStore.save(gatewayId, latest)
+          if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
+            val active = it.notes.draft
+            if (active?.id == latest.id && active.version == latest.version)
+              it.copy(notes = it.notes.copy(draftSavedVersion = latest.version)) else it
+          }
         }
       } }
-      if (mutableState.value.notes.draft?.id == next.id &&
+      if (!blankLocal && mutableState.value.notes.draft?.id == next.id &&
         mutableState.value.notes.draft?.version == next.version) scheduleNoteAutoSave(gatewayId, next)
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) {
@@ -766,8 +843,7 @@ fun GatewayViewModel.updateNoteMetadata(patch: NoteMetadataPatch) {
       withContext(Dispatchers.IO) { noteDraftLock.withLock {
         val notes = mutableState.value.notes
         val clean = notes.draft?.takeIf { it.id == note.id && it.version == notes.draftSyncedVersion }
-        if (clean != null) noteDraftStore.save(gatewayId,
-          clean.copy(baseRemoteVersion = updated.remoteVersion ?: clean.baseRemoteVersion))
+        if (clean != null) noteDraftStore.remove(gatewayId, note.id)
       } }
       mutableState.update { state ->
         val notes = state.notes

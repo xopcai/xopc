@@ -29,9 +29,17 @@ import {
   XopcListSkeleton,
   XopcPageBottomSearchBar,
   XopcPageHeader,
+  XopcPaginationFooter,
   XopcUndoBar,
 } from './MobileComponents';
-import { loadSkillStore, setSkillEnabled, SkillCategory, SkillStorePage } from '../repository/skillLibrary';
+import {
+  hasMoreSkillStorePages,
+  loadSkillStore,
+  mergeSkillStorePage,
+  setSkillEnabled,
+  SkillCategory,
+  SkillStorePage,
+} from '../repository/skillLibrary';
 import { SEGMENTED_PAGE_TAP_SLOP_VP } from './SegmentedTabs';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 
@@ -66,7 +74,10 @@ export struct XopcCapabilitiesView {
   @Local marketPage: number = 1;
   @Local marketResult?: SkillStorePage;
   @Local marketLoading: boolean = false;
+  @Local marketLoadingMore: boolean = false;
   @Local marketFailed: boolean = false;
+  @Local marketLoadMoreFailed: boolean = false;
+  @Local marketHasMore: boolean = false;
   @Local savingSkill: boolean = false;
   @Local undoSkill?: XopcCapabilityItem;
   private undoTimer: number = -1;
@@ -98,6 +109,8 @@ export struct XopcCapabilitiesView {
     clearTimeout(this.searchTimer);
     this.undoSkill = undefined;
     this.marketRevision++;
+    this.marketLoading = false;
+    this.marketLoadingMore = false;
     this.savingSkill = false;
     this.generation++;
     this.loading = false;
@@ -146,7 +159,7 @@ export struct XopcCapabilitiesView {
   private updateQuery(value: string): void {
     if (this.query === value) return;
     this.query = value;
-    if (this.market) this.scheduleMarket(1, 350);
+    if (this.market) this.scheduleMarket(350);
     this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
   }
 
@@ -362,7 +375,7 @@ export struct XopcCapabilitiesView {
         onExpandedChange: (expanded: boolean): void => { this.detailExpanded = expanded; },
         onChanged: (): void => {
           if (this.market && this.detail?.group === 'available') this.selectMarket(false);
-          else if (this.market) this.scheduleMarket(this.marketPage);
+          else if (this.market) this.scheduleMarket();
           void this.load(true);
           if (this.detail?.id && this.detail.id === this.assistant?.agentId) this.onAssistantChanged();
         },
@@ -471,32 +484,60 @@ export struct XopcCapabilitiesView {
     this.market = market;
     if (!keepQuery) this.query = '';
     this.marketFilter = '';
+    this.marketPage = 1;
     this.marketResult = undefined;
+    this.marketLoading = false;
+    this.marketLoadingMore = false;
     this.marketFailed = false;
+    this.marketLoadMoreFailed = false;
+    this.marketHasMore = false;
     this.marketRevision++;
     clearTimeout(this.searchTimer);
     this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
     if (market) this.scheduleMarket();
   }
 
-  private scheduleMarket(page: number = 1, delay: number = 0): void {
+  private scheduleMarket(delay: number = 0): void {
     const revision = ++this.marketRevision;
     clearTimeout(this.searchTimer);
-    this.marketPage = page;
+    this.marketPage = 1;
     this.marketLoading = true;
+    this.marketLoadingMore = false;
     this.marketFailed = false;
+    this.marketLoadMoreFailed = false;
+    this.marketHasMore = false;
     this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
-    this.searchTimer = setTimeout((): void => { void this.fetchMarket(revision); }, delay);
+    this.searchTimer = setTimeout((): void => { void this.fetchMarket(revision, 1, false); }, delay);
   }
 
-  private async fetchMarket(revision: number): Promise<void> {
+  private loadMoreMarket(): void {
+    if (!this.market || !this.marketHasMore || this.marketLoading || this.marketLoadingMore || this.marketFailed) return;
+    const revision = this.marketRevision;
+    const nextPage = this.marketPage + 1;
+    this.marketLoadingMore = true;
+    this.marketLoadMoreFailed = false;
+    void this.fetchMarket(revision, nextPage, true);
+  }
+
+  private async fetchMarket(revision: number, page: number, append: boolean): Promise<void> {
+    if (!this.active || revision !== this.marketRevision) return;
+    const filter = this.marketFilter;
+    const search = this.query.trim();
     try {
-      const result = await loadSkillStore(this.marketFilter, this.query.trim(), this.marketPage);
-      if (revision === this.marketRevision) this.marketResult = result;
+      const result = await loadSkillStore(filter, search, page);
+      if (!this.active || revision !== this.marketRevision) return;
+      this.marketPage = page;
+      this.marketResult = mergeSkillStorePage(this.marketResult, result, page);
+      this.marketHasMore = hasMoreSkillStorePages(result, page);
     } catch (_) {
-      if (revision === this.marketRevision) this.marketFailed = true;
+      if (!this.active || revision !== this.marketRevision) return;
+      if (append) this.marketLoadMoreFailed = true;
+      else this.marketFailed = true;
     } finally {
-      if (revision === this.marketRevision) this.marketLoading = false;
+      if (this.active && revision === this.marketRevision) {
+        if (append) this.marketLoadingMore = false;
+        else this.marketLoading = false;
+      }
     }
   }
 
@@ -652,7 +693,7 @@ export struct XopcCapabilitiesView {
                 message: this.skillError ? $r('app.string.capability_load_failed') : $r('app.string.capability_partial'),
                 actionLabel: $r('app.string.capability_retry'),
                 onAction: (): void => {
-                  if (this.market) this.scheduleMarket(this.marketPage);
+                  if (this.market) this.scheduleMarket();
                   else void this.load(true);
                 },
               })
@@ -684,19 +725,26 @@ export struct XopcCapabilitiesView {
                   .onClick((): void => { this.selectMarket(true, true); })
               }
             }
-            if (this.market && this.marketResult && (this.marketPage > 1 || this.marketResult.totalPages > 1)) {
+            if (this.market && this.marketHasMore) {
               ListItem() {
-                Row() {
-                  Button($r('app.string.skill_prev')).enabled(this.marketPage > 1)
-                    .onClick((): void => { this.scheduleMarket(this.marketPage - 1); })
-                  Button($r('app.string.skill_next')).enabled(this.marketPage < this.marketResult.totalPages)
-                    .onClick((): void => { this.scheduleMarket(this.marketPage + 1); })
-                }.width('100%').justifyContent(FlexAlign.SpaceBetween)
+                XopcPaginationFooter({
+                  loadingPage: this.marketLoadingMore,
+                  failedPage: this.marketLoadMoreFailed,
+                  onLoad: (): void => { this.loadMoreMarket(); },
+                })
               }
             }
           }
         }
       }.width('100%').layoutWeight(1).contentStartOffset(4).contentEndOffset(this.undoSkill ? 12 : 78).scrollBar(BarState.Off)
+        .onScrollIndex((_start: number, end: number): void => {
+          if (this.market && !this.marketLoadMoreFailed && this.skillItems.length > 0 && end >= this.skillItems.length - 2) {
+            this.loadMoreMarket();
+          }
+        })
+        .onReachEnd((): void => {
+          if (this.market && !this.marketLoadMoreFailed) this.loadMoreMarket();
+        })
       if (this.undoSkill) {
         Column() {
           XopcUndoBar({

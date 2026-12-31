@@ -14,6 +14,43 @@ export interface SkillStorePage {
   incomplete: boolean;
 }
 
+export function mergeSkillStorePage(
+  current: SkillStorePage | undefined,
+  incoming: SkillStorePage,
+  page: number,
+): SkillStorePage {
+  const seen: Set<string> = new Set<string>();
+  const items: XopcCapabilityItem[] = [];
+  if (page > 1 && current) {
+    for (const item of current.items) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        items.push(item);
+      }
+    }
+  }
+  for (const item of incoming.items) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      items.push(item);
+    }
+  }
+  const categories: SkillCategory[] = incoming.categories.length > 0
+    ? incoming.categories
+    : (current ? current.categories : []);
+  const incomplete: boolean = page > 1 && current ? (current.incomplete || incoming.incomplete) : incoming.incomplete;
+  return {
+    items,
+    categories,
+    totalPages: incoming.totalPages,
+    incomplete,
+  };
+}
+
+export function hasMoreSkillStorePages(incoming: SkillStorePage, page: number): boolean {
+  return incoming.items.length > 0 && page < incoming.totalPages;
+}
+
 interface SkillCommand { action: string; values: Record<string, string>; }
 interface SkillEnvelope { ok: boolean; payload?: SkillStorePage; }
 

@@ -193,6 +193,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onNewNote = gateway::beginNoteDraft,
             onNoteDraftChange = gateway::changeNoteDraft,
             onSaveNoteDraft = gateway::saveNoteDraft,
+            onDiscardEmptyNoteDraft = gateway::discardEmptyNoteDraft,
             onCreatedNoteHandled = gateway::noteCreationNavigationHandled,
             onOpenNoteDraft = gateway::openNoteDraft,
             onEditNote = gateway::beginEditNote,

@@ -154,7 +154,8 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   searchDismissRevision: Int = 0,
   onNavigateRoute: ((MobileRoute) -> Unit)? = null,
   sidebarGesture: Modifier = Modifier,
-  isTabActive: Boolean = true) {
+  isTabActive: Boolean = true,
+  onDiscardEmptyDraft: () -> Unit = {}) {
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
   val keyboard = LocalSoftwareKeyboardController.current
@@ -374,8 +375,8 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   val tagsValid = parsedTags.size <= 100 && parsedTags.all { it.length <= 512 }
   val closeEditor = {
     val draft = state.draft
-    if (draft == null || (draft.id.startsWith("local-") &&
-      draft.title.isBlank() && draft.markdown.isBlank())) {
+    if (draft == null || draft.isBlankLocalDraft()) {
+      if (draft != null) onDiscardEmptyDraft()
       if ((initialProjectDraft || initialEditorOpen) && onExit != null) onExit() else editorOpen = false
     }
     else onSaveDraft()
@@ -622,7 +623,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
           val conflict = draft?.let { d -> state.draftConflict?.takeIf { it.id == d.id } }
           val blocked = state.draftSaving && conflict != null
           val showSyncPill = state.draftSaving || conflict != null ||
-            (draft != null && draft.version != state.draftSyncedVersion)
+            (draft != null && !draft.isBlankLocalDraft() && draft.version != state.draftSyncedVersion)
           if (showSyncPill) {
             Surface(
               shape = CircleShape,
@@ -1651,13 +1652,14 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
           retryTag = "notes-retry",
         )
       }
-      if (!state.loading && !state.listError && state.items.isEmpty() && state.drafts.isEmpty()) item {
+      val visibleDrafts = visibleNoteDrafts(state.drafts)
+      if (!state.loading && !state.listError && state.items.isEmpty() && visibleDrafts.isEmpty()) item {
         XopcEmptyState(
           message = stringResource(if (search.isBlank()) R.string.notes_empty else R.string.notes_no_matches),
           modifier = Modifier.testTag("notes-empty"),
         )
       }
-      items(state.drafts, key = { "draft-${it.id}" }) { draft ->
+      items(visibleDrafts, key = { "draft-${it.id}" }) { draft ->
         NoteDraftCard(draft, onOpenDraft)
       }
       items(state.items, key = { it.id }) { note -> NoteCard(note, onOpen) }

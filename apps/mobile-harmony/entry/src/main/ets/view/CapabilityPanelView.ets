@@ -25,7 +25,7 @@ interface CapabilityField {
   pasteable?: boolean;
 }
 interface CapabilityAction {
-  id: string; label: string; confirmation?: string; inlineReview?: boolean; advanced?: boolean;
+  id: string; label: string; confirmation?: string; inlineReview?: boolean; advanced?: boolean; destructive?: boolean;
   visibleWhen?: CapabilityFieldVisibility; dismiss?: boolean;
 }
 interface CapabilitySearchResult { id: string; name: string; summary?: string; source: string; iconUrl?: string; action?: CapabilityAction; }
@@ -267,6 +267,7 @@ export struct XopcCapabilityPanelView {
       const confirmed = await xopcConfirmDialog(this.getUIContext(), {
         title: action.label,
         message: action.confirmation,
+        destructive: this.isDestructiveAction(action),
       });
       if (!confirmed) return;
     }
@@ -588,6 +589,10 @@ export struct XopcCapabilityPanelView {
     return this.activeActionId === action.id || (primary && !this.activeActionId);
   }
 
+  private isDestructiveAction(action: CapabilityAction): boolean {
+    return action.destructive === true || action.id === 'remove' || action.id.startsWith('disconnect:');
+  }
+
   @Builder
   actionButton(action: CapabilityAction, primary: boolean) {
     Button({ type: ButtonType.Capsule }) {
@@ -596,15 +601,21 @@ export struct XopcCapabilityPanelView {
           LoadingProgress()
             .width(16)
             .height(16)
-            .color(primary ? this.colors.onAccent : this.colors.chat.action)
+            .color(primary ? this.colors.onAccent : this.isDestructiveAction(action) ? this.colors.danger : this.colors.chat.action)
         }
         Text(action.label)
           .fontSize(primary ? 16 : 15)
           .fontWeight(primary ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(primary ? this.colors.onAccent : action.id === 'pair-cancel' ? this.colors.secondary : this.colors.chat.action)
+          .fontColor(primary
+            ? this.colors.onAccent
+            : action.id === 'pair-cancel'
+              ? this.colors.secondary
+              : this.isDestructiveAction(action)
+                ? this.colors.danger
+                : this.colors.chat.action)
       }.justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
     }.id('capability-panel-' + action.id).width('100%').height(primary ? 48 : 44)
-      .backgroundColor(primary ? this.colors.accent : Color.Transparent)
+      .backgroundColor(primary ? (this.isDestructiveAction(action) ? this.colors.danger : this.colors.accent) : Color.Transparent)
       .opacity(this.busy && !this.isActionSubmitting(action, primary) ? 0.45 : (this.isActionSubmitting(action, primary) ? 0.88 : 1))
       .enabled(!this.busy)
       .onClick((): void => { void this.perform(action); })

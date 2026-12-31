@@ -53,6 +53,7 @@ export type PanelAction = {
   confirmation?: string;
   inlineReview?: boolean;
   advanced?: boolean;
+  destructive?: boolean;
   visibleWhen?: Visibility;
   dismiss?: boolean;
 };

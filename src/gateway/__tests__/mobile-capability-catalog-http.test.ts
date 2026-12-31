@@ -86,8 +86,10 @@ vi.mock('../../capabilities/store-connector.js', async (importActual) => {
     ...actual,
     getStoreConnectorInstallPlan: async () => plan,
     installStoreConnector: (async config => ({ plan, instance: await installConnectorDefinition(config, definition, {}) })) as typeof actual.installStoreConnector,
-    storeConnectorCategoryLabels: async () => new Map([['commerce', '电商零售'], ['custom', '其他']]),
+    storeConnectorCategoryLabels: async () => new Map([['commerce', '电商零售'], ['custom', '其他'], ['activities', '休闲活动']]),
+    storeRecommendedConnectionNames: vi.fn(async () => ['sample-service']),
     listStoreConnectorCatalog: vi.fn(async () => [
+      { name: 'cuqu', category: 'activities', description: 'CUQU' },
       { name: 'gmail', category: 'productivity', description: 'Gmail' },
       { name: 'sample-service', category: 'commerce', description: 'Example service', localizations: { 'zh-CN': { displayName: '示例服务' } },
         branding: { iconUrl: 'https://example.com/connector.svg', iconSha256: 'fixture-hash' } },
@@ -247,8 +249,14 @@ it('serves only category metadata to a signed mobile device through the authenti
     expect(connectionBody.payload.items).toContainEqual({
       id: 'sample-service', storeCategory: 'commerce', storeCategoryLabel: '电商零售', name: '示例服务', description: 'Example service', group: 'available', status: 'not_installed', iconUrl: 'https://example.com/connector.svg',
     });
+    expect(connectionBody.payload.items).toContainEqual(expect.objectContaining({ id: 'gmail', storeCategory: 'productivity', storeCategoryLabel: '效率工具' }));
+    expect(connectionBody.payload.items).toContainEqual(expect.objectContaining({ id: 'filesystem', storeCategory: 'docs', storeCategoryLabel: '知识文档' }));
     expect(connectionBody.payload.items).toContainEqual({ id: 'mcp:calendar', storeCategory: 'custom', storeCategoryLabel: '其他', targetId: 'calendar', name: 'calendar', group: 'configured', status: 'account_missing' });
     expect(connectionBody.payload.items).toContainEqual({ id: 'mcp:server:setup', storeCategory: 'custom', storeCategoryLabel: '其他', targetId: 'setup', name: 'setup', group: 'disabled', status: 'disabled' });
+    const orderedIds = connectionBody.payload.items.map((item: { id: string }) => item.id);
+    expect(orderedIds[0]).toBe('sample-service');
+    expect(orderedIds.indexOf('gmail')).toBeLessThan(orderedIds.indexOf('cuqu'));
+    expect(orderedIds.indexOf('cuqu')).toBeLessThan(orderedIds.indexOf('mcp:calendar'));
     expect(JSON.stringify(connectionBody)).not.toMatch(/private-secret|calendar\.example/);
     const { listStoreConnectorCatalog } = await import('../../capabilities/store-connector.js');
     vi.mocked(listStoreConnectorCatalog).mockRejectedValueOnce(new Error('Store unavailable'));
@@ -749,7 +757,7 @@ it('serves only category metadata to a signed mobile device through the authenti
     expect(connected.pollAction).toBeUndefined();
     expect(connected.chatPrompt).toContain('gmail');
     const afterSignIn = (await (await signed(path + '?category=connections')).json()).payload;
-    expect(afterSignIn.items).toContainEqual(expect.objectContaining({ id: 'gmail', group: 'connected', storeCategory: 'productivity', storeCategoryLabel: 'productivity' }));
+    expect(afterSignIn.items).toContainEqual(expect.objectContaining({ id: 'gmail', group: 'connected', storeCategory: 'productivity', storeCategoryLabel: 'Productivity' }));
     const weChat = panel('channels', 'weixin');
     const qr = (await (await signed(weChat, 'POST', { action: 'pair' })).json()).payload;
     expect(qr).toMatchObject({ qrUrl: 'https://example.com/pair', pollAction: 'pair-status' });

@@ -160,8 +160,45 @@ struct UIArchitectureGuardTests {
         #expect(!source.contains(".tabViewStyle(.page"), "CapabilitiesView must not use horizontal swipe paging across categories")
         let skillSection = try String(source[#require(source.range(of: "var skillDock:")).lowerBound ..< #require(source.range(of: "private struct CapabilityPanelPayload")).lowerBound])
         #expect(!skillSection.contains("SegmentedTabs(") && !skillSection.contains("\"skill-mine\""), "Skills screen must not render top SegmentedTabs or skill-mine tab")
+        #expect(
+            !skillSection.contains("Button(\"skill_prev\")") && !skillSection.contains("Button(\"skill_next\")"),
+            "Skill store must auto-load on scroll instead of showing prev/next buttons"
+        )
+        #expect(skillSection.contains(".onAppear { loadMoreMarket() }"), "Skill store must auto-load next page when scrolling near bottom")
         let skillDockSection = try String(skillSection[..<#require(skillSection.range(of: "var skillLibrary:")).lowerBound])
         #expect(skillDockSection.contains("\"capability-add-skills\""), "Skills screen must dock skill store button in BottomActionSearchBar")
+    }
+
+    @Test func skillStorePageMergesAndDeduplicatesAcrossPages() {
+        let itemA = CapabilityCatalogItem(id: "skill-a", name: "Skill A", description: nil, group: "available", avatar: nil)
+        let itemB = CapabilityCatalogItem(id: "skill-b", name: "Skill B", description: nil, group: "available", avatar: nil)
+        let itemBDupe = CapabilityCatalogItem(id: "skill-b", name: "Skill B Dup", description: nil, group: "available", avatar: nil)
+        let itemC = CapabilityCatalogItem(id: "skill-c", name: "Skill C", description: nil, group: "installed", avatar: nil)
+        let ops = SkillStorePage.Category(id: "ops", label: "Operations")
+
+        let page1 = SkillStorePage(items: [itemA, itemB], categories: [ops], totalPages: 3, incomplete: false)
+        let page2 = SkillStorePage(items: [itemBDupe, itemC], categories: [], totalPages: 3, incomplete: true)
+
+        let first = SkillStorePage.merge(current: nil, incoming: page1, page: 1)
+        #expect(first.items.map(\.id) == ["skill-a", "skill-b"])
+        #expect(SkillStorePage.hasMore(incoming: page1, page: 1))
+
+        let second = SkillStorePage.merge(current: first, incoming: page2, page: 2)
+        #expect(second.items.map(\.id) == ["skill-a", "skill-b", "skill-c"])
+        #expect(second.categories == [ops])
+        #expect(second.incomplete)
+        #expect(SkillStorePage.hasMore(incoming: page2, page: 2))
+        #expect(!SkillStorePage.hasMore(incoming: page2, page: 3))
+        #expect(!SkillStorePage.hasMore(incoming: SkillStorePage(items: [], categories: [], totalPages: 3, incomplete: false), page: 2))
+
+        let reset = SkillStorePage.merge(
+            current: second,
+            incoming: SkillStorePage(items: [itemA], categories: [], totalPages: 1, incomplete: false),
+            page: 1
+        )
+        #expect(reset.items.map(\.id) == ["skill-a"])
+        #expect(reset.categories == [ops])
+        #expect(!reset.incomplete)
     }
 
     @Test func sharedSkeletonHapticsAndSheetPresetAdoption() throws {

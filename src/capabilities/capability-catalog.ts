@@ -1,7 +1,11 @@
 import { listAgentEntries, resolveDefaultAgentId } from '../agent/agent-scope.js';
 import { getCachedExternalRuntimeProbe, getExternalAgentDriver } from '../agent/external/index.js';
 import { getMcpConnectionCheck } from '../agent/mcp/connection-drafts.js';
-import { listStoreConnectorCatalog, storeConnectorCategoryLabels } from '../capabilities/store-connector.js';
+import {
+  listStoreConnectorCatalog,
+  storeConnectorCategoryLabels,
+  storeRecommendedConnectionNames,
+} from '../capabilities/store-connector.js';
 import { isBundledChannelExtension } from '../channels/bundled-channel-extensions.js';
 import { buildChannelCatalogForConfig, buildChannelCatalogFromSnapshot, getChannelSetupStatus } from '../channels/catalog/channel-catalog-service.js';
 import { getConnectorDefinition, listConnectorCatalog } from '../connectors/catalog.js';
@@ -68,6 +72,64 @@ export type CapabilityCatalogSource = {
 
 export type CapabilityChannelState = Pick<CapabilityCatalogSource, 'channelSnapshot' | 'runningChannels'>;
 
+const FALLBACK_CONNECTOR_CATEGORY_LABELS: Readonly<Record<string, Record<Locale, string>>> = {
+  dining: { en: 'Food & drink', 'zh-CN': '餐饮美食' },
+  travel: { en: 'Travel & transport', 'zh-CN': '旅行出行' },
+  activities: { en: 'Activities & leisure', 'zh-CN': '休闲活动' },
+  logistics: { en: 'Logistics', 'zh-CN': '物流行业' },
+  docs: { en: 'Knowledge & documents', 'zh-CN': '知识文档' },
+  commerce: { en: 'Commerce & retail', 'zh-CN': '电商零售' },
+  analytics: { en: 'Data analytics', 'zh-CN': '数据分析' },
+  projects: { en: 'Project management', 'zh-CN': '项目管理' },
+  design: { en: 'Design & creativity', 'zh-CN': '设计创意' },
+  code: { en: 'Developer tools', 'zh-CN': '开发工具' },
+  productivity: { en: 'Productivity', 'zh-CN': '效率工具' },
+  industry: { en: 'Industry data', 'zh-CN': '行业数据' },
+  sales: { en: 'Sales & CRM', 'zh-CN': '销售商务' },
+  marketing: { en: 'Marketing', 'zh-CN': '市场营销' },
+  finance: { en: 'Finance & accounting', 'zh-CN': '财务会计' },
+  hr: { en: 'HR & recruiting', 'zh-CN': '人力招聘' },
+  legal: { en: 'Legal & compliance', 'zh-CN': '法务合规' },
+  custom: { en: 'Other', 'zh-CN': '其他' },
+  browser: { en: 'Browser', 'zh-CN': '浏览器' },
+  data: { en: 'Data & search', 'zh-CN': '数据与搜索' },
+  automation: { en: 'Automation', 'zh-CN': '自动化' },
+};
+
+const MOBILE_CONNECTOR_CATEGORY_ORDER = [
+  'productivity', 'docs', 'data', 'code', 'design', 'projects', 'automation',
+  'sales', 'marketing', 'commerce', 'finance', 'hr', 'legal',
+  'industry', 'analytics', 'travel', 'dining', 'activities', 'logistics', 'custom',
+] as const;
+
+const MOBILE_CONNECTOR_CATEGORY_RANK = new Map<string, number>(
+  MOBILE_CONNECTOR_CATEGORY_ORDER.map((id, index) => [id, index]),
+);
+
+function orderConnectionRows(rows: MobileCapabilityRow[], recommendedNames: readonly string[]): MobileCapabilityRow[] {
+  const recommendedRank = new Map<string, number>(recommendedNames.map((name, index) => [name, index]));
+  const indexed = rows.map((row, index) => ({ row, index }));
+  indexed.sort((left, right) => {
+    const leftRec = recommendedRank.get(left.row.id);
+    const rightRec = recommendedRank.get(right.row.id);
+    if (leftRec !== undefined || rightRec !== undefined) {
+      if (leftRec === undefined) return 1;
+      if (rightRec === undefined) return -1;
+      return leftRec - rightRec;
+    }
+
+    const leftCategory = MOBILE_CONNECTOR_CATEGORY_RANK.get(left.row.storeCategory ?? '') ?? Number.MAX_SAFE_INTEGER;
+    const rightCategory = MOBILE_CONNECTOR_CATEGORY_RANK.get(right.row.storeCategory ?? '') ?? Number.MAX_SAFE_INTEGER;
+    if (leftCategory !== rightCategory) return leftCategory - rightCategory;
+
+    const leftAvailable = left.row.group === 'available';
+    const rightAvailable = right.row.group === 'available';
+    if (leftAvailable !== rightAvailable) return leftAvailable ? 1 : -1;
+    return left.index - right.index;
+  });
+  return indexed.map(entry => entry.row);
+}
+
 async function connections(config: Config, locale: Locale): Promise<CapabilityCatalogPage> {
   const definitions = listConnectorCatalog(config);
   const instances = listProjectedConnectorInstances(config);
@@ -111,9 +173,10 @@ async function connections(config: Config, locale: Locale): Promise<CapabilityCa
       status: server.enabled === false ? 'disabled' : isConnected ? 'ready' : 'account_missing' });
   }
 
-  const [store, categoryLabels] = await Promise.all([
+  const [store, categoryLabels, recommendedNames] = await Promise.all([
     listStoreConnectorCatalog(config, { sort: 'downloads' }).catch(() => undefined),
     storeConnectorCategoryLabels(config, locale),
+    storeRecommendedConnectionNames(config, locale),
   ]);
   // Installation normalizes market ids to runtime types. Only built-ins use those types as categories.
   const categories = new Map<string, string>();
@@ -139,10 +202,14 @@ async function connections(config: Config, locale: Locale): Promise<CapabilityCa
     const category = categories.get(row.id) ?? (row.id.startsWith('mcp:') ? 'custom' : undefined);
     if (category) {
       row.storeCategory = category;
-      row.storeCategoryLabel = categoryLabels.get(category) ?? category;
+      row.storeCategoryLabel = categoryLabels.get(category)
+        ?? (Object.hasOwn(FALLBACK_CONNECTOR_CATEGORY_LABELS, category)
+          ? FALLBACK_CONNECTOR_CATEGORY_LABELS[category]?.[locale]
+          : undefined)
+        ?? category;
     }
   }
-  return { items: [...rows.values()], ...(!store ? { incomplete: true } : {}) };
+  return { items: orderConnectionRows([...rows.values()], recommendedNames), ...(!store ? { incomplete: true } : {}) };
 }
 
 export async function listCapabilities(source: CapabilityCatalogSource, category: MobileCapabilityCategory, language: string): Promise<CapabilityCatalogPage> {

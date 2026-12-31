@@ -1171,7 +1171,13 @@ class GatewayViewModel internal constructor(application: Application, internal v
         conversations.saveComposerReplyTo(id, current.draftReplyTo)
       }
       if (oldId != null) current.notes.draft?.let { draft ->
-        noteDraftLock.withLock { noteDraftStore.save(oldId, draft) }
+        noteDraftLock.withLock {
+          if (draft.isBlankLocalDraft() || draft.version == current.notes.draftSyncedVersion) {
+            noteDraftStore.remove(oldId, draft.id)
+          } else {
+            noteDraftStore.save(oldId, draft)
+          }
+        }
       }
     }
     val readers = listOf(searchJob, recentConversationsJob, sidebarRefreshDebounceJob, historyJob, desktopTargetJob, olderHistoryJob, runStateJob, modelJob, agentJob,

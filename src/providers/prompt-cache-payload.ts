@@ -363,8 +363,14 @@ export function withPromptCachePayloadTransform(
   context: { systemPrompt?: string; tools?: unknown[] },
   options: SimpleStreamOptions | undefined,
   policyInput?: PromptCachePolicy,
+  cacheKeyReasoningOverride?: string,
 ): SimpleStreamOptions {
-  const plan = buildPromptCachePlan(model, context, policyInput, options?.reasoning);
+  const plan = buildPromptCachePlan(
+    model,
+    context,
+    policyInput,
+    cacheKeyReasoningOverride !== undefined ? cacheKeyReasoningOverride : options?.reasoning,
+  );
   const upstream = options?.onPayload;
   const usesSdkRetention = model.api === 'anthropic-messages' || model.api === 'bedrock-converse-stream';
   const usesOpenAILongRetention = plan.providerMode === 'implicit' && isOfficialOpenAIModel(model)

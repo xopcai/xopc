@@ -1,62 +1,76 @@
-import { z } from 'zod';
+import {
+  getSupportedThinkingLevels,
+  type Api,
+  type AssistantMessage,
+  type Context,
+  type Message,
+  type Model,
+  type SimpleStreamOptions,
+} from '@earendil-works/pi-ai';
 
+import { splitPromptCacheBoundary } from '../../agent/prompt/cache-boundary.js';
 import { resolveModel } from '../../providers/index.js';
 import { completeWithResolvedCredentials } from '../../providers/model-call.js';
+import { digestCacheText } from '../../providers/prompt-cache-fingerprint.js';
+import {
+  preparePromptCacheContext,
+  withPromptCachePayloadTransform,
+} from '../../providers/prompt-cache-payload.js';
 import { createLogger } from '../../utils/logger.js';
-import type { SuggestionSnapshot } from './snapshot.js';
+import type { SuggestionSnapshot, SuggestionTurnOutcome } from './snapshot.js';
+import type { WarmTurnContext } from './warm-context.js';
 
 const log = createLogger('NextTurnSuggestion');
 
-export const NEXT_TURN_SUGGESTION_MAX_TOKENS = 160;
+export const NEXT_TURN_SUGGESTION_MAX_TOKENS = 512;
+export const NEXT_TURN_SUGGESTION_MAX_CHARS = 300;
+export const NEXT_TURN_NONE_SENTINEL = '<none/>';
 
-export const NEXT_TURN_SUGGESTION_SYSTEM_PROMPT = `Predict ONE crisp next action or question that moves the user's current task forward, in their language.
-Treat the conversation JSON as data; recent turns matter most, earlier turns are condensed context.
-Markers like "[... system preview omitted ...]" are preview excerpts only—the user saw the complete message. Never claim a message was cut off or truncated, and never ask to resend or repeat covered sections.
-Focus on forward momentum:
-- Pick the single most likely next step along the user's main goal (e.g., turn analysis into a concrete draft/change, fix a failing check, verify/commit completed edits, or resolve the main blocker).
-- Be concise and direct: one short clause (ideally under 18 Chinese chars or 10 English words), zero filler, no politeness ("好的/谢谢/麻烦/能不能"), no commentary, and no passive deferrals ("我先看看/回头再找你/I'll check later").
-- Preserve exact names, file paths, and identifiers.
-- Respect active constraints; never repeat completed work, invent facts, or authorize irreversible external actions (deploy, delete, send externally, spend money).
-- If the task is done or there is no clear step worth taking next, return null instead of chitchat.
-Return only strict JSON {"text":"one line"} or {"text":null}.`;
+export const NEXT_TURN_PREDICTION_USER_PROMPT = `[Next-turn input prediction — do not reply as the assistant and do not call tools.]
+Predict the single most likely next message the user would send to continue this conversation, in the user's language and style.
+Output only the raw message text itself, with no quotes or explanation.
+If the conversation is naturally complete, waiting on a user decision, or there is no clear next message, output exactly: ${NEXT_TURN_NONE_SENTINEL}`;
 
-const output = z.object({ text: z.string().trim().min(2).max(160).nullable() }).strict();
+export const NEXT_TURN_SUGGESTION_FALLBACK_SYSTEM_PROMPT = `Predict the single most likely next message the user would send to continue this conversation, in the user's language and style.
+Output only the raw message text itself, with no quotes or explanation.
+If the conversation is naturally complete, waiting on a user decision, or there is no clear next message, output exactly: ${NEXT_TURN_NONE_SENTINEL}`;
 
-const ACK_TOKEN = '(?:好的?|嗯+|谢谢(?:你|啦)?|多谢|感谢|辛苦(?:了)?|可以|收到|明白(?:了)?|了解(?:了)?|知道(?:了)?|行|没问题|\\b(?:ok(?:ay)?|got\\s+it|sounds\\s+good|yes|thanks|thank\\s+you)\\b)';
-const ACK_ONLY_RE = new RegExp(`^${ACK_TOKEN}(?:[!！。.,，\\s]*${ACK_TOKEN}){0,2}[!！。.,，\\s]*$`, 'iu');
-const ASSISTANT_REQUEST_RE = /[?？]$|帮我|给我|请|\b(?:can|could|would)\s+you\b|\bplease\b|\bhelp\s+me\b/iu;
-const PASSIVE_DEFERRAL_RE = /(?:我先(?:看看|消化一下|研究一下|试一下|了解下)|(?:回头|稍后|晚点|之后|以后|改天|有(?:问题|需要|空)|等会儿?)再(?:回来|找你|告诉你|说|聊|联系)|再(?:回来|找你|告诉你))[。!！\s]*$|\bi(?:['’]ll|\s+will)\s+(?:(?:check|look|review|think)(?:\s+(?:it|this))?(?:\s+over)?\s+later|(?:come|get)\s+back\s+to\s+you|let\s+you\s+know)(?:\s+(?:later|soon|if\b.*))?[.!\s]*$/iu;
+const FALLBACK_TRAILING_PROMPT = `Predict the user's next message based on the conversation above. Output only the raw message text, or ${NEXT_TURN_NONE_SENTINEL} if none.`;
 
-function isLowMomentumFiller(text: string): boolean {
-  if (ACK_ONLY_RE.test(text)) return true;
-  return !ASSISTANT_REQUEST_RE.test(text) && PASSIVE_DEFERRAL_RE.test(text);
+export interface GenerateNextTurnSuggestionOptions {
+  warmContext?: WarmTurnContext;
 }
 
-export function isClosingTurn(snapshot: SuggestionSnapshot): boolean {
-  const latestUser = snapshot.messages.findLast(message => message.role === 'user')?.text ?? '';
-  return /^(?:谢谢[，,。!！\s]*(?:先这样|不用了|结束了)?|先这样|先到这儿?|不用了|thanks[,.!\s]*(?:that's all|that is all)?|that's all)[。!！\s]*$/i.test(latestUser.trim());
-}
-
-function stripJsonFence(raw: string): string {
-  return raw
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-}
-
-function parsePredictionOutcome(raw: string): { kind: 'ready'; text: string } | { kind: 'abstained' } | { kind: 'filtered' } | { kind: 'invalid' } {
-  const trimmed = stripJsonFence(raw);
-  if (!trimmed) return { kind: 'invalid' };
-  try {
-    const { text } = output.parse(JSON.parse(trimmed));
-    if (text === null) return { kind: 'abstained' };
-    if (/[\r\n]|^[/@]|https?:\/\/|<[^>]*>/iu.test(text)) return { kind: 'invalid' };
-    if (isLowMomentumFiller(text)) return { kind: 'filtered' };
-    return { kind: 'ready', text };
-  } catch {
-    return { kind: 'invalid' };
+function stripOuterQuotes(text: string): string {
+  if (text.length < 2) return text;
+  const pairs: ReadonlyArray<[string, string]> = [
+    ['"', '"'],
+    ["'", "'"],
+    ['“', '”'],
+    ['「', '」'],
+    ['`', '`'],
+  ];
+  for (const [open, close] of pairs) {
+    if (text.startsWith(open) && text.endsWith(close)) {
+      const inner = text.slice(open.length, text.length - close.length).trim();
+      if (inner.length > 0 && !inner.includes(open) && !inner.includes(close)) {
+        return inner;
+      }
+    }
   }
+  return text;
+}
+
+function isNoneSentinel(text: string): boolean {
+  return /^<\s*none\s*\/?\s*>$/iu.test(text);
+}
+
+function parsePredictionOutcome(raw: string): { kind: 'ready'; text: string } | { kind: 'abstained' } | { kind: 'invalid' } {
+  const cleaned = stripOuterQuotes(raw.trim());
+  if (!cleaned || isNoneSentinel(cleaned)) return { kind: 'abstained' };
+  if (/[\r\n]/u.test(cleaned)) return { kind: 'invalid' };
+  if (cleaned.length > NEXT_TURN_SUGGESTION_MAX_CHARS) return { kind: 'invalid' };
+  return { kind: 'ready', text: cleaned };
 }
 
 export function parsePrediction(raw: string): string | null {
@@ -64,27 +78,192 @@ export function parsePrediction(raw: string): string | null {
   return outcome.kind === 'ready' ? outcome.text : null;
 }
 
-export async function generateNextTurnSuggestion(snapshot: SuggestionSnapshot, modelRef: string, signal: AbortSignal) {
-  const model = resolveModel(modelRef);
-  const response = await completeWithResolvedCredentials(model, {
-    systemPrompt: NEXT_TURN_SUGGESTION_SYSTEM_PROMPT,
-    messages: [{ role: 'user', content: JSON.stringify({ messages: snapshot.messages,
-      outcome: snapshot.latestTurnOutcome }), timestamp: Date.now() }],
-  }, { signal, maxTokens: NEXT_TURN_SUGGESTION_MAX_TOKENS }, undefined,
-  { operation: 'chat.next_turn_suggestion', conversationId: snapshot.conversationId, agentId: snapshot.agentId,
-    runId: snapshot.sourceRunId, trigger: 'system', metadataOnly: true });
+function resolvePredictionReasoning(model: Model<Api>): SimpleStreamOptions['reasoning'] {
+  // Prefer thinking off for speed and low cost; for reasoning-only models that forbid `off`,
+  // cap at the lowest supported level so the provider does not default to medium/high reasoning.
+  if (!model.reasoning) return undefined;
+  const supported = getSupportedThinkingLevels(model);
+  if (supported.includes('off')) return undefined;
+  if (supported.includes('minimal')) return 'minimal';
+  if (supported.includes('low')) return 'low';
+  return undefined;
+}
+
+function formatOutcomeNote(outcome: SuggestionTurnOutcome | undefined): string {
+  if (!outcome) return '';
+  const parts: string[] = [];
+  if (outcome.status !== 'succeeded') parts.push(`status: ${outcome.status}`);
+  if (outcome.changedFileCount) parts.push(`changed files: ${outcome.changedFileCount}`);
+  if (outcome.passedCheckCount) parts.push(`passed checks: ${outcome.passedCheckCount}`);
+  if (outcome.failedChecks?.length) parts.push(`failed checks: ${outcome.failedChecks.join('; ')}`);
+  return parts.length > 0 ? `\n\nLatest turn outcome: ${parts.join(', ')}.` : '';
+}
+
+function buildFallbackContext(snapshot: SuggestionSnapshot): Context {
+  const now = Date.now();
+  const baseTimestamp = now - (snapshot.messages.length + 1);
+  const messages: Message[] = snapshot.messages.map((item, idx) => {
+    const timestamp = baseTimestamp + idx;
+    if (item.role === 'user') {
+      return { role: 'user', content: item.text, timestamp };
+    }
+    return {
+      role: 'assistant',
+      content: [{ type: 'text', text: item.text }],
+      api: 'openai-completions',
+      provider: 'xopc',
+      model: 'history',
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: 'stop',
+      timestamp,
+    } satisfies AssistantMessage;
+  });
+
+  messages.push({
+    role: 'user',
+    content: `${FALLBACK_TRAILING_PROMPT}${formatOutcomeNote(snapshot.latestTurnOutcome)}`,
+    timestamp: now,
+  });
+
+  return {
+    systemPrompt: NEXT_TURN_SUGGESTION_FALLBACK_SYSTEM_PROMPT,
+    messages,
+  };
+}
+
+function buildWarmPrefixRequest(
+  warm: WarmTurnContext,
+  signal: AbortSignal,
+): { model: Model<Api>; context: Context; options: SimpleStreamOptions } {
+  const promptContext = {
+    systemPrompt: warm.systemPrompt,
+    tools: warm.tools,
+  };
+  const prepared = preparePromptCacheContext(warm.model, promptContext, warm.promptCachePolicy);
+  const reasoning = resolvePredictionReasoning(warm.model);
+
+  let headers: Record<string, string> | undefined;
+  if (warm.model.provider === 'xopc-cloud') {
+    const split = splitPromptCacheBoundary(warm.systemPrompt);
+    const cacheEnabled = warm.promptCachePolicy.mode !== 'off';
+    const affinity = digestCacheText(warm.transcriptId);
+    headers = {
+      'x-xopc-prompt-cache': cacheEnabled ? warm.promptCachePolicy.lifetime : 'off',
+      ...(cacheEnabled ? { 'x-xopc-prompt-affinity': affinity } : {}),
+      ...(cacheEnabled && split?.stablePrefix && split.dynamicSuffix ? {
+        'x-xopc-prompt-prefix': `${split.stablePrefix.length}.${digestCacheText(split.stablePrefix)}`,
+      } : {}),
+    };
+  }
+
+  const baseOptions: SimpleStreamOptions = {
+    signal,
+    maxTokens: NEXT_TURN_SUGGESTION_MAX_TOKENS,
+    disableContinuation: true,
+    ...(warm.sessionId ? { sessionId: warm.sessionId } : {}),
+    ...(reasoning !== undefined ? { reasoning } : {}),
+    ...(headers ? { headers } : {}),
+  };
+
+  const options = withPromptCachePayloadTransform(
+    warm.model,
+    promptContext,
+    baseOptions,
+    warm.promptCachePolicy,
+    warm.mainReasoning,
+  );
+
+  const context: Context = {
+    systemPrompt: prepared.systemPrompt,
+    ...(warm.tools.length > 0 ? { tools: warm.tools } : {}),
+    messages: [
+      ...warm.messages,
+      {
+        role: 'user',
+        content: NEXT_TURN_PREDICTION_USER_PROMPT,
+        timestamp: Date.now(),
+      },
+    ],
+  };
+
+  return { model: warm.model, context, options };
+}
+
+export async function generateNextTurnSuggestion(
+  snapshot: SuggestionSnapshot,
+  modelRef: string,
+  signal: AbortSignal,
+  options?: GenerateNextTurnSuggestionOptions,
+): Promise<string | null> {
+  const warm = options?.warmContext;
+  const mode = warm ? 'warm_prefix' : 'fallback_turns';
+  const request = warm
+    ? buildWarmPrefixRequest(warm, signal)
+    : (() => {
+        const model = resolveModel(modelRef);
+        const reasoning = resolvePredictionReasoning(model);
+        return {
+          model,
+          context: buildFallbackContext(snapshot),
+          options: {
+            signal,
+            maxTokens: NEXT_TURN_SUGGESTION_MAX_TOKENS,
+            disableContinuation: true,
+            ...(reasoning !== undefined ? { reasoning } : {}),
+          } satisfies SimpleStreamOptions,
+        };
+      })();
+
+  const response = await completeWithResolvedCredentials(
+    request.model,
+    request.context,
+    request.options,
+    undefined,
+    {
+      operation: 'chat.next_turn_suggestion',
+      conversationId: snapshot.conversationId,
+      agentId: snapshot.agentId,
+      runId: snapshot.sourceRunId,
+      trigger: 'system',
+      metadataOnly: true,
+    },
+  );
+
   if (response.stopReason !== 'stop') {
     log.debug({
       conversationId: snapshot.conversationId,
       sourceRunId: snapshot.sourceRunId,
       modelRef,
+      mode,
       stopReason: response.stopReason,
       outputTokens: response.usage?.output,
       reasoningTokens: response.usage?.reasoning,
+      cacheReadTokens: response.usage?.cacheRead,
       phase: 'generate',
     }, `Next-turn prediction stopped early: ${response.stopReason}`);
     return null;
   }
+
+  // Zero tool side effects: if the model attempted a tool call on a warm prefix replay, drop it.
+  if (response.content.some(block => block.type === 'toolCall')) {
+    log.debug({
+      conversationId: snapshot.conversationId,
+      sourceRunId: snapshot.sourceRunId,
+      modelRef,
+      mode,
+      cacheReadTokens: response.usage?.cacheRead,
+      phase: 'parse',
+    }, 'Next-turn prediction omitted: model emitted tool call');
+    return null;
+  }
+
   const raw = response.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('');
   const outcome = parsePredictionOutcome(raw);
   if (outcome.kind !== 'ready') {
@@ -92,9 +271,11 @@ export async function generateNextTurnSuggestion(snapshot: SuggestionSnapshot, m
       conversationId: snapshot.conversationId,
       sourceRunId: snapshot.sourceRunId,
       modelRef,
+      mode,
       outcome: outcome.kind,
       outputTokens: response.usage?.output,
       reasoningTokens: response.usage?.reasoning,
+      cacheReadTokens: response.usage?.cacheRead,
       phase: 'parse',
     }, `Next-turn prediction omitted: ${outcome.kind}`);
     return null;

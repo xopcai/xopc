@@ -385,4 +385,17 @@ describe('prompt cache payload adaptation', () => {
     expect(turnA.messages[2].content[0]).toEqual({ text: '<runtime_context>\ndynamic A\n</runtime_context>' });
     expect(turnA.messages[2].content[1]).toEqual({ text: 'current' });
   });
+
+  it('reuses parent prompt_cache_key when cacheKeyReasoningOverride is provided for warm replays', async () => {
+    const openai = model('openai-responses');
+    const ctx = { systemPrompt: 'stable prompt', tools: [{ name: 'read_file' }] };
+    const parentOpts = withPromptCachePayloadTransform(openai, ctx, { reasoning: 'high' });
+    const replayOpts = withPromptCachePayloadTransform(openai, ctx, { reasoning: undefined }, undefined, 'high');
+
+    const parentPayload = await parentOpts.onPayload?.({ input: [] }, openai) as Record<string, unknown>;
+    const replayPayload = await replayOpts.onPayload?.({ input: [] }, openai) as Record<string, unknown>;
+
+    expect(parentPayload.prompt_cache_key).toMatch(/^xopc-v2-/);
+    expect(replayPayload.prompt_cache_key).toBe(parentPayload.prompt_cache_key);
+  });
 });

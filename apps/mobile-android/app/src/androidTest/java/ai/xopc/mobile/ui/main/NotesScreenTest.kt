@@ -161,6 +161,16 @@ class NotesScreenTest {
     composeTestRule.onNodeWithTag("note-draft-${first.id}").assertExists()
   }
 
+  @Test fun blankLocalDraftIsNotDisplayedInNotesList() {
+    val blank = NoteDraft("local-00000000-0000-0000-0000-000000000099", "", "  ",
+      "00000000-0000-0000-0000-000000000019", 1)
+    composeTestRule.setContent {
+      NotesListContent(NotesUiState(drafts = listOf(blank)), "", {}, {}, {}, {}, {})
+    }
+    composeTestRule.onNodeWithTag("note-draft-${blank.id}").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("notes-empty").assertExists()
+  }
+
   @Test fun draftLimitIsVisibleWithoutDiscardingTheEditor() {
     val draft = NoteDraft("local-00000000-0000-0000-0000-000000000003", "Idea", "Body",
       "00000000-0000-0000-0000-000000000013", 2)

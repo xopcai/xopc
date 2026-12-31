@@ -113,6 +113,30 @@ export function createSkillsPanelHandler(service: GatewayService, skillMarket: S
     const read = () => service.marketplace.getSkillsApi().catalog.find(row => row.directoryId === id);
     let item = read();
     if (!item) throw new McpDraftError(404, 'Skill not found.');
+    if (command?.action === 'remove') {
+      if (!item.managed) {
+        throw new McpDraftError(
+          400,
+          t('内置或外部托管技能无法删除，可在上方停用。', 'Built-in or externally managed skills cannot be deleted. Disable it above instead.'),
+        );
+      }
+      const target = item.source === 'workspace' ? 'workspace' : item.source === 'global' ? 'global' : undefined;
+      try {
+        service.marketplace.deleteSkill(item.directoryId, target);
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('Skill not found')) {
+          throw new McpDraftError(404, t('技能不存在或已删除。', 'Skill not found or already deleted.'));
+        }
+        throw new McpDraftError(
+          400,
+          error instanceof Error ? error.message : t('删除技能失败，请重试。', 'Failed to delete skill. Try again.'),
+        );
+      }
+      return {
+        message: t('技能已删除。', 'Skill deleted.'),
+        actions: [{ id: 'done', label: t('完成', 'Done'), dismiss: true }],
+      };
+    }
     if (command?.action === 'save') {
       const enabled = z.enum(['true', 'false']).parse(command.values.enabled);
       service.marketplace.patchSkillEnabled(id, enabled === 'true');
@@ -122,7 +146,16 @@ export function createSkillsPanelHandler(service: GatewayService, skillMarket: S
       fields: [toggle('enabled', t('启用技能', 'Enable skill'), item.enabled !== false)],
       message: command?.action === 'save' ? t('已保存', 'Saved') : undefined,
       chatPrompt: skillChatPrompt(item, t),
-      actions: [{ id: 'save', label: t('保存', 'Save') }],
+      actions: [
+        { id: 'save', label: t('保存', 'Save') },
+        ...(item.managed ? [{
+          id: 'remove',
+          label: t('删除技能', 'Delete skill'),
+          confirmation: t('删除后将从本机移除此技能文件，助理将无法再使用它。', 'This removes the skill files from your device and the assistant will no longer be able to use it.'),
+          destructive: true,
+          advanced: true,
+        }] : []),
+      ],
     };
   };
 }

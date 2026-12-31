@@ -1176,8 +1176,6 @@
     <string name="skill_enabled">Enabled</string>
     <string name="skill_search_store">Search skill store</string>
     <string name="skill_save_failed">Could not save. Previous state kept.</string>
-    <string name="skill_prev">Previous</string>
-    <string name="skill_next">Next</string>
     <string name="skill_undo">Undo</string>
     <string name="capability_create_skill">Create a skill</string>
     <string name="capability_add_mcp">Add custom service connection</string>

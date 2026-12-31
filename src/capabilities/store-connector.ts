@@ -537,6 +537,7 @@ const storeCatalogCache = new Map<string, { expiresAt: number; items: Awaited<Re
 const storeCatalogInFlight = new Map<string, Promise<Awaited<ReturnType<typeof listConnectorPackages>>['items']>>();
 
 const categoryCache = new Map<string, { expiresAt: number; labels: Promise<Map<string, string>> }>();
+const recommendedNamesCache = new Map<string, { expiresAt: number; names: Promise<string[]> }>();
 
 export function storeConnectorCategoryLabels(config: Config, locale: string): Promise<Map<string, string>> {
   const base = resolveSkillsStoreBaseUrl(config);
@@ -554,8 +555,25 @@ export function storeConnectorCategoryLabels(config: Config, locale: string): Pr
   return labels;
 }
 
+export function storeRecommendedConnectionNames(config: Config, locale: string): Promise<string[]> {
+  const base = resolveSkillsStoreBaseUrl(config);
+  const key = JSON.stringify([base, locale]);
+  const cached = recommendedNamesCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.names;
+  const names = listRecommendedStoreConnections(config, locale)
+    .then(response => response.items.map(item => item.name))
+    .catch(() => {
+      recommendedNamesCache.delete(key);
+      return [] as string[];
+    });
+  if (recommendedNamesCache.size >= 64) recommendedNamesCache.clear();
+  recommendedNamesCache.set(key, { expiresAt: Date.now() + STORE_CATALOG_CACHE_TTL_MS, names });
+  return names;
+}
+
 export function clearStoreConnectorCatalogCache(): void {
   categoryCache.clear();
+  recommendedNamesCache.clear();
   storeCatalogCache.clear();
   storeCatalogInFlight.clear();
 }

@@ -1,11 +1,13 @@
-import type { Agent, AgentMessage } from '@earendil-works/pi-agent-core';
+import type { Agent, AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
 import {
   createAssistantMessageEventStream,
   getCurrentSystemPrompt,
   getCurrentTools,
   type Api,
   type AssistantMessage,
+  type Message,
   type Model,
+  type Tool,
 } from '@earendil-works/pi-ai';
 
 import { foldOlderBrowserObservations } from '../../browser/observation/fold-history.js';
@@ -142,6 +144,16 @@ export interface TurnThinkingOverrideState {
   lastUsed?: ModelThinkingValue;
 }
 
+export interface PreparedTurnRequestSnapshot {
+  model: Model<Api>;
+  systemPrompt: string;
+  tools: Tool[];
+  messages: Message[];
+  estimatedContextTokens: number;
+  reasoning?: ThinkingLevel;
+  sessionId?: string;
+}
+
 export interface TurnStreamPreflightDeps {
   agent: Agent;
   providerStreamFn: Agent['streamFunction'];
@@ -163,6 +175,7 @@ export interface TurnStreamPreflightDeps {
   runAbortSignal: AbortSignal;
   latency: TurnLatencyTracker;
   log: ContextualLogger;
+  onRequestPrepared?: (snapshot: PreparedTurnRequestSnapshot) => void;
 }
 
 /**
@@ -191,6 +204,7 @@ export function createTurnStreamPreflight(deps: TurnStreamPreflightDeps): Agent[
     runAbortSignal,
     latency,
     log,
+    onRequestPrepared,
   } = deps;
 
   return (streamModel, context, options) => {
@@ -481,6 +495,15 @@ export function createTurnStreamPreflight(deps: TurnStreamPreflightDeps): Agent[
         void guarded.result().finally(detachAbort);
         return guarded;
       };
+      onRequestPrepared?.({
+        model: streamModel,
+        systemPrompt: effectiveSystemPrompt,
+        tools: [...effectiveTools],
+        messages: effectiveContext.messages.filter((message): message is Message => message.role !== 'system'),
+        estimatedContextTokens: assessed.evaluation.estimatedTokens,
+        reasoning: effectiveOptions?.reasoning,
+        sessionId: effectiveOptions?.sessionId,
+      });
       const created = providerStreamFn(streamModel, effectiveContext, {
         ...effectiveOptions,
         signal: streamAbort.signal,

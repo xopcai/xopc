@@ -545,7 +545,7 @@ export async function listConnectorCategories(storeBaseUrl: string, locale: stri
   const query = new URLSearchParams({ type: 'connector', locale });
   const response = await fetchJson<{ items: MarketplaceCategoryOption[] }>(
     `${normalizeBaseUrl(storeBaseUrl)}/api/v1/packages/categories?${query}`,
-    { signal: AbortSignal.timeout(2500) },
+    { signal: AbortSignal.timeout(8000) },
   );
   return response.items.filter(item => typeof item?.id === 'string' && item.id.trim()
     && typeof item.label === 'string' && item.label.trim());

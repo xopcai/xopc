@@ -162,8 +162,12 @@ struct CapabilitiesView: View {
     @State private var marketPage = 1
     @State private var marketResult: SkillStorePage?
     @State private var marketLoading = false
+    @State private var marketLoadingMore = false
     @State private var marketFailed = false
+    @State private var marketLoadMoreFailed = false
+    @State private var marketHasMore = false
     @State private var marketRevision = 0
+    @State private var marketLoadMoreTask: Task<Void, Never>?
     @State private var savingSkill = false
     @State private var saveFailed = false
     @State private var undoSkill: CapabilityCatalogItem?
@@ -617,8 +621,8 @@ struct CapabilitiesView: View {
     }
 }
 
-private struct SkillStorePage: Decodable {
-    struct Category: Decodable, Identifiable {
+struct SkillStorePage: Decodable, Sendable {
+    struct Category: Decodable, Identifiable, Equatable, Sendable {
         let id: String
         let label: String
     }
@@ -627,6 +631,26 @@ private struct SkillStorePage: Decodable {
     let categories: [Category]
     let totalPages: Int
     let incomplete: Bool
+
+    static func merge(current: SkillStorePage?, incoming: SkillStorePage, page: Int) -> SkillStorePage {
+        var seen = Set<String>()
+        var merged: [CapabilityCatalogItem] = []
+        if page > 1, let current {
+            for item in current.items where seen.insert(item.id).inserted {
+                merged.append(item)
+            }
+        }
+        for item in incoming.items where seen.insert(item.id).inserted {
+            merged.append(item)
+        }
+        let categories = incoming.categories.isEmpty ? (current?.categories ?? []) : incoming.categories
+        let incomplete = (page > 1 && current != nil) ? ((current?.incomplete ?? false) || incoming.incomplete) : incoming.incomplete
+        return SkillStorePage(items: merged, categories: categories, totalPages: incoming.totalPages, incomplete: incomplete)
+    }
+
+    static func hasMore(incoming: SkillStorePage, page: Int) -> Bool {
+        !incoming.items.isEmpty && page < incoming.totalPages
+    }
 }
 
 private extension CapabilitiesView {
@@ -689,15 +713,21 @@ private extension CapabilitiesView {
         if !keepQuery {
             query = ""
         }
+        marketLoadMoreTask?.cancel()
+        marketLoadMoreTask = nil
         marketCategory = ""
         marketPage = 1
         marketResult = nil
+        marketLoading = false
+        marketLoadingMore = false
         marketFailed = false
+        marketLoadMoreFailed = false
+        marketHasMore = false
         market = store
     }
 
     var marketKey: [String] {
-        [String(market), query, marketCategory, String(marketPage), String(marketRevision), locale.identifier]
+        [String(market), query, marketCategory, String(marketRevision), locale.identifier]
     }
 
     var skillLibrary: some View {
@@ -738,34 +768,87 @@ private extension CapabilitiesView {
             .accessibilityIdentifier("capability-catalog-skills")
             .scrollDismissesKeyboard(.interactively)
         }
-        .onChange(of: query) { _, _ in marketPage = 1 }
         .task(id: marketKey) {
-            guard market else { return }
+            marketLoadMoreTask?.cancel()
+            marketLoadMoreTask = nil
+            marketLoadingMore = false
+            marketLoadMoreFailed = false
+            guard market else {
+                marketHasMore = false
+                return
+            }
+            let expectedKey = marketKey
+            marketPage = 1
             marketLoading = true
             marketFailed = false
+            marketHasMore = false
             do {
                 if !query.isEmpty {
                     try await Task.sleep(for: .milliseconds(350))
                 }
                 let result: SkillStorePage = try await skillCommand("marketplace:browse", "browse", [
-                    "category": marketCategory, "query": query, "page": String(marketPage)
+                    "category": marketCategory, "query": query, "page": "1"
                 ])
                 try Task.checkCancellation()
-                marketResult = result
+                guard marketKey == expectedKey else { return }
+                marketResult = SkillStorePage.merge(current: marketResult, incoming: result, page: 1)
+                marketPage = 1
+                marketHasMore = SkillStorePage.hasMore(incoming: result, page: 1)
             } catch {
                 if Task.isCancelled {
                     return
                 }
-                marketFailed = true
+                if marketKey == expectedKey {
+                    marketFailed = true
+                }
             }
-            marketLoading = false
+            if marketKey == expectedKey {
+                marketLoading = false
+            }
+        }
+        .onDisappear {
+            marketLoadMoreTask?.cancel()
+            marketLoadMoreTask = nil
+            marketLoadingMore = false
+        }
+    }
+
+    func loadMoreMarket() {
+        guard market, marketHasMore, !marketLoading, !marketLoadingMore, !marketFailed else { return }
+        let expectedKey = marketKey
+        let nextPage = marketPage + 1
+        let category = marketCategory
+        let search = query
+        marketLoadingMore = true
+        marketLoadMoreFailed = false
+        marketLoadMoreTask?.cancel()
+        marketLoadMoreTask = Task { @MainActor in
+            do {
+                let result: SkillStorePage = try await skillCommand("marketplace:browse", "browse", [
+                    "category": category, "query": search, "page": String(nextPage)
+                ])
+                try Task.checkCancellation()
+                guard marketKey == expectedKey else { return }
+                marketResult = SkillStorePage.merge(current: marketResult, incoming: result, page: nextPage)
+                marketPage = nextPage
+                marketHasMore = SkillStorePage.hasMore(incoming: result, page: nextPage)
+            } catch {
+                if Task.isCancelled {
+                    return
+                }
+                if marketKey == expectedKey {
+                    marketLoadMoreFailed = true
+                }
+            }
+            if marketKey == expectedKey {
+                marketLoadingMore = false
+            }
         }
     }
 
     func skillChip(_ id: String, _ title: String) -> some View {
         Button {
             marketCategory = id
-            marketPage = 1
         } label: {
             Text(verbatim: title).font(.subheadline.weight(.medium)).lineLimit(1)
                 .foregroundStyle(marketCategory == id ? mobileTheme.panel : mobileTheme.foreground)
@@ -795,26 +878,42 @@ private extension CapabilitiesView {
             if market, error {
                 Button("skill_search_store", action: openSkillMarket)
             } else {
-                if !market && !rows.isEmpty {
+                if !market, !rows.isEmpty {
                     HStack {
                         Text("skill_enabled")
                         Text("\(rows.filter { $0.group != "disabled" }.count) / \(rows.count)")
                     }.font(.subheadline.weight(.medium)).foregroundStyle(mobileTheme.secondary)
                 }
-                if rows.isEmpty && !error {
+                if rows.isEmpty, !error {
                     Text(LocalizedStringKey(query.isEmpty ? "capability_empty" : "capability_no_matches"))
                         .foregroundStyle(mobileTheme.secondary).padding(.vertical, 16)
                 }
-                ForEach(rows) { item in skillRow(item) }
-                if !market && (!query.isEmpty || rows.isEmpty) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
+                    skillRow(item)
+                        .onAppear {
+                            if market, marketHasMore, !marketLoadMoreFailed, index >= rows.count - 2 {
+                                loadMoreMarket()
+                            }
+                        }
+                }
+                if !market, !query.isEmpty || rows.isEmpty {
                     Button("skill_search_store") { selectSkills(true, keepQuery: true) }
                 }
-                if market, let total = marketResult?.totalPages, total > 1 || marketPage > 1 {
-                    HStack {
-                        Button("skill_prev") { marketPage -= 1 }.disabled(marketPage == 1)
-                        Spacer()
-                        Button("skill_next") { marketPage += 1 }.disabled(marketPage >= total)
-                    }.frame(minHeight: 44)
+                if market, marketHasMore {
+                    if marketLoadingMore {
+                        ProgressView()
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .accessibilityIdentifier("skill-market-loading-more")
+                    } else if marketLoadMoreFailed {
+                        Button("capability_retry") { loadMoreMarket() }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .accessibilityIdentifier("skill-market-retry-more")
+                    } else {
+                        Color.clear
+                            .frame(height: 1)
+                            .id("skill-market-more-\(marketPage)")
+                            .onAppear { loadMoreMarket() }
+                    }
                 }
             }
         }
@@ -941,8 +1040,13 @@ private struct CapabilityPanelPayload: Decodable {
         let confirmation: String?
         let inlineReview: Bool?
         let advanced: Bool?
+        let destructive: Bool?
         let visibleWhen: Visibility?
         let dismiss: Bool?
+
+        var isDestructive: Bool {
+            destructive == true || id == "remove" || id.hasPrefix("disconnect:")
+        }
     }
 
     struct Result: Decodable, Identifiable {
@@ -1285,7 +1389,7 @@ struct CapabilitySettingsPanel<Icon: View>: View {
             .safeAreaInset(edge: .top, spacing: 0) { panelHeader }
             .safeAreaInset(edge: .bottom, spacing: 0) { panelFooter }
             .alert(confirmation?.label ?? "", isPresented: $confirmationOpen, presenting: confirmation) { action in
-                Button(t("确认", "Confirm")) { Task { await load(action.id) } }
+                Button(t("确认", "Confirm"), role: action.isDestructive ? .destructive : nil) { Task { await load(action.id) } }
                 Button(t("取消", "Cancel"), role: .cancel) {}
             } message: { action in Text(verbatim: action.confirmation ?? "") }
         }
@@ -1729,7 +1833,10 @@ struct CapabilitySettingsPanel<Icon: View>: View {
 
     @ViewBuilder private func actionButton(_ action: CapabilityPanelPayload.Action, prominent: Bool) -> some View {
         let submittingAction = isActionSubmitting(action, prominent: prominent)
-        let labelColor = prominent ? theme.onAction : (action.id == "pair-cancel" ? theme.secondary : theme.action)
+        let destructive = action.isDestructive
+        let labelColor = prominent
+            ? theme.onAction
+            : (action.id == "pair-cancel" ? theme.secondary : (destructive ? theme.danger : theme.action))
         let button = Button { perform(action) } label: {
             HStack(spacing: 8) {
                 if submittingAction {
@@ -1746,12 +1853,13 @@ struct CapabilitySettingsPanel<Icon: View>: View {
             button
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
+                .tint(destructive ? theme.danger : theme.action)
                 .allowsHitTesting(!busy)
                 .opacity(submittingAction ? 0.86 : (busy ? 0.45 : 1))
         } else {
             button
                 .buttonStyle(.plain)
-                .foregroundStyle(theme.action)
+                .foregroundStyle(labelColor)
                 .frame(minHeight: 44)
                 .disabled(busy && !submittingAction)
                 .allowsHitTesting(!busy)

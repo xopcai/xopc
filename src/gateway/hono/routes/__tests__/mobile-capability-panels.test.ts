@@ -46,6 +46,19 @@ function createPanelHarness(options: {
   snapshot?: ExtensionMetadataSnapshot;
   runChannelAction?: (channel: string, args: { actionId: string; input?: Record<string, string>; locale?: string }) => Promise<unknown>;
   mcpSetup?: McpConversationSetup;
+  skillsCatalog?: Array<{
+    directoryId: string;
+    name: string;
+    description: string;
+    source: 'builtin' | 'global' | 'workspace' | 'extra';
+    managed: boolean;
+    writable: boolean;
+    enabled: boolean;
+    disableModelInvocation: boolean;
+    origin: string;
+    path: string;
+  }>;
+  deleteSkill?: (skillId: string, target?: 'workspace' | 'global') => void;
 } = {}) {
   initializeTestAgentCatalog();
   let config = ConfigSchema.parse(options.initialConfig ?? {});
@@ -72,7 +85,11 @@ function createPanelHarness(options: {
       ensureChannelRuntimePlugin: async (channel: string) => options.runChannelAction
         ? { runtimeActions: { runAction: (args: { actionId: string; input?: Record<string, string>; locale?: string }) => options.runChannelAction!(channel, args) } }
         : null,
-      marketplace: { reloadSkills: vi.fn(), getSkillsApi: () => ({ catalog: [] }) },
+      marketplace: {
+        reloadSkills: vi.fn(),
+        getSkillsApi: () => ({ catalog: options.skillsCatalog ?? [] }),
+        deleteSkill: options.deleteSkill ?? vi.fn(),
+      },
       refreshAgentCatalog: vi.fn(),
     } as unknown as GatewayService,
     strictRateLimitMiddleware: async (_c, next) => next(),
@@ -592,5 +609,217 @@ describe('mobile capability panels guidance and schema-driven setup', () => {
       probeSpy.mockRestore();
       modelsSpy.mockRestore();
     }
+  });
+
+  it('allows removing installed store MCP, built-in, Composio, and orphaned connectors from mobile panels', async () => {
+    const storeMcpDefinition = {
+      id: 'dingtalk-pro',
+      version: '1.0.0',
+      displayName: 'DingTalk Pro',
+      description: 'DingTalk Pro MCP connector',
+      category: 'productivity',
+      kind: 'mcp',
+      source: 'store',
+      capabilities: ['tools', 'auth.oauth'],
+      tags: ['dingtalk'],
+      auth: { mode: 'oauth' },
+      setup: {},
+      runtime: {
+        type: 'mcp',
+        serverId: 'dingtalk-pro',
+        serverTemplate: {
+          type: 'http',
+          url: 'https://mcp.dingtalk.example/sse',
+          oauth: {},
+        },
+      },
+    };
+    const { getPanel, postPanel, readConfig } = createPanelHarness({
+      initialConfig: {
+        mcp: {
+          servers: {
+            'dingtalk-pro': {
+              type: 'http',
+              url: 'https://mcp.dingtalk.example/sse',
+              oauth: {},
+              xopcConnector: {
+                managed: true,
+                connectorId: 'dingtalk-pro',
+                version: '1.0.0',
+                enabled: true,
+                displayName: 'DingTalk Pro',
+                source: 'store',
+                definition: storeMcpDefinition,
+              },
+            },
+            'legacy-orphan': {
+              type: 'http',
+              url: 'https://orphan.example/mcp',
+              xopcConnector: {
+                managed: true,
+                connectorId: 'legacy-orphan',
+                version: '0.1.0',
+                enabled: true,
+                displayName: 'Legacy Orphan',
+                source: 'store',
+              },
+            },
+          },
+        },
+        connectors: {
+          instances: {
+            'local-files': {
+              xopcConnector: {
+                managed: true,
+                connectorId: 'local-files',
+                version: '1.0.0',
+                enabled: true,
+                displayName: 'Local Files / Obsidian',
+                source: 'builtin',
+                config: { rootPath: '/tmp/notes' },
+              },
+              runtime: { type: 'memorySource', sourceKind: 'local-folder' },
+            },
+          },
+        },
+      },
+    });
+    attachStoreComposioToConfig(readConfig(), [makeStoreComposioDefinition('gmail', 'gmail', { displayName: 'Gmail' })]);
+
+    // 1. Installed store MCP connector exposes destructive remove action and uninstalls cleanly
+    const storeMcpPanel = await getPanel('connections', 'dingtalk-pro', 'zh-CN');
+    expect(storeMcpPanel.status).toBe(200);
+    expect(storeMcpPanel.body.payload.actions).toContainEqual(expect.objectContaining({
+      id: 'remove',
+      label: '移除连接',
+      destructive: true,
+      advanced: true,
+    }));
+    const storeMcpRemoved = await postPanel('connections', 'dingtalk-pro', { action: 'remove', values: {} }, 'zh-CN');
+    expect(storeMcpRemoved.status).toBe(200);
+    expect(storeMcpRemoved.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'done', dismiss: true }));
+    expect(readConfig().mcp?.servers?.['dingtalk-pro']).toBeUndefined();
+
+    // 2. Installed built-in memorySource connector exposes remove action and uninstalls cleanly
+    const localFilesPanel = await getPanel('connections', 'local-files', 'zh-CN');
+    expect(localFilesPanel.status).toBe(200);
+    expect(localFilesPanel.body.payload.actions).toContainEqual(expect.objectContaining({
+      id: 'remove',
+      destructive: true,
+      advanced: true,
+    }));
+    const localFilesRemoved = await postPanel('connections', 'local-files', { action: 'remove', values: {} }, 'zh-CN');
+    expect(localFilesRemoved.status).toBe(200);
+    expect(localFilesRemoved.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'done', dismiss: true }));
+    expect(readConfig().connectors?.instances?.['local-files']).toBeUndefined();
+
+    // Once uninstalled, built-in connector no longer shows remove action
+    const localFilesAfter = await getPanel('connections', 'local-files', 'zh-CN');
+    expect(localFilesAfter.status).toBe(200);
+    expect(localFilesAfter.body.payload.actions.some((a: { id: string }) => a.id === 'remove')).toBe(false);
+
+    // 3. Installed Composio connector exposes remove even when Composio is unconfigured or no accounts are linked
+    vi.mocked(assertComposioAccessConfigured).mockRejectedValueOnce(new Error('not configured'));
+    const composioUnready = await getPanel('connections', 'gmail', 'zh-CN');
+    expect(composioUnready.status).toBe(200);
+    expect(composioUnready.body.payload.actions).toContainEqual(expect.objectContaining({
+      id: 'remove',
+      destructive: true,
+      advanced: true,
+    }));
+    const composioReady = await getPanel('connections', 'gmail', 'zh-CN');
+    expect(composioReady.status).toBe(200);
+    expect(composioReady.body.payload.actions).toContainEqual(expect.objectContaining({
+      id: 'remove',
+      destructive: true,
+      advanced: true,
+    }));
+    const composioRemoved = await postPanel('connections', 'gmail', { action: 'remove', values: {} }, 'zh-CN');
+    expect(composioRemoved.status).toBe(200);
+    expect(composioRemoved.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'done', dismiss: true }));
+    expect(readConfig().connectors?.instances?.gmail).toBeUndefined();
+
+    // 4. Orphaned installed connector without embedded/catalog definition can still be removed
+    const orphanPanel = await getPanel('connections', 'legacy-orphan', 'zh-CN');
+    expect(orphanPanel.status).toBe(200);
+    expect(orphanPanel.body.payload.actions).toEqual([
+      expect.objectContaining({ id: 'remove', destructive: true }),
+    ]);
+    const orphanRemoved = await postPanel('connections', 'legacy-orphan', { action: 'remove', values: {} }, 'zh-CN');
+    expect(orphanRemoved.status).toBe(200);
+    expect(orphanRemoved.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'done', dismiss: true }));
+    expect(readConfig().mcp?.servers?.['legacy-orphan']).toBeUndefined();
+  });
+
+  it('allows deleting managed global and workspace skills from the mobile skill panel while protecting built-in skills', async () => {
+    const catalog = [
+      {
+        directoryId: 'custom-global',
+        name: 'custom-global',
+        description: 'Global installed skill',
+        source: 'global' as const,
+        origin: 'xopc-global',
+        path: '/tmp/.xopc/skills/custom-global',
+        managed: true,
+        writable: true,
+        enabled: true,
+        disableModelInvocation: false,
+      },
+      {
+        directoryId: 'custom-ws',
+        name: 'custom-ws',
+        description: 'Workspace installed skill',
+        source: 'workspace' as const,
+        origin: 'xopc-workspace',
+        path: '/tmp/workspace/.xopc/skills/custom-ws',
+        managed: true,
+        writable: true,
+        enabled: false,
+        disableModelInvocation: false,
+      },
+      {
+        directoryId: 'find-skills',
+        name: 'find-skills',
+        description: 'Built-in skill',
+        source: 'builtin' as const,
+        origin: 'builtin',
+        path: '/tmp/builtin/find-skills',
+        managed: false,
+        writable: false,
+        enabled: true,
+        disableModelInvocation: false,
+      },
+    ];
+    const deleteSkill = vi.fn((skillId: string) => {
+      const idx = catalog.findIndex(item => item.directoryId === skillId);
+      if (idx >= 0) catalog.splice(idx, 1);
+    });
+    const { getPanel, postPanel } = createPanelHarness({ skillsCatalog: catalog, deleteSkill });
+
+    const globalPanel = await getPanel('skills', 'custom-global', 'zh-CN');
+    expect(globalPanel.status).toBe(200);
+    expect(globalPanel.body.payload.actions).toContainEqual(expect.objectContaining({
+      id: 'remove',
+      label: '删除技能',
+      destructive: true,
+      advanced: true,
+    }));
+
+    const globalDeleted = await postPanel('skills', 'custom-global', { action: 'remove', values: {} }, 'zh-CN');
+    expect(globalDeleted.status).toBe(200);
+    expect(globalDeleted.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'done', dismiss: true }));
+    expect(deleteSkill).toHaveBeenCalledWith('custom-global', 'global');
+
+    const wsDeleted = await postPanel('skills', 'custom-ws', { action: 'remove', values: {} }, 'zh-CN');
+    expect(wsDeleted.status).toBe(200);
+    expect(deleteSkill).toHaveBeenCalledWith('custom-ws', 'workspace');
+
+    const builtinPanel = await getPanel('skills', 'find-skills', 'zh-CN');
+    expect(builtinPanel.status).toBe(200);
+    expect(builtinPanel.body.payload.actions.some((a: { id: string }) => a.id === 'remove')).toBe(false);
+
+    const builtinDeleteAttempt = await postPanel('skills', 'find-skills', { action: 'remove', values: {} }, 'zh-CN');
+    expect(builtinDeleteAttempt.status).toBe(400);
+    expect(deleteSkill).not.toHaveBeenCalledWith('find-skills', expect.anything());
   });
 });

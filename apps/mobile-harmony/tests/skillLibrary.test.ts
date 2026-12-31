@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { loadSkillStore, setSkillEnabled } from '../entry/src/main/ets/repository/skillLibrary.ets';
+import {
+  hasMoreSkillStorePages,
+  loadSkillStore,
+  mergeSkillStorePage,
+  setSkillEnabled,
+} from '../entry/src/main/ets/repository/skillLibrary.ets';
 
 const gatewaySession = vi.hoisted(() => ({
   request: vi.fn(),
@@ -35,5 +40,42 @@ describe('mobile skill library', () => {
       { action: 'save', values: { enabled: 'false' } },
       { action: 'save', values: { enabled: 'true' } },
     ]);
+  });
+
+  it('merges subsequent store pages without duplicate ids and stops when pages are exhausted or empty', () => {
+    const page1 = {
+      items: [
+        { id: 'skill-a', name: 'Skill A', group: 'available' },
+        { id: 'skill-b', name: 'Skill B', group: 'available' },
+      ],
+      categories: [{ id: 'ops', label: 'Operations' }],
+      totalPages: 3,
+      incomplete: false,
+    };
+    const page2 = {
+      items: [
+        { id: 'skill-b', name: 'Skill B Duplicate', group: 'available' },
+        { id: 'skill-c', name: 'Skill C', group: 'installed' },
+      ],
+      categories: [],
+      totalPages: 3,
+      incomplete: true,
+    };
+    const first = mergeSkillStorePage(undefined, page1, 1);
+    expect(first.items.map(item => item.id)).toEqual(['skill-a', 'skill-b']);
+    expect(hasMoreSkillStorePages(page1, 1)).toBe(true);
+
+    const second = mergeSkillStorePage(first, page2, 2);
+    expect(second.items.map(item => item.id)).toEqual(['skill-a', 'skill-b', 'skill-c']);
+    expect(second.categories).toEqual([{ id: 'ops', label: 'Operations' }]);
+    expect(second.incomplete).toBe(true);
+    expect(hasMoreSkillStorePages(page2, 2)).toBe(true);
+    expect(hasMoreSkillStorePages(page2, 3)).toBe(false);
+    expect(hasMoreSkillStorePages({ ...page2, items: [] }, 2)).toBe(false);
+
+    const reset = mergeSkillStorePage(second, { ...page1, categories: [], totalPages: 1 }, 1);
+    expect(reset.items.map(item => item.id)).toEqual(['skill-a', 'skill-b']);
+    expect(reset.categories).toEqual([{ id: 'ops', label: 'Operations' }]);
+    expect(reset.incomplete).toBe(false);
   });
 });

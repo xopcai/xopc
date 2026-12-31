@@ -1012,8 +1012,6 @@
     {"name":"skill_enabled","value":"已启用"},
     {"name":"skill_search_store","value":"在技能市场搜索"},
     {"name":"skill_save_failed","value":"未能保存，已保留原状态"},
-    {"name":"skill_prev","value":"上一页"},
-    {"name":"skill_next","value":"下一页"},
     {"name":"skill_undo","value":"撤销"},
     {"name":"capability_create_skill","value":"创建技能"},
     {"name":"capability_agent_setup_prompt","value":"帮我创建一个助手或专家，先问我要做什么。"},

@@ -391,6 +391,10 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(capabilities).not.toContain('Swiper(');
     expect(capabilities).not.toContain('XopcSegmentedTabs(');
     expect(capabilities).not.toContain("'skill-mine'");
+    expect(capabilities).not.toContain('app.string.skill_prev');
+    expect(capabilities).not.toContain('app.string.skill_next');
+    expect(capabilities).toContain('XopcPaginationFooter({');
+    expect(capabilities).toContain('.onReachEnd(');
     const dockActionBlock = capabilities.slice(
       capabilities.indexOf('private capabilityDockAction()'),
       capabilities.indexOf('@Computed get skillItems()'),

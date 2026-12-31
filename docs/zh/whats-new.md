@@ -1,8 +1,19 @@
 # xopc 近期变化
 
-更新于 2026 年 12 月 19 日。本文按里程碑梳理 11 月 21 日以来的主要产品变化，发布基准为[核心 v0.0.590 发布](https://github.com/xopcai/xopc/releases/tag/v0.0.590)以及 [Android / iOS v0.0.225 移动端标签](https://github.com/xopcai/xopc/releases/tag/mobile-android-v0.0.225)。HarmonyOS 仍处于内测阶段，请以实际安装版本和发布说明为准。[移动端下载](./mobile-app.md) · [更新 xopc](./update.md) · [查看 v0.0.561…v0.0.590 变更](https://github.com/xopcai/xopc/compare/v0.0.561...v0.0.590)
+更新于 2026 年 12 月 31 日。本文按里程碑梳理 11 月 21 日以来的主要产品变化，发布基准为[核心 v0.0.617 发布](https://github.com/xopcai/xopc/releases/tag/v0.0.617)以及 [Android / iOS v0.0.252 移动端标签](https://github.com/xopcai/xopc/releases/tag/mobile-android-v0.0.252)。HarmonyOS 仍处于测试阶段，请以实际安装版本和发布说明为准。[移动端下载](./mobile-app.md) · [更新 xopc](./update.md) · [查看 v0.0.590…v0.0.617 变更](https://github.com/xopcai/xopc/compare/v0.0.590...v0.0.617)
 
-## Living Spaces、过夜委托与事件中心（2026 年 12 月中旬，`v0.0.562` – `v0.0.590`）
+## Rust P2P 优先网络、Voice SOTA v4、浏览器 Vault 协议与托管工作树（2026 年 12 月下旬，`v0.0.591` – `v0.0.617`）
+
+- **P2P 优先 `xopc Link` 与 Rust `xopc-net-core`。** 移动端网络升级为自研 Rust `xopc-net-core`（弱网 QoS 与低 RTT 实时协议），并在 Rust、Gateway、iOS、Android 与鸿蒙（测试版）上实现 `xopc Link` P2P 优先路由、静默引导与局域网直连发现。[手机端](./mobile-app.md) · [远程访问](./remote-access.md)
+- **Voice SOTA v4 与 4 小时流式语音笔记。** 在原生 Rust 媒体引擎（`xopc-voice-media`）、Gateway、Web 与三端移动客户端推出 Voice SOTA v4，新增快捷查询/捕获工具、口语与对话卡片双通道输出、新版移动端实时通话界面，以及最长 4 小时流式 AAC 语音/会议笔记录制。[语音配置](./voice.md)
+- **浏览器双工具安全协议（`browser_request_input` / `browser_takeover`）与加密 Vault。** 在 Web、Electron、iOS、Android 与鸿蒙（测试版）全面替换旧版辅助卡片，引入由加密凭据库保护的结构化输入（`browser_request_input`）与一键人工接管（`browser_takeover`），同时新增托管 Chrome 运行时、Site Playbooks、熔断器、受控关键页截图与新版浏览器设置页。[浏览器扩展](./browser-extension.md)
+- **托管 Git Worktree、Signal Feeds 与外部编程 Agent 能力对齐。** 为隔离编码任务新增零拷贝水合、保守 GC 与交付审阅界面；外部编程 Agent 支持渐进式 MCP 能力披露（`xopc_discover` / `xopc_call`）、完整媒体与富交互交付对齐，并支持将完整摘要与变更文件交回 Ada；新增推拉式 **Signal Feeds**（`SignalFold` 聚合与只读 `FactScout`）与统一 Ada 工作编排。[外部编程智能体](./external-agents.md) · [MCP 配置](./mcp.md)
+- **Living Spaces `*.xopc.space` 分享与一键 Remix *(预览)*、统一 xopc Store 与默认启用 A2UI。** 跨 Web 与移动端新增 `*.xopc.space` 托管分享、轻量协同与一键 Remix *(预览)*；桌面、网页与三端移动端统一在 **xopc Store** 发现并管理技能与连接器（保留 BYOK/自定义回退）；默认启用 A2UI 交互卡片；重构模型/能力/权限/系统设置页及移动端底部搜索创建栏与自动化标签页。[技能](./skills.md) · [连接器](./connectors/index.md)
+- **混合云 + 本机伴侣 *(预览)*、记忆护栏与 Homebrew Cask。** 完成端到端混合云 + 本机伴侣桥接 *(预览)* 与 Telegram / Slack / 飞书 / 钉钉一键云端自动唤醒 Webhook *(预览)*；新增按需启用的合规配置层（本地默认关闭）；加固记忆抽取来源溯源与周期整理；推出自动化 Homebrew Cask 安装（`brew install --cask xopcai/tap/xopc`）与 CLI Node 版本守卫。[XOPC Platform](./platform.md) · [桌面应用](./desktop-app.md)
+
+---
+
+## 早期里程碑：2026 年 12 月中旬（`v0.0.562` – `v0.0.590`）
 
 - **Living Spaces 与助手总览（Assistant Overview）。** 在 Gateway、Extension UI SDK、网页控制台、Chrome 扩展、Electron 与 iOS 端推出 Living Spaces 平台，并在桌面与移动端新增助手总览视图，统一查看进行中的事项与交付结果。[认识 Ada](./personal-ai.md) · [向 Ada 交办](./task-delegation.md)
 - **过夜委托、事项中心与事件中心。** 新增过夜委托预算策略、任务发件箱审批、首页过夜简报与交付包，桌面端新增跨平台合盖保活与电源状态感知；在统一的事项（Work）中心恢复项目（Project）模块与任务外部动作；新增事件中心的关联复盘与会话订阅能力。[Project、Task 与笔记](./projects-tasks-notes.md) · [检查与验收任务](./task-review.md)

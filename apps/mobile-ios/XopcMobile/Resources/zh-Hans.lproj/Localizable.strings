@@ -240,8 +240,6 @@
 "skill_enabled" = "已启用";
 "skill_search_store" = "在技能市场搜索";
 "skill_save_failed" = "未能保存，已保留原状态";
-"skill_prev" = "上一页";
-"skill_next" = "下一页";
 "skill_undo" = "撤销";
 "capability_create_skill" = "创建技能";
 "capability_add_mcp" = "添加自定义服务连接";

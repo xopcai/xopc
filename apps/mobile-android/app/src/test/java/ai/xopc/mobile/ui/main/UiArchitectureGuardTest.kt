@@ -3,6 +3,7 @@ package ai.xopc.mobile.ui.main
 import androidx.compose.ui.graphics.luminance
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -248,6 +249,10 @@ class UiArchitectureGuardTest {
     val skillLibrary = capabilities.substringAfter("private fun SkillLibrary(").substringBefore("@Composable\ninternal fun CapabilityListSkeleton")
     assertTrue("SkillLibrary must not render top SegmentedTabs or skill-mine tab",
       !skillLibrary.contains("SegmentedTabs(") && !skillLibrary.contains("\"skill-mine\""))
+    assertTrue("SkillLibrary must auto-load next pages on scroll instead of prev/next buttons",
+      skillLibrary.contains("snapshotFlow {") &&
+        !skillLibrary.contains("R.string.skill_prev") &&
+        !skillLibrary.contains("R.string.skill_next"))
     assertTrue("SkillLibrary must dock skill store action in BottomActionSearchBar",
       skillLibrary.substringAfter("BottomActionSearchBar(").contains("\"capability-add-skills\""))
 
@@ -554,5 +559,33 @@ class UiArchitectureGuardTest {
       "CapabilitiesScreen must not render Loopi BrandLoadingIndicator inside third-party connector panels",
       !capabilities.contains("BrandLoadingIndicator("),
     )
+  }
+
+  @Test
+  fun skillStorePageMergesAndDeduplicatesAcrossPages() {
+    val itemA = ai.xopc.mobile.gateway.CapabilityItem("skill-a", "Skill A", group = "available")
+    val itemB = ai.xopc.mobile.gateway.CapabilityItem("skill-b", "Skill B", group = "available")
+    val itemBDupe = ai.xopc.mobile.gateway.CapabilityItem("skill-b", "Skill B Dup", group = "available")
+    val itemC = ai.xopc.mobile.gateway.CapabilityItem("skill-c", "Skill C", group = "installed")
+
+    val page1 = SkillStorePage(listOf(itemA, itemB), listOf("ops" to "Operations"), totalPages = 3, incomplete = false)
+    val page2 = SkillStorePage(listOf(itemBDupe, itemC), emptyList(), totalPages = 3, incomplete = true)
+
+    val first = mergeSkillStorePage(null, page1, page = 1)
+    assertEquals(listOf("skill-a", "skill-b"), first.items.map { it.id })
+    assertTrue(hasMoreSkillStorePages(page1, page = 1))
+
+    val second = mergeSkillStorePage(first, page2, page = 2)
+    assertEquals(listOf("skill-a", "skill-b", "skill-c"), second.items.map { it.id })
+    assertEquals(listOf("ops" to "Operations"), second.categories)
+    assertTrue(second.incomplete)
+    assertTrue(hasMoreSkillStorePages(page2, page = 2))
+    assertFalse(hasMoreSkillStorePages(page2, page = 3))
+    assertFalse(hasMoreSkillStorePages(page2.copy(items = emptyList()), page = 2))
+
+    val reset = mergeSkillStorePage(second, page1.copy(categories = emptyList(), totalPages = 1), page = 1)
+    assertEquals(listOf("skill-a", "skill-b"), reset.items.map { it.id })
+    assertEquals(listOf("ops" to "Operations"), reset.categories)
+    assertFalse(reset.incomplete)
   }
 }

@@ -1012,8 +1012,6 @@
     {"name":"skill_enabled","value":"Enabled"},
     {"name":"skill_search_store","value":"Search skill store"},
     {"name":"skill_save_failed","value":"Could not save. Previous state kept."},
-    {"name":"skill_prev","value":"Previous"},
-    {"name":"skill_next","value":"Next"},
     {"name":"skill_undo","value":"Undo"},
     {"name":"capability_create_skill","value":"Create a skill"},
     {"name":"capability_agent_setup_prompt","value":"Help me create an assistant or expert. Ask what it should do."},

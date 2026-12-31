@@ -72,9 +72,11 @@ import { withCloudCreditBudget, reportCloudCreditError, isCloudCreditBudgetExhau
 import { withToolLoopBreaker } from '../tools/tool-loop-breaker.js';
 import {
   createTurnStreamPreflight,
+  type PreparedTurnRequestSnapshot,
   type TurnLatencyTracker,
   type TurnThinkingOverrideState,
 } from './turn-stream-preflight.js';
+import { recordWarmTurnContext } from '../../gateway/next-turn-suggestions/warm-context.js';
 import {
   isThinkingOnlyLengthTruncation,
   stepDownThinkingLevel,
@@ -603,6 +605,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     const sessionMetadata = brainStorage
       ? await brainStorage.sessions.getMetadata(conversationId)
       : undefined;
+    let lastPreparedRequest: PreparedTurnRequestSnapshot | undefined;
     session.agent.streamFunction = createTurnStreamPreflight({
       agent: session.agent,
       providerStreamFn: session.agent.streamFunction,
@@ -623,6 +626,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       runAbortSignal,
       latency,
       log,
+      onRequestPrepared: (prepared) => {
+        lastPreparedRequest = prepared;
+      },
     });
     const turnStartedAtMs = Date.now();
     const activeSessionInput = brainStorage
@@ -1120,6 +1126,36 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         thinkingLevel: session.agent.state.thinkingLevel,
       });
       params.onTurnMessagesSynced?.([...session.agent.state.messages]);
+      if (!params.toolPolicyConversationId && !params.diskless && !hasTurnSuspension(state) && lastPreparedRequest) {
+        const finalAssistant = lastAssistantMessage(session.agent.state.messages);
+        const finalAssistantText = finalAssistant?.content
+          .flatMap(block => block.type === 'text' ? [block.text] : [])
+          .join('')
+          .trim();
+        if (
+          finalAssistant
+          && finalAssistant.stopReason === 'stop'
+          && finalAssistantText
+          && finalAssistantText !== NO_REPLY
+          && lastPreparedRequest.messages.at(-1) !== finalAssistant
+        ) {
+          recordWarmTurnContext({
+            conversationId,
+            transcriptId: transcriptRuntime.transcriptId,
+            runId,
+            model: lastPreparedRequest.model,
+            modelRef: `${lastPreparedRequest.model.provider}/${lastPreparedRequest.model.id}`,
+            systemPrompt: lastPreparedRequest.systemPrompt,
+            tools: lastPreparedRequest.tools,
+            messages: [...lastPreparedRequest.messages, finalAssistant],
+            estimatedContextTokens: lastPreparedRequest.estimatedContextTokens,
+            promptCachePolicy,
+            mainReasoning: lastPreparedRequest.reasoning,
+            sessionId: lastPreparedRequest.sessionId,
+            capturedAtMs: Date.now(),
+          });
+        }
+      }
       return {
         ok: true,
         ...(state.browserStopped ? { stopReason: 'browser_assistance_required' as const }
