@@ -576,11 +576,11 @@ private extension SideChatSheetView {
                 }
             )
             .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: expanded)
-            ChatComplianceNotice(compact: true)
+            ChatComplianceNotice()
         }
         .padding(.horizontal, MobileDockLayout.horizontalPadding)
         .padding(.top, MobileDockLayout.topPadding)
-        .padding(.bottom, MobileDockLayout.keyboardSpacing)
+        .padding(.bottom, 4)
         .mobileDockBackdrop(mobileTheme.canvas, extendsToBottomSafeArea: false)
     }
 

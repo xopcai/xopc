@@ -3,7 +3,6 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.theme.LocalChatColors
-import ai.xopc.mobile.ui.compliance.ChatComplianceNotice
 
 import ai.xopc.mobile.gateway.ComposerPaletteItem
 
@@ -407,7 +406,6 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
         AssistantComposerButtons(connection, onSendMessage, onStopRun, voiceBusy || voiceHeld, showVoicePad)
       },
     )
-    ChatComplianceNotice()
   }
 }
 

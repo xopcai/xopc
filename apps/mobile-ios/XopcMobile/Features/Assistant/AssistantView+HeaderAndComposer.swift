@@ -369,6 +369,7 @@ extension AssistantView {
             configuration: configuration,
             isActive: isActive,
             rootChat: rootChat,
+            showsComplianceNotice: showsComplianceNotice,
             focusAllowed: isActive && !sidebarOpen && !startingVoice && !state.isLoadingHistory && state.clarification?.kind != "approval",
             connectionReady: (canSendOnChatConnection && queuedHere.isEmpty) ||
                 (queueConversation != nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")),

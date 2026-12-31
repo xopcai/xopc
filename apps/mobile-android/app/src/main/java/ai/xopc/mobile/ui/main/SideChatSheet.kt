@@ -917,7 +917,7 @@ private fun SideChatComposerBar(
         }
       },
     )
-    ChatComplianceNotice(compact = true)
+    ChatComplianceNotice()
   }
 }
 

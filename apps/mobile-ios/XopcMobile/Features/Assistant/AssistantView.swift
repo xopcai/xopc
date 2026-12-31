@@ -20,6 +20,7 @@ struct AssistantView<Dock: View>: View {
     var showsFloatingHeader = true
     var rootChat = false
     var bottomComposerSpacing: CGFloat = 4
+    var showsComplianceNotice = true
     var backAccessibilityID = "project-chat-close"
     var showsSessionConversationTitle = true
     var scrollToLatestToken = 0

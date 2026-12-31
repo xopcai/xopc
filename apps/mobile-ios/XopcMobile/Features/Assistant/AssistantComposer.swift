@@ -42,6 +42,7 @@ struct AssistantComposer: View {
     let configuration: GatewayConfiguration
     var isActive = true
     var rootChat = false
+    var showsComplianceNotice = true
     var focusAllowed = true
     var connectionReady = true
     var isRunActive = false
@@ -140,7 +141,6 @@ struct AssistantComposer: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
             controls
-            ChatComplianceNotice()
             if isActionPanelExpanded {
                 AssistantActionPanel(
                     canSwitchAgent: onSwitchAgent != nil,
@@ -151,6 +151,9 @@ struct AssistantComposer: View {
                     onSelect: selectAction
                 )
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+            if showsComplianceNotice {
+                ChatComplianceNotice()
             }
         }
         .padding(.horizontal, MobileDockLayout.horizontalPadding)

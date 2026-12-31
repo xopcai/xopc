@@ -3932,13 +3932,13 @@ export struct XopcChatView {
         compactVerticalPadding: this.rootChat ? ROOT_COMPOSER_VERTICAL_PADDING_VP : ROOT_DOCK_TOP_PADDING_VP,
         transparentSurface: this.panelOpen,
         topMargin: this.showsBottomContextCollar() ? 0 : 8,
-        bottomMargin: ROOT_DOCK_KEYBOARD_SPACING_VP,
+        bottomMargin: this.bottomChromeInset === 0 && !this.panelOpen && complianceStore.policy.chat.persistentNotice !== 'off'
+          ? 2 : ROOT_DOCK_KEYBOARD_SPACING_VP,
         header: () => { this.composerShellHeader(); },
         leading: () => { this.composerLeadingAction(); },
         input: () => { this.composerInputSlot(); },
         trailing: () => { this.composerRightActions(); },
       })
-      XopcChatComplianceNotice()
       XopcChatActionPanel({ open: this.panelOpen, canSwitchAgent: this.canSwitchAgent, showVoiceCall: this.canSwitchAgent,
       showSchedule: this.canManageSchedule,
       showSideChat: this.canOpenSideChat,
@@ -3947,6 +3947,9 @@ export struct XopcChatView {
     }.width(`calc(100% - ${ROOT_DOCK_HORIZONTAL_PADDING_VP * 2}vp)`)
       .backgroundColor(this.panelOpen ? this.colors.panel : Color.Transparent)
       .borderRadius(this.colors.corner(24))
+    if (this.bottomChromeInset === 0) {
+      XopcChatComplianceNotice()
+    }
     }
     }.id('chat-bottom-surface').width('100%').clip(true)
       .padding({ top: ROOT_DOCK_TOP_PADDING_VP,

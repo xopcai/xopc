@@ -483,9 +483,36 @@ struct AppRootView: View {
         return 6
     }
 
+    private var complianceNoticeEnabled: Bool {
+        ComplianceStore.shared.policy.chat.persistentNotice != "off"
+    }
+
+    private var showsRootChatComplianceNotice: Bool {
+        showBottomTabBar
+            && (appState.selectedTab == .ada || appState.selectedTab == .conversations)
+            && complianceNoticeEnabled
+    }
+
+    private func tabBarBottomPadding(withComplianceFooter: Bool) -> CGFloat {
+        guard withComplianceFooter else { return tabBarBottomPadding }
+        if bottomSafeAreaInset > 20 {
+            return max(12, bottomSafeAreaInset - 22)
+        }
+        if bottomSafeAreaInset > 0 {
+            return max(10, bottomSafeAreaInset - 8)
+        }
+        return 4
+    }
+
+    private var activeTabBarBottomPadding: CGFloat {
+        tabBarBottomPadding(withComplianceFooter: showsRootChatComplianceNotice)
+    }
+
     private var rootComposerBottomSpacing: CGFloat {
         guard showBottomTabBar else { return keyboardVisible ? MobileDockLayout.keyboardSpacing : 4 }
-        return FloatingTabBar.pillHeight + tabBarBottomPadding + MobileDockLayout.tabSpacing - bottomSafeAreaInset
+        let complianceExtra = complianceNoticeEnabled ? ChatComplianceNotice.dockFooterHeight : 0
+        let bottomPad = tabBarBottomPadding(withComplianceFooter: complianceNoticeEnabled)
+        return FloatingTabBar.pillHeight + complianceExtra + bottomPad + MobileDockLayout.tabSpacing - bottomSafeAreaInset
     }
 
     private var homeShellTabs: AnyView {
@@ -572,7 +599,8 @@ struct AppRootView: View {
                         assistantWorking: assistantWorking || unreadState.assistantWorking(using: appState.gatewayConfiguration),
                         conversationsUnread: unreadState.conversationsTotal(using: appState.gatewayConfiguration),
                         conversationsWorking: unreadState.conversationsWorking(using: appState.gatewayConfiguration),
-                        bottomPadding: tabBarBottomPadding,
+                        bottomPadding: activeTabBarBottomPadding,
+                        showsComplianceNotice: showsRootChatComplianceNotice,
                         onSelect: { tab in
                             appState.switchTab(tab)
                         },
@@ -673,7 +701,11 @@ struct AppRootView: View {
                 UnreadSwipeClearOverlay(
                     controller: unreadSwipeController,
                     assistantName: assistantAgent.record(using: appState.gatewayConfiguration)?.displayName,
-                    bottomInset: showBottomTabBar ? FloatingTabBar.pillHeight + tabBarBottomPadding + 14 : 24
+                    bottomInset: showBottomTabBar
+                        ? FloatingTabBar.pillHeight
+                            + (showsRootChatComplianceNotice ? ChatComplianceNotice.dockFooterHeight : 0)
+                            + activeTabBarBottomPadding + 14
+                        : 24
                 )
             }
         )
@@ -944,6 +976,7 @@ struct AppRootView: View {
             },
             rootChat: true,
             bottomComposerSpacing: rootComposerBottomSpacing,
+            showsComplianceNotice: !showBottomTabBar,
             scrollToLatestToken: appState.retapRevision(for: .ada),
             onRunningStateChanged: { assistantWorking = $0 },
             onOpenSidebar: isAdaRootActive ? { setSidebar(true) } : nil,
@@ -1891,6 +1924,7 @@ struct AppRootView: View {
                 },
                 rootChat: root,
                 bottomComposerSpacing: root ? rootComposerBottomSpacing : 4,
+                showsComplianceNotice: !(root && showBottomTabBar),
                 backAccessibilityID: "session-chat-back",
                 showsSessionConversationTitle: true,
                 onBack: root ? nil : { appState.pop(in: tab) },

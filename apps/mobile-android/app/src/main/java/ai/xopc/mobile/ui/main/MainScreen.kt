@@ -33,6 +33,7 @@ import ai.xopc.mobile.gateway.ConversationMedia
 import ai.xopc.mobile.gateway.GeneratedMediaAccess
 import ai.xopc.mobile.playback.MusicPlayback
 import ai.xopc.mobile.playback.MusicTrack
+import ai.xopc.mobile.ui.compliance.ChatComplianceNotice
 import ai.xopc.mobile.gateway.ConversationTarget
 import ai.xopc.mobile.gateway.CameraCaptureStore
 import ai.xopc.mobile.gateway.CameraTakePictureContract
@@ -2433,6 +2434,7 @@ private class MainContentScope(
     derivedStateOf { shouldTreatImeAsOccupying(latestImeVisible, imeInsets.getBottom(mainDensity)) }
   }
   var rootTabDockHeightPx by remember { mutableIntStateOf(0) }
+  var inlineComplianceHeightPx by remember { mutableIntStateOf(0) }
   var voiceExpanded by remember(voiceCall) { mutableStateOf(true) }
   val fullScreenOverlayActive = musicPlayerOpen || (voiceCall.phase != "idle" && voiceExpanded)
   val dockSearch = rememberTabDockSearch(gatewayScope, activeTab, topRoute, fullScreenOverlayActive)
@@ -2710,6 +2712,9 @@ private class MainContentScope(
       spaces = spaces,
       swipeClearController = unreadSwipeController,
       onClearUnread = clearUnreadFromTab,
+      bottomFooter = if (showBottomChrome) {
+        { ChatComplianceNotice(dockFooter = true) }
+      } else null,
     )
   }
 
@@ -3019,6 +3024,11 @@ private class MainContentScope(
             floatingTabBarSlot()
           }
         } else if (showBottomChrome) {
+          ChatComplianceNotice(
+            modifier = Modifier.onSizeChanged { size ->
+              inlineComplianceHeightPx = size.height
+            },
+          )
           val keyboardSpacingPx = with(mainDensity) {
             if (rootChatComposer && imeVisible) ROOT_DOCK_KEYBOARD_SPACING.roundToPx() else 0
           }
@@ -3031,7 +3041,7 @@ private class MainContentScope(
                 val targetHeight = computeRootDockImeSpacerHeightPx(
                   imeBottomPx = imeBottomPx,
                   navBarBottomPx = navBarInsets.getBottom(this),
-                  tabDockHeightPx = rootTabDockHeightPx,
+                  tabDockHeightPx = (rootTabDockHeightPx - inlineComplianceHeightPx).coerceAtLeast(0),
                   keyboardSpacingPx = keyboardSpacingPx,
                   imeAnimating = imeAnimating,
                   bridgeTabDock = rootTabBarEligible,

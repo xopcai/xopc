@@ -58,6 +58,8 @@ import { cloudRuntimeModel, XopcCloudRuntimeViewModel } from '../viewmodel/cloud
 import { XopcSidebarGroupBy, XopcSidebarSessionFilter, XopcSidebarSortBy } from '../common/sidebarPreferences';
 import { XopcSessionItem } from '../model/chat';
 import { XopcFloatingTabBar } from './FloatingTabBar';
+import { CHAT_COMPLIANCE_FOOTER_HEIGHT_VP, XopcChatComplianceNotice } from './ComplianceDisclosure';
+import { complianceStore, XopcComplianceStore } from '../service/complianceStore';
 import { XopcUnreadClearOverlay } from './UnreadClearOverlay';
 import { XopcUnreadSwipeState } from '../common/unreadSwipeClear';
 import { XopcEvent } from '../model/realtime';
@@ -193,6 +195,7 @@ export struct XopcHomeView {
   @Param openSettingsOnMount: boolean = false;
   @Local profileOptions: XopcChatOptionsViewModel = new XopcChatOptionsViewModel();
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local compliance: XopcComplianceStore = complianceStore;
   @Local connection: XopcConnectionViewModel = connectionModel;
   @Local cloudRuntime: XopcCloudRuntimeViewModel = cloudRuntimeModel;
   @Local connectApps: XopcConnectAppsViewModel = new XopcConnectAppsViewModel();
@@ -374,10 +377,19 @@ export struct XopcHomeView {
     return bottomChromeInsetFor(this.showBottomTabBar);
   }
 
+  @Computed get showRootChatComplianceNotice(): boolean {
+    return this.showBottomTabBar
+      && (this.selectedTab === 'ada' || this.selectedTab === 'conversations')
+      && this.compliance.policy.chat.persistentNotice !== 'off';
+  }
+
   @Computed get rootChatBottomInset(): number {
     // The chat viewport reaches the screen edge, while the dock sits above the navigation indicator.
     return this.showBottomTabBar
-      ? this.bottomChromeInset + this.getUIContext().px2vp(this.layout.systemBottomInsetPx) : 0;
+      ? this.bottomChromeInset
+        + (this.compliance.policy.chat.persistentNotice !== 'off' ? CHAT_COMPLIANCE_FOOTER_HEIGHT_VP : 0)
+        + this.getUIContext().px2vp(this.layout.systemBottomInsetPx)
+      : 0;
   }
 
   @Computed get rootChatSafeAreaEdges(): LayoutSafeAreaEdge[] {
@@ -390,7 +402,8 @@ export struct XopcHomeView {
       ? this.getUIContext().px2vp(this.layout.systemBottomInsetPx) : 0;
     return (this.showDockSearch ? XOPC_DOCK_FADE_HEIGHT_VP + XOPC_DOCK_SEARCH_HEIGHT_VP + searchExpandedInset : 0)
       + (this.showGlobalMusicMiniPlayer ? 64 : 0)
-      + (this.showBottomTabBar ? bottomChromeInsetFor(true) : 0);
+      + (this.showBottomTabBar ? bottomChromeInsetFor(true) : 0)
+      + (this.showRootChatComplianceNotice ? CHAT_COMPLIANCE_FOOTER_HEIGHT_VP : 0);
   }
 
   @Computed get notesTabBottomInset(): number {
@@ -2675,6 +2688,9 @@ export struct XopcHomeView {
                 onSelectTab: (tab: XopcMobileTab): void => { this.selectTab(tab); },
                 onClearUnread: (tab: XopcMobileTab): void => { void this.handleClearTabUnread(tab); },
               })
+              if (this.showRootChatComplianceNotice) {
+                XopcChatComplianceNotice({ dockFooter: true })
+              }
             }
             }.width('100%').hitTestBehavior(HitTestMode.None)
           }

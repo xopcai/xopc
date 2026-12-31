@@ -22,6 +22,7 @@ struct FloatingTabBar: View {
     var conversationsUnread: Int = 0
     var conversationsWorking: Bool = false
     var bottomPadding: CGFloat = 0
+    var showsComplianceNotice: Bool = false
     let onSelect: (MobileTab) -> Void
     var onLongPressTab: ((MobileTab) -> Void)?
     var swipeClearController: UnreadSwipeClearController?
@@ -52,23 +53,28 @@ struct FloatingTabBar: View {
             )
             .frame(height: MobileDockLayout.tabTopPadding + Self.pillHeight / 2)
             mobileTheme.canvas
-                .frame(height: Self.pillHeight / 2 + bottomPadding)
         }
         .ignoresSafeArea(edges: .bottom)
     }
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(tabs, id: \.self) { tab in
-                tabButton(for: tab)
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                ForEach(tabs, id: \.self) { tab in
+                    tabButton(for: tab)
+                }
+            }
+            .animation(MobileMotion.spring(reduceMotion: reduceMotion), value: selectedTab)
+            .padding(.horizontal, 3)
+            .padding(.vertical, Self.pillPadding)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, MobileDockLayout.horizontalPadding)
+            .padding(.top, MobileDockLayout.tabTopPadding)
+            if showsComplianceNotice {
+                ChatComplianceNotice(dockFooter: true)
+                    .padding(.horizontal, MobileDockLayout.horizontalPadding)
             }
         }
-        .animation(MobileMotion.spring(reduceMotion: reduceMotion), value: selectedTab)
-        .padding(.horizontal, 3)
-        .padding(.vertical, Self.pillPadding)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, MobileDockLayout.horizontalPadding)
-        .padding(.top, MobileDockLayout.tabTopPadding)
         .padding(.bottom, bottomPadding)
         .frame(maxWidth: .infinity)
         .background(alignment: .bottom) {

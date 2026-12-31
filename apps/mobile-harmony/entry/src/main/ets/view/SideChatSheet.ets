@@ -795,12 +795,12 @@ export struct XopcSideChatSheet {
             input: () => { this.composerInputSlot(); },
             trailing: () => { this.composerRightActions(); },
           })
-          XopcChatComplianceNotice({ compact: true })
+          XopcChatComplianceNotice()
         }.width('100%').padding({
           left: ROOT_DOCK_HORIZONTAL_PADDING_VP,
           right: ROOT_DOCK_HORIZONTAL_PADDING_VP,
           top: ROOT_DOCK_TOP_PADDING_VP,
-          bottom: this.layout.keyboardVisible ? ROOT_DOCK_KEYBOARD_SPACING_VP : ROOT_DOCK_KEYBOARD_SPACING_VP + 8,
+          bottom: this.layout.keyboardVisible ? 2 : 6,
         }).backgroundColor(this.colors.chat.canvas)
       }
       Column().id('side-chat-text-selection-sheet-host').width('100%').height(0)

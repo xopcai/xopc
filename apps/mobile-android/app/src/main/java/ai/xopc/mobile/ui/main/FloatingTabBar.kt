@@ -20,6 +20,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -111,6 +112,7 @@ internal fun FloatingTabBar(
   onLongPressTab: ((MobileTab) -> Unit)? = null,
   swipeClearController: UnreadSwipeClearController? = null,
   onClearUnread: ((MobileTab) -> Unit)? = null,
+  bottomFooter: (@Composable () -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -124,7 +126,7 @@ internal fun FloatingTabBar(
   val libraryLabel = stringResource(R.string.library_title)
   val clearUnreadActionLabel = stringResource(R.string.unread_swipe_a11y_clear)
 
-  Box(
+  Column(
     modifier = modifier
       .fillMaxWidth()
       .drawBehind {
@@ -156,7 +158,7 @@ internal fun FloatingTabBar(
       .navigationBarsPadding()
       .padding(horizontal = ROOT_DOCK_HORIZONTAL_PADDING)
       .padding(top = FLOATING_TAB_BAR_TOP_PADDING, bottom = FLOATING_TAB_BAR_BOTTOM_MARGIN),
-    contentAlignment = Alignment.Center,
+    horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     val motionAllowed = rememberMotionAllowed()
     val rawSelectedIndex = tabs.indexOf(selectedTab)
@@ -460,6 +462,7 @@ internal fun FloatingTabBar(
         }
       }
     }
+    bottomFooter?.invoke()
   }
 }
 
