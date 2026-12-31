@@ -35,23 +35,42 @@ export function verifyCandidateMain(git, sha, { allowMainAdvanced = false } = {}
   if (changes) throw new Error(`Release manifests or HarmonyOS submission inputs changed on main:\n${changes}`);
 }
 
-export function candidateArtifacts(sha) {
+export function localAppleMarkerArtifact(sha) {
+  return `xopc-local-apple-${sha}`;
+}
+
+export function hasLocalAppleMarker(artifacts, sha) {
+  const markerName = localAppleMarkerArtifact(sha);
+  return artifacts.some(({ name, expired }) => !expired && name === markerName);
+}
+
+export function candidateArtifacts(sha, { localApple = false } = {}) {
+  const electronTargets = localApple
+    ? ['windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64']
+    : ['macos-x64-arm64', 'windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64'];
   return {
     npm: [`npm-package-${sha}`],
-    ios: [`xopc-native-ios-${sha}`],
+    ...(localApple ? {} : { ios: [`xopc-native-ios-${sha}`] }),
     harmony: [`xopc-harmony-signed-${sha}`],
-    electron: ['macos-x64-arm64', 'windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64']
-      .map((target) => `xopc-electron-${target}`),
+    electron: electronTargets.map((target) => `xopc-electron-${target}`),
     android: ['xopc-native-android-production', 'xopc-native-android-beta'],
+    ...(localApple ? { localApple: [localAppleMarkerArtifact(sha)] } : {}),
   };
 }
 
-export function verifyCandidateArtifacts(artifacts, sha) {
+export function verifyCandidateArtifacts(artifacts, sha, { localApple = false } = {}) {
+  const markerPresent = hasLocalAppleMarker(artifacts, sha);
+  if (!localApple && markerPresent) {
+    throw new Error(
+      `Candidate at ${sha} was prepared with skip_apple=true (local-apple mode). ` +
+      'Pass --local-apple to publish cloud lanes and finish macOS/iOS via `pnpm run release:local-apple -- --publish`.',
+    );
+  }
   const counts = new Map();
   for (const { name, expired } of artifacts) {
     if (!expired) counts.set(name, (counts.get(name) ?? 0) + 1);
   }
-  for (const name of Object.values(candidateArtifacts(sha)).flat()) {
+  for (const name of Object.values(candidateArtifacts(sha, { localApple })).flat()) {
     if (counts.get(name) !== 1) throw new Error(`Expected one current candidate artifact: ${name}`);
   }
 }
@@ -89,6 +108,7 @@ export function loadCandidateRun(repository, runId, sha, options) {
 
 function resolveTagCandidate({ tag, version, sha, repository, output, event, tagPrefix = 'v', recoverTag = false }) {
   let runId = '';
+  let localApple = false;
   if (tag) {
     if (tag !== `${tagPrefix}${version}`) throw new Error(`Release tag ${tag} does not match package version ${version}`);
     const ref = `refs/tags/${tag}`;
@@ -103,9 +123,15 @@ function resolveTagCandidate({ tag, version, sha, repository, output, event, tag
     if ((runId || event === 'push') && tagSha !== sha) {
       throw new Error(`Tag ${tag} does not point to ${sha}`);
     }
-    if (runId) loadCandidateRun(repository, runId, sha);
+    if (runId) {
+      loadCandidateRun(repository, runId, sha);
+      const pages = JSON.parse(execFileSync('gh', [
+        'api', '--paginate', '--slurp', `repos/${repository}/actions/runs/${runId}/artifacts?per_page=100`,
+      ], { encoding: 'utf8' }));
+      localApple = hasLocalAppleMarker(pages.flatMap((page) => page.artifacts), sha);
+    }
   }
-  appendFileSync(output, `run_id=${runId}\nsource_sha=${sha}\n`);
+  appendFileSync(output, `run_id=${runId}\nsource_sha=${sha}\nlocal_apple=${localApple}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -3,14 +3,19 @@ import { appendFileSync } from 'node:fs';
 import { candidateArtifacts, loadCandidateRun } from './release-candidate.mjs';
 
 const {
-  GITHUB_OUTPUT, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_STEP_SUMMARY, CANDIDATE_LANE, CANDIDATE_IMPORTS,
+  GITHUB_OUTPUT, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_STEP_SUMMARY, CANDIDATE_LANE, CANDIDATE_IMPORTS, CANDIDATE_SKIP_APPLE,
 } = process.env;
-const requiredArtifacts = candidateArtifacts(GITHUB_SHA);
+const skipApple = CANDIDATE_SKIP_APPLE === 'true';
+if (skipApple && CANDIDATE_LANE !== 'all' && CANDIDATE_LANE !== 'electron') {
+  throw new Error('skip_apple is only supported with lane=all or lane=electron');
+}
+const requiredArtifacts = candidateArtifacts(GITHUB_SHA, { localApple: skipApple });
 const imports = JSON.parse(CANDIDATE_IMPORTS || '{}');
 if (!imports || Array.isArray(imports) || typeof imports !== 'object') {
   throw new Error('Candidate imports must map platform names to Actions run IDs');
 }
-if (CANDIDATE_LANE !== 'all' && !Object.hasOwn(requiredArtifacts, CANDIDATE_LANE)) {
+const validLanes = new Set(['npm', 'ios', 'harmony', 'electron', 'android']);
+if (CANDIDATE_LANE !== 'all' && !validLanes.has(CANDIDATE_LANE)) {
   throw new Error(`Unknown candidate lane: ${CANDIDATE_LANE}`);
 }
 if (CANDIDATE_LANE !== 'all' && Object.keys(imports).length) {
@@ -19,7 +24,8 @@ if (CANDIDATE_LANE !== 'all' && Object.keys(imports).length) {
 
 const include = [];
 for (const [lane, value] of Object.entries(imports)) {
-  if (!Object.hasOwn(requiredArtifacts, lane)) throw new Error(`Unknown candidate lane: ${lane}`);
+  if (!validLanes.has(lane)) throw new Error(`Unknown candidate lane: ${lane}`);
+  if (skipApple && lane === 'ios') throw new Error('Cannot import ios lane when skip_apple=true');
   const runId = typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : value;
   if (typeof runId !== 'string' || !/^[1-9][0-9]*$/.test(runId)) {
     throw new Error(`Invalid run ID for ${lane}`);
@@ -39,7 +45,9 @@ for (const [lane, value] of Object.entries(imports)) {
   }
 }
 
-const outputs = Object.keys(requiredArtifacts).map((lane) =>
-  `${lane}=${(CANDIDATE_LANE === 'all' || CANDIDATE_LANE === lane) && !Object.hasOwn(imports, lane)}`);
-outputs.push(`has_imports=${include.length > 0}`, `artifacts=${JSON.stringify({ include })}`);
+const outputs = ['npm', 'ios', 'harmony', 'electron', 'android'].map((lane) => {
+  const active = (CANDIDATE_LANE === 'all' || CANDIDATE_LANE === lane) && !Object.hasOwn(imports, lane);
+  return `${lane}=${skipApple && lane === 'ios' ? false : active}`;
+});
+outputs.push(`skip_apple=${skipApple}`, `has_imports=${include.length > 0}`, `artifacts=${JSON.stringify({ include })}`);
 appendFileSync(GITHUB_OUTPUT, outputs.join('\n') + '\n');

@@ -19,6 +19,7 @@ const { values: args } = parseArgs({
     json: { type: 'boolean' },
     'store-status': { type: 'boolean' },
     'allow-main-advanced': { type: 'boolean' },
+    'local-apple': { type: 'boolean' },
     'resume-package-id': { type: 'string' },
     'resume-version-id': { type: 'string' },
   },
@@ -64,6 +65,9 @@ if (args.status) {
 console.log(`Source: ${sha}\nCandidate run: ${candidate || '(required for execution)'}`);
 console.log(`Atomic tag push: ${tags.join(', ')}`);
 console.log(`HarmonyOS internal test: ${harmony.versionName} (build ${harmony.versionCode}), pinned to ${sha}`);
+if (args['local-apple']) {
+  console.log('Local Apple mode: macOS Electron & iOS are built and published directly via `pnpm run release:local-apple`.');
+}
 if (args['allow-main-advanced']) console.log('Allow this verified candidate if main advances with the same release inputs.');
 
 if (!candidate) {
@@ -92,7 +96,7 @@ if (!candidate) {
   if (present.size === 0) {
     if (resuming) throw new Error('Resume IDs require an already tagged batch');
     const pages = JSON.parse(gh('api', '--paginate', '--slurp', `repos/${repo}/actions/runs/${candidate}/artifacts?per_page=100`));
-    verifyCandidateArtifacts(pages.flatMap((page) => page.artifacts), sha);
+    verifyCandidateArtifacts(pages.flatMap((page) => page.artifacts), sha, { localApple: Boolean(args['local-apple']) });
     verifyCandidateMain(git, sha, { allowMainAdvanced: args['allow-main-advanced'] });
     const localRefs = git('for-each-ref', '--format=%(refname)', ...refs).split('\n');
     for (const ref of refs) {

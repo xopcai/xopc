@@ -44,6 +44,7 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       build_number: ${{ steps.release.outputs.build_number }}
       candidate: ${{ steps.candidate.outputs.run_id }}
+      local_apple: ${{ steps.candidate.outputs.local_apple }}
       test_evidence: ${{ steps.tests.outputs.run_id }}
       source_sha: ${{ steps.candidate.outputs.source_sha || github.sha }}
     steps:
@@ -108,20 +109,24 @@ jobs:
 
       - name: Look up matching iOS simulator test evidence
         id: tests
-        if: steps.candidate.outputs.run_id == ''
+        if: steps.candidate.outputs.run_id == '' && steps.candidate.outputs.local_apple != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/apps/mobile-native/find-ios-test-evidence.mjs
 
+      - name: Note local Apple iOS publication
+        if: steps.candidate.outputs.local_apple == 'true'
+        run: echo "iOS ${{ steps.release.outputs.version }} is built and submitted directly from the local Apple Silicon Mac (local-apple mode)." >> "$GITHUB_STEP_SUMMARY"
+
   build:
     needs: prepare
-    if: needs.prepare.outputs.candidate == ''
+    if: needs.prepare.outputs.candidate == '' && needs.prepare.outputs.local_apple != 'true'
     runs-on: >-
-      ${{ contains(fromJSON('["macos-26-xlarge", "macos-26", "macos-latest", "macos-15"]'), vars.IOS_RELEASE_MACOS_RUNNER)
-          && vars.IOS_RELEASE_MACOS_RUNNER || 'macos-26' }}
+      ${{ contains(fromJSON('["xcode-27-xlarge", "xcode-27"]'), vars.IOS_RELEASE_MACOS_RUNNER)
+          && vars.IOS_RELEASE_MACOS_RUNNER || 'xcode-27' }}
     timeout-minutes: 90
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
       IOS_VERSION: ${{ needs.prepare.outputs.version }}
@@ -420,7 +425,8 @@ jobs:
   upload:
     needs: [prepare, build]
     if: >-
-      ${{ !cancelled() && !inputs.prepare_only && (github.event_name == 'push' || inputs.upload) &&
+      ${{ !cancelled() && !inputs.prepare_only && needs.prepare.outputs.local_apple != 'true' &&
+          (github.event_name == 'push' || inputs.upload) &&
           needs.prepare.result == 'success' &&
           (needs.prepare.outputs.candidate != '' || needs.build.result == 'success') }}
     runs-on: ubuntu-latest

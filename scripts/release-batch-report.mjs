@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { hasAppleCredentials, readTestFlightBuild } from './app-store-release-status.mjs';
 import { readInternalTestStatus } from '../apps/mobile-harmony/scripts/release-agc-test.mjs';
+import { hasLocalAppleMarker } from './release-candidate.mjs';
 
 const exec = promisify(execFile);
 const seconds = (start, end) => Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, Math.round((end - start) / 1000)) : null;
@@ -93,7 +95,66 @@ function phase(jobs, name) {
   return { state: latest.conclusion || latest.status, completedAt: latest.completed_at };
 }
 
+async function readLocalAppleReceipt(sha) {
+  const base = process.env.XOPC_LOCAL_APPLE_CACHE_DIR || join(homedir(), '.cache', 'xopc-release-local');
+  const receiptPath = join(base, 'staging', sha, 'local-apple-receipt.json');
+  if (!existsSync(receiptPath)) return null;
+  try {
+    const parsed = JSON.parse(await readFile(receiptPath, 'utf8'));
+    return parsed?.sha === sha ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function applyLocalAppleLaneState(lane, { localApple = false, localReceipt = null, sha = '' } = {}) {
+  if (!localApple) return lane;
+  if (lane.name === 'Electron') {
+    const mac = localReceipt?.macos;
+    if (mac) {
+      lane.localApple = `local macOS ${mac.version} published (${mac.assetCount} assets)`;
+      if (lane.state === 'success' && mac.publishedAt) {
+        const cloudEnd = time(lane.completedAt);
+        const localEnd = time(mac.publishedAt);
+        if (Number.isFinite(localEnd) && (!Number.isFinite(cloudEnd) || localEnd > cloudEnd)) {
+          lane.completedAt = mac.publishedAt;
+        }
+      }
+    } else {
+      lane.localApple = 'local macOS pending (`pnpm run release:local-apple -- --publish`)';
+      if (lane.state === 'success') lane.state = 'pending_local';
+      lane.completedAt = null;
+    }
+    return lane;
+  }
+  if (lane.name === 'iOS TestFlight') {
+    const iosLocal = localReceipt?.ios;
+    if (iosLocal) {
+      lane.state = 'success';
+      lane.completedAt = iosLocal.submittedAt || lane.completedAt || null;
+      lane.receipt = {
+        sha,
+        version: iosLocal.version,
+        buildNumber: iosLocal.buildNumber,
+        state: iosLocal.state || 'accepted',
+        submittedAt: iosLocal.submittedAt,
+      };
+      lane.localApple = `local ${iosLocal.method || 'upload'}`;
+      lane.storeState = 'submitted locally; store availability unverified';
+    } else {
+      lane.state = 'pending_local';
+      lane.completedAt = null;
+      lane.localApple = 'local iOS pending (`pnpm run release:local-apple -- --publish`)';
+    }
+    return lane;
+  }
+  return lane;
+}
+
 export async function collectReleaseReport({ repo, candidate, sha, candidateRun, tags, harmony, storeStatus = false }) {
+  const candidateArtifactsResp = await gh(['api', '--paginate', '--slurp', `repos/${repo}/actions/runs/${candidateRun.id}/artifacts?per_page=100`]);
+  const localApple = hasLocalAppleMarker(candidateArtifactsResp.flatMap((page) => page.artifacts), sha);
+  const localReceipt = localApple ? await readLocalAppleReceipt(sha) : null;
   const definitions = [
     ['npm / GHCR', 'npm-publish.yml', tags[0]],
     ['Electron', 'electron-build.yml', tags[0]],
@@ -109,9 +170,27 @@ export async function collectReleaseReport({ repo, candidate, sha, candidateRun,
     const selected = all.find((run) => run.status !== 'completed') || all.find((run) => run.conclusion === 'success') || all[0];
     const [jobs, result] = splitJobs(await summarize(repo, selected));
     const lane = { name, ...result };
+    if (name === 'Electron' && localApple) {
+      applyLocalAppleLaneState(lane, { localApple, localReceipt, sha });
+    }
     if (name === 'npm / GHCR') {
       lane.npmPublic = phase(jobs, 'verify-publication');
       lane.ghcr = phase(jobs, 'Publish Docker manifest');
+    }
+    if (name === 'iOS TestFlight' && localApple) {
+      applyLocalAppleLaneState(lane, { localApple, localReceipt, sha });
+      if (lane.receipt && storeStatus && hasAppleCredentials()) {
+        try {
+          lane.store = await readTestFlightBuild(lane.receipt);
+          if (lane.store) {
+            lane.storeState = lane.store.installable ? 'installable' : (lane.store.phase || lane.store.processingState);
+            lane.storeObservedAt = new Date().toISOString();
+          }
+        } catch (error) {
+          lane.storeQueryError = error.message;
+        }
+      }
+      return lane;
     }
     if (name === 'iOS TestFlight' || name === 'HarmonyOS') {
       const ios = name === 'iOS TestFlight';
@@ -173,6 +252,7 @@ export function printReleaseReport(report, json) {
   console.log('Platform | Actions result | Queue | Execution | Distribution');
   for (const lane of report.platforms) {
     const details = [
+      lane.localApple,
       lane.npmPublic && `npm public: ${lane.npmPublic.state}`,
       lane.ghcr && `GHCR: ${lane.ghcr.state}`,
       lane.receipt && `${lane.receipt.version} (${lane.receipt.buildNumber}) ${lane.receipt.state}`,

@@ -93,7 +93,34 @@ Use a local Apple Silicon Mac for independent builds and diagnostics. A local Ma
 
 In an isolated checkout with dependencies installed, `XOPC_IOS_XCFRAMEWORK=device pnpm run mobile:ios:generate` prepares device-only dependencies for an unsigned Release archive. The default local generation still supports Intel and Apple Silicon simulators. A local unsigned archive is a build check and does not qualify as a signed release candidate.
 
-Keep the daily-use Mac off the public repository's self-hosted runner pool. A local production fallback would use a dedicated, isolated Mac or VM in a private release repository, checked-out trusted source, and a verified artifact handoff into the candidate workflow. That handoff is not configured. npm Trusted Publishing requires a GitHub-hosted runner, so local builds address runner capacity but still need the GitHub publishing control plane. [GitHub runner security](https://docs.github.com/en/actions/reference/security/secure-use) · [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)
+Keep the daily-use Mac off the public repository's self-hosted runner pool. Instead, use the direct local Apple build & publish mode (`--local-apple`) so no self-hosted runner is ever attached to the public repository, while cloud Actions continue building npm/GHCR, Electron Windows/Linux, Android, and HarmonyOS in ~10 minutes. [GitHub runner security](https://docs.github.com/en/actions/reference/security/secure-use) · [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)
+
+### Hybrid local Apple release (`--local-apple`)
+
+Run macOS Electron (x64 + arm64) and iOS TestFlight directly on a local Apple Silicon Mac while keeping all other lanes on GitHub-hosted Linux/Windows runners (zero macOS runner queue, zero public self-hosted runner exposure):
+
+1. Verify local certificates, provisioning profiles, and `.env.local` credentials:
+
+   ```sh
+   pnpm run release:local-apple -- --check
+   ```
+
+2. Dispatch the cloud candidate without macOS/iOS **and** build/verify macOS + iOS locally in parallel from the same release commit:
+
+   ```sh
+   gh workflow run release-candidate.yml --ref main -f lane=all -f skip_apple=true -f expected_sha="$(git rev-parse HEAD)"
+   pnpm run release:local-apple -- --prepare
+   ```
+
+3. Once both finish, publish the cloud lanes and directly upload the verified local macOS + iOS artifacts:
+
+   ```sh
+   node scripts/release-batch.mjs --candidate RUN_ID --local-apple --execute
+   pnpm run release:local-apple -- --publish
+   node scripts/release-batch.mjs --candidate RUN_ID --status
+   ```
+
+`release:local-apple` strips local HTTP proxy env vars by default (`--keep-proxy` opts back in) to avoid proxy EOF/TLS drops during Apple notarization, TestFlight upload, and GitHub Release uploads, stores persistent local build caches under `~/.cache/xopc-release-local/`, never modifies the macOS Keychain search list, and records `local-apple-receipt.json` so `release-batch.mjs --status` reports all five lanes together.
 
 ### Local pre-release preflight
 

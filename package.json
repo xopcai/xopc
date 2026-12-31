@@ -149,6 +149,7 @@
     "tunnel:broker-tls:verify": "node scripts/tunnel-broker-tls-verify.mjs",
     "release:patch": "bash scripts/release-patch.sh",
     "release:preflight": "node scripts/local-release-preflight.mjs",
+    "release:local-apple": "node scripts/release-local-apple.mjs",
     "growth:snapshot": "node scripts/growth-snapshot.mjs",
     "growth:github-community": "node scripts/growth-github-community.mjs",
     "release:check-package": "node scripts/check-publish-manifest.mjs",

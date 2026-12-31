@@ -3,8 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { classifyReleaseTestJobs, hasReleaseTestEvidence, isReleaseTestRun } from '../find-release-test-evidence.mjs';
 import { checkReleaseManifests } from '../local-release-preflight.mjs';
 import { evaluateCandidateRecovery } from '../recover-release-candidate.mjs';
-import { describeDispatch } from '../release-batch-report.mjs';
-import { candidateArtifacts, verifyCandidateArtifacts, verifyCandidateMain } from '../release-candidate.mjs';
+import { applyLocalAppleLaneState, describeDispatch } from '../release-batch-report.mjs';
+import {
+  candidateArtifacts,
+  localAppleMarkerArtifact,
+  verifyCandidateArtifacts,
+  verifyCandidateMain,
+} from '../release-candidate.mjs';
 import { canRetryUnassignedCandidate } from '../watch-release-candidate.mjs';
 
 const candidate = '1'.repeat(40);
@@ -66,6 +71,18 @@ describe('batch candidate artifacts', () => {
       .toThrow(artifacts[0].name);
     expect(() => verifyCandidateArtifacts([...artifacts, artifacts[0]], candidate)).toThrow(artifacts[0].name);
   });
+
+  it('supports local-apple candidates and fails closed when --local-apple is omitted', () => {
+    const localAppleArtifacts = Object.values(candidateArtifacts(candidate, { localApple: true }))
+      .flat()
+      .map((name) => ({ name, expired: false }));
+    expect(localAppleArtifacts.some((a) => a.name === localAppleMarkerArtifact(candidate))).toBe(true);
+    expect(localAppleArtifacts.some((a) => a.name === 'xopc-electron-macos-x64-arm64')).toBe(false);
+    expect(localAppleArtifacts.some((a) => a.name === `xopc-native-ios-${candidate}`)).toBe(false);
+
+    verifyCandidateArtifacts(localAppleArtifacts, candidate, { localApple: true });
+    expect(() => verifyCandidateArtifacts(localAppleArtifacts, candidate)).toThrow('--local-apple');
+  });
 });
 
 describe('release dispatch target', () => {
@@ -95,6 +112,46 @@ describe('release dispatch target', () => {
     const failed = { state: 'failure', createdAt, completedAt };
     expect(describeDispatch([...submissions(completedAt).slice(1), failed], Date.parse('2026-12-27T16:00:00Z')))
       .toMatchObject({ elapsedSeconds: 1140, dispatchSeconds: null, withinTarget: null, state: 'failed' });
+  });
+
+  it('keeps local-apple Electron and iOS lanes pending until local receipts are recorded', () => {
+    const pendingElectron = applyLocalAppleLaneState(
+      { name: 'Electron', state: 'success', createdAt, completedAt: '2026-12-27T15:20:00Z' },
+      { localApple: true, localReceipt: null, sha: candidate },
+    );
+    const pendingIos = applyLocalAppleLaneState(
+      { name: 'iOS TestFlight', state: 'success', createdAt, completedAt: '2026-12-27T15:17:00Z' },
+      { localApple: true, localReceipt: null, sha: candidate },
+    );
+    expect(pendingElectron.state).toBe('pending_local');
+    expect(pendingElectron.completedAt).toBeNull();
+    expect(pendingIos.state).toBe('pending_local');
+    expect(pendingIos.completedAt).toBeNull();
+    expect(describeDispatch([pendingElectron, pendingIos], Date.parse('2026-12-27T15:25:00Z'))).toMatchObject({
+      state: 'running',
+      withinTarget: null,
+    });
+
+    const receipt = {
+      sha: candidate,
+      macos: { version: '0.0.613', assetCount: 7, publishedAt: '2026-12-27T15:24:00Z' },
+      ios: { version: '0.0.248', buildNumber: '2000.0.1', method: 'altool', submittedAt: '2026-12-27T15:22:00Z' },
+    };
+    const doneElectron = applyLocalAppleLaneState(
+      { name: 'Electron', state: 'success', createdAt, completedAt: '2026-12-27T15:20:00Z' },
+      { localApple: true, localReceipt: receipt, sha: candidate },
+    );
+    const doneIos = applyLocalAppleLaneState(
+      { name: 'iOS TestFlight', state: 'success', createdAt, completedAt: '2026-12-27T15:17:00Z' },
+      { localApple: true, localReceipt: receipt, sha: candidate },
+    );
+    expect(doneElectron).toMatchObject({ state: 'success', completedAt: '2026-12-27T15:24:00Z' });
+    expect(doneIos).toMatchObject({ state: 'success', completedAt: '2026-12-27T15:22:00Z' });
+    expect(describeDispatch([doneElectron, doneIos])).toMatchObject({
+      state: 'success',
+      dispatchSeconds: 480,
+      withinTarget: true,
+    });
   });
 });
 

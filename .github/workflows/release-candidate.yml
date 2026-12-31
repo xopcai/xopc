@@ -16,6 +16,10 @@ on:
       expected_sha:
         description: Exact main commit to prepare, if already selected
         type: string
+      skip_apple:
+        description: Skip cloud macOS Electron and iOS builds (built and published locally on Apple Silicon Mac)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,6 +40,7 @@ jobs:
       harmony: ${{ steps.plan.outputs.harmony }}
       electron: ${{ steps.plan.outputs.electron }}
       android: ${{ steps.plan.outputs.android }}
+      skip_apple: ${{ steps.plan.outputs.skip_apple }}
       has_imports: ${{ steps.plan.outputs.has_imports }}
       artifacts: ${{ steps.plan.outputs.artifacts }}
     steps:
@@ -57,8 +62,25 @@ jobs:
         env:
           CANDIDATE_LANE: ${{ inputs.lane }}
           CANDIDATE_IMPORTS: ${{ inputs.imports }}
+          CANDIDATE_SKIP_APPLE: ${{ inputs.skip_apple }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/import-release-candidates.mjs
+      - name: Record local Apple release marker
+        if: steps.plan.outputs.skip_apple == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/local-apple"
+          jq -n --arg sha "$GITHUB_SHA" --arg lane "${{ inputs.lane }}" \
+            '{mode:"local-apple", sha:$sha, lane:$lane}' > "$RUNNER_TEMP/local-apple/local-apple.json"
+          echo "Local Apple mode active: macOS Electron and iOS are built and published directly from the local Apple Silicon Mac." >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload local Apple release marker
+        if: steps.plan.outputs.skip_apple == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: xopc-local-apple-${{ github.sha }}
+          path: ${{ runner.temp }}/local-apple/local-apple.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
 
   import:
     name: Import ${{ matrix.name }}
@@ -127,6 +149,7 @@ jobs:
     uses: ./.github/workflows/electron-build.yml
     with:
       prepare_only: true
+      skip_macos: ${{ needs.source.outputs.skip_apple == 'true' }}
     permissions:
       actions: read
       contents: write

@@ -46,12 +46,21 @@ on:
       prepare_only:
         type: boolean
         required: true
+      skip_macos:
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
     inputs:
       release_tag:
         description: Optional existing v* tag to create or replace release assets for
         required: false
         type: string
+      skip_macos:
+        description: Skip macOS x64/arm64 build (published locally via release-local-apple)
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - 'v*'
@@ -73,6 +82,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       run_id: ${{ steps.resolve.outputs.run_id }}
+      skip_macos: ${{ steps.plan.outputs.skip_macos }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v6
       - name: Resolve verified candidate for release tag
@@ -84,6 +95,34 @@ jobs:
         run: |
           export RELEASE_VERSION="$(node -p 'require("./package.json").version')"
           node scripts/release-candidate.mjs
+      - name: Resolve packaging matrix
+        id: plan
+        env:
+          INPUT_SKIP_MACOS: ${{ inputs.skip_macos }}
+          CANDIDATE_LOCAL_APPLE: ${{ steps.resolve.outputs.local_apple }}
+          MACOS_RUNNER_VAR: ${{ vars.ELECTRON_RELEASE_MACOS_RUNNER }}
+        run: |
+          node - <<'NODE'
+          const { appendFileSync } = require('node:fs');
+          const allowedMac = ['macos-26-xlarge', 'macos-26', 'macos-latest', 'macos-15'];
+          const macOs = allowedMac.includes(process.env.MACOS_RUNNER_VAR)
+            ? process.env.MACOS_RUNNER_VAR
+            : 'macos-26';
+          const skipMacos = process.env.INPUT_SKIP_MACOS === 'true' || process.env.CANDIDATE_LOCAL_APPLE === 'true';
+          const include = [
+            ...(skipMacos ? [] : [{
+              os: macOs,
+              artifact_name: 'macos-x64-arm64',
+              electron_builder_args: '--mac --x64 --arm64',
+              rust_targets: 'x86_64-apple-darwin,aarch64-apple-darwin',
+            }]),
+            { os: 'windows-latest', artifact_name: 'windows-x64', electron_builder_args: '--win --x64', rust_targets: 'x86_64-pc-windows-msvc' },
+            { os: 'windows-11-arm', artifact_name: 'windows-arm64', electron_builder_args: '--win --arm64', rust_targets: 'aarch64-pc-windows-msvc' },
+            { os: 'ubuntu-latest', artifact_name: 'linux-x64', electron_builder_args: '--linux --x64', rust_targets: 'x86_64-unknown-linux-gnu' },
+            { os: 'ubuntu-24.04-arm', artifact_name: 'linux-arm64', electron_builder_args: '--linux appimage --arm64', rust_targets: 'aarch64-unknown-linux-gnu' },
+          ];
+          appendFileSync(process.env.GITHUB_OUTPUT, `skip_macos=${skipMacos}\nmatrix=${JSON.stringify({ include })}\n`);
+          NODE
 
   shared-build:
     needs: candidate
@@ -132,38 +171,13 @@ jobs:
           retention-days: 14
 
   package:
-    needs: shared-build
+    needs: [candidate, shared-build]
     name: ${{ matrix.artifact_name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          # macOS arm64 host → produce Intel + Apple Silicon artifacts (dmg/zip per arch).
-          # Default to macos-26 (same newer Apple Silicon pool as iOS) rather than the congested macos-latest (macos-15) pool.
-          - os: >-
-              ${{ contains(fromJSON('["macos-26-xlarge", "macos-26", "macos-latest", "macos-15"]'), vars.ELECTRON_RELEASE_MACOS_RUNNER)
-                  && vars.ELECTRON_RELEASE_MACOS_RUNNER || 'macos-26' }}
-            artifact_name: macos-x64-arm64
-            electron_builder_args: '--mac --x64 --arm64'
-            rust_targets: 'x86_64-apple-darwin,aarch64-apple-darwin'
-          - os: windows-latest
-            artifact_name: windows-x64
-            electron_builder_args: '--win --x64'
-            rust_targets: 'x86_64-pc-windows-msvc'
-          - os: windows-11-arm
-            artifact_name: windows-arm64
-            electron_builder_args: '--win --arm64'
-            rust_targets: 'aarch64-pc-windows-msvc'
-          - os: ubuntu-latest
-            artifact_name: linux-x64
-            electron_builder_args: '--linux --x64'
-            rust_targets: 'x86_64-unknown-linux-gnu'
-          - os: ubuntu-24.04-arm
-            artifact_name: linux-arm64
-            electron_builder_args: '--linux appimage --arm64'
-            rust_targets: 'aarch64-unknown-linux-gnu'
+      matrix: ${{ fromJSON(needs.candidate.outputs.matrix) }}
 
     steps:
       - name: Checkout
@@ -496,8 +510,16 @@ jobs:
           run-id: ${{ needs.candidate.outputs.run_id || github.run_id }}
 
       - name: Require verified artifacts from every target
+        env:
+          SKIP_MACOS: ${{ needs.candidate.outputs.skip_macos }}
         run: |
-          for target in macos-x64-arm64 windows-x64 windows-arm64 linux-x64 linux-arm64; do
+          targets=(windows-x64 windows-arm64 linux-x64 linux-arm64)
+          if [[ "$SKIP_MACOS" != "true" ]]; then
+            targets=(macos-x64-arm64 "${targets[@]}")
+          else
+            echo "Local Apple mode: macOS Electron artifacts are uploaded directly from the local Apple Silicon Mac." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          for target in "${targets[@]}"; do
             dir="release-assets/xopc-electron-$target"
             test -d "$dir"
             test -n "$(bash scripts/list-electron-release-upload-files.sh "$dir")"
