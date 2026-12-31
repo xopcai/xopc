@@ -127,6 +127,8 @@ struct CapabilityCatalogItem: Decodable, Identifiable, Equatable, Sendable {
     var version: String?
     var issue: String?
     var iconUrl: String?
+    var storeCategory: String?
+    var storeCategoryLabel: String?
 
     var agent: AgentSummary {
         AgentSummary(id: id, name: name, description: description, language: nil, avatar: avatar, isDefault: nil)

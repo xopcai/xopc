@@ -16,6 +16,8 @@ data class CapabilityItem(
   val issue: String? = null,
   val iconUrl: String? = null,
   val status: String? = null,
+  val storeCategory: String? = null,
+  val storeCategoryLabel: String? = null,
 )
 
 data class CapabilityPage(val items: List<CapabilityItem>, val incomplete: Boolean = false, val origin: String? = null)
@@ -52,6 +54,8 @@ internal class CapabilityRepository(private val gateway: GatewaySession) {
         version = row.optString("version").takeIf(String::isNotBlank),
         issue = row.optString("issue").takeIf(String::isNotBlank),
         iconUrl = (row.opt("iconUrl") as? String)?.takeIf(String::isNotBlank),
+        storeCategory = (row.opt("storeCategory") as? String)?.takeIf(String::isNotBlank),
+        storeCategoryLabel = (row.opt("storeCategoryLabel") as? String)?.takeIf(String::isNotBlank),
         status = row.optString("status").takeIf(String::isNotBlank))
     }.distinctBy { it.id }, payload.optBoolean("incomplete"), origin)
   }

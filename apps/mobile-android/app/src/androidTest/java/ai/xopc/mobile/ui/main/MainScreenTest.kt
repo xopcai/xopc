@@ -160,6 +160,55 @@ class MainScreenTest {
     editor.apply()
   }
 
+  @Test fun connectAppsFiltersStoreAndCreatesMcp() {
+    val requested = java.util.concurrent.atomic.AtomicReference("")
+    val partial = mutableStateOf(true)
+    val summary = ConnectAppsSummary(
+      loaded = true,
+      connectors = listOf(
+        ai.xopc.mobile.gateway.CapabilityItem("shop", "Shop", group = "available", storeCategory = "commerce", storeCategoryLabel = "Shopping"),
+        ai.xopc.mobile.gateway.CapabilityItem("docs", "Docs", group = "connected", storeCategory = "docs", storeCategoryLabel = "Documents"),
+      ) + (1..5).map {
+        ai.xopc.mobile.gateway.CapabilityItem("seller-$it", "Seller $it", group = "connected", storeCategory = "commerce", storeCategoryLabel = "Shopping")
+      },
+    )
+    composeTestRule.setContent {
+      XopcTheme {
+        ConnectAppsSheet(
+          summary = summary.copy(connectorsFailed = partial.value), onDismiss = {}, onRefresh = { partial.value = false },
+          onCapabilityPanel = { category, id, _ ->
+            requested.set("$category/$id")
+            org.json.JSONObject()
+          },
+          onCapabilitySetupChat = { _, _ -> }, onSetDeviceCapability = { _, _, _ -> },
+        )
+      }
+    }
+    val retry = composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.capability_retry))
+    retry.performClick()
+    retry.assertDoesNotExist()
+    val shop = composeTestRule.onNodeWithText("Shop")
+    val docs = composeTestRule.onNodeWithText("Docs")
+    composeTestRule.onNodeWithTag("connect-apps-chip-store-commerce").performClick()
+    shop.assertIsDisplayed()
+    docs.assertDoesNotExist()
+    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.connect_apps_view_all)).performClick()
+    composeTestRule.onNodeWithText("Seller 1").assertIsDisplayed()
+    docs.assertDoesNotExist()
+    composeTestRule.onNodeWithTag("connect-apps-back").performClick()
+    docs.assertDoesNotExist()
+    composeTestRule.onNodeWithTag("connect-apps-chip-all").performClick()
+    docs.assertIsDisplayed()
+    composeTestRule.onNodeWithTag("connect-apps-open-search").performClick()
+    composeTestRule.onNodeWithTag("connect-apps-search-input").performTextInput("Doc")
+    shop.assertDoesNotExist()
+    composeTestRule.onNodeWithTag("connect-apps-search-clear").performClick()
+    shop.assertIsDisplayed()
+    composeTestRule.onNodeWithTag("connect-apps-chip-device").performClick()
+    composeTestRule.onNodeWithTag("connect-apps-add-mcp").performClick()
+    composeTestRule.waitUntil(5000) { requested.get() == "connections/mcp:setup" }
+  }
+
   @Test fun voiceToggleRespondsToBothIconAndLabel() {
     val active = mutableStateOf(false)
     composeTestRule.setContent {

@@ -1793,7 +1793,7 @@
 "connect_apps_cta_connect" = "Connect";
 "connect_apps_cta_connected" = "Connected";
 "connect_apps_cta_attention" = "Attention";
-"connect_apps_device_subtitle" = "Enable on-device connectors here, or let xopc ask you in chat the first time they're needed.";
+"connect_apps_device_subtitle" = "Allow access here or decide when asked in chat.";
 "connect_apps_device_allow" = "Allow";
 "connect_apps_device_enabled" = "Enabled";
 "connect_apps_device_disable" = "Turn Off";
@@ -1808,7 +1808,7 @@
 "connect_apps_section_device_enabled" = "Enabled on This Device";
 "connect_apps_installed_empty" = "No connected apps or device capabilities yet";
 "connect_apps_browse_all" = "Browse Apps";
-"connect_apps_search_placeholder" = "Search connectors and device capabilities";
+"connect_apps_search_placeholder" = "Search apps and device capabilities";
 "connect_apps_search_installed_placeholder" = "Search connected apps";
 "断点续跑" = "Resume";
 "去处理" = "Handle";
@@ -1960,3 +1960,7 @@
 "已拦截填入" = "Blocked fill";
 "已拦截" = "Blocked";
 "跳过" = "Skip";
+"connect_apps_mine" = "My apps";
+"connect_apps_add_apps" = "Add apps";
+"connect_apps_create" = "New connector";
+"connect_apps_view_all" = "View all";

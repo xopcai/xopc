@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -29,6 +30,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -729,6 +732,34 @@ internal fun BottomActionSearchBar(
           }
         }
       }
+    }
+  }
+}
+
+@Composable
+internal fun DockCreateButton(label: String, tag: String, onClick: () -> Unit) {
+  Button(
+    onClick = onClick,
+    modifier = Modifier
+      .height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp)
+      .testTag(tag),
+    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+    shape = CircleShape,
+    colors = ButtonDefaults.buttonColors(
+      containerColor = MaterialTheme.colorScheme.primaryContainer,
+      contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    ),
+  ) {
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      ActionIcon(R.drawable.action_add, size = 17.dp)
+      Text(
+        label,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
   }
 }

@@ -35,7 +35,7 @@ import {
   filterDeviceCapabilities,
   isCapabilityDisabled,
   isConnectorConnected,
-  matchesCustomMcpQuery,
+  connectorChips,
   needsCapabilityAttention,
   selectConnectAppsPreviewItems,
   XopcConnectAppsViewModel,
@@ -120,7 +120,14 @@ describe('ConnectAppsViewModel & unified Connect Apps sheet', () => {
     expect(deviceCapabilitySymbol('mobile.file.pick')).toBe('sys.symbol.folder');
   });
 
-  it('filters capabilities, device capabilities, and custom MCP row by query', () => {
+  it('deduplicates localized Store categories and accepts uncategorized legacy rows', () => {
+    const app = { id: 'shop', name: 'Shop', group: 'available', storeCategory: 'commerce', storeCategoryLabel: '电商零售' };
+    const rows = [app, { ...app, id: 'two', group: 'connected' }, { id: 'legacy', name: 'Old', group: 'connected' }];
+    expect(connectorChips(rows)).toEqual([{ id: 'store-commerce', label: '电商零售' }]);
+    expect(filterCapabilityItems(rows, '零售')).toHaveLength(2);
+  });
+
+  it('filters capabilities and device capabilities by query', () => {
     const items: XopcCapabilityItem[] = [
       { id: 'mcp:github', name: 'GitHub', description: 'Issues and PRs', group: 'connected' },
       { id: 'mcp:notion', name: 'Notion', description: 'Docs and wiki', group: 'available' },
@@ -135,10 +142,6 @@ describe('ConnectAppsViewModel & unified Connect Apps sheet', () => {
     expect(filterDeviceCapabilities(caps, '日历').map((c) => c.name)).toEqual(['mobile.calendar.query_events']);
     expect(filterDeviceCapabilities(caps, 'contact').map((c) => c.name)).toEqual(['mobile.contacts.pick']);
 
-    expect(matchesCustomMcpQuery('', 'Add custom MCP', 'Connect a custom MCP server URL')).toBe(true);
-    expect(matchesCustomMcpQuery('mcp', 'Add custom MCP', 'Connect a custom MCP server URL')).toBe(true);
-    expect(matchesCustomMcpQuery('自定义', '添加自定义 MCP', '配置自定义 MCP 服务地址')).toBe(true);
-    expect(matchesCustomMcpQuery('notion', 'Add custom MCP', 'Connect a custom MCP server URL')).toBe(false);
   });
 
   it('optimistically updates device capability with targeted reload and preserves generation guard', async () => {
@@ -218,6 +221,22 @@ describe('ConnectAppsViewModel & unified Connect Apps sheet', () => {
     expect(vm.busyDeviceTool).toBe('other.tool');
   });
 
+  it('keeps local connections and retries incomplete Store results on reopen', async () => {
+    mockLoadCapabilities.mockResolvedValueOnce({
+      items: [{ id: 'mcp:local', name: 'Local', group: 'connected' }],
+      incomplete: true,
+    }).mockResolvedValueOnce({ items: [] });
+    mockLoadDeviceConnections.mockResolvedValue({ devices: [] });
+    const vm = new XopcConnectAppsViewModel();
+    await vm.load();
+    expect(vm.loaded).toBe(true);
+    expect(vm.connectionsError).toBe(true);
+    expect(vm.visibleConnections).toHaveLength(1);
+    await vm.load();
+    expect(vm.hasPartialError).toBe(false);
+    expect(vm.visibleConnections).toHaveLength(0);
+  });
+
   it('tracks per-source errors and preserves cached data on offline refresh', async () => {
     mockLoadCapabilities.mockResolvedValueOnce({
       items: [{ id: 'conn-1', name: 'Notion', group: 'connected' }],
@@ -268,6 +287,8 @@ describe('ConnectAppsViewModel & unified Connect Apps sheet', () => {
     expect(sheet).toContain("id('connect-apps-close')");
     expect(sheet).toContain("id('connect-apps-installed-pill')");
     expect(sheet).toContain("id('connect-apps-back')");
+    expect(sheet).toContain('XopcBottomActionSearchBar({');
+    expect(sheet).toContain('XopcDockCreateButton({');
     expect(sheet).toContain("id('connect-apps-add-mcp')");
     expect(sheet).toContain("id: 'mcp:setup'");
     expect(sheet).toContain('XopcCapabilityPanelView({');

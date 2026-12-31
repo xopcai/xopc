@@ -23,6 +23,7 @@ import {
   downloadConnectorStoreZipBuffer,
   fetchStoreConnectorPackageDetail,
   listConnectorPackages,
+  listConnectorCategories,
   resolveSkillsStoreBaseUrl,
   type SkillsStoreListParams,
 } from '../agent/skills/marketplace/adapters/store/store-api-client.js';
@@ -534,7 +535,26 @@ const STORE_CATALOG_CACHE_TTL_MS = 2 * 60_000;
 const storeCatalogCache = new Map<string, { expiresAt: number; items: Awaited<ReturnType<typeof listConnectorPackages>>['items'] }>();
 const storeCatalogInFlight = new Map<string, Promise<Awaited<ReturnType<typeof listConnectorPackages>>['items']>>();
 
+const categoryCache = new Map<string, { expiresAt: number; labels: Promise<Map<string, string>> }>();
+
+export function storeConnectorCategoryLabels(config: Config, locale: string): Promise<Map<string, string>> {
+  const base = resolveSkillsStoreBaseUrl(config);
+  const key = JSON.stringify([base, locale]);
+  const cached = categoryCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.labels;
+  const labels = listConnectorCategories(base, locale)
+    .then(items => new Map(items.map(item => [item.id, item.label])))
+    .catch(() => {
+      categoryCache.delete(key);
+      return new Map<string, string>();
+    });
+  if (categoryCache.size >= 64) categoryCache.clear();
+  categoryCache.set(key, { expiresAt: Date.now() + STORE_CATALOG_CACHE_TTL_MS, labels });
+  return labels;
+}
+
 export function clearStoreConnectorCatalogCache(): void {
+  categoryCache.clear();
   storeCatalogCache.clear();
   storeCatalogInFlight.clear();
 }

@@ -16,6 +16,7 @@ import { appThemeColors, xopcSurfaceBackgroundHex, XopcThemeColors } from '../co
 import { userErrorMessage, userErrorTitle } from '../common/userError';
 import { XopcUserErrorContext } from '../common/userErrorClassifier';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
+import { SEGMENTED_PAGE_TAP_SLOP_VP } from './SegmentedTabs';
 import { XopcLoopi } from './Loopi';
 
 export { XopcButton, XopcButtonSize, XopcButtonVariant } from './ui/XopcButton';
@@ -604,6 +605,31 @@ export struct XopcActiveSearchChip {
     }.height(34).borderRadius(17).backgroundColor(this.colors.accentSoft)
       .hitTestBehavior(HitTestMode.Default)
       .transition(xopcRevealTransition(TransitionEdge.TOP, this.layout.reduceMotion))
+  }
+}
+
+@ComponentV2
+export struct XopcDockCreateButton {
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Param label: Resource = $r('app.string.automation_new_short');
+  @Param accessibleLabel: Resource = $r('app.string.automation_new_short');
+  @Param available: boolean = true;
+  @Event onCreate: () => void = (): void => {};
+
+  build() {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 6 }) {
+        SymbolGlyph($r('sys.symbol.plus')).fontSize(17).fontColor([this.colors.accent])
+        Text(this.label).fontSize(14).fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.accent).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.justifyContent(FlexAlign.Center)
+    }.height(ROOT_DOCK_CONTROL_HEIGHT_VP - 8).padding({ left: 12, right: 12 })
+      .borderRadius(20).backgroundColor(this.colors.accentSoft).enabled(this.available)
+      .accessibilityText(this.accessibleLabel)
+      .onClick((): void => {
+        this.getUIContext().getFocusController().clearFocus();
+        this.onCreate();
+      }, SEGMENTED_PAGE_TAP_SLOP_VP)
   }
 }
 

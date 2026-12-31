@@ -1838,15 +1838,19 @@
   <string name="connect_apps_cta_attention">Needs attention</string>
   <string name="connect_apps_cta_allow">Allow</string>
   <string name="connect_apps_cta_enabled">Enabled</string>
-  <string name="connect_apps_device_subtitle">Enable on-device connectors here, or let the assistant ask when first needed.</string>
+  <string name="connect_apps_device_subtitle">Allow access here or decide when asked in chat.</string>
   <string name="connect_apps_this_device_fallback">This Phone</string>
   <string name="connect_apps_device_empty">Available device capabilities appear here when connected.</string>
   <string name="connect_apps_device_toggle_error">Could not update device permission. Try again.</string>
   <string name="connect_apps_add_custom_mcp">Add custom MCP</string>
   <string name="connect_apps_add_custom_mcp_desc">Connect a custom MCP server URL</string>
-  <string name="connect_apps_search_placeholder">Search connectors and device</string>
+  <string name="connect_apps_search_placeholder">Search apps and device capabilities</string>
   <string name="connect_apps_installed_connectors">External Connectors</string>
   <string name="connect_apps_installed_device">Enabled on This Device</string>
   <string name="connect_apps_installed_empty">No apps or device capabilities connected yet</string>
   <string name="connect_apps_back">Back</string>
+  <string name="connect_apps_mine">My apps</string>
+  <string name="connect_apps_add_apps">Add apps</string>
+  <string name="connect_apps_create">New connector</string>
+  <string name="connect_apps_view_all">View all</string>
 </resources>

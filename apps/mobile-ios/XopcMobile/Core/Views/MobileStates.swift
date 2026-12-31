@@ -479,3 +479,22 @@ struct BottomActionSearchBar<Actions: View>: View {
         .accessibilityIdentifier(closeButtonID)
     }
 }
+
+struct DockCreateButton: View {
+    @Environment(\.mobileTheme) private var theme
+    let title: LocalizedStringKey
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: "plus")
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(height: MobileDockLayout.controlHeight - 8)
+                .foregroundStyle(theme.action)
+                .background(theme.action.opacity(0.12), in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .font(.subheadline.weight(.semibold))
+    }
+}

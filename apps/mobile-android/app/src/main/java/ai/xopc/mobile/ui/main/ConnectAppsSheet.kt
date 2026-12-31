@@ -23,15 +23,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -39,17 +37,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -62,7 +60,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -214,11 +211,10 @@ internal enum class ConnectAppsView {
   Installed,
 }
 
-internal enum class ConnectAppsCategory(val key: String) {
-  All("all"),
-  Device("device"),
-  Connections("connections"),
-}
+internal fun connectorChips(items: List<CapabilityItem>): List<Pair<String, String>> =
+  items.mapNotNull { item ->
+    item.storeCategory?.let { "store-$it" to (item.storeCategoryLabel ?: it) }
+  }.distinctBy { it.first }
 
 private data class ConnectAppsDetailTarget(
   val category: CapabilityCategory,
@@ -229,19 +225,13 @@ private data class ConnectAppsDetailTarget(
 internal fun matchesCapabilityQuery(item: CapabilityItem, query: String): Boolean {
   val q = query.trim()
   if (q.isEmpty()) return true
-  return listOf(item.name, item.description, item.id).any { it.contains(q, ignoreCase = true) }
+  return listOf(item.name, item.description, item.id, item.storeCategoryLabel.orEmpty()).any { it.contains(q, ignoreCase = true) }
 }
 
 internal fun matchesDeviceCapabilityQuery(capability: DeviceCapability, query: String): Boolean {
   val q = query.trim()
   if (q.isEmpty()) return true
   return listOf(capability.title, capability.titleZh, capability.name).any { it.contains(q, ignoreCase = true) }
-}
-
-internal fun matchesCustomMcpQuery(query: String, title: String, description: String): Boolean {
-  val q = query.trim()
-  if (q.isEmpty()) return true
-  return listOf("mcp", "mcp:setup", title, description).any { it.contains(q, ignoreCase = true) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -262,7 +252,23 @@ internal fun ConnectAppsSheet(
   val scope = rememberCoroutineScope()
 
   var view by remember { mutableStateOf(ConnectAppsView.Discover) }
-  var selectedCategory by remember { mutableStateOf(ConnectAppsCategory.All) }
+  var selectedCategory by remember { mutableStateOf("all") }
+  val installedIds = summary.visibleConnectors.filter { it.group != "available" }.map { it.id }
+  var previousIds by remember { mutableStateOf(installedIds) }
+  var recentId by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(installedIds) {
+    if (previousIds.isNotEmpty()) installedIds.firstOrNull { it !in previousIds }?.let { recentId = it }
+    previousIds = installedIds
+  }
+  var scopedList by remember { mutableStateOf(false) }
+  var searchOpen by remember { mutableStateOf(false) }
+  val categories = listOf(
+    "all" to stringResource(R.string.connect_apps_tab_all),
+    "device" to stringResource(R.string.connect_apps_tab_device),
+  ) + connectorChips(summary.visibleConnectors)
+  LaunchedEffect(categories) {
+    if (categories.none { it.first == selectedCategory }) selectedCategory = "all"
+  }
   var discoverQuery by remember { mutableStateOf("") }
   var installedQuery by remember { mutableStateOf("") }
   var busyDeviceCap by remember { mutableStateOf<String?>(null) }
@@ -297,22 +303,52 @@ internal fun ConnectAppsSheet(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
+    val chipState = rememberLazyListState()
+    LaunchedEffect(view, selectedCategory, categories) {
+      if (view == ConnectAppsView.Discover) {
+        val index = categories.indexOfFirst { it.first == selectedCategory }
+        if (index >= 0 && chipState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+          chipState.scrollToItem(index)
+        }
+      }
+    }
 
-    LaunchedEffect(view, selectedCategory) {
+    LaunchedEffect(view, selectedCategory, activeQuery) {
       listState.scrollToItem(0)
     }
 
     fun openDetail(category: CapabilityCategory, item: CapabilityItem, origin: String?) {
       focus.clearFocus()
       keyboard?.hide()
+      searchOpen = false
       detailTarget = ConnectAppsDetailTarget(category, item, origin)
     }
 
     BackHandler(enabled = view == ConnectAppsView.Installed && detailTarget == null) {
       focus.clearFocus()
       keyboard?.hide()
+      searchOpen = false
       installedQuery = ""
       view = ConnectAppsView.Discover
+    }
+
+    fun collapseSearch() {
+      focus.clearFocus(force = true)
+      keyboard?.hide()
+      searchOpen = false
+    }
+    fun showMyApps(scoped: Boolean) {
+      collapseSearch()
+      scopedList = scoped
+      installedQuery = if (scoped) discoverQuery else ""
+      view = ConnectAppsView.Installed
+    }
+    fun updateQuery(next: String) {
+      if (view == ConnectAppsView.Discover) discoverQuery = next else installedQuery = next
+    }
+    BackHandler(enabled = searchOpen && detailTarget == null) {
+      collapseSearch()
+      updateQuery("")
     }
 
     val mcpTitle = stringResource(R.string.connect_apps_add_custom_mcp)
@@ -358,52 +394,29 @@ internal fun ConnectAppsSheet(
             modifier = Modifier.weight(1f),
           )
           Surface(
-            onClick = {
-              focus.clearFocus()
-              keyboard?.hide()
-              discoverQuery = ""
-              view = ConnectAppsView.Installed
-            },
+            onClick = { showMyApps(false) },
             shape = CircleShape,
             color = scheme.surfaceContainer,
             modifier = Modifier
               .heightIn(min = 36.dp)
               .testTag("connect-apps-installed-pill"),
           ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Text(
-                text = stringResource(R.string.connect_apps_connected_pill, summary.connectedCount),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-                color = scheme.onSurface,
-                maxLines = 1,
-              )
-              Icon(
-                painterResource(R.drawable.action_chevron_right),
-                contentDescription = null,
-                modifier = Modifier.size(14.dp),
-                tint = scheme.onSurfaceVariant,
-              )
-            }
+            Icon(
+              painterResource(R.drawable.action_more_horizontal),
+              contentDescription = stringResource(R.string.connect_apps_mine),
+              modifier = Modifier.padding(10.dp).size(20.dp),
+            )
           }
         }
 
         // Category chips
         LazyRow(
+          state = chipState,
           modifier = Modifier.fillMaxWidth(),
           contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          val categories = listOf(
-            ConnectAppsCategory.All to R.string.connect_apps_tab_all,
-            ConnectAppsCategory.Device to R.string.connect_apps_tab_device,
-            ConnectAppsCategory.Connections to R.string.connect_apps_tab_connections,
-          )
-          items(categories, key = { it.first.key }) { (cat, labelRes) ->
+          items(categories, key = { it.first }) { (cat, label) ->
             val isSelected = selectedCategory == cat
             Surface(
               onClick = { selectedCategory = cat },
@@ -412,14 +425,14 @@ internal fun ConnectAppsSheet(
               modifier = Modifier
                 .heightIn(min = 34.dp)
                 .semantics { selected = isSelected }
-                .testTag("connect-apps-chip-${cat.key}"),
+                .testTag("connect-apps-chip-$cat"),
             ) {
               Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
               ) {
-                if (cat == ConnectAppsCategory.Device && summary.hasAnyEnabledDeviceCapability) {
+                if (cat == "device" && summary.hasAnyEnabledDeviceCapability) {
                   Box(
                     Modifier
                       .size(6.dp)
@@ -428,7 +441,7 @@ internal fun ConnectAppsSheet(
                   )
                 }
                 Text(
-                  text = stringResource(labelRes),
+                  text = label,
                   style = MaterialTheme.typography.labelLarge,
                   fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                   color = if (isSelected) scheme.surface else scheme.onSurfaceVariant,
@@ -450,6 +463,7 @@ internal fun ConnectAppsSheet(
             onClick = {
               focus.clearFocus()
               keyboard?.hide()
+              searchOpen = false
               installedQuery = ""
               view = ConnectAppsView.Discover
             },
@@ -467,7 +481,7 @@ internal fun ConnectAppsSheet(
             )
           }
           Text(
-            text = stringResource(R.string.connect_apps_installed_title),
+            text = stringResource(R.string.connect_apps_mine),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
             color = scheme.onSurface,
@@ -488,6 +502,17 @@ internal fun ConnectAppsSheet(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
+        if (!searchOpen && activeQuery.isNotBlank()) {
+          item("active-query") {
+            ActiveSearchChip(
+              query = activeQuery.trim(),
+              onEdit = { searchOpen = true },
+              onClear = { updateQuery("") },
+              chipTag = "connect-apps-active-search-chip",
+              clearTag = "connect-apps-active-search-clear",
+            )
+          }
+        }
         if (!summary.loaded && !summary.failed) {
           item("loading") {
             XopcListSkeleton(rows = 4)
@@ -502,200 +527,157 @@ internal fun ConnectAppsSheet(
             )
           }
         } else if (view == ConnectAppsView.Discover) {
-          val filteredConnectors = summary.visibleConnectors.filter { matchesCapabilityQuery(it, discoverQuery) }
+          val filteredConnectors = summary.visibleConnectors.filter {
+            (selectedCategory == "all" || selectedCategory == "store-${it.storeCategory}") &&
+              matchesCapabilityQuery(it, discoverQuery)
+          }
           val filteredDeviceCaps = summary.deviceCapabilities.filter { matchesDeviceCapabilityQuery(it, discoverQuery) }
           val hasQuery = discoverQuery.isNotBlank()
-          val matchesCustomMcp = matchesCustomMcpQuery(discoverQuery, mcpTitle, mcpDesc)
-
-          when (selectedCategory) {
-            ConnectAppsCategory.All -> {
-              if (summary.hasAnySourceFailure) {
-                item("all-partial-error") {
-                  XopcInlineBanner(
-                    message = stringResource(R.string.capability_load_failed),
-                    tone = XopcBannerTone.Danger,
-                    actionLabel = stringResource(R.string.capability_retry),
-                    onAction = onRefresh,
-                  )
-                }
+          if (selectedCategory != "device") {
+            val partial = summary.connectorsFailed || (selectedCategory == "all" && summary.devicesFailed)
+            if (partial) {
+              item("all-partial-error") {
+                XopcInlineBanner(
+                  message = stringResource(R.string.capability_partial),
+                  tone = XopcBannerTone.Danger,
+                  actionLabel = stringResource(R.string.capability_retry),
+                  onAction = onRefresh,
+                )
               }
-              val showCustomMcpInAll = hasQuery && matchesCustomMcp
-              if (filteredConnectors.isNotEmpty() || showCustomMcpInAll) {
-                item("sec-connectors") {
-                  ConnectAppsSectionHeader(stringResource(R.string.connect_apps_tab_connections))
-                }
-                items(filteredConnectors, key = { "all-conn:${it.id}" }) { item ->
-                  ConnectAppCapabilityRow(
-                    item = item,
-                    category = CapabilityCategory.Connections,
-                    origin = summary.connectorsOrigin,
-                    onClick = { openDetail(CapabilityCategory.Connections, item, summary.connectorsOrigin) },
-                  )
-                }
-                if (showCustomMcpInAll) {
-                  item("all-custom-mcp") {
-                    ConnectAppsCustomMcpRow(
-                      title = mcpTitle,
-                      description = mcpDesc,
-                      onClick = {
-                        openDetail(
-                          CapabilityCategory.Connections,
-                          CapabilityItem(id = "mcp:setup", name = mcpTitle, description = mcpDesc, group = "available"),
-                          summary.connectorsOrigin,
-                        )
-                      },
-                    )
+            }
+            val (mine, available) = filteredConnectors.partition { it.group != "available" }
+            if (mine.isNotEmpty()) {
+              item("mine-title") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                  ConnectAppsSectionHeader(stringResource(R.string.connect_apps_mine))
+                  if (mine.size > 4) {
+                    TextButton(onClick = { showMyApps(true) }) {
+                      Text(stringResource(R.string.connect_apps_view_all))
+                    }
                   }
                 }
               }
-              if (hasQuery && filteredDeviceCaps.isNotEmpty()) {
-                item("sec-device-search") {
-                  ConnectAppsSectionHeader(stringResource(R.string.connect_apps_tab_device))
-                }
-                items(filteredDeviceCaps, key = { "all-dev:${it.name}" }) { cap ->
-                  ConnectAppDeviceRow(
-                    capability = cap,
-                    isZh = isZh,
-                    busy = busyDeviceCap == cap.name,
-                    enabled = busyDeviceCap == null,
-                    onToggle = { toggleDeviceCapability(cap) },
-                  )
+              item("mine-$selectedCategory-$recentId") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  items(mine.sortedByDescending { it.id == recentId }, key = { it.id }) { item ->
+                    ConnectAppTile(item, summary.connectorsOrigin) {
+                      openDetail(CapabilityCategory.Connections, item, summary.connectorsOrigin)
+                    }
+                  }
                 }
               }
-              if (
-                filteredConnectors.isEmpty() &&
-                !showCustomMcpInAll &&
-                (!hasQuery || filteredDeviceCaps.isEmpty()) &&
-                !summary.hasAnySourceFailure
+            }
+            if (available.isNotEmpty()) {
+              item("sec-connectors") { ConnectAppsSectionHeader(stringResource(R.string.connect_apps_add_apps)) }
+              items(available, key = { "all-conn:${it.id}" }) { item ->
+                ConnectAppCapabilityRow(
+                  item = item,
+                  category = CapabilityCategory.Connections,
+                  origin = summary.connectorsOrigin,
+                  onClick = { openDetail(CapabilityCategory.Connections, item, summary.connectorsOrigin) },
+                )
+              }
+            }
+            if (selectedCategory == "all" && hasQuery && filteredDeviceCaps.isNotEmpty()) {
+              item("sec-device-search") {
+                ConnectAppsSectionHeader(stringResource(R.string.connect_apps_tab_device))
+              }
+              items(filteredDeviceCaps, key = { "all-dev:${it.name}" }) { cap ->
+                ConnectAppDeviceRow(
+                  capability = cap,
+                  isZh = isZh,
+                  busy = busyDeviceCap == cap.name,
+                  enabled = busyDeviceCap == null,
+                  onToggle = { toggleDeviceCapability(cap) },
+                )
+              }
+            }
+            if (
+              filteredConnectors.isEmpty() &&
+              (selectedCategory != "all" || !hasQuery || filteredDeviceCaps.isEmpty()) &&
+              !partial
+            ) {
+              item("all-empty") {
+                XopcEmptyState(
+                  message = stringResource(if (hasQuery) R.string.capability_no_matches else R.string.capability_empty),
+                  icon = R.drawable.action_search,
+                  actionLabel = if (hasQuery) stringResource(R.string.capability_clear) else null,
+                  onAction = if (hasQuery) ({ discoverQuery = "" }) else null,
+                  modifier = Modifier.padding(top = 24.dp),
+                )
+              }
+            }
+          } else {
+            if (summary.devicesFailed) {
+              item("device-error") {
+                XopcInlineBanner(
+                  message = stringResource(R.string.capability_load_failed),
+                  tone = XopcBannerTone.Danger,
+                  actionLabel = stringResource(R.string.capability_retry),
+                  onAction = onRefresh,
+                )
+              }
+            }
+            item("device-header") {
+              val deviceName = summary.currentDevice?.name?.takeIf(String::isNotBlank)
+                ?: stringResource(R.string.connect_apps_this_device_fallback)
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clip(themedCorners(16))
+                  .background(scheme.surfaceContainerLow)
+                  .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
               ) {
-                item("all-empty") {
-                  XopcEmptyState(
-                    message = stringResource(if (hasQuery) R.string.capability_no_matches else R.string.capability_empty),
-                    icon = R.drawable.action_search,
-                    actionLabel = if (hasQuery) stringResource(R.string.capability_clear) else null,
-                    onAction = if (hasQuery) ({ discoverQuery = "" }) else null,
-                    modifier = Modifier.padding(top = 24.dp),
-                  )
-                }
+                Text(
+                  text = deviceName,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = scheme.onSurface,
+                )
+                Text(
+                  text = stringResource(R.string.connect_apps_device_subtitle),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = scheme.onSurfaceVariant,
+                )
               }
             }
-
-            ConnectAppsCategory.Device -> {
-              if (summary.devicesFailed) {
-                item("device-error") {
-                  XopcInlineBanner(
-                    message = stringResource(R.string.capability_load_failed),
-                    tone = XopcBannerTone.Danger,
-                    actionLabel = stringResource(R.string.capability_retry),
-                    onAction = onRefresh,
-                  )
-                }
+            if (filteredDeviceCaps.isEmpty() && !summary.devicesFailed) {
+              item("device-empty") {
+                XopcEmptyState(
+                  message = stringResource(if (hasQuery) R.string.capability_no_matches else R.string.connect_apps_device_empty),
+                  icon = R.drawable.action_phone,
+                  actionLabel = if (hasQuery) stringResource(R.string.capability_clear) else null,
+                  onAction = if (hasQuery) ({ discoverQuery = "" }) else null,
+                  modifier = Modifier.padding(top = 16.dp),
+                )
               }
-              item("device-header") {
-                val deviceName = summary.currentDevice?.name?.takeIf(String::isNotBlank)
-                  ?: stringResource(R.string.connect_apps_this_device_fallback)
-                Column(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(themedCorners(16))
-                    .background(scheme.surfaceContainerLow)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                  verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                  Text(
-                    text = deviceName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
-                  )
-                  Text(
-                    text = stringResource(R.string.connect_apps_device_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                  )
-                }
-              }
-              if (filteredDeviceCaps.isEmpty() && !summary.devicesFailed) {
-                item("device-empty") {
-                  XopcEmptyState(
-                    message = stringResource(if (hasQuery) R.string.capability_no_matches else R.string.connect_apps_device_empty),
-                    icon = R.drawable.action_phone,
-                    actionLabel = if (hasQuery) stringResource(R.string.capability_clear) else null,
-                    onAction = if (hasQuery) ({ discoverQuery = "" }) else null,
-                    modifier = Modifier.padding(top = 16.dp),
-                  )
-                }
-              } else {
-                items(filteredDeviceCaps, key = { "dev:${it.name}" }) { cap ->
-                  ConnectAppDeviceRow(
-                    capability = cap,
-                    isZh = isZh,
-                    busy = busyDeviceCap == cap.name,
-                    enabled = busyDeviceCap == null,
-                    onToggle = { toggleDeviceCapability(cap) },
-                  )
-                }
-              }
-            }
-
-            ConnectAppsCategory.Connections -> {
-              if (summary.connectorsFailed) {
-                item("conn-error") {
-                  XopcInlineBanner(
-                    message = stringResource(R.string.capability_load_failed),
-                    tone = XopcBannerTone.Danger,
-                    actionLabel = stringResource(R.string.capability_retry),
-                    onAction = onRefresh,
-                  )
-                }
-              }
-              if (filteredConnectors.isEmpty() && !matchesCustomMcp && !summary.connectorsFailed) {
-                item("conn-empty") {
-                  XopcEmptyState(
-                    message = stringResource(if (hasQuery) R.string.capability_no_matches else R.string.capability_empty),
-                    icon = R.drawable.action_search,
-                    actionLabel = if (hasQuery) stringResource(R.string.capability_clear) else null,
-                    onAction = if (hasQuery) ({ discoverQuery = "" }) else null,
-                    modifier = Modifier.padding(top = 24.dp),
-                  )
-                }
-              } else {
-                items(filteredConnectors, key = { "conn:${it.id}" }) { item ->
-                  ConnectAppCapabilityRow(
-                    item = item,
-                    category = CapabilityCategory.Connections,
-                    origin = summary.connectorsOrigin,
-                    onClick = { openDetail(CapabilityCategory.Connections, item, summary.connectorsOrigin) },
-                  )
-                }
-                if (matchesCustomMcp) {
-                  item("conn-custom-mcp") {
-                    ConnectAppsCustomMcpRow(
-                      title = mcpTitle,
-                      description = mcpDesc,
-                      onClick = {
-                        openDetail(
-                          CapabilityCategory.Connections,
-                          CapabilityItem(id = "mcp:setup", name = mcpTitle, description = mcpDesc, group = "available"),
-                          summary.connectorsOrigin,
-                        )
-                      },
-                    )
-                  }
-                }
+            } else {
+              items(filteredDeviceCaps, key = { "dev:${it.name}" }) { cap ->
+                ConnectAppDeviceRow(
+                  capability = cap,
+                  isZh = isZh,
+                  busy = busyDeviceCap == cap.name,
+                  enabled = busyDeviceCap == null,
+                  onToggle = { toggleDeviceCapability(cap) },
+                )
               }
             }
           }
         } else {
-          // View 2: Connected
-          val filteredConnectors = summary.connectedConnectors.filter { matchesCapabilityQuery(it, installedQuery) }
-          val filteredDeviceCaps = summary.enabledDeviceCapabilities.filter { matchesDeviceCapabilityQuery(it, installedQuery) }
+          // My apps
+          val filteredConnectors = summary.visibleConnectors.filter {
+            it.group != "available" && (!scopedList || selectedCategory == "all" || selectedCategory == "store-${it.storeCategory}") &&
+              matchesCapabilityQuery(it, installedQuery)
+          }
+          val filteredDeviceCaps = summary.enabledDeviceCapabilities.filter { !scopedList && matchesDeviceCapabilityQuery(it, installedQuery) }
           val hasQuery = installedQuery.isNotBlank()
 
-          if (summary.hasAnySourceFailure) {
+          val partial = summary.connectorsFailed || (!scopedList && summary.devicesFailed)
+          if (partial) {
             item("inst-partial-error") {
               XopcInlineBanner(
-                message = stringResource(R.string.capability_load_failed),
+                message = stringResource(R.string.capability_partial),
                 tone = XopcBannerTone.Danger,
                 actionLabel = stringResource(R.string.capability_retry),
                 onAction = onRefresh,
@@ -703,9 +685,6 @@ internal fun ConnectAppsSheet(
             }
           }
           if (filteredConnectors.isNotEmpty()) {
-            item("inst-connectors-header") {
-              ConnectAppsSectionHeader(stringResource(R.string.connect_apps_installed_connectors))
-            }
             items(filteredConnectors, key = { "inst-conn:${it.id}" }) { item ->
               ConnectAppCapabilityRow(
                 item = item,
@@ -732,7 +711,7 @@ internal fun ConnectAppsSheet(
           if (
             filteredConnectors.isEmpty() &&
             filteredDeviceCaps.isEmpty() &&
-            !summary.hasAnySourceFailure
+            !partial
           ) {
             item("inst-empty") {
               XopcEmptyState(
@@ -747,18 +726,31 @@ internal fun ConnectAppsSheet(
         }
       }
 
-      // Sticky bottom search bar
-      ConnectAppsSearchBar(
+      BottomActionSearchBar(
+        label = stringResource(R.string.connect_apps_search_placeholder),
+        expanded = searchOpen,
         query = activeQuery,
-        onQueryChange = { next ->
-          if (view == ConnectAppsView.Discover) discoverQuery = next else installedQuery = next
-        },
-        placeholder = stringResource(R.string.connect_apps_search_placeholder),
-        onSearch = {
-          focus.clearFocus()
-          keyboard?.hide()
-        },
-      )
+        onOpen = { searchOpen = true },
+        onChange = ::updateQuery,
+        onSubmit = ::collapseSearch,
+        onCollapse = ::collapseSearch,
+        onClose = { collapseSearch(); updateQuery("") },
+        searchButtonTag = "connect-apps-open-search",
+        inputTag = "connect-apps-search-input",
+        closeButtonTag = "connect-apps-search-clear",
+      ) {
+        Surface(shape = CircleShape, color = floatingPillSurfaceColor(scheme)) {
+          Box(Modifier.padding(4.dp)) {
+            DockCreateButton(stringResource(R.string.connect_apps_create), "connect-apps-add-mcp") {
+              openDetail(
+                CapabilityCategory.Connections,
+                CapabilityItem(id = "mcp:setup", name = mcpTitle, description = mcpDesc, group = "available"),
+                summary.connectorsOrigin,
+              )
+            }
+          }
+        }
+      }
     }
   }
 
@@ -788,7 +780,15 @@ internal fun ConnectAppsSheet(
             body,
           )
         },
-        onChanged = onRefresh,
+        onChanged = {
+          if (target.item.id == "mcp:setup") {
+            selectedCategory = "all"
+            view = ConnectAppsView.Discover
+            discoverQuery = ""
+            installedQuery = ""
+          }
+          onRefresh()
+        },
         onChat = null,
         onClose = { detailTarget = null },
         onUseInChat = { prompt ->
@@ -803,61 +803,32 @@ internal fun ConnectAppsSheet(
 }
 
 @Composable
-private fun ConnectAppsCustomMcpRow(
-  title: String,
-  description: String,
-  onClick: () -> Unit,
-) {
+private fun ConnectAppTile(item: CapabilityItem, origin: String?, onClick: () -> Unit) {
   val scheme = MaterialTheme.colorScheme
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(top = 4.dp)
-      .clip(themedCorners(16))
-      .background(scheme.surfaceContainerLow)
+  val state = classifyConnectAppCapability(item, CapabilityCategory.Connections)
+  Column(
+    modifier = Modifier.width(78.dp).clip(themedCorners(16))
       .clickable(role = Role.Button, onClick = onClick)
-      .padding(horizontal = 14.dp, vertical = 12.dp)
-      .testTag("connect-apps-add-mcp"),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
+      .testTag("connect-apps-row-connections-${item.id}"),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    Box(
-      modifier = Modifier
-        .size(42.dp)
-        .clip(themedCorners(12))
-        .background(scheme.surfaceContainer),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(
-        painterResource(R.drawable.action_link),
-        contentDescription = null,
-        modifier = Modifier.size(20.dp),
-        tint = scheme.onSurfaceVariant,
-      )
+    Box(Modifier.size(56.dp).background(scheme.surfaceContainer, themedCorners(16)), contentAlignment = Alignment.Center) {
+      CapabilityLogo(reference = item.iconUrl, origin = origin, label = item.name,
+        fallback = CapabilityCategory.Connections.icon, extent = 42.dp)
+      if (state != ConnectAppCapabilityState.Ready) {
+        val disabled = state == ConnectAppCapabilityState.Disabled
+        val label = stringResource(if (disabled) R.string.capability_disabled else R.string.connect_apps_cta_attention)
+        Text(
+          if (disabled) "Ⅱ" else "!",
+          modifier = Modifier.align(Alignment.TopEnd).background(LocalAttentionColors.current.fill, CircleShape)
+            .padding(horizontal = 6.dp).semantics { contentDescription = label },
+          style = MaterialTheme.typography.labelSmall,
+          color = LocalAttentionColors.current.foreground,
+        )
+      }
     }
-    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.Medium,
-        color = scheme.onSurface,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Text(
-        text = description,
-        style = MaterialTheme.typography.bodySmall,
-        color = scheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-    Icon(
-      painterResource(R.drawable.action_chevron_right),
-      contentDescription = null,
-      modifier = Modifier.size(16.dp),
-      tint = scheme.onSurfaceVariant,
-    )
+    Text(item.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
   }
 }
 
@@ -1030,75 +1001,6 @@ private fun ConnectAppDeviceRow(
           fontWeight = FontWeight.SemiBold,
           color = ctaFg,
           maxLines = 1,
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun ConnectAppsSearchBar(
-  query: String,
-  onQueryChange: (String) -> Unit,
-  placeholder: String,
-  onSearch: () -> Unit,
-) {
-  val scheme = MaterialTheme.colorScheme
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(horizontal = 16.dp, vertical = 10.dp)
-      .height(44.dp)
-      .clip(CircleShape)
-      .background(scheme.surfaceContainer)
-      .padding(horizontal = 14.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Icon(
-      painterResource(R.drawable.action_search),
-      contentDescription = null,
-      modifier = Modifier.size(18.dp),
-      tint = scheme.onSurfaceVariant,
-    )
-    Box(
-      modifier = Modifier.weight(1f),
-      contentAlignment = Alignment.CenterStart,
-    ) {
-      if (query.isEmpty()) {
-        Text(
-          text = placeholder,
-          style = MaterialTheme.typography.bodyMedium,
-          color = scheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      BasicTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        singleLine = true,
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
-        cursorBrush = SolidColor(scheme.primary),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag("connect-apps-search-input"),
-      )
-    }
-    if (query.isNotEmpty()) {
-      IconButton(
-        onClick = { onQueryChange("") },
-        modifier = Modifier
-          .size(28.dp)
-          .testTag("connect-apps-search-clear"),
-      ) {
-        Icon(
-          painterResource(R.drawable.action_close),
-          contentDescription = stringResource(R.string.capability_clear),
-          modifier = Modifier.size(14.dp),
-          tint = scheme.onSurfaceVariant,
         )
       }
     }

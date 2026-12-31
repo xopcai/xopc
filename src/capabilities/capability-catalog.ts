@@ -1,7 +1,7 @@
 import { listAgentEntries, resolveDefaultAgentId } from '../agent/agent-scope.js';
 import { getCachedExternalRuntimeProbe, getExternalAgentDriver } from '../agent/external/index.js';
 import { getMcpConnectionCheck } from '../agent/mcp/connection-drafts.js';
-import { listStoreConnectorCatalog } from '../capabilities/store-connector.js';
+import { listStoreConnectorCatalog, storeConnectorCategoryLabels } from '../capabilities/store-connector.js';
 import { isBundledChannelExtension } from '../channels/bundled-channel-extensions.js';
 import { buildChannelCatalogForConfig, buildChannelCatalogFromSnapshot, getChannelSetupStatus } from '../channels/catalog/channel-catalog-service.js';
 import { getConnectorDefinition, listConnectorCatalog } from '../connectors/catalog.js';
@@ -30,6 +30,8 @@ export type MobileCapabilityRow = {
   description?: string;
   group: Group;
   status?: CapabilityHealthStatus;
+  storeCategory?: string;
+  storeCategoryLabel?: string;
   avatar?: string;
   iconUrl?: string;
   version?: string;
@@ -109,24 +111,38 @@ async function connections(config: Config, locale: Locale): Promise<CapabilityCa
       status: server.enabled === false ? 'disabled' : isConnected ? 'ready' : 'account_missing' });
   }
 
-  try {
-    const store = await listStoreConnectorCatalog(config, { sort: 'downloads' });
-    for (const entry of store) {
-      const local = rows.get(entry.name);
-      if (local) {
-        local.iconUrl ??= entry.branding?.iconUrl;
-        continue;
-      }
-      const labels = entry.localizations?.[locale];
-      rows.set(entry.name, {
-        id: entry.name, name: labels?.displayName ?? entry.name, description: labels?.description ?? entry.description,
-        group: 'available', status: 'not_installed', iconUrl: entry.branding?.iconUrl,
-      });
-    }
-  } catch {
-    return { items: [...rows.values()], incomplete: true };
+  const [store, categoryLabels] = await Promise.all([
+    listStoreConnectorCatalog(config, { sort: 'downloads' }).catch(() => undefined),
+    storeConnectorCategoryLabels(config, locale),
+  ]);
+  // Installation normalizes market ids to runtime types. Only built-ins use those types as categories.
+  const categories = new Map<string, string>();
+  for (const definition of definitions) {
+    if (definition.source === 'builtin') categories.set(definition.id, definition.category);
   }
-  return { items: [...rows.values()] };
+  for (const entry of store ?? []) {
+    if (typeof entry.category === 'string' && entry.category.trim()) {
+      categories.set(entry.name, entry.category.trim());
+    }
+    const local = rows.get(entry.name);
+    if (local) {
+      local.iconUrl ??= entry.branding?.iconUrl;
+      continue;
+    }
+    const labels = entry.localizations?.[locale];
+    rows.set(entry.name, {
+      id: entry.name, name: labels?.displayName ?? entry.name, description: labels?.description ?? entry.description,
+      group: 'available', status: 'not_installed', iconUrl: entry.branding?.iconUrl,
+    });
+  }
+  for (const row of rows.values()) {
+    const category = categories.get(row.id) ?? (row.id.startsWith('mcp:') ? 'custom' : undefined);
+    if (category) {
+      row.storeCategory = category;
+      row.storeCategoryLabel = categoryLabels.get(category) ?? category;
+    }
+  }
+  return { items: [...rows.values()], ...(!store ? { incomplete: true } : {}) };
 }
 
 export async function listCapabilities(source: CapabilityCatalogSource, category: MobileCapabilityCategory, language: string): Promise<CapabilityCatalogPage> {

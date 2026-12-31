@@ -1831,15 +1831,19 @@
   <string name="connect_apps_cta_attention">需处理</string>
   <string name="connect_apps_cta_allow">允许</string>
   <string name="connect_apps_cta_enabled">已开启</string>
-  <string name="connect_apps_device_subtitle">在此开启本机连接器，或者在首次需要时于对话中询问你。</string>
+  <string name="connect_apps_device_subtitle">可在这里授权，也可以等对话中用到时再决定。</string>
   <string name="connect_apps_this_device_fallback">此设备</string>
   <string name="connect_apps_device_empty">设备连接后会在这里显示可用能力。</string>
   <string name="connect_apps_device_toggle_error">暂时无法更新设备权限，请重试。</string>
   <string name="connect_apps_add_custom_mcp">添加自定义 MCP</string>
   <string name="connect_apps_add_custom_mcp_desc">连接自定义 MCP 服务地址</string>
-  <string name="connect_apps_search_placeholder">搜索连接器和设备能力</string>
+  <string name="connect_apps_search_placeholder">搜索应用和设备能力</string>
   <string name="connect_apps_installed_connectors">外部连接器</string>
   <string name="connect_apps_installed_device">此设备已开启</string>
   <string name="connect_apps_installed_empty">暂未连接任何应用或设备能力</string>
   <string name="connect_apps_back">返回</string>
+  <string name="connect_apps_mine">我的应用</string>
+  <string name="connect_apps_add_apps">添加应用</string>
+  <string name="connect_apps_create">新建连接器</string>
+  <string name="connect_apps_view_all">查看全部</string>
 </resources>

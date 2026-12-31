@@ -50,7 +50,7 @@ extension ConnectAppsSheet {
             return store.hasPartialLoadFailure
         case .device:
             return store.devicesFailed
-        case .connections:
+        case .store:
             return store.connectionsFailed
         }
     }
@@ -82,12 +82,10 @@ extension ConnectAppsSheet {
                 }
                 deviceErrorBanner
                 switch selectedCategory {
-                case .all:
-                    allTabContent
                 case .device:
                     deviceTabContent
-                case .connections:
-                    connectionsTabContent
+                case .all, .store:
+                    allTabContent
                 }
             }
             .padding(.horizontal, 16)
@@ -95,24 +93,50 @@ extension ConnectAppsSheet {
             .padding(.bottom, 16)
         }
         .scrollDismissesKeyboard(.interactively)
+        .id(selectedCategory)
         .accessibilityIdentifier("connect-apps-discover-list")
+    }
+
+    var categoryItems: [CapabilityCatalogItem] {
+        store.visibleConnections.filter { item in
+            if case let .store(id) = selectedCategory { return item.storeCategory == id }
+            return true
+        }
     }
 
     @ViewBuilder
     var allTabContent: some View {
-        let matchedConnections = filteredItems(store.visibleConnections, query: trimmedDiscoverQuery)
-        let matchedDeviceCaps = trimmedDiscoverQuery.isEmpty
+        let matchedConnections = filteredItems(categoryItems, query: trimmedDiscoverQuery)
+        let matchedDeviceCaps = trimmedDiscoverQuery.isEmpty || selectedCategory != .all
             ? []
             : filteredDeviceCapabilities(store.deviceCapabilities, query: trimmedDiscoverQuery)
-        let showAddMCP = matchesCustomMCP(query: trimmedDiscoverQuery)
-
-        if !matchedConnections.isEmpty || showAddMCP {
-            sectionTitle("connect_apps_tab_connections")
-            ForEach(matchedConnections) { item in
-                capabilityRow(item)
+        let mine = matchedConnections.filter { $0.group != "available" }.sorted {
+            $0.id == recentAppID && $1.id != recentAppID
+        }
+        let available = matchedConnections.filter { $0.group == "available" }
+        if !mine.isEmpty {
+            HStack {
+                sectionTitle("connect_apps_mine")
+                Spacer()
+                if mine.count > 4 {
+                    Button("connect_apps_view_all") { switchPage(to: .installed, scoped: true) }
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.action)
+                }
             }
-            if showAddMCP {
-                addCustomMcpRow
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 8) {
+                    ForEach(mine) { item in
+                        appTile(item)
+                    }
+                }
+            }
+            .id(recentAppID)
+        }
+        if !available.isEmpty {
+            sectionTitle("connect_apps_add_apps")
+            ForEach(available) { item in
+                capabilityRow(item)
             }
         }
         if !matchedDeviceCaps.isEmpty {
@@ -121,7 +145,7 @@ extension ConnectAppsSheet {
                 deviceCapabilityRow(cap)
             }
         }
-        if matchedConnections.isEmpty, matchedDeviceCaps.isEmpty, !showAddMCP, !store.isLoading, !store.loadError {
+        if matchedConnections.isEmpty, matchedDeviceCaps.isEmpty, !store.isLoading, !store.loadError, !showsPartialFailureForDiscoverTab {
             emptySearchState(hasQuery: !trimmedDiscoverQuery.isEmpty) {
                 query = ""
             }
@@ -145,7 +169,7 @@ extension ConnectAppsSheet {
         .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(16)))
 
         let matchedCaps = filteredDeviceCapabilities(store.deviceCapabilities, query: trimmedDiscoverQuery)
-        if matchedCaps.isEmpty, !store.isLoading {
+        if matchedCaps.isEmpty, !store.isLoading, !store.devicesFailed {
             MobileEmptyState(
                 message: AppLocalization.string(
                     trimmedDiscoverQuery.isEmpty ? "connect_apps_device_empty" : "capability_no_matches",
@@ -158,23 +182,6 @@ extension ConnectAppsSheet {
         } else {
             ForEach(matchedCaps) { cap in
                 deviceCapabilityRow(cap)
-            }
-        }
-    }
-
-    @ViewBuilder
-    var connectionsTabContent: some View {
-        let matched = filteredItems(store.visibleConnections, query: trimmedDiscoverQuery)
-        ForEach(matched) { item in
-            capabilityRow(item)
-        }
-        let showAddMCP = trimmedDiscoverQuery.isEmpty || matchesCustomMCP(query: trimmedDiscoverQuery)
-        if showAddMCP {
-            addCustomMcpRow
-        }
-        if matched.isEmpty, !showAddMCP, !store.isLoading, !store.loadError {
-            emptySearchState(hasQuery: !trimmedDiscoverQuery.isEmpty) {
-                query = ""
             }
         }
     }
@@ -194,7 +201,7 @@ extension ConnectAppsSheet {
                             Task { await store.refresh(using: configuration, locale: locale) }
                         }
                     )
-                } else if store.hasPartialLoadFailure {
+                } else if scopedList ? store.connectionsFailed : store.hasPartialLoadFailure {
                     MobileInlineBanner(
                         message: AppLocalization.string("connect_apps_partial_load_failed", locale: locale),
                         tone: .warning,
@@ -206,11 +213,11 @@ extension ConnectAppsSheet {
                 }
                 deviceErrorBanner
 
-                let connectors = filteredItems(store.connectedConnectors, query: trimmedInstalledQuery)
-                let deviceCaps = filteredDeviceCapabilities(store.enabledDeviceCapabilities, query: trimmedInstalledQuery)
+                let apps = scopedList ? categoryItems : store.visibleConnections
+                let connectors = filteredItems(apps.filter { $0.group != "available" }, query: trimmedInstalledQuery)
+                let deviceCaps = scopedList ? [] : filteredDeviceCapabilities(store.enabledDeviceCapabilities, query: trimmedInstalledQuery)
 
                 if !connectors.isEmpty {
-                    sectionTitle("connect_apps_section_external_connectors")
                     ForEach(connectors) { item in
                         capabilityRow(item)
                     }
@@ -221,7 +228,7 @@ extension ConnectAppsSheet {
                         installedDeviceCapabilityRow(cap)
                     }
                 }
-                if connectors.isEmpty, deviceCaps.isEmpty, !(store.isLoading && !store.hasLoadedOnce), !store.loadError {
+                if connectors.isEmpty, deviceCaps.isEmpty, !(store.isLoading && !store.hasLoadedOnce), !store.loadError, !store.connectionsFailed, scopedList || !store.devicesFailed {
                     if trimmedInstalledQuery.isEmpty {
                         MobileEmptyState(
                             message: AppLocalization.string("connect_apps_installed_empty", locale: locale),

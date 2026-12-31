@@ -216,6 +216,38 @@ final class ChatSidebarModelsTests: XCTestCase {
 
 final class SidebarConnectSummaryStoreTests: XCTestCase {
     @MainActor
+    func testIncompleteCatalogRetainsLocalAppsAndOffersRetry() {
+        let store = SidebarConnectSummaryStore()
+        let local = CapabilityCatalogItem(id: "mcp:local", name: "Local", description: nil, group: "configured", avatar: nil)
+        let devices = DeviceConnectionCatalog(currentDeviceId: nil, devices: [])
+        store.applyRefreshResults(connections: CapabilityCatalogPage(items: [local], incomplete: true), devices: devices)
+        XCTAssertEqual(store.visibleConnections, [local])
+        XCTAssertTrue(store.hasPartialLoadFailure)
+        XCTAssertFalse(store.loadError)
+        store.applyRefreshResults(connections: CapabilityCatalogPage(items: [local], incomplete: nil), devices: devices)
+        XCTAssertFalse(store.hasPartialLoadFailure)
+    }
+
+    @MainActor
+    func testStoreCategoryLabelsAndLegacyRows() throws {
+        let store = SidebarConnectSummaryStore()
+        let payload = """
+        [
+          {"id":"shop","name":"Shop","group":"available","storeCategory":"commerce","storeCategoryLabel":"电商零售"},
+          {"id":"other","name":"Other","group":"connected","storeCategory":"commerce","storeCategoryLabel":"电商零售"},
+          {"id":"legacy","name":"Legacy","group":"connected"}
+        ]
+        """
+        store.connections = try JSONDecoder().decode([CapabilityCatalogItem].self, from: Data(payload.utf8))
+        let sheet = ConnectAppsSheet(configuration: .local, store: store, onClose: {})
+        XCTAssertEqual(sheet.categories, [.all, .device, .store("commerce")])
+        XCTAssertEqual(sheet.categoryTitle(.store("commerce")), "电商零售")
+        XCTAssertEqual(sheet.filteredItems(store.visibleConnections, query: "零售").count, 2)
+        XCTAssertEqual(sheet.filteredItems(store.visibleConnections, query: "").count, 3)
+    }
+
+
+    @MainActor
     func testSidebarConnectSummaryStoreCountsAndPreviewOrder() {
         let store = SidebarConnectSummaryStore()
         store.connections = [

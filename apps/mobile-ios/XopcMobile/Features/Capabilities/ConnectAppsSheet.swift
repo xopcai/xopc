@@ -25,13 +25,15 @@ struct ConnectAppsSheet: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.openURL) var openURL
 
+    @State var recentAppID: String?
     @State var page: ConnectAppsPage = .discover
     @State var selectedCategory: ConnectAppsCategory = .all
     @State var query = ""
+    @State var scopedList = false
     @State var installedQuery = ""
     @State var activeDetail: ConnectAppsDetailTarget?
     @State var pendingChatPrompt: String?
-    @FocusState var searchFocused: Bool
+    @State var searchOpen = false
 
     var isZh: Bool {
         locale.identifier.lowercased().hasPrefix("zh")
@@ -54,15 +56,23 @@ struct ConnectAppsSheet: View {
             if page == .discover {
                 discoverHeader
                 categoryChipsBar
+                activeSearchChip
                 discoverScrollContent
             } else {
                 installedHeader
+                activeSearchChip
                 installedScrollContent
             }
         }
         .background(mobileTheme.canvas.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             stickyBottomSearchBar
+        }
+        .onChange(of: store.visibleConnections.filter { $0.group != "available" }.map(\.id)) { old, new in
+            if !old.isEmpty, let added = new.first(where: { !old.contains($0) }) { recentAppID = added }
+        }
+        .onChange(of: categories) { _, values in
+            if !values.contains(selectedCategory) { selectedCategory = .all }
         }
         .task(id: "\(ComposerDraftStore.accountScope(configuration))|\(locale.identifier)") {
             await store.refresh(using: configuration, locale: locale)
@@ -79,6 +89,9 @@ struct ConnectAppsSheet: View {
                 name: target.name,
                 summary: target.summary,
                 onChanged: {
+                    if target.itemID == "mcp:setup" {
+                        switchPage(to: .discover, category: .all)
+                    }
                     Task { await store.refresh(using: configuration, locale: locale) }
                 },
                 onClose: { activeDetail = nil },
@@ -101,10 +114,11 @@ struct ConnectAppsSheet: View {
 }
 
 extension ConnectAppsSheet {
-    func switchPage(to target: ConnectAppsPage, category: ConnectAppsCategory? = nil) {
-        searchFocused = false
-        query = ""
-        installedQuery = ""
+    func switchPage(to target: ConnectAppsPage, category: ConnectAppsCategory? = nil, scoped: Bool = false) {
+        searchOpen = false
+        if category != nil { query = "" }
+        scopedList = scoped
+        installedQuery = scoped ? query : ""
         MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
             if let category {
                 selectedCategory = category
@@ -119,7 +133,7 @@ extension ConnectAppsSheet {
                 .font(.headline.weight(.semibold))
                 .foregroundStyle(mobileTheme.foreground)
                 .lineLimit(1)
-                .padding(.horizontal, 112)
+                .padding(.horizontal, 56)
                 .accessibilityAddTraits(.isHeader)
 
             HStack(spacing: 10) {
@@ -141,17 +155,14 @@ extension ConnectAppsSheet {
                 Button {
                     switchPage(to: .installed)
                 } label: {
-                    Text(String(format: AppLocalization.string("connect_apps_connected_count", locale: locale), store.totalConnectedCount))
-                        .font(.caption.weight(.semibold))
+                    Image(systemName: "ellipsis")
                         .foregroundStyle(mobileTheme.foreground)
-                        .lineLimit(1)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 34)
-                        .background(mobileTheme.grouped, in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Capsule())
+                        .frame(width: 36, height: 36)
+                        .background(mobileTheme.grouped, in: Circle())
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("connect_apps_mine")
                 .accessibilityIdentifier("connect-apps-installed-pill")
             }
         }
@@ -179,7 +190,7 @@ extension ConnectAppsSheet {
 
             Spacer(minLength: 4)
 
-            Text("connect_apps_installed_title")
+            Text("connect_apps_mine")
                 .font(.headline.weight(.semibold))
                 .foregroundStyle(mobileTheme.foreground)
                 .lineLimit(1)
@@ -197,92 +208,104 @@ extension ConnectAppsSheet {
     }
 
     var categoryChipsBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(ConnectAppsCategory.allCases) { category in
-                    let isSelected = selectedCategory == category
-                    Button {
-                        MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
-                            selectedCategory = category
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(categoryTitle(category))
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
-                            if category == .device, store.hasEnabledDeviceCapability {
-                                Circle()
-                                    .fill(mobileTheme.success)
-                                    .frame(width: 6, height: 6)
-                                    .accessibilityHidden(true)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(categories, id: \.self) { category in
+                        let isSelected = selectedCategory == category
+                        Button {
+                            MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                                selectedCategory = category
                             }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(verbatim: categoryTitle(category))
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                if category == .device, store.hasEnabledDeviceCapability {
+                                    Circle()
+                                        .fill(mobileTheme.success)
+                                        .frame(width: 6, height: 6)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .foregroundStyle(isSelected ? mobileTheme.panel : mobileTheme.foreground)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 34)
+                            .background(isSelected ? mobileTheme.foreground : mobileTheme.grouped, in: Capsule())
+                            .contentShape(Capsule())
                         }
-                        .foregroundStyle(isSelected ? mobileTheme.panel : mobileTheme.foreground)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 34)
-                        .background(isSelected ? mobileTheme.foreground : mobileTheme.grouped, in: Capsule())
-                        .contentShape(Capsule())
+                        .id(category)
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .accessibilityIdentifier("connect-apps-tab-\(category.key)")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .accessibilityIdentifier("connect-apps-tab-\(category.rawValue)")
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
+            .onAppear { proxy.scrollTo(selectedCategory) }
+            .onChange(of: selectedCategory) { _, category in proxy.scrollTo(category) }
         }
     }
 
-    func categoryTitle(_ category: ConnectAppsCategory) -> LocalizedStringKey {
+    var categories: [ConnectAppsCategory] {
+        var seen = Set<String>()
+        return [.all, .device] + store.visibleConnections.compactMap { item in
+            guard let id = item.storeCategory, seen.insert(id).inserted else { return nil }
+            return .store(id)
+        }
+    }
+
+    func categoryTitle(_ category: ConnectAppsCategory) -> String {
         switch category {
-        case .all: "connect_apps_tab_all"
-        case .device: "connect_apps_tab_device"
-        case .connections: "connect_apps_tab_connections"
+        case .all: AppLocalization.string("connect_apps_tab_all", locale: locale)
+        case .device: AppLocalization.string("connect_apps_tab_device", locale: locale)
+        case let .store(id): store.visibleConnections.first { $0.storeCategory == id }?.storeCategoryLabel ?? id
+        }
+    }
+
+    @ViewBuilder
+    var activeSearchChip: some View {
+        let active = page == .discover ? trimmedDiscoverQuery : trimmedInstalledQuery
+        if !searchOpen, !active.isEmpty {
+            HStack {
+                ActiveSearchChip(
+                    query: active,
+                    chipID: "connect-apps-active-search-chip",
+                    clearID: "connect-apps-active-search-clear",
+                    onEdit: { searchOpen = true },
+                    onClear: { activeSearchBinding.wrappedValue = "" }
+                )
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
         }
     }
 
     var stickyBottomSearchBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.body.weight(.medium))
-                .foregroundStyle(mobileTheme.secondary)
-                .accessibilityHidden(true)
-            TextField(
-                AppLocalization.string(
-                    page == .discover ? "connect_apps_search_placeholder" : "connect_apps_search_installed_placeholder",
-                    locale: locale
-                ),
-                text: activeSearchBinding
-            )
-            .focused($searchFocused)
-            .font(.subheadline)
-            .foregroundStyle(mobileTheme.foreground)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .submitLabel(.search)
-            .accessibilityIdentifier(page == .discover ? "connect-apps-search-input" : "connect-apps-installed-search-input")
-            if !activeSearchBinding.wrappedValue.isEmpty {
-                Button {
-                    activeSearchBinding.wrappedValue = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(mobileTheme.tertiary)
-                        .frame(width: 40, height: 40)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除搜索")
-                .accessibilityIdentifier("connect-apps-search-clear")
+        BottomActionSearchBar(
+            title: page == .discover ? "connect_apps_search_placeholder" : "connect_apps_search_installed_placeholder",
+            expanded: $searchOpen,
+            query: activeSearchBinding,
+            searchButtonID: "connect-apps-open-search",
+            inputID: "connect-apps-search-input",
+            closeButtonID: "connect-apps-search-clear",
+            onSubmit: { searchOpen = false },
+            onCollapse: { searchOpen = false },
+            onClose: {
+                searchOpen = false
+                activeSearchBinding.wrappedValue = ""
             }
+        ) {
+            DockCreateButton(title: "connect_apps_create") {
+                activeDetail = ConnectAppsDetailTarget(
+                    id: "connections:mcp:setup", category: .connections, itemID: "mcp:setup",
+                    name: AppLocalization.string("connect_apps_add_custom_mcp", locale: locale), summary: "", iconUrl: nil
+                )
+            }
+            .padding(4)
+            .accessibilityIdentifier("connect-apps-add-custom-mcp")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, activeSearchBinding.wrappedValue.isEmpty ? 14 : 4)
-        .frame(height: 44)
-        .background(mobileTheme.panel, in: Capsule())
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-        .background(mobileTheme.canvas.ignoresSafeArea(edges: .bottom))
     }
 }

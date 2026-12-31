@@ -2154,9 +2154,7 @@ private class MainContentScope(
       connectorsDeferred.await() to devicesDeferred.await()
     }
     if (latestGatewayScope != gatewayScope) return@LaunchedEffect
-    val connFailed = connRes.isFailure
-    val devFailed = devRes.isFailure
-    val anySuccess = !connFailed || !devFailed
+    val anySuccess = connRes.isSuccess || devRes.isSuccess
     val connPage = connRes.getOrNull()
     val devicesVal = devRes.getOrNull()
     if (anySuccess) {
@@ -2169,8 +2167,8 @@ private class MainContentScope(
       loading = false,
       loaded = connectAppsSummary.loaded || anySuccess,
       failed = !anySuccess && !connectAppsSummary.loaded,
-      connectorsFailed = connFailed,
-      devicesFailed = devFailed,
+      connectorsFailed = connPage == null || connPage.incomplete,
+      devicesFailed = devRes.isFailure,
     )
   }
   LaunchedEffect(sidebar.open, gatewayScope) {

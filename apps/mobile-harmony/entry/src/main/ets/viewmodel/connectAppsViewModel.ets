@@ -112,7 +112,8 @@ export function filterCapabilityItems(items: XopcCapabilityItem[], rawQuery: str
     const name = item.name.toLowerCase();
     const id = item.id.toLowerCase();
     const description = (item.description ?? '').toLowerCase();
-    return name.includes(query) || id.includes(query) || description.includes(query);
+    return name.includes(query) || id.includes(query) || description.includes(query)
+      || (item.storeCategoryLabel ?? '').toLowerCase().includes(query);
   });
 }
 
@@ -125,17 +126,22 @@ export function filterDeviceCapabilities(items: XopcReportedCapability[], rawQue
       || cap.name.toLowerCase().includes(query));
 }
 
-export function matchesCustomMcpQuery(
-  rawQuery: string,
-  titleLabel: string = '',
-  descLabel: string = '',
-): boolean {
-  const query = rawQuery.trim().toLowerCase();
-  if (!query) return true;
-  return 'mcp'.includes(query)
-    || query.includes('mcp')
-    || titleLabel.toLowerCase().includes(query)
-    || descLabel.toLowerCase().includes(query);
+export interface StoreCategoryChip {
+  id: string;
+  label: ResourceStr;
+}
+
+export function connectorChips(items: XopcCapabilityItem[]): StoreCategoryChip[] {
+  const chips: StoreCategoryChip[] = [];
+  const seen = new Set<string>();
+  items.forEach((item: XopcCapabilityItem): void => {
+    const id = item.storeCategory;
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      chips.push({ id: 'store-' + id, label: item.storeCategoryLabel || id });
+    }
+  });
+  return chips;
 }
 
 @ObservedV2
@@ -238,7 +244,7 @@ export class XopcConnectAppsViewModel {
       force = true;
     }
     if (this.loading && !force) return;
-    if (!force && this.loaded) return;
+    if (!force && this.loaded && !this.hasPartialError) return;
     const generation = ++this.generation;
     this.loading = true;
     this.error = '';
@@ -259,7 +265,7 @@ export class XopcConnectAppsViewModel {
       const devices = results[1];
       if (connPage) this.connections = connPage.items;
       if (devices) this.deviceConnections = devices;
-      this.connectionsError = connFailed;
+      this.connectionsError = connFailed || connPage?.incomplete === true;
       this.devicesError = deviceFailed;
       this.loaded = this.loaded || !!(connPage || devices);
       this.error = (connFailed && deviceFailed) ? 'LOAD_FAILED' : '';

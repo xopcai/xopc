@@ -1,3 +1,4 @@
+import { ROOT_DOCK_CONTROL_HEIGHT_VP } from '../common/composerLayout';
 import { nameCapabilityPrompt } from '../common/capabilityText';
 import { xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import { xopcClickEffect } from '../common/motionTokens';
@@ -8,26 +9,21 @@ import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { appSettings } from '../service/settings';
 import {
   classifyConnectCapability,
+  connectorChips,
+  StoreCategoryChip,
   deviceCapabilitySymbol,
   filterCapabilityItems,
   filterDeviceCapabilities,
   isConnectorConnected,
-  matchesCustomMcpQuery,
   XopcConnectAppsViewModel,
 } from '../viewmodel/connectAppsViewModel';
 import { XopcCapabilityLogo } from './CapabilityLogo';
 import { capabilityDrawerHeight, XopcCapabilityPanelView } from './CapabilityPanelView';
-import { XopcEmptyHint, XopcErrorState, XopcListSkeleton } from './MobileComponents';
+import { XopcActiveSearchChip, XopcBottomActionSearchBar, XopcDockCreateButton, XopcEmptyHint, XopcErrorState, XopcListSkeleton } from './MobileComponents';
 
-interface ConnectAppsCategoryChip {
-  id: string;
-  label: Resource;
-}
-
-const CATEGORY_CHIPS: ConnectAppsCategoryChip[] = [
+const CATEGORY_CHIPS: StoreCategoryChip[] = [
   { id: 'all', label: $r('app.string.connect_apps_cat_all') },
   { id: 'device', label: $r('app.string.connect_apps_cat_device') },
-  { id: 'connections', label: $r('app.string.connect_apps_cat_connectors') },
 ];
 
 @ComponentV2
@@ -40,6 +36,13 @@ export struct XopcConnectAppsSheet {
   @Local colors: XopcThemeColors = appThemeColors;
   @Local layout: XopcLayoutState = layoutState;
   @Local selectedCategory: string = 'all';
+  private previousIds: string[] = [];
+  @Local recentId: string = '';
+  @Local scopedList: boolean = false;
+  private discoverQuery: string = '';
+  private chipScroller: Scroller = new Scroller();
+  @Local searchOpen: boolean = false;
+  private listScroller: Scroller = new Scroller();
   @Local searchQuery: string = '';
   @Local detailItem?: XopcCapabilityItem;
   @Local detailOpen: boolean = false;
@@ -47,12 +50,21 @@ export struct XopcConnectAppsSheet {
   private pendingChatPrompt: string = '';
 
   aboutToAppear(): void {
+    this.previousIds = this.installedIds();
     void this.store.load(false);
   }
 
   @Monitor('activeView')
   onActiveViewChanged(): void {
-    this.searchQuery = '';
+    this.searchOpen = false;
+    this.searchQuery = this.activeView === 'installed' && !this.scopedList ? '' : this.discoverQuery;
+  }
+
+  private showMyApps(scoped: boolean): void {
+    this.getUIContext().getFocusController().clearFocus();
+    this.discoverQuery = this.searchQuery;
+    this.scopedList = scoped;
+    this.onActiveViewChange('installed');
   }
 
   private getLabel(value: ResourceStr): string {
@@ -63,6 +75,7 @@ export struct XopcConnectAppsSheet {
   private openCapabilityDetail(item: XopcCapabilityItem): void {
     if (this.detailOpen) return;
     this.getUIContext().getFocusController().clearFocus();
+    this.searchOpen = false;
     this.detailItem = item;
     this.detailExpanded = false;
     this.detailOpen = true;
@@ -90,7 +103,41 @@ export struct XopcConnectAppsSheet {
   }
 
   private filteredConnections(): XopcCapabilityItem[] {
-    return filterCapabilityItems(this.store.visibleConnections, this.searchQuery);
+    return filterCapabilityItems(this.store.visibleConnections, this.searchQuery)
+      .filter((item: XopcCapabilityItem): boolean => this.selectedCategory === 'all' ||
+        this.selectedCategory === 'store-' + item.storeCategory);
+  }
+
+  private myApps(): XopcCapabilityItem[] {
+    const items = this.filteredConnections().filter((item: XopcCapabilityItem): boolean => item.group !== 'available');
+    return items.sort((a: XopcCapabilityItem, b: XopcCapabilityItem): number =>
+      Number(b.id === this.recentId) - Number(a.id === this.recentId));
+  }
+
+  private installedIds(): string[] {
+    return this.store.visibleConnections.filter((item: XopcCapabilityItem): boolean => item.group !== 'available')
+      .map((item: XopcCapabilityItem): string => item.id);
+  }
+
+  private availableApps(): XopcCapabilityItem[] {
+    return this.filteredConnections().filter((item: XopcCapabilityItem): boolean => item.group === 'available');
+  }
+
+  private categories(): StoreCategoryChip[] {
+    return CATEGORY_CHIPS.concat(connectorChips(this.store.visibleConnections));
+  }
+
+  @Monitor('store.connections')
+  onCatalogChange(): void {
+    const ids = this.installedIds();
+    if (this.previousIds.length > 0) {
+      const added = ids.find((id: string): boolean => !this.previousIds.includes(id));
+      if (added) this.recentId = added;
+    }
+    this.previousIds = ids;
+    if (!this.categories().some((chip: StoreCategoryChip): boolean => chip.id === this.selectedCategory)) {
+      this.selectedCategory = 'all';
+    }
   }
 
   private filteredDeviceCapabilities(): XopcReportedCapability[] {
@@ -98,19 +145,14 @@ export struct XopcConnectAppsSheet {
   }
 
   private filteredConnectedConnectors(): XopcCapabilityItem[] {
-    return filterCapabilityItems(this.store.connectedConnectors, this.searchQuery);
+    if (this.scopedList) return this.myApps();
+    return filterCapabilityItems(this.store.visibleConnections.filter((item: XopcCapabilityItem): boolean =>
+      item.group !== 'available'), this.searchQuery);
   }
 
   private filteredEnabledDeviceCapabilities(): XopcReportedCapability[] {
+    if (this.scopedList) return [];
     return filterDeviceCapabilities(this.store.enabledDeviceCapabilities, this.searchQuery);
-  }
-
-  private shouldShowAddCustomMcp(): boolean {
-    return matchesCustomMcpQuery(
-      this.searchQuery,
-      this.getLabel($r('app.string.connect_apps_add_custom_mcp')),
-      this.getLabel($r('app.string.connect_apps_add_custom_mcp_desc')),
-    );
   }
 
   private ctaLabel(item: XopcCapabilityItem): Resource {
@@ -150,7 +192,16 @@ export struct XopcConnectAppsSheet {
         iconUrl: this.detailItem.iconUrl ?? '',
         onClose: (): void => { this.detailOpen = false; },
         onExpandedChange: (expanded: boolean): void => { this.detailExpanded = expanded; },
-        onChanged: (): void => { void this.store.load(true); },
+        onChanged: (): void => {
+          if (this.detailItem?.id === 'mcp:setup') {
+            this.selectedCategory = 'all';
+            this.chipScroller.scrollEdge(Edge.Start);
+            this.discoverQuery = '';
+            this.searchQuery = '';
+            if (this.activeView !== 'discover') this.onActiveViewChange('discover');
+          }
+          void this.store.load(true);
+        },
         onUseInChat: (prompt: string): void => {
           this.pendingChatPrompt = this.detailItem
             ? nameCapabilityPrompt(prompt, this.detailItem.id, this.detailItem.name) : prompt;
@@ -177,15 +228,13 @@ export struct XopcConnectAppsSheet {
         .layoutWeight(1).textAlign(TextAlign.Start).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .margin({ left: 4 })
 
-      Button({ type: ButtonType.Capsule }) {
-        Text($r('app.string.connect_apps_connected_count', this.store.connectedTotalCount))
-          .fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).maxLines(1)
-      }.id('connect-apps-installed-pill').height(34).padding({ left: 12, right: 12 })
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(18).fontColor([this.colors.foreground])
+      }.id('connect-apps-installed-pill').height(38).width(38).padding(0)
+        .accessibilityText($r('app.string.connect_apps_mine'))
         .backgroundColor(this.colors.grouped).clickEffect(xopcClickEffect())
         .onClick((): void => {
-          this.getUIContext().getFocusController().clearFocus();
-          this.searchQuery = '';
-          this.onActiveViewChange('installed');
+          this.showMyApps(false);
         })
     }.width('100%').padding({ left: 16, right: 16, top: 16, bottom: 10 }).alignItems(VerticalAlign.Center)
   }
@@ -199,11 +248,10 @@ export struct XopcConnectAppsSheet {
         .accessibilityText($r('app.string.back')).clickEffect(xopcClickEffect())
         .onClick((): void => {
           this.getUIContext().getFocusController().clearFocus();
-          this.searchQuery = '';
           this.onActiveViewChange('discover');
         })
 
-      Text($r('app.string.connect_apps_installed_title'))
+      Text($r('app.string.connect_apps_mine'))
         .fontSize(17).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
         .layoutWeight(1).textAlign(TextAlign.Start).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .margin({ left: 4 })
@@ -212,9 +260,9 @@ export struct XopcConnectAppsSheet {
 
   @Builder
   categoryChips() {
-    Scroll() {
+    Scroll(this.chipScroller) {
       Row({ space: 8 }) {
-        ForEach(CATEGORY_CHIPS, (chip: ConnectAppsCategoryChip): void => {
+        ForEach(this.categories(), (chip: StoreCategoryChip): void => {
           Button({ type: ButtonType.Capsule }) {
             Row({ space: 6 }) {
               if (chip.id === 'device' && this.store.enabledDeviceCapabilities.length > 0) {
@@ -231,10 +279,12 @@ export struct XopcConnectAppsSheet {
             .clickEffect(xopcClickEffect())
             .onClick((): void => {
               this.selectedCategory = chip.id;
+              this.listScroller.scrollToIndex(0);
             })
-        }, (chip: ConnectAppsCategoryChip): string => chip.id)
+        }, (chip: StoreCategoryChip): string => chip.id + ':' + this.getLabel(chip.label))
       }.padding({ left: 16, right: 16 })
     }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').margin({ bottom: 8 })
+      .visibility(this.activeView === 'discover' ? Visibility.Visible : Visibility.None)
   }
 
   @Builder
@@ -340,33 +390,31 @@ export struct XopcConnectAppsSheet {
   }
 
   @Builder
-  addCustomMcpRow() {
+  appTile(item: XopcCapabilityItem) {
     Button({ type: ButtonType.Normal }) {
-      Row({ space: 12 }) {
-        Stack({ alignContent: Alignment.Center }) {
-          SymbolGlyph($r('sys.symbol.plus')).fontSize(18).fontColor([this.colors.accent]).accessibilityLevel('no')
-        }.width(42).height(42).borderRadius(this.colors.corner(12)).backgroundColor(this.colors.accentSoft)
-
-        Column({ space: 2 }) {
-          Text($r('app.string.connect_apps_add_custom_mcp'))
-            .fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-            .width('100%').textAlign(TextAlign.Start)
-          Text($r('app.string.connect_apps_add_custom_mcp_desc'))
-            .fontSize(12.5).fontColor(this.colors.secondary)
-            .width('100%').textAlign(TextAlign.Start)
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-
-        SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary]).accessibilityLevel('no')
-      }.width('100%').alignItems(VerticalAlign.Center).padding(12)
-    }.id('connect-apps-add-mcp').width('100%').padding(0)
-      .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16))
-      .clipShape(this.colors.cornerClip(16)).clickEffect(xopcClickEffect())
-      .onClick((): void => { this.openCustomMcpSetup(); })
+      Column({ space: 6 }) {
+        Stack({ alignContent: Alignment.TopEnd }) {
+          Row() {
+            XopcCapabilityLogo({ category: 'connections', iconUrl: item.iconUrl ?? '', label: item.name, extent: 42 })
+          }.width(56).height(56).justifyContent(FlexAlign.Center)
+            .backgroundColor(this.colors.grouped).borderRadius(this.colors.corner(16))
+          if (classifyConnectCapability('connections', item) !== 'ready') {
+            Text(item.group === 'disabled' ? 'Ⅱ' : '!').fontSize(12).fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.warningForeground).backgroundColor(this.colors.warningFill)
+              .width(18).height(18).borderRadius(9).textAlign(TextAlign.Center)
+          }
+        }
+        Text(item.name).fontSize(12).fontColor(this.colors.foreground)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.width(78)
+    }.padding(0).backgroundColor(Color.Transparent)
+      .accessibilityText(item.name + ' ' + this.getLabel(this.ctaLabel(item)))
+      .onClick((): void => { this.openCapabilityDetail(item); })
   }
 
   @Builder
   discoverList() {
-    List({ space: 10 }) {
+    List({ space: 10, scroller: this.listScroller }) {
       if (this.store.loading && !this.store.loaded) {
         ListItem() { XopcListSkeleton() }
       } else if (this.store.error.length > 0 && !this.store.loaded) {
@@ -423,82 +471,58 @@ export struct XopcConnectAppsSheet {
             }, (cap: XopcReportedCapability): string => 'dev:' + cap.name + ':' + cap.allowed)
           }
         }
-      } else if (this.selectedCategory === 'connections') {
-        if (this.store.connectionsError && this.store.connections.length === 0) {
-          ListItem() {
-            XopcErrorState({
-              error: 'LOAD_FAILED',
-              context: 'collection',
-              compact: true,
-              actionLabel: $r('app.string.capability_retry'),
-              onAction: (): void => { void this.store.load(true); },
-            })
-          }
-        } else if (this.store.connectionsError) {
-          ListItem() { this.partialErrorRow() }
-        }
-        ForEach(this.filteredConnections(), (item: XopcCapabilityItem): void => {
-          ListItem() { this.capabilityRow(item) }
-        }, (item: XopcCapabilityItem): string => 'conn:' + item.id + ':' + item.group + ':' + (item.status ?? '') + ':' + (item.iconUrl ?? '').slice(-48))
-        if (this.shouldShowAddCustomMcp()) {
-          ListItem() { this.addCustomMcpRow() }
-        }
-        if (!this.store.connectionsError && this.filteredConnections().length === 0 && !this.shouldShowAddCustomMcp()
-          && this.searchQuery.trim().length > 0) {
-          ListItem() {
-            XopcEmptyHint({
-              message: $r('app.string.capability_no_matches'),
-              actionLabel: $r('app.string.capability_clear'),
-              centered: true,
-              onAction: (): void => { this.searchQuery = ''; },
-            })
-          }
-        }
       } else {
-        // All view: Connectors (+ matching device capabilities & custom MCP when searching)
-        if (this.store.hasPartialError) {
+        if (this.store.connectionsError || (this.selectedCategory === 'all' && this.store.devicesError)) {
           ListItem() { this.partialErrorRow() }
         }
-        if (this.filteredConnections().length > 0
-          || (this.searchQuery.trim().length > 0 && this.shouldShowAddCustomMcp())) {
-          ListItem() { this.sectionLabel($r('app.string.connect_apps_cat_connectors')) }
-          ForEach(this.filteredConnections(), (item: XopcCapabilityItem): void => {
-            ListItem() { this.capabilityRow(item) }
-          }, (item: XopcCapabilityItem): string => 'all-conn:' + item.id + ':' + item.group + ':' + (item.status ?? '') + ':' + (item.iconUrl ?? '').slice(-48))
-          if (this.searchQuery.trim().length > 0 && this.shouldShowAddCustomMcp()) {
-            ListItem() { this.addCustomMcpRow() }
+        if (this.myApps().length > 0) {
+          ListItem() {
+            Row() {
+              Text($r('app.string.connect_apps_mine')).fontSize(12.5).fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.secondary).padding({ left: 4, top: 12, bottom: 4 })
+              if (this.myApps().length > 4) {
+                Blank()
+                Button($r('app.string.connect_apps_view_all')).fontSize(13).height(36)
+                  .fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+                  .onClick((): void => { this.showMyApps(true); })
+              }
+            }.width('100%')
+          }
+          ListItem() {
+            Scroll() {
+              Row({ space: 8 }) {
+                ForEach(this.myApps(), (item: XopcCapabilityItem): void => {
+                  this.appTile(item)
+                }, (item: XopcCapabilityItem): string => JSON.stringify(item))
+              }
+            }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
           }
         }
-        if (this.searchQuery.trim().length > 0 && this.filteredDeviceCapabilities().length > 0) {
+        if (this.availableApps().length > 0) {
+          ListItem() { this.sectionLabel($r('app.string.connect_apps_add_apps')) }
+          ForEach(this.availableApps(), (item: XopcCapabilityItem): void => {
+            ListItem() { this.capabilityRow(item) }
+          }, (item: XopcCapabilityItem): string => JSON.stringify(item))
+        }
+        if (this.selectedCategory === 'all' && this.searchQuery.trim().length > 0 && this.filteredDeviceCapabilities().length > 0) {
           ListItem() { this.sectionLabel($r('app.string.connect_apps_cat_device')) }
           ForEach(this.filteredDeviceCapabilities(), (cap: XopcReportedCapability): void => {
             ListItem() { this.deviceCapabilityRow(cap) }
           }, (cap: XopcReportedCapability): string => 'all-dev:' + cap.name + ':' + cap.allowed)
         }
-        if (this.filteredConnections().length === 0
+        if (!this.store.connectionsError && !(this.selectedCategory === 'all' && this.store.devicesError)
+          && this.filteredConnections().length === 0
           && (this.searchQuery.trim().length === 0
-            || (this.filteredDeviceCapabilities().length === 0 && !this.shouldShowAddCustomMcp()))) {
-          if (this.store.hasPartialError && this.searchQuery.trim().length === 0) {
-            ListItem() {
-              XopcErrorState({
-                error: 'LOAD_FAILED',
-                context: 'collection',
-                compact: true,
-                actionLabel: $r('app.string.capability_retry'),
-                onAction: (): void => { void this.store.load(true); },
-              })
-            }
-          } else {
-            ListItem() {
-              XopcEmptyHint({
-                message: this.searchQuery.trim().length > 0
-                  ? $r('app.string.capability_no_matches')
-                  : $r('app.string.capability_empty'),
-                actionLabel: this.searchQuery.trim().length > 0 ? $r('app.string.capability_clear') : '',
-                centered: true,
-                onAction: (): void => { this.searchQuery = ''; },
-              })
-            }
+            || this.selectedCategory !== 'all' || this.filteredDeviceCapabilities().length === 0)) {
+          ListItem() {
+            XopcEmptyHint({
+              message: this.searchQuery.trim().length > 0
+                ? $r('app.string.capability_no_matches')
+                : $r('app.string.capability_empty'),
+              actionLabel: this.searchQuery.trim().length > 0 ? $r('app.string.capability_clear') : '',
+              centered: true,
+              onAction: (): void => { this.searchQuery = ''; },
+            })
           }
         }
       }
@@ -521,11 +545,10 @@ export struct XopcConnectAppsSheet {
           })
         }
       } else {
-        if (this.store.hasPartialError) {
+        if (this.store.connectionsError || (!this.scopedList && this.store.devicesError)) {
           ListItem() { this.partialErrorRow() }
         }
         if (this.filteredConnectedConnectors().length > 0) {
-          ListItem() { this.sectionLabel($r('app.string.connect_apps_section_external')) }
           ForEach(this.filteredConnectedConnectors(), (item: XopcCapabilityItem): void => {
             ListItem() { this.capabilityRow(item) }
           }, (item: XopcCapabilityItem): string => 'inst-conn:' + item.id + ':' + item.group + ':' + (item.status ?? '') + ':' + (item.iconUrl ?? '').slice(-48))
@@ -538,7 +561,8 @@ export struct XopcConnectAppsSheet {
           }, (cap: XopcReportedCapability): string => 'inst-dev:' + cap.name + ':' + cap.allowed)
         }
 
-        if (this.filteredConnectedConnectors().length === 0
+        if (!this.store.connectionsError && (this.scopedList || !this.store.devicesError)
+          && this.filteredConnectedConnectors().length === 0
           && this.filteredEnabledDeviceCapabilities().length === 0) {
           ListItem() {
             XopcEmptyHint({
@@ -557,49 +581,69 @@ export struct XopcConnectAppsSheet {
   }
 
   @Builder
+  activeSearchChip() {
+    if (!this.searchOpen && this.searchQuery.trim().length > 0) {
+      Row() {
+        XopcActiveSearchChip({
+          query: this.searchQuery.trim(),
+          chipId: 'connect-apps-active-search-chip',
+          clearId: 'connect-apps-active-search-clear',
+          onEdit: (): void => { this.searchOpen = true; },
+          onClear: (): void => { this.searchQuery = ''; },
+        })
+      }.width('100%').padding({ left: 16, right: 16 })
+    }
+  }
+
+  @Builder
+  createAction() {
+    Row() {
+      XopcDockCreateButton({
+        label: $r('app.string.connect_apps_create'),
+        accessibleLabel: $r('app.string.connect_apps_create'),
+        onCreate: (): void => { this.openCustomMcpSetup(); },
+      }).id('connect-apps-add-mcp')
+    }.height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(4)
+      .borderRadius(ROOT_DOCK_CONTROL_HEIGHT_VP / 2).backgroundColor(this.colors.panel)
+  }
+
+  @Builder
   bottomSearchBar() {
-    Column() {
-      Row({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.magnifyingglass'))
-          .fontSize(16).fontColor([this.colors.secondary]).accessibilityLevel('no')
-        TextInput({
-          text: this.searchQuery,
-          placeholder: $r('app.string.connect_apps_search_placeholder'),
-        }).id('connect-apps-search-input').layoutWeight(1).height(40).padding({ left: 2, right: 2 })
-          .backgroundColor(Color.Transparent).fontSize(14.5)
-          .fontColor(this.colors.foreground).placeholderColor(this.colors.tertiary)
-          .enterKeyType(EnterKeyType.Search)
-          .onChange((value: string): void => { this.searchQuery = value; })
-          .onSubmit((): void => { this.getUIContext().getFocusController().clearFocus(); })
-        if (this.searchQuery.length > 0) {
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
-              .fontSize(16).fontColor([this.colors.tertiary]).accessibilityLevel('no')
-          }.id('connect-apps-search-clear').width(28).height(28).padding(0).backgroundColor(Color.Transparent)
-            .accessibilityText($r('app.string.capability_clear'))
-            .onClick((): void => { this.searchQuery = ''; })
-        }
-      }.width('100%').height(44).padding({ left: 14, right: 10 })
-        .backgroundColor(this.colors.input).borderRadius(22).alignItems(VerticalAlign.Center)
-    }.width('100%').backgroundColor(this.colors.surface)
-      .padding({
-        left: 16,
-        right: 16,
-        top: 8,
-        bottom: this.layout.keyboardVisible
-          ? 8
-          : Math.max(12, this.getUIContext().px2vp(this.layout.systemBottomInsetPx) + 6),
-      })
+    XopcBottomActionSearchBar({
+      searchLabel: $r('app.string.connect_apps_search_placeholder'),
+      expanded: this.searchOpen,
+      query: this.searchQuery,
+      bottomInset: this.layout.keyboardVisible ? 0 : this.getUIContext().px2vp(this.layout.systemBottomInsetPx),
+      searchButtonId: 'connect-apps-open-search',
+      inputId: 'connect-apps-search-input',
+      closeButtonId: 'connect-apps-search-clear',
+      onOpen: (): void => { this.searchOpen = true; },
+      onChange: (text: string): void => {
+        this.searchQuery = text;
+        if (this.activeView === 'discover') this.listScroller.scrollToIndex(0);
+      },
+      onSubmit: (): void => {
+        this.getUIContext().getFocusController().clearFocus();
+        this.searchOpen = false;
+      },
+      onCollapse: (): void => { this.searchOpen = false; },
+      onClose: (): void => { this.searchOpen = false; this.searchQuery = ''; },
+      actions: (): void => { this.createAction(); },
+    })
   }
 
   build() {
     Column() {
       if (this.activeView === 'installed') {
         this.installedHeader()
-        this.installedList()
       } else {
         this.discoverHeader()
-        this.categoryChips()
+      }
+      this.categoryChips()
+      this.activeSearchChip()
+      if (this.activeView === 'installed') {
+        this.installedList()
+      } else {
         this.discoverList()
       }
       this.bottomSearchBar()

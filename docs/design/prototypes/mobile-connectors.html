@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'; form-action 'none'">
+<title>XOPC · 移动端连接器配置</title>
+<style>
+*{box-sizing:border-box}
+:root{--blue:#245fe8;--soft:#edf3ff;--ink:#151e30;--muted:#637086;--line:#e4e8ef;--bg:#f4f6f9}
+body{margin:0;color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:radial-gradient(#dce1ea .85px,transparent 1px) 0 0/18px 18px,#eff2f7}
+main,.flex,button,header,.row,.logo,.search,.tabs,.top,footer{display:flex;align-items:center;gap:10px}
+main{min-height:100dvh;justify-content:center;gap:clamp(42px,7vw,124px);padding:24px}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;justify-content:center;font-weight:550;padding:0;transition:.16s}
+button:hover{filter:brightness(.96);color:var(--blue)}
+button:active{transform:scale(.98)}
+svg{width:19px;height:19px;flex:none;stroke-width:1.8}
+.phone{width:400px;height:clamp(670px,calc(100dvh - 58px),850px);border-radius:52px;background:#fff;box-shadow:0 0 0 2px #67707e,0 24px 55px #23365630,0 6px 12px #10233b26;border:8px solid #131518;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.top{padding:13px 25px 12px;font-size:14px;font-weight:650;justify-content:space-between}
+.top:after{content:"";background:#101112;border-radius:24px;width:106px;height:29px;position:absolute;left:50%;transform:translateX(-50%)}
+.top .flex{gap:4px}.top svg:last-child{width:23px;height:23px}
+#screen{display:flex;flex:1;flex-direction:column;min-height:0}
+.home{background:#16191d;width:124px;height:5px;margin:9px auto;border-radius:10px;flex:none}
+header{padding:8px 16px;justify-content:space-between;position:relative;min-height:58px}
+header b{position:absolute;left:50%;transform:translateX(-50%);font-size:17px;white-space:nowrap}
+.circle,.pill,.chip{background:var(--bg);border-radius:30px;font-size:13px;height:36px;padding:0 13px}
+.circle{width:36px;padding:0}
+.search{background:var(--bg);border-radius:14px;margin:8px 17px 12px;padding:0 12px;color:var(--muted)}
+.search input{border:0;box-shadow:none;background:none;padding:11px 0;color:var(--ink)}
+.tabs{padding:0 17px 12px;border-bottom:1px solid #eef1f6;gap:7px}
+.chip{font-size:14px;padding:0 17px;color:#556075}
+.chip.active,.chip.active:hover{background:var(--ink);color:white}
+.scroll{flex:1;overflow:auto;padding:0 18px 20px;scrollbar-width:thin;scrollbar-color:#dce2eb transparent;overscroll-behavior:contain;animation:in .2s}
+@keyframes in{from{opacity:.55;transform:translateY(5px)}}
+.row{width:100%;text-align:left;min-height:76px;padding:12px 0;border-bottom:1px solid #edf0f4;gap:12px;justify-content:start}
+.row:hover{background:#f9fbff}
+.logo{width:44px;height:44px;border:1px solid var(--line);border-radius:14px;justify-content:center;background:white;color:var(--blue);flex:none}
+.logo img{width:29px;height:29px}.logo svg{width:24px;height:24px}
+.grow{flex:1;min-width:0;overflow-wrap:anywhere}
+small,p,.hint{color:var(--muted);font-size:13px;font-weight:400;display:block}
+small{margin-top:3px;line-height:1.45}
+.row small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.badge{border-radius:20px;background:var(--soft);color:var(--blue);padding:7px 14px;font-size:13px;min-width:66px;text-align:center}
+.good{color:#10785c;background:#ebf8f2}.warn{color:#a35a0b;background:#fff4df}
+h4{font-size:13px;color:var(--muted);margin:17px 0 3px}
+h2{font-size:21px;line-height:1.3;margin:0;overflow-wrap:anywhere}
+.hero{margin:16px 0 22px;gap:14px}.hero .logo{height:58px;width:58px;border-radius:17px}.hero img{width:37px;height:37px}
+.box,details,.notice{border-radius:16px;padding:15px;background:var(--bg);margin:14px 0;font-size:14px;overflow-wrap:anywhere}
+.notice{background:var(--soft);color:#244d98;line-height:1.65}
+details{background:white;border:1px solid var(--line)}summary{cursor:pointer;font-weight:550}
+label{display:block;font-size:14px;font-weight:550;margin:16px 0}
+input,textarea,select{width:100%;min-width:0;border:1px solid #dce2ea;background:white;padding:12px;border-radius:12px;outline-color:var(--blue);font-weight:400}
+label>input,label>textarea,label>select{margin-top:7px}
+textarea{resize:vertical;min-height:92px}
+input[type=checkbox]{appearance:none;background:#ccd3dd;border:none;width:46px;height:28px;padding:3px;cursor:pointer;margin:0;flex:none;border-radius:20px}
+input[type=checkbox]:checked{background:var(--blue)}
+input[type=checkbox]:before{content:'';display:block;background:white;width:22px;height:22px;border-radius:50%;transition:.2s}
+input[type=checkbox]:checked:before{transform:translateX(18px)}
+footer{padding:12px 18px 4px;border-top:1px solid var(--line);flex-direction:column;gap:3px}
+.primary,.link,.secondary{min-height:44px;width:100%;color:var(--blue);border-radius:14px;font-size:14px}
+.primary,.primary:hover{background:var(--blue);color:white;min-height:49px;font-size:16px}
+.secondary{background:var(--soft);margin:10px 0}.red,.red:hover{color:#bc3840}
+#error:empty{display:none}#error{background:#fff1ee;color:#ab3326;padding:12px 18px;font-size:13px}
+aside{width:408px;max-width:100%}
+.brand{font-size:13px;letter-spacing:2px;font-weight:700;color:#445470}
+.brand span{background:var(--ink);color:white;display:grid;place-items:center;border-radius:10px;width:33px;height:33px}
+h1{font-size:36px;letter-spacing:-1px;margin:18px 0 3px}
+aside p{margin:5px 0 20px;font-size:14px}
+.board{background:#ffffffed;border:1px solid white;border-radius:24px;box-shadow:0 8px 28px #2035580c;overflow:hidden}
+.nav{border-bottom:1px solid var(--line);padding:0 20px;gap:23px}
+.nav button{height:54px;border-bottom:2px solid transparent;color:var(--muted);font-size:14px}
+.nav .active{border-color:var(--blue);color:var(--blue)}
+#controls{padding:10px;max-height:min(482px,55vh);overflow:auto}
+.scene{width:100%;justify-content:start;text-align:left;padding:11px 12px;border-radius:14px;gap:13px;font-size:14px}
+.scene .logo{border:none;background:#f1f4f8;color:#475875;width:39px;height:39px;border-radius:12px}
+.scene .logo svg{width:20px;height:20px}
+.scene.active,.scene:hover{background:var(--soft);color:var(--blue)}
+.scene.active .logo{background:var(--blue);color:white}
+.scene>svg{color:#94a2b5;width:16px}
+.scene small{font-size:12px;margin-top:1px}
+#trace{margin:14px 4px 0;font-size:13px;color:#54637a}
+#trace svg{color:var(--blue)}
+article{padding:0 12px 10px;font-size:14px;line-height:1.75;overflow-wrap:anywhere}
+article p{font-size:13px;margin:6px 0 14px}
+code{font-size:12px;color:#2856a2;overflow-wrap:anywhere}
+a{color:var(--blue)}
+.center{text-align:center;padding:40px 8px 14px}.center .logo{margin:0 auto 20px}
+.bubble{background:var(--soft);border-radius:18px 18px 4px 18px;margin:20px 0 25px auto;padding:14px;max-width:85%}
+@media(max-width:880px){main{gap:28px;padding:18px}aside{width:340px}.phone{width:375px}.nav{gap:13px}}
+.return{display:none}@media(max-width:760px){aside{display:none}body.guide aside{display:block}body.guide .phone{display:none}.return{display:flex;float:right;color:var(--blue);min-height:36px}main{display:block;padding:0}.phone{height:100dvh;width:100%;border:0;border-radius:0;box-shadow:none;min-height:440px}aside{width:100%;padding:24px 16px}.top:after{display:none}.home{display:none}footer{padding-bottom:16px}.top{padding:8px 18px}.top .flex{display:none}.top:before{content:"XOPC · 离线演示"}.top{font-size:0}.top:before,.top button{font-size:12px;color:var(--blue)}#controls{max-height:none}}
+@media(min-width:761px){.top button{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+<main>
+<section class="phone"><div class="top">9:41<div class="flex" id="signals"></div><button onclick="document.body.classList.add('guide')">切换场景</button></div><div id="screen"></div><div class="home"></div></section>
+<aside><button class="return" onclick="hideGuide()">返回原型 ×</button>
+<div class="brand flex"><span id="brand"></span>XOPC　/　MOBILE</div>
+<h1>移动端连接器配置</h1>
+<p>直接操作手机，或选择下方场景。离线模拟，请勿输入真实凭据。</p>
+<div class="board"><div class="nav flex" id="nav"></div><div id="controls"></div></div>
+<div class="flex" id="trace" aria-live="polite"></div>
+</aside>
+</main>
+<script>
+const icons={"Signal":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-signal\" aria-hidden=\"true\"><path d=\"M2 20h.01\"></path><path d=\"M7 20v-4\"></path><path d=\"M12 20v-8\"></path><path d=\"M17 20V8\"></path><path d=\"M22 4v16\"></path></svg>","Wifi":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-wifi\" aria-hidden=\"true\"><path d=\"M12 20h.01\"></path><path d=\"M2 8.82a15 15 0 0 1 20 0\"></path><path d=\"M5 12.859a10 10 0 0 1 14 0\"></path><path d=\"M8.5 16.429a5 5 0 0 1 7 0\"></path></svg>","BatteryFull":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-battery-full\" aria-hidden=\"true\"><path d=\"M10 10v4\"></path><path d=\"M14 10v4\"></path><path d=\"M22 14v-4\"></path><path d=\"M6 10v4\"></path><rect x=\"2\" y=\"6\" width=\"16\" height=\"12\" rx=\"2\"></rect></svg>","Cable":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-cable\" aria-hidden=\"true\"><path d=\"M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z\"></path><path d=\"M17 21v-2\"></path><path d=\"M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10\"></path><path d=\"M21 21v-2\"></path><path d=\"M3 5V3\"></path><path d=\"M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z\"></path><path d=\"M7 5V3\"></path></svg>","LayoutGrid":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-layout-grid\" aria-hidden=\"true\"><rect width=\"7\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\"></rect><rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\"></rect><rect width=\"7\" height=\"7\" x=\"14\" y=\"14\" rx=\"1\"></rect><rect width=\"7\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\"></rect></svg>","Globe":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-globe\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"></circle><path d=\"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20\"></path><path d=\"M2 12h20\"></path></svg>","KeyRound":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-key-round\" aria-hidden=\"true\"><path d=\"M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z\"></path><circle cx=\"16.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"></circle></svg>","FolderOpen":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-folder-open\" aria-hidden=\"true\"><path d=\"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2\"></path></svg>","MessageCircle":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-message-circle\" aria-hidden=\"true\"><path d=\"M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719\"></path></svg>","CalendarDays":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-calendar-days\" aria-hidden=\"true\"><path d=\"M8 2v4\"></path><path d=\"M16 2v4\"></path><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"></rect><path d=\"M3 10h18\"></path><path d=\"M8 14h.01\"></path><path d=\"M12 14h.01\"></path><path d=\"M16 14h.01\"></path><path d=\"M8 18h.01\"></path><path d=\"M12 18h.01\"></path><path d=\"M16 18h.01\"></path></svg>","Contact":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-contact\" aria-hidden=\"true\"><path d=\"M16 2v2\"></path><path d=\"M7 22v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2\"></path><path d=\"M8 2v2\"></path><circle cx=\"12\" cy=\"11\" r=\"3\"></circle><rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"></rect></svg>","Plus":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-plus\" aria-hidden=\"true\"><path d=\"M5 12h14\"></path><path d=\"M12 5v14\"></path></svg>","Activity":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-activity\" aria-hidden=\"true\"><path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\"></path></svg>","ChevronLeft":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-chevron-left\" aria-hidden=\"true\"><path d=\"m15 18-6-6 6-6\"></path></svg>","Search":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-search\" aria-hidden=\"true\"><path d=\"m21 21-4.34-4.34\"></path><circle cx=\"11\" cy=\"11\" r=\"8\"></circle></svg>","ChevronRight":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-chevron-right\" aria-hidden=\"true\"><path d=\"m9 18 6-6-6-6\"></path></svg>","X":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-x\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"></path><path d=\"m6 6 12 12\"></path></svg>","RotateCcw":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-rotate-ccw\" aria-hidden=\"true\"><path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"></path><path d=\"M3 3v5h5\"></path></svg>","Monitor":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-monitor\" aria-hidden=\"true\"><rect width=\"20\" height=\"14\" x=\"2\" y=\"3\" rx=\"2\"></rect><line x1=\"8\" x2=\"16\" y1=\"21\" y2=\"21\"></line><line x1=\"12\" x2=\"12\" y1=\"17\" y2=\"21\"></line></svg>","Power":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-power\" aria-hidden=\"true\"><path d=\"M12 2v10\"></path><path d=\"M18.4 6.6a9 9 0 1 1-12.77.04\"></path></svg>","Timer":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-timer\" aria-hidden=\"true\"><line x1=\"10\" x2=\"14\" y1=\"2\" y2=\"2\"></line><line x1=\"12\" x2=\"15\" y1=\"14\" y2=\"11\"></line><circle cx=\"12\" cy=\"14\" r=\"8\"></circle></svg>","CloudOff":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-cloud-off\" aria-hidden=\"true\"><path d=\"M10.94 5.274A7 7 0 0 1 15.71 10h1.79a4.5 4.5 0 0 1 4.222 6.057\"></path><path d=\"M18.796 18.81A4.5 4.5 0 0 1 17.5 19H9A7 7 0 0 1 5.79 5.78\"></path><path d=\"m2 2 20 20\"></path></svg>","LockKeyhole":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-lock-keyhole\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"16\" r=\"1\"></circle><rect x=\"3\" y=\"10\" width=\"18\" height=\"12\" rx=\"2\"></rect><path d=\"M7 10V7a5 5 0 0 1 10 0v3\"></path></svg>","Unplug":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-unplug\" aria-hidden=\"true\"><path d=\"m19 5 3-3\"></path><path d=\"m2 22 3-3\"></path><path d=\"M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z\"></path><path d=\"M7.5 13.5 10 11\"></path><path d=\"M10.5 16.5 13 14\"></path><path d=\"m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z\"></path></svg>","Terminal":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-terminal\" aria-hidden=\"true\"><path d=\"M12 19h8\"></path><path d=\"m4 17 6-6-6-6\"></path></svg>"}, logos={"gmail":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxOTIgMTkyIiBmaWxsPSJub25lIj48cGF0aCBmaWxsPSJ1cmwoI2EpIiBkPSJNMTQ2IDQ0aDM4djExMGMwIDYuNjI3LTUuMzczIDEyLTEyIDEyaC0yMGE2IDYgMCAwIDEtNi02eiIvPjxwYXRoIGZpbGw9IiNmYzQxM2QiIGQ9Ik00NiA0NEg4djExMGMwIDYuNjI3IDUuMzczIDEyIDEyIDEyaDIwYTYgNiAwIDAgMCA2LTZ6Ii8+PHBhdGggZmlsbD0idXJsKCNiKSIgZD0iTTM5LjIyNiAzMC40NTZjLTguMDMzLTYuNzUyLTIwLjAxOC01LjcxNC0yNi43NyAyLjMxOS02Ljc1MiA4LjAzMi01LjcxNCAyMC4wMTcgMi4zMTkgMjYuNzdsNzYuMDc4IDYzLjk0OWE4IDggMCAwIDAgMTAuMjk1IDBsNzYuMDc4LTYzLjk1YzguMDMyLTYuNzUyIDkuMDctMTguNzM3IDIuMzE4LTI2Ljc3LTYuNzUyLTguMDMyLTE4LjczNy05LjA3LTI2Ljc2OS0yLjMxOEw5NiA3OC4xOHoiLz48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImEiIHgxPSIxNjUiIHgyPSIxNjUiIHkxPSI0NCIgeTI9IjE2NiIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPjxzdG9wIHN0b3AtY29sb3I9IiM2MGQ2NzMiLz48c3RvcCBvZmZzZXQ9Ii4xNyIgc3RvcC1jb2xvcj0iIzQyYzg2OCIvPjxzdG9wIG9mZnNldD0iLjM5IiBzdG9wLWNvbG9yPSIjMGViYzVmIi8+PHN0b3Agb2Zmc2V0PSIuNjIiIHN0b3AtY29sb3I9IiMwMGE5YmIiLz48c3RvcCBvZmZzZXQ9Ii44NiIgc3RvcC1jb2xvcj0iIzNjOTBmZiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzMxODZmZiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJiIiB4MT0iOCIgeDI9IjE4NCIgeTE9IjQ2LjEzIiB5Mj0iNDYuMTMiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj48c3RvcCBvZmZzZXQ9Ii4wOCIgc3RvcC1jb2xvcj0iI2ZmNjNhMCIvPjxzdG9wIG9mZnNldD0iLjMiIHN0b3AtY29sb3I9IiNmYzQxM2QiLz48c3RvcCBvZmZzZXQ9Ii41IiBzdG9wLWNvbG9yPSIjZmM0MTNkIi8+PHN0b3Agb2Zmc2V0PSIuNjUiIHN0b3AtY29sb3I9IiNmYzQxM2QiLz48c3RvcCBvZmZzZXQ9Ii43MiIgc3RvcC1jb2xvcj0iI2ZjNWMzMCIvPjxzdG9wIG9mZnNldD0iLjg2IiBzdG9wLWNvbG9yPSIjZmViMTBjIi8+PHN0b3Agb2Zmc2V0PSIuOTEiIHN0b3AtY29sb3I9IiNmZWM3MDAiLz48c3RvcCBvZmZzZXQ9Ii45NiIgc3RvcC1jb2xvcj0iI2ZmZGIwZiIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjwvc3ZnPg==","notion":"data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgMzIgMzIiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGZpbGwtcnVsZT0iZXZlbm9kZCIgY2xpcC1ydWxlPSJldmVub2RkIiBkPSJNNS43MTYgMjkuMjE3OEwyLjI3NjY0IDI0LjkzMzFDMS40NDkxMyAyMy45MDIzIDEgMjIuNjM0NiAxIDIxLjMyOTlWNS44MTQ5OUMxIDMuODYwNjQgMi41NjM1OSAyLjIzODk3IDQuNTgwNzEgMi4xMDEyNUwyMC41MzIxIDEuMDEyMThDMjEuNjkxIDAuOTMzMDYyIDIyLjg0MjggMS4yNDEwOSAyMy43OTQ4IDEuODg0N0wyOS4zOTkyIDUuNjczOTFDMzAuNDAyNSA2LjM1MjE5IDMxIDcuNDYwOTkgMzEgOC42NDQyNlYyNi4yODMyQzMxIDI4LjE5NTggMjkuNDYyNiAyOS43NzkzIDI3LjQ4NzYgMjkuOTAwOUw5Ljc4MzMzIDMwLjk5MDdDOC4yMDczMyAzMS4wODc3IDYuNjgzOTkgMzAuNDIzNyA1LjcxNiAyOS4yMTc4WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTExLjI0ODEgMTMuNTc4N1YxMy4zNzU2QzExLjI0ODEgMTIuODYwNyAxMS42NjA1IDEyLjQzMzcgMTIuMTkyIDEyLjM5ODJMMTYuMDYzMyAxMi4xMzk3TDIxLjQxNyAyMC4wMjM1VjEzLjEwNDFMMjAuMDM5IDEyLjkyMDRWMTIuODI0QzIwLjAzOSAxMi4zMDMgMjAuNDYwOCAxMS44NzMyIDIwLjk5OTEgMTEuODQ1NkwyNC41MjE2IDExLjY2NTJWMTIuMTcyMUMyNC41MjE2IDEyLjQxIDI0LjM0NDYgMTIuNjEzNiAyNC4xMDIxIDEyLjY1NDZMMjMuMjU0NCAxMi43OThWMjQuMDAzN0wyMi4xOTA2IDI0LjM2OTVDMjEuMzAxOCAyNC42NzUyIDIwLjMxMjQgMjQuMzQ4IDE5LjgwMzYgMjMuNTgwM0wxNC42MDYxIDE1LjczNzJWMjMuMjIzTDE2LjIwNTggMjMuNTI5MUwxNi4xODM2IDIzLjY3NzVDMTYuMTEzNyAyNC4xNDIzIDE1LjcxMjQgMjQuNDkzOSAxNS4yMjcgMjQuNTE1NUwxMS4yNDgxIDI0LjY5MjZDMTEuMTk1NSAyNC4xOTI3IDExLjU3MDEgMjMuNzQ1NiAxMi4wODY5IDIzLjY5MTNMMTIuNjEwMyAyMy42MzYzVjEzLjY1NTJMMTEuMjQ4MSAxMy41Nzg3WiIgZmlsbD0iIzAwMDAwMCIvPgo8cGF0aCBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGNsaXAtcnVsZT0iZXZlbm9kZCIgZD0iTTIwLjY3NDkgMi45NjY3OEw0LjcyMzQ3IDQuMDU1ODVDMy43Njc5OSA0LjEyMTA5IDMuMDI3MzQgNC44ODkyNSAzLjAyNzM0IDUuODE0OTlWMjEuMzI5OUMzLjAyNzM0IDIyLjE5OTcgMy4zMjY3NiAyMy4wNDQ4IDMuODc4NDMgMjMuNzMyMUw3LjMxNzggMjguMDE2N0M3Ljg3Mzg4IDI4LjcwOTQgOC43NDg5OSAyOS4wOTA5IDkuNjU0MzUgMjkuMDM1MkwyNy4zNTg2IDI3Ljk0NTRDMjguMjY2IDI3Ljg4OTUgMjguOTcyNCAyNy4xNjE5IDI4Ljk3MjQgMjYuMjgzMlY4LjY0NDI2QzI4Ljk3MjQgOC4xMDA1OSAyOC42OTc5IDcuNTkxMTUgMjguMjM2OSA3LjI3OTUxTDIyLjYzMjUgMy40OTAyOUMyMi4wNjEzIDMuMTA0MTMgMjEuMzcwMiAyLjkxOTMxIDIwLjY3NDkgMi45NjY3OFpNNS41MTQ0NyA2LjA1N0M1LjI5MjYxIDUuODkyNzQgNS4zOTgyIDUuNTUwNTUgNS42NzY5IDUuNTMwNTZMMjAuNzgyMiA0LjQ0NzExQzIxLjI2MzUgNC40MTI1OSAyMS43NDE3IDQuNTQ1MTIgMjIuMTMwOSA0LjgyMDg4TDI1LjE2MTcgNi45NjgxM0MyNS4yNzY3IDcuMDQ5NjUgMjUuMjIyOCA3LjIyNTYzIDI1LjA4MDMgNy4yMzMzOEw5LjA4Mzg3IDguMTAzMzZDOC41OTk3NyA4LjEyOTY5IDguMTIxOTMgNy45ODc0NyA3LjczNzAxIDcuNzAyNUw1LjUxNDQ3IDYuMDU3Wk04LjMzMzU3IDEwLjgzMDdDOC4zMzM1NyAxMC4zMTEgOC43NTM0MSA5Ljg4MTc3IDkuMjkwMjcgOS44NTI1M0wyNi4yMDMgOC45MzE0NUMyNi43MjYzIDguOTAyOTYgMjcuMTY2NyA5LjMwNTM0IDI3LjE2NjcgOS44MTE4MlYyNS4wODUzQzI3LjE2NjcgMjUuNjA0IDI2Ljc0ODQgMjYuMDMyOCAyNi4yMTI2IDI2LjA2MzNMOS40MDY4OCAyNy4wMTk1QzguODI0NiAyNy4wNTI3IDguMzMzNTcgMjYuNjA1MiA4LjMzMzU3IDI2LjA0MTVWMTAuODMwN1oiIGZpbGw9IiMwMDAwMDAiLz4KPC9zdmc+Cg==","github":"data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCIgdmlld0JveD0iMCAwIDEyOCAxMjgiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxnIGNsaXAtcGF0aD0idXJsKCNjbGlwMF8wXzQ4KSI+CjxwYXRoIGZpbGwtcnVsZT0iZXZlbm9kZCIgY2xpcC1ydWxlPSJldmVub2RkIiBkPSJNNjMuODA5MyAxLjMwNjEyQzI4LjUyNDQgMS4zMDYxMiAwIDMwLjA0MDggMCA2NS41ODk1QzAgOTQuMDA1NSAxOC4yNzY2IDExOC4wNTkgNDMuNjMxIDEyNi41NzJDNDYuODAxIDEyNy4yMTIgNDcuOTYyMSAxMjUuMTg5IDQ3Ljk2MjEgMTIzLjQ4N0M0Ny45NjIxIDEyMS45OTcgNDcuODU3NiAxMTYuODg5IDQ3Ljg1NzYgMTExLjU2NkMzMC4xMDc0IDExNS4zOTkgMjYuNDExMSAxMDMuOTAzIDI2LjQxMTEgMTAzLjkwM0MyMy41NTg1IDk2LjQ1MzIgMTkuMzMxOSA5NC41Mzg0IDE5LjMzMTkgOTQuNTM4NEMxMy41MjIzIDkwLjYwMDUgMTkuNzU1MSA5MC42MDA1IDE5Ljc1NTEgOTAuNjAwNUMyNi4xOTk1IDkxLjAyNjMgMjkuNTgxMSA5Ny4xOTkgMjkuNTgxMSA5Ny4xOTlDMzUuMjg0OSAxMDYuOTkgNDQuNDc2MSAxMDQuMjIzIDQ4LjE3MzcgMTAyLjUyQzQ4LjcwMTQgOTguMzY5MyA1MC4zOTI4IDk1LjQ5NTggNTIuMTg4NyA5My44OTk3QzM4LjAzMTcgOTIuNDA5NSAyMy4xMzY3IDg2Ljg3NTQgMjMuMTM2NyA2Mi4xODMyQzIzLjEzNjcgNTUuMTU4OSAyNS42NzA1IDQ5LjQxMTkgMjkuNjg1NiA0NC45NDI0QzI5LjA1MjEgNDMuMzQ2MyAyNi44MzMgMzYuNzQ2NCAzMC4zMjAzIDI3LjkxMzFDMzAuMzIwMyAyNy45MTMxIDM1LjcwODEgMjYuMjEgNDcuODU2MyAzNC41MTE3QzUzLjA1NzQgMzMuMTA0NSA1OC40MjEyIDMyLjM4ODcgNjMuODA5MyAzMi4zODI3QzY5LjE5NzEgMzIuMzgyNyA3NC42ODkzIDMzLjEyODUgNzkuNzYxIDM0LjUxMTdDOTEuOTEwNSAyNi4yMSA5Ny4yOTgzIDI3LjkxMzEgOTcuMjk4MyAyNy45MTMxQzEwMC43ODYgMzYuNzQ2NCA5OC41NjUyIDQzLjM0NjMgOTcuOTMxOCA0NC45NDI0QzEwMi4wNTMgNDkuNDExOSAxMDQuNDgyIDU1LjE1ODkgMTA0LjQ4MiA2Mi4xODMyQzEwNC40ODIgODYuODc1NCA4OS41ODY5IDkyLjMwMjQgNzUuMzI0MSA5My44OTk3Qzc3LjY0OSA5NS45MjE2IDc5LjY1NTIgOTkuNzUyNSA3OS42NTUyIDEwNS44MTlDNzkuNjU1MiAxMTQuNDQgNzkuNTUwNyAxMjEuMzU4IDc5LjU1MDcgMTIzLjQ4NkM3OS41NTA3IDEyNS4xODkgODAuNzEzMiAxMjcuMjEyIDgzLjg4MTggMTI2LjU3NEMxMDkuMjM2IDExOC4wNTggMTI3LjUxMyA5NC4wMDU1IDEyNy41MTMgNjUuNTg5NUMxMjcuNjE3IDMwLjA0MDggOTguOTg4NCAxLjMwNjEyIDYzLjgwOTMgMS4zMDYxMloiIGZpbGw9IiMyNDI5MkYiLz4KPC9nPgo8ZGVmcz4KPGNsaXBQYXRoIGlkPSJjbGlwMF8wXzQ4Ij4KPHJlY3Qgd2lkdGg9IjEyOCIgaGVpZ2h0PSIxMjUuMzg4IiBmaWxsPSJ3aGl0ZSIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMCAxLjMwNjEyKSIvPgo8L2NsaXBQYXRoPgo8L2RlZnM+Cjwvc3ZnPgo=","google-drive":"data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgODAwIDc0MS4zNjk2IiB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiB4bWxuczpzdmc9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KICA8bWFzayBpZD0iYSIgd2lkdGg9IjE2OCIgaGVpZ2h0PSIxNTQiIHg9IjEyIiB5PSIxOCIgbWFza1VuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICA8cGF0aCBmaWxsPSIjZmZmIiBkPSJNNjMuMDkgMzdjMTQuNjI2LTI1LjMzMyA1MS4xOTMtMjUuMzM0IDY1LjgxOSAwbDQ1LjAzMyA3OGMxNC42MjYgMjUuMzM0LTMuNjU3IDU3LjAwMS0zMi45MSA1Ny4wMDFINTAuOTY3Yy0yOS4yNTMgMC00Ny41MzYtMzEuNjY3LTMyLjkxLTU3LjAwMVoiLz4KICA8L21hc2s+CiAgPGcgbWFzaz0idXJsKCNhKSIgdHJhbnNmb3JtPSJtYXRyaXgoNC44MTQwNTMyLDAsMCw0LjgxNDA1MzIsLTYyLjE0NjcwMSwtODYuNjUyMzU2KSI+CiAgICA8cGF0aCBmaWxsPSJ1cmwoI2IpIiBkPSJNMjA2LjkwNSAxNzIuMDJoLTkxLjg4OGwtMTkuMDE1LTMyLjkzNCA0NS45NDQtNzkuNTc4WiIvPgogICAgPHBhdGggZmlsbD0idXJsKCNjKSIgZD0iTS0xNC45MTkgMTcyLjAwNiA1MC4wNCA1OS40OTR2LjAwMkwzMS4wMzIgOTIuNDIyaDM4LjAyTDExNSAxNzIuMDA0bC0xMjkuOTE4LjAwMVoiLz4KICAgIDxwYXRoIGZpbGw9InVybCgjZCkiIGQ9Ik05Ni4wMDctMjAuMDg1IDE0MS45NTQgNTkuNWwtMTkuMDExIDMyLjkyOEgzMS4wNDhaIi8+CiAgPC9nPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJiIiB4MT0iMTkzLjYiIHgyPSIxMDMuMDkiIHkxPSIxNjUuNiIgeTI9IjExMS4yMSIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9Ii4wOSIgc3RvcC1jb2xvcj0iI2ZmZTkyMSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNmZWM3MDAiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImMiIHgxPSIxMTQuNCIgeDI9IjE1LjUzIiB5MT0iMTgxLjYxIiB5Mj0iMTIxLjgiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIuMTUiIHN0b3AtY29sb3I9IiNhOWE4ZmYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIuMzMiIHN0b3AtY29sb3I9IiM2ZDk3ZmYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIuNDgiIHN0b3AtY29sb3I9IiMzMTg2ZmYiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImQiIHgxPSIxMjguODgiIHgyPSIyOC43IiB5MT0iMzcuODgiIHkyPSI4NC42NCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9Ii41NSIgc3RvcC1jb2xvcj0iIzBlYmM1ZiIvPgogICAgICA8c3RvcCBvZmZzZXQ9Ii44NSIgc3RvcC1jb2xvcj0iIzc4YzlmZiIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+Cjwvc3ZnPg==","linear":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMjgiIGhlaWdodD0iMTI4IiB2aWV3Qm94PSIwIDAgMTYgMTYiIGZpbGw9IiM4Mjk5RkYiPgogIDxwYXRoCiAgICBkPSJNMi4xNDcgOS4zODNjLS4wMjctLjExNC4xMDktLjE4Ni4xOTItLjEwM0w2LjcyIDEzLjY2Yy4wODMuMDgzLjAxMS4yMTktLjEwMy4xOTJhNi4wMTUgNi4wMTUgMCAwIDEtNC40Ny00LjQ3Wk0yIDcuNjI3YS4xMTkuMTE5IDAgMCAwIC4wMzUuMDkxbDYuMjQ3IDYuMjQ3YS4xMTkuMTE5IDAgMCAwIC4wOTEuMDM1Yy4yODUtLjAxOC41NjQtLjA1NS44MzYtLjExMWEuMTE3LjExNyAwIDAgMCAuMDU3LS4xOThMMi4zMSA2LjczNGEuMTE3LjExNyAwIDAgMC0uMTk4LjA1NyA2LjAwNyA2LjAwNyAwIDAgMC0uMTEuODM2Wk0yLjUwNSA1LjU2NWEuMTE5LjExOSAwIDAgMCAuMDI1LjEzMmw3Ljc3MyA3Ljc3M2EuMTE4LjExOCAwIDAgMCAuMTMyLjAyNWMuMjE1LS4wOTYuNDIyLS4yMDMuNjIzLS4zMjJhLjExOC4xMTggMCAwIDAgLjAyMi0uMTg1TDMuMDEyIDQuOTJhLjExOC4xMTggMCAwIDAtLjE4NS4wMjJjLS4xMTkuMi0uMjI2LjQwOC0uMzIyLjYyM1pNMy41MTkgNC4xNjlhLjExOC4xMTggMCAwIDEtLjAwNS0uMTYzIDYuMDA2IDYuMDA2IDAgMSAxIDguNDggOC40OC4xMTguMTE4IDAgMCAxLS4xNjMtLjAwNUwzLjUyIDQuMTY5WiIKICAvPgo8L3N2Zz4K","local-files":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJMb2NhbCBGaWxlcyI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTYiIGZpbGw9IiNGRkY3RTYiLz4KICA8cGF0aCBkPSJNMTAgMjFhNSA1IDAgMCAxIDUtNWgxM2w2IDZoMTVhNSA1IDAgMCAxIDUgNXYxOWE1IDUgMCAwIDEtNSA1SDE1YTUgNSAwIDAgMS01LTVWMjFaIiBmaWxsPSIjRjU5RTBCIi8+CiAgPHBhdGggZD0iTTEwIDI3aDQ0djE5YTUgNSAwIDAgMS01IDVIMTVhNSA1IDAgMCAxLTUtNVYyN1oiIGZpbGw9IiNGQkJGMjQiLz4KICA8cGF0aCBkPSJNMTkgMzdoMjYiIHN0cm9rZT0iIzkyNDAwRSIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIG9wYWNpdHk9Ii42NSIvPgo8L3N2Zz4K","filesystem":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJGaWxlc3lzdGVtIj4KICA8cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNiIgZmlsbD0iI0ZGRjdFNiIvPgogIDxwYXRoIGQ9Ik0xMCAyMWE1IDUgMCAwIDEgNS01aDEzbDYgNmgxNWE1IDUgMCAwIDEgNSA1djE5YTUgNSAwIDAgMS01IDVIMTVhNSA1IDAgMCAxLTUtNVYyMVoiIGZpbGw9IiNGNTlFMEIiLz4KICA8cGF0aCBkPSJNMTAgMjdoNDR2MTlhNSA1IDAgMCAxLTUgNUgxNWE1IDUgMCAwIDEtNS01VjI3WiIgZmlsbD0iI0ZCQkYyNCIvPgogIDxwYXRoIGQ9Ik0xOSAzN2gyNiIgc3Ryb2tlPSIjOTI0MDBFIiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgb3BhY2l0eT0iLjY1Ii8+Cjwvc3ZnPgo=","slack":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMSAyMSIgZmlsbD0ibm9uZSI+CiAgPGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMSAxKSI+CiAgICA8cGF0aCBmaWxsPSIjRTAxRTVBIiBkPSJNNCAxMmEyIDIgMCAxIDEtMi0yaDJ2MnptMSAwYTIgMiAwIDEgMSA0IDB2NWEyIDIgMCAxIDEtNCAwdi01eiIvPgogICAgPHBhdGggZmlsbD0iIzM2QzVGMCIgZD0iTTcgNGEyIDIgMCAxIDEgMi0ydjJIN3ptMCAxYTIgMiAwIDEgMSAwIDRIMmEyIDIgMCAxIDEgMC00aDV6Ii8+CiAgICA8cGF0aCBmaWxsPSIjMkVCNjdEIiBkPSJNMTUgN2EyIDIgMCAxIDEgMiAyaC0yVjd6bS0xIDBhMiAyIDAgMSAxLTQgMFYyYTIgMiAwIDEgMSA0IDB2NXoiLz4KICAgIDxwYXRoIGZpbGw9IiNFQ0IyMkUiIGQ9Ik0xMiAxNWEyIDIgMCAxIDEtMiAydi0yaDJ6bTAtMWEyIDIgMCAxIDEgMC00aDVhMiAyIDAgMSAxIDAgNGgtNXoiLz4KICA8L2c+Cjwvc3ZnPgo="}
+const $=id=>document.getElementById(id), I=name=>icons[name]||'', esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;').replaceAll('>','&gt;')
+$('signals').innerHTML=I('Signal')+I('Wifi')+I('BatteryFull')
+$('brand').innerHTML=I('Cable')
+const scenes=[
+ ['LayoutGrid','连接应用','搜索、筛选与已连接列表'],
+ ['Globe','账号授权','Gmail · 浏览器授权与断开账号'],
+ ['KeyRound','凭据与市场安装','GitHub · 审阅权限、填写密钥与验证'],
+ ['FolderOpen','电脑文件夹','Local Files · 目录、同步开关与间隔'],
+ ['Cable','自定义 MCP','URL / JSON、认证、内网与命令'],
+ ['MessageCircle','聊天中连接','确认请求、授权并返回对话']
+]
+const seed=[
+ ['gmail','Gmail','搜索邮件、整理收件箱','account','new'],
+ ['notion','Notion','查找页面和工作区文档','oauth','ready'],
+ ['github','GitHub','访问仓库、议题和拉取请求','key','new'],
+ ['google-drive','Google Drive','搜索和读取云端文件','oauth','attention'],
+ ['linear','Linear','跟踪项目和任务进度','oauth','new'],
+ ['local-files','Local Files / Obsidian','同步电脑上的文本和笔记','folder','new'],
+ ['filesystem','Filesystem','读取指定目录中的文件','files','new'],
+ ['slack','Slack','搜索消息和频道','account','ready'],
+ ['server','团队知识库','远程 MCP · Streamable HTTP','custom','ready'],
+ ['plus','添加自定义 MCP','连接自定义 MCP 服务地址','add','new'],
+ ['calendar','日历','读取此设备的日程','device','ready'],
+ ['contact','通讯录','查询此设备的联系人','device','new']
+]
+let data,item,mode=0,scene=0,tab,query,connected,draft,service,stdio,epoch=0,fail=false
+const logo=o=>'<span class="logo">'+(logos[o.id]?'<img alt="" src="'+logos[o.id]+'">':I(({calendar:'CalendarDays',contact:'Contact',plus:'Plus'})[o.id]||'Cable'))+'</span>'
+const btn=(t,a,c='link')=>'<button type="button" '+(c==='circle'?'aria-label="'+(t===I('X')?'关闭':'返回')+'" ':'')+'class="'+c+'" onclick="'+a+'">'+t+'</button>'
+const main=(t,a)=>btn(t,a,'primary'), alt=(t,a)=>btn(t,a,'secondary')
+const box=t=>'<div class="box">'+t+'</div>', note=t=>'<div class="notice">'+t+'</div>'
+const field=(id,t,v='',ph='',type='text')=>'<label>'+t+(type==='area'?'<textarea id="'+id+'" placeholder="'+esc(ph)+'">'+esc(v)+'</textarea>':'<input autocomplete="off" id="'+id+'" type="'+type+'" value="'+esc(v)+'" placeholder="'+esc(ph)+'">')+'</label>'
+const pick=(id,t,opts,v,change='')=>'<label>'+t+'<select id="'+id+'" onchange="'+change+'">'+opts.map(([k,l])=>'<option value="'+k+'" '+(k===v?'selected':'')+'>'+esc(l)+'</option>').join('')+'</select></label>'
+const toggle=(id,t,v,change='')=>'<label class="flex"><span class="grow">'+t+'</span><input type="checkbox" id="'+id+'" '+(v?'checked':'')+' onchange="'+change+'"></label>'
+const val=id=>$(id)?.value.trim()||''
+function err(t){$('error').textContent=t}
+function trace(t){$('trace').innerHTML=I('Activity')+esc(t)}
+function hideGuide(){document.body.classList.remove("guide");window.scrollTo(0,0)}
+function reset(){
+ hideGuide()
+ data=seed.map(([id,name,desc,kind,state])=>({id,name,desc,kind,state,accounts:id==='slack'?2:0}))
+ tab=0;query='';connected=false;service=true;stdio=false;fail=false;mode=0;home()
+}
+function paint(html){epoch++;$('screen').innerHTML=html;controls()}
+function home(){
+ scene=0;item=null;draft={}
+ const count=data.filter(o=>['ready','attention'].includes(o.state)).length
+ paint('<header>'+btn(I(connected?'ChevronLeft':'X'),connected?'connected=false;home()':'sidebar()','circle')+'<b>'+(connected?'已连接':'连接应用')+'</b>'+(connected?'':btn('已连接 '+count+' 项','connected=true;query=\'\';home()','pill'))+'</header>'+
+ (connected?'':'<div class="search">'+I('Search')+'<input type="search" placeholder="搜索应用或设备能力" value="'+esc(query)+'" oninput="query=this.value;rows()"></div><div class="tabs">'+['全部','此设备','连接器'].map((t,i)=>btn(t,'tab='+i+';home()','chip '+(i===tab?'active':''))).join('')+'</div>')+'<div id="rows" class="scroll"></div>')
+ rows();trace('GET mobile-catalog · connections')
+}
+function rows(){
+ const q=query.trim().toLowerCase()
+ let html=''
+ for(const device of [false,true]){
+ const list=data.filter(o=>(o.kind==='device')===device&&(connected?['ready','attention'].includes(o.state):(!tab?(!device&&o.kind!=='add'||q):tab===(device?1:2))&&(o.name+o.desc+o.id).toLowerCase().includes(q)))
+ if(!list.length)continue
+ html+='<h4>'+(device?'此设备':'连接器')+'</h4>'+list.map(o=>{
+ const ready=o.state==='ready',att=o.state==='attention'
+ const label=att?'需处理':ready?device?'已开启':'已连接':device?'允许':o.state==='off'?'已停用':'连接'
+ return btn(logo(o)+'<span class="grow">'+esc(o.name)+'<small>'+esc(o.desc)+'</small></span>'+(o.kind==='add'?I('ChevronRight'):'<span class="badge '+(ready?'good':att?'warn':'')+'">'+label+'</span>'),'openItem('+data.indexOf(o)+')','row')
+ }).join('')
+ }
+ $('rows').innerHTML=html||'<div class="center">没有匹配的项目'+btn('查看全部','tab=0;query=\'\';connected=false;home()')+'</div>'
+}
+function panel(title,body,actions='',back='home()',hero=true){
+ paint('<header>'+btn(I('ChevronLeft'),back,'circle')+'<b>'+title+'</b>'+btn(I('X'),'home()','circle')+'</header><div class="scroll">'+(hero&&item?'<div class="flex hero">'+logo(item)+'<div class="grow"><h2>'+esc(item.name)+'</h2><small>'+esc(item.desc)+'</small></div></div>':'')+body+'</div><div id="error" role="alert"></div>'+(actions?'<footer>'+actions+'</footer>':''))
+}
+function sidebar(){
+ panel('侧边栏','<h2>XOPC</h2>'+box('最近对话'+btn('整理本周的项目进展','chat()','row'))+btn(I('Cable')+' 连接应用 '+I('ChevronRight'),'home()','row')+btn(I('LayoutGrid')+' 能力 · 连接','tab=2;home()','row'),'','home()',false)
+}
+function openItem(i){
+ item=data[i];draft={};scene=({account:1,key:2,folder:3,files:3,add:4,custom:4,oauth:1})[item.kind]||0
+ trace('GET panel/connections · '+(item.kind==='add'?'mcp:setup':item.id))
+ detail()
+}
+
+function detail(){
+ const {kind:k,state:s}=item,ready=s==='ready',fresh=s==='new',off=s==='off'
+ const use=main('在对话中使用','useChat()')
+ if(k==='device')return panel('设备权限',note('由此设备的系统权限控制。这里仅模拟允许和关闭。'),main(ready?'关闭权限':'允许访问',"item.state=item.state==='ready'?'new':'ready';home()"))
+ if(k==='add')return mcp()
+ if(k==='account'){
+ if(ready)return panel('账号管理',note('已连接 · '+item.accounts+' 个账号')+'<details><summary>管理连接</summary>'+Array.from({length:item.accounts},(_,i)=>btn(item.accounts===1?'断开连接':'断开账号 '+(i+1),'disconnect('+(i+1)+')','link red')).join('')+'</details>',use)
+ if(off)return panel('连接账号',note('账号已授权，连接待启用。'),main('启用连接',"item.state='ready';detail()"))
+ return panel('连接账号',service?box('1　前往浏览器登录并授权。<br><br>2　返回 XOPC，等待连接状态自动更新。'):'<div class="box warn">需先在电脑端配置连接服务。</div>在电脑打开「能力 → 连接 → 应用连接服务」，配置 Composio 或登录 XOPC Cloud。'+alt('模拟电脑已配置','service=true;detail()'),main('连接账号',service?'browserAuth()':"err('请先在电脑端配置连接服务。')"))
+ }
+ const folder=k==='folder'||k==='files',custom=k==='custom',oauth=k==='oauth'
+ let body=fresh?'':note(({ready:'已连接',attention:'授权已失效，请重新授权。',off:'已停用',pending:'已安装，等待验证。'})[s])
+ if(fresh&&!folder)body+=box('安装审阅 · 市场示例<small>'+esc(item.id)+' · v1.0.0</small><small>能力　tools · resources</small>')
+ if(folder){
+ body+=note('请填写运行 Gateway 的电脑上的目录路径。'+(k==='files'?'此服务仅可访问指定目录。':'仅同步目录下支持的文本和 Markdown 文件。'))+field('path',k==='files'?'允许访问的目录 *':'知识文件夹 *',item.path,'/Users/you/Documents/Notes')+btn('填入示例路径',"$('path').value='/Users/demo/Notes'")
+ if(k==='folder')body+=toggle('auto','自动同步',item.auto??true)+field('interval','同步间隔（分钟）',item.interval??15,'','number')+'<small>运行时限制在 5 分钟到 24 小时之间。</small>'
+ }else if(k==='key'){
+ body+=note('在服务商后台创建访问凭据。真实环境由 Gateway 加密保存。')+field('secret',fresh?'访问密钥 *':'访问密钥（留空保留原值）','','仅使用测试值','password')+btn('填入演示密钥',"$('secret').value='demo-only'")+'<details><summary>更多配置 · 示例字段</summary>'+field('json','选项 JSON',item.json||'{}','','area')+'</details>'
+ }else if(fresh)body+=note('连接后将在浏览器中完成授权。')
+ if(!fresh)body+=toggle('enabled','启用连接',!off)
+ if(custom)body+='<details><summary>关于此连接</summary><p>认证方式　'+esc(item.method||'Bearer Token')+'</p>如需修改地址或命令，请移除后重新添加。</details>'
+ const verifyBtn=btn(oauth?'重新授权':'验证连接',oauth?'oauthPage()':'verify()')
+ if(!fresh&&!off&&!folder&&!item.local)body+=(ready?verifyBtn:'')+(custom?btn('认证与请求头','editAuth()'):'')
+ if(custom)body+=btn('移除连接','removeMcp()','link red')
+ const save=btn(fresh?folder?'添加连接':oauth?'连接并授权':'连接':'保存设置','saveSettings()',ready||(!fresh&&!off&&!folder)?'link':'primary')
+ panel(fresh?'添加连接':'连接设置',body,(ready?use:!fresh&&!folder&&!off?main(oauth?'连接账号':'验证连接',oauth?'oauthPage()':'verify()'):'')+save)
+}
+function saveSettings(){
+ const fresh=item.state==='new',k=item.kind
+ if($('path')){
+ if(!val('path'))return err('请填写电脑上的目录路径。')
+ if($('interval')&&!val('interval'))return err('请填写同步间隔。')
+ item.path=val('path');item.auto=$('auto')?.checked;item.interval=val('interval')
+ if(fresh)return panel('确认添加',box(esc(item.path)+'<small>'+(k==='files'?'tools · resources · runtime.mcp.stdio':'context · memory_source')+'</small>'),main('确认添加',"item.state='ready';trace('POST save · 添加内置连接');detail()"),'detail()')
+ }
+ if(k==='key'){
+ if(fresh&&!val('secret'))return err('请填写访问密钥，或使用演示密钥。')
+ try{JSON.parse(val('json')||'{}')}catch{return err('选项不是有效的 JSON。')}
+ item.json=val('json')
+ }
+ trace('POST '+(fresh?'install':'save')+' · 写入设置')
+ if(fresh){item.state='pending';return k==='oauth'?oauthPage():verify()}
+ if(!$('enabled').checked){if(item.state!=='off')item.previous=item.state;item.state='off'}
+ else if(item.state==='off')item.state=item.previous||'pending'
+ if(k==='key'&&val('secret')&&item.state!=='off')item.state='pending'
+ detail();trace('设置已保存 · 重新读取面板')
+}
+function disconnect(n){
+ panel('断开账号',note('断开后，助理将无法使用账号 '+n+'。'),main('确认断开',"if(!--item.accounts)item.state='new';trace('POST disconnect · 撤销账号');detail()")+btn('取消','detail()'),'detail()')
+}
+function removeMcp(){
+ panel('移除连接',note('移除后，助理将无法再使用此 MCP 服务。'),main('确认移除','data.splice(data.indexOf(item),1);home()')+btn('取消','detail()'),'detail()')
+}
+function oauthPage(){
+ trace('OAuth · 等待浏览器授权')
+ panel('OAuth 授权',note('请在浏览器中完成授权，返回后将自动检查。')+btn('OAuth 客户端设置','oauthSettings()')+(item.kind==='add'||item.kind==='custom'?btn('改用访问密钥','editAuth()'):''),main('打开浏览器授权','browserAuth()'),item.kind==='add'?'mcp()':'detail()')
+}
+function oauthSettings(){
+ panel('客户端设置',field('client','客户端 ID')+field('cs','客户端密钥','','','password')+field('scope','权限范围')+field('port','本地回调端口','','','number')+headers('extra'),main('应用并授权',"if(val('port')&&(+val('port')<1||+val('port')>65535))err('端口应在 1–65535 之间');else browserAuth()"),'oauthPage()')
+}
+function browserAuth(){
+ trace('POST authorize · authorizationUrl')
+ panel('模拟浏览器',box('演示账号<small>demo@example.com</small>')+'<h2>授权 XOPC 访问？</h2><p>使用当前账号'+esc(item.desc)+'。这里只模拟服务商的响应。</p>',main('允许并返回','verify()')+btn('暂不授权','waiting()'),'waiting()')
+}
+function waiting(){
+ trace('等待授权 · pollAction')
+ panel('等待授权',note('尚未收到授权结果，请在服务商页面完成操作。')+btn('刷新状态',"err('仍在等待授权结果。')")+btn('模拟授权过期','expired()')+(item.kind!=='account'?'<details><summary>手动提交回调</summary>'+field('callback','浏览器回调地址','','仅使用演示地址')+btn('提交回调完成授权',"if(val('callback'))verify();else err('请填写演示回调地址。')")+'</details>':''),main('重新打开授权页','browserAuth()')+btn('取消连接','cancelFlow()'),'cancelFlow()')
+}
+function cancelFlow(){if(scene===5)return chat();if(item.kind==='add')return mcp();detail()}
+function expired(){panel('授权已过期',note('本次授权已失效，请重新连接。'),main('重新开始','cancelFlow()'),'cancelFlow()')}
+function verify(){
+ trace('正在检查授权或探测 MCP 工具')
+ panel('验证连接','<div class="center">正在等待 Gateway 确认…</div>',btn('取消','cancelFlow()'),'cancelFlow()')
+ const id=epoch
+ setTimeout(()=>{
+ if(id!==epoch)return
+ if(fail){fail=false;return panel('验证失败',note('模拟网络超时，暂时无法确认连接。'),main('重试连接','verify()')+btn('返回设置','cancelFlow()'),'cancelFlow()')}
+ if(item.kind==='add'){
+ item={id:'mcp:'+Date.now(),kind:'custom',name:draft.name,desc:draft.local?'命令启动 · Gateway 主机':'远程 MCP · '+draft.protocol,method:draft.method,local:draft.local}
+ data.splice(data.findIndex(o=>o.kind==='add'),0,item)
+ }
+ if(item.kind==='account')item.accounts=1
+ if(item.kind==='custom'&&draft.method)item.method=draft.method
+ item.state='ready'
+ if(scene===5)return chat(true)
+ trace('Gateway 确认就绪 · chatPrompt 可用')
+ panel('连接成功',note(item.kind==='account'?'账号已连接':'已连接 · 发现 6 个工具（示例）')+btn('管理连接','detail()')+(draft.remaining?.length?btn('继续添加其他服务','choose(draft.remaining)'):''),main('在对话中使用','useChat()')+btn('完成','home()'),'home()')
+ },750)
+}
+function useChat(){
+ panel('新对话',note('已带入示例提示词，尚未发送。')+field('prompt','消息','请使用 '+item.name+' 帮我看看可以完成哪些任务。','','area'),main('模拟发送',"if(val('prompt'))panel('对话','<div class=\\'bubble\\'>'+esc(val('prompt'))+'</div>已模拟发送。没有调用外部服务。',main('返回列表','home()'),'home()',false)"),'detail()',false)
+}
+function chat(done=false){
+ scene=5;item=data.find(o=>o.id==='linear')
+ trace('GET panel/connections · conversation:<UUID>')
+ panel('项目进展','<div class="bubble">帮我整理 Linear 上本周还没完成的任务。</div>'+(done?'已完成连接，可以继续原来的任务。':box('<div class="flex">'+logo(item)+'<b>Linear</b></div><p>需要连接项目工作区，才能读取任务。</p>'+main('确认连接','chatApproval()')+btn('取消连接','home()'))),done?main('返回连接应用','home()'):'','home()',false)
+}
+function chatApproval(){panel('确认连接',note('linear.example.com · 连接后即可在对话中使用。')+btn('模拟需要访问密钥','editAuth()'),main('授权并连接','browserAuth()')+btn('取消连接','home()'),'chat()')}
+
+
+const methods=[['auto','自动探测'],['oauth','OAuth 浏览器授权'],['bearer','Bearer Token'],['apiKey','API Key'],['headers','自定义请求头'],['none','无需认证']]
+function headers(id='headers'){
+ return '<div id="'+id+'"></div>'+btn(I('Plus')+(id==='env'?'添加变量':'添加请求头'),"pair('"+id+"')")
+}
+function pair(id){
+ const env=id==='env'
+ if($(id).children.length>=(env?32:16))return err('已达到数量上限。')
+ $(id).insertAdjacentHTML('beforeend','<div class="flex" style="margin:8px 0"><input placeholder="'+(env?'变量名':'名称')+'"><input type="password" placeholder="值">'+btn(I('X'),'this.parentElement.remove()','circle')+'</div>')
+}
+function authFields(){
+ const m=val('method')
+ $('auth').innerHTML=m==='bearer'?field('token','Bearer Token *','','测试令牌','password'):m==='apiKey'?field('header','请求头名称 *','X-API-Key')+field('key','API Key *','','仅使用测试值','password'):m==='headers'?headers():''
+ if(m==='headers')pair('headers')
+}
+function authValid(){
+ const m=val('method')
+ if(m==='bearer'&&!val('token')||m==='apiKey'&&(!val('header')||!val('key'))||m==='headers'&&(!$('headers').children.length||[...$('headers').querySelectorAll('input')].some(i=>!i.value.trim()))){err('请完整填写所选认证方式的凭据。');return false}
+ draft.method=methods.find(([k])=>k===m)[1];draft.oauth=m==='oauth';return true
+}
+function editAuth(){
+ panel('认证与请求头',pick('method','认证方式',methods,'bearer','authFields()')+'<div id="auth"></div>',main('验证并保存',"if(authValid()){if(draft.oauth)oauthPage();else verify()}"),'cancelFlow()')
+ authFields()
+}
+function mcp(){
+ panel('自定义 MCP',field('target','服务地址或 JSON',draft.target,'https://example.com/mcp','area')+'<div class="flex">'+btn('填入示例 URL',"$('target').value='https://demo.example.com/mcp'")+btn('多服务 JSON','exampleJson()')+'</div>'+field('name','名称（选填）',draft.name)+
+ '<details><summary>高级设置</summary>'+pick('method','认证方式',methods,'auto','authFields()')+'<div id="auth"></div>'+pick('protocol','传输协议',[['Streamable HTTP','Streamable HTTP'],['旧版 SSE','旧版 SSE']])+pick('net','网络范围',[['auto','自动识别'],['private','Gateway 内网']])+
+ (stdio?field('cmd','电脑端命令','','npx / uvx / node')+field('args','命令参数','','每行一个参数','area')+field('cwd','工作目录','','默认 Gateway 工作区')+headers('env')+alt('审阅命令并连接','connectMcp(true)'):'<small>电脑端命令默认关闭，可在演示台「状态模拟」开启。</small>')+'</details>',main('连接','connectMcp()'),'home()',false)
+}
+function exampleJson(){$('target').value=JSON.stringify({mcpServers:{Docs:{url:'https://docs.example.com/mcp'},Tasks:{url:'https://tasks.example.com/mcp'}}},null,2)}
+function connectMcp(command=false){
+ const raw=val('target')
+ if(!authValid())return
+ draft.target=raw.startsWith('{')?'':raw;draft.protocol=val('protocol');draft.private=val('net')==='private'
+ if(command||!raw&&val('cmd')){
+ if(!val('cmd'))return err('请填写电脑端命令。')
+ return start({name:val('name')||val('cmd'),command:val('cmd'),args:val('args').split('\n'),cwd:val('cwd')})
+ }
+ if(raw.startsWith('{')){
+ try{
+ const j=JSON.parse(raw)
+ const list=j.url||j.command?[{...j,name:val('name')||'MCP'}]:Object.entries(j.mcpServers||j.servers||{}).map(([name,v])=>({...v,name}))
+ if(!list.length)throw Error()
+ return list.length===1?start(list[0]):choose(list)
+ }catch{return err('无法解析配置，请检查 JSON 和 mcpServers。')}
+ }
+ start({url:raw,name:val('name')})
+}
+function choose(list){
+ item=data.find(o=>o.kind==='add')
+ draft.list=list
+ panel('选择服务',pick('which','每次连接一个服务',list.map((o,i)=>[i,o.name+' · '+(o.command||o.url||'')])),main('连接所选服务','selectServer()'),'mcp()',false)
+}
+function selectServer(){
+ const o=draft.list[+val('which')]
+ draft.remaining=draft.list.filter(i=>i!==o);start(o)
+}
+function start(o){
+ draft.local=!!o.command
+ if(draft.local&&!stdio)return err('Gateway 未允许手机配置电脑端命令。')
+ let host=''
+ if(!draft.local){
+ try{const u=new URL(o.url);if(!['https:','http:'].includes(u.protocol)||u.username||u.password)throw Error();host=u.hostname}
+ catch{return err('请输入有效的 HTTP(S) 服务地址或 JSON。')}
+ }
+ draft.name=String(o.name||host)
+ if(o.oauth)draft.oauth=true
+ if(o.type==='sse')draft.protocol='旧版 SSE'
+ trace('POST connect · 草稿探测')
+ if(draft.local||draft.private||o.xopcPrivateNetwork||/^(localhost$|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)){
+ return panel('审阅连接',note(draft.local?'命令将在 Gateway 电脑上运行。请确认来源与参数。原型不会执行命令。':'此服务将通过 Gateway 访问内网，请核对目标。')+box(esc(draft.name)+'<p>'+esc(draft.local?[o.command,...(Array.isArray(o.args)?o.args:[]),o.cwd].join(' '):host)+'</p>'),main(draft.local?'确认并连接':'确认内网连接','probe()'),'mcp()',false)
+ }
+ probe()
+}
+function probe(){if(draft.oauth)oauthPage();else verify()}
+function jump(n){
+ hideGuide();fail=false
+ scene=n;connected=false;query='';tab=0;draft={}
+ if(n===0)home()
+ else if(n===5)chat()
+ else openItem(data.findIndex(o=>o.id===['','gmail','github','local-files','plus'][n]))
+ window.scrollTo(0,0)
+}
+function simulate(n){
+ if(n===0){service=false;data[0].state='new';jump(1)}
+ if(n===1){data[0].accounts=1;data[0].state='off';jump(1)}
+ if(n===2){service=true;data[0].state='new';jump(1);expired()}
+ if(n===3){jump(0);$('rows').insertAdjacentHTML('afterbegin',note('部分连接器未能加载。'+btn('重试','home()')));[...$('rows').querySelectorAll('.row')].slice(0,5).forEach(el=>el.remove())}
+ if(n===4){jump(0);panel('无法配置',note('需要已配对的所有者设备。请切换到有权限的设备。'),main('模拟已配对','home()'));trace('403 · owner device required')}
+ if(n===5){jump(4);$('target').value='https://demo.example.com/mcp';fail=true;verify()}
+ if(n===6){stdio=true;jump(4);document.querySelector('#screen details').open=true;$('cmd').value='node';$('args').value='demo.js';$('cmd').closest('.scroll').scrollTop=$('cmd').offsetTop-160}
+}
+function controls(){
+ $('nav').innerHTML=['交互场景','状态模拟','代码解析'].map((t,i)=>btn(t,'mode='+i+';controls()',i===mode?'active':'')).join('')+btn(I('RotateCcw')+' 重置','reset()','grow')
+ const options=mode===0?scenes:[
+ ['Monitor','电脑端未配置','Composio / XOPC Cloud 前置条件'],
+ ['Power','已授权，待启用','已有账号，但连接实例已停用'],
+ ['Timer','授权过期','重新发起授权'],
+ ['CloudOff','目录部分失败','保留本地结果，重试加载'],
+ ['LockKeyhole','无面板访问权限','未配对的所有者设备 · 403'],
+ ['Unplug','验证超时','重试自定义 MCP 连接'],
+ ['Terminal','允许配置 stdio','模拟开启 mobileMcpAllowStdio']]
+ $('controls').innerHTML=mode===2?analysisHtml:options.map(([icon,t,d],i)=>btn('<span class="logo">'+I(icon)+'</span><span class="grow">'+t+'<small>'+d+'</small></span>'+I('ChevronRight'),(mode?'simulate':'jump')+'('+i+')','scene '+(!mode&&i===scene?'active':''))).join('')
+}
+const analysisHtml='<article>'+
+'<h3>01　手机如何找到连接器</h3><p>侧边栏 → 连接应用 → 连接器，或从能力页进入。全部页在搜索命中时才加入设备能力和自定义 MCP。已连接计数包含需处理项和已开启的设备能力。设备权限另走 endpoint-tools。</p>'+
+'<code>GET /api/capabilities/mobile-catalog?category=connections</code><p>Gateway 按 ID 合并实例、内置定义、非托管 MCP 与市场目录。同 ID 优先 connected → configured → attention → disabled。市场失败时保留本地结果并返回 incomplete。Cloud Cell 隐藏两个内置文件连接器。</p>'+
+'<h3>02　配置面板由 Gateway 决定</h3><code>GET / POST /api/capabilities/mobile-actions/panel/connections?id=…</code><p>GET 读取字段和动作，POST 提交 action、values 及按需携带的 flow、revision。面板要求已配对的所有者设备。GET 对应 agents.read，POST 对应 sessions.write。Android Beta 额外传 callbackTarget=android-beta。</p>'+
+'<p>setup.config 映射为文本、数字、布尔开关或 JSON。路径属于 Gateway 主机。setup.secrets 只返回空白密钥框。已装 MCP 更新时可复用原有必填密钥。配置加写锁，保存冲突可能返回 409。</p>'+
+'<h3>03　不同连接走不同流程</h3><p>内置定义走 save。市场先读安装计划，审阅包名、版本和能力，10 分钟内提交 install。启用的远程 MCP 会继续探测或授权，安装成功仍可能待验证。</p>'+
+'<p>已知 Composio OAuth 定义走 authorize → check。尝试有效 5 分钟，服务端间隔至少 3.5 秒刷新账号。核对活动账号后再判断是否启用。取消等待与撤销已连接账号是两个操作。</p>'+
+'<p>mcp:setup 新建草稿，mcp:&lt;id&gt; 管理已有服务。内网和命令需确认，stdio 需显式开启。草稿关联所有者，检查版本与并发状态。验证成功提交后，若需重启或已停用，暂不返回聊天入口。修改地址需移除重建。</p>'+
+'<p>conversation:&lt;UUID&gt; 读取当前会话的 MCP 配置请求，按阶段确认、补密钥、跳转授权或检查结果。三端依据 pollAction 更新面板，前 10 次间隔 1.5 秒，之后 3 秒，回到前台主动检查。iOS 和 Android 最多轮询 90 次，HarmonyOS 按截止时间停止。二维码与设备码属于共享面板能力，本次连接器分支未发现直接下发。</p>'+
+'<h3>04　演示边界</h3><p>以三端共同流程为主，采用 iOS 风格。文件连接器来自内置定义。品牌、凭据字段、账号、权限和工具数为示例。浏览器、故障、验证与聊天回填均为本地模拟，省略真实网络、完整校验和系统权限流程。重置或刷新可清空演示。</p>'+
+'<h3>源码索引 · 仓库内相对路径</h3>'+[
+ 'src/capabilities/capability-catalog.ts','src/connectors/builtin-catalog.ts','src/gateway/hono/routes/mobile-capability-panels.ts','src/gateway/hono/routes/mobile-capability-panels/connections-panel.ts','src/gateway/hono/routes/mobile-capability-panels/mcp-setup/index.ts','src/gateway/hono/routes/mobile-capability-panels/mcp-setup/panel-builders.ts','apps/mobile-ios/XopcMobile/Features/Capabilities/CapabilitiesView.swift','apps/mobile-ios/XopcMobile/Features/Capabilities/SidebarConnectSummaryStore.swift','apps/mobile-android/app/src/main/java/ai/xopc/mobile/ui/main/CapabilitiesScreen.kt','apps/mobile-android/app/src/main/java/ai/xopc/mobile/gateway/CapabilityRepository.kt','apps/mobile-harmony/entry/src/main/ets/view/CapabilityPanelView.ets'
+].map(path=>'<p><a href="../../../'+path+'">'+path+'</a></p>').join('')+'</article>'
+reset()
+</script>
+</html>

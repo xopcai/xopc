@@ -420,32 +420,9 @@ internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
                 )
               }
             }
-            Button(
-              onClick = {
-                focusManager.clearFocus(force = true)
-                onSchedule("")
-              },
-              modifier = Modifier
-                .height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp)
-                .testTag("automation-create"),
-              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-              shape = CircleShape,
-              colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-              ),
-            ) {
-              Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                ActionIcon(R.drawable.action_add, size = 17.dp)
-                Text(
-                  stringResource(R.string.automation_new_short),
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
+            DockCreateButton(stringResource(R.string.automation_new_short), "automation-create") {
+              focusManager.clearFocus(force = true)
+              onSchedule("")
             }
           }
         }

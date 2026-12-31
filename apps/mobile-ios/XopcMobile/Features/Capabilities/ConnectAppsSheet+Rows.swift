@@ -178,46 +178,29 @@ extension ConnectAppsSheet {
         .accessibilityIdentifier("connect-apps-installed-device-\(capability.name)")
     }
 
-    var addCustomMcpRow: some View {
-        Button {
-            activeDetail = ConnectAppsDetailTarget(
-                id: "connections:mcp:setup",
-                category: .connections,
-                itemID: "mcp:setup",
-                name: AppLocalization.string("connect_apps_add_custom_mcp", locale: locale),
-                summary: "",
-                iconUrl: nil
-            )
+    func appTile(_ item: CapabilityCatalogItem) -> some View {
+        let status = SidebarConnectSummaryStore.classify(item, category: .connections)
+        return Button {
+            openCapabilityDetail(item)
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "plus")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(mobileTheme.action)
-                    .frame(width: 42, height: 42)
-                    .background(mobileTheme.accentSoft, in: .rect(cornerRadius: mobileTheme.corner(14)))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("connect_apps_add_custom_mcp")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(mobileTheme.foreground)
-                        .lineLimit(1)
-                    Text("connect_apps_add_custom_mcp_subtitle")
-                        .font(.footnote)
-                        .foregroundStyle(mobileTheme.secondary)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(mobileTheme.secondary)
-                    .accessibilityHidden(true)
+            VStack(spacing: 6) {
+                CapabilityLogo(reference: item.iconUrl, origin: configuration.baseURL, label: item.name,
+                               symbol: CapabilityCategory.connections.symbol, extent: 42)
+                    .frame(width: 56, height: 56)
+                    .background(mobileTheme.grouped, in: .rect(cornerRadius: mobileTheme.corner(16)))
+                    .overlay(alignment: .topTrailing) {
+                        if status != .ready {
+                            Image(systemName: status == .disabled ? "pause.circle.fill" : "exclamationmark.circle.fill")
+                                .foregroundStyle(mobileTheme.warningForeground)
+                                .background(mobileTheme.panel, in: Circle())
+                        }
+                    }
+                Text(verbatim: item.name).font(.caption).lineLimit(1)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .contentShape(.rect)
+            .frame(width: 78)
         }
-        .buttonStyle(MobilePressStyle(radius: mobileTheme.corner(16), restingBackground: mobileTheme.panel))
-        .accessibilityIdentifier("connect-apps-add-custom-mcp")
+        .buttonStyle(.plain)
+        .accessibilityValue(Text(rowCTA(for: item).label))
     }
 
     func sectionTitle(_ key: LocalizedStringKey) -> some View {
@@ -239,6 +222,7 @@ extension ConnectAppsSheet {
     }
 
     func openCapabilityDetail(_ item: CapabilityCatalogItem) {
+        searchOpen = false
         activeDetail = ConnectAppsDetailTarget(
             id: "connections:\(item.id)",
             category: .connections,
@@ -255,6 +239,7 @@ extension ConnectAppsSheet {
             item.name.localizedCaseInsensitiveContains(needle)
                 || item.id.localizedCaseInsensitiveContains(needle)
                 || (item.description ?? "").localizedCaseInsensitiveContains(needle)
+                || (item.storeCategoryLabel ?? "").localizedCaseInsensitiveContains(needle)
         }
     }
 
@@ -268,14 +253,6 @@ extension ConnectAppsSheet {
                 || cap.titleZh.localizedCaseInsensitiveContains(needle)
                 || cap.name.localizedCaseInsensitiveContains(needle)
         }
-    }
-
-    func matchesCustomMCP(query needle: String) -> Bool {
-        guard !needle.isEmpty else { return false }
-        return "mcp".localizedCaseInsensitiveContains(needle)
-            || "custom mcp".localizedCaseInsensitiveContains(needle)
-            || AppLocalization.string("connect_apps_add_custom_mcp", locale: locale).localizedCaseInsensitiveContains(needle)
-            || AppLocalization.string("connect_apps_add_custom_mcp_subtitle", locale: locale).localizedCaseInsensitiveContains(needle)
     }
 
     func rowCTA(for item: CapabilityCatalogItem) -> ConnectAppRowCTA {

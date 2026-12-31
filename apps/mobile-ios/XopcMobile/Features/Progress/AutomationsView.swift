@@ -918,16 +918,9 @@ private struct AutomationsDockActions: View {
             }
             .disabled(disabled)
             .accessibilityIdentifier("automation-ideas-toggle")
-            Button(action: onCreate) {
-                Label("新建", systemImage: "plus")
-                    .lineLimit(1)
-                    .padding(.horizontal, 12)
-                    .frame(height: MobileDockLayout.controlHeight - 8)
-                    .foregroundStyle(mobileTheme.action)
-                    .background(mobileTheme.action.opacity(0.12), in: .capsule)
-            }
-            .disabled(disabled)
-            .accessibilityIdentifier("automation-create-in-chat")
+            DockCreateButton(title: "新建", action: onCreate)
+                .disabled(disabled)
+                .accessibilityIdentifier("automation-create-in-chat")
         }
         .buttonStyle(.plain)
         .font(.subheadline.weight(.semibold))

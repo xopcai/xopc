@@ -541,6 +541,16 @@ export async function listRecommendedStoreConnections(config: Config, locale: st
   }));
 }
 
+export async function listConnectorCategories(storeBaseUrl: string, locale: string): Promise<MarketplaceCategoryOption[]> {
+  const query = new URLSearchParams({ type: 'connector', locale });
+  const response = await fetchJson<{ items: MarketplaceCategoryOption[] }>(
+    `${normalizeBaseUrl(storeBaseUrl)}/api/v1/packages/categories?${query}`,
+    { signal: AbortSignal.timeout(2500) },
+  );
+  return response.items.filter(item => typeof item?.id === 'string' && item.id.trim()
+    && typeof item.label === 'string' && item.label.trim());
+}
+
 /** Public integration catalog exposed by xopc-store. */
 export function listConnectorPackages(storeBaseUrl: string, params: SkillsStoreListParams) {
   return listIntegrationPackages(storeBaseUrl, params);

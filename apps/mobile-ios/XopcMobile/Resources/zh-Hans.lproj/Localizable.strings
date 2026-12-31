@@ -973,7 +973,7 @@
 "connect_apps_cta_connect" = "连接";
 "connect_apps_cta_connected" = "已连接";
 "connect_apps_cta_attention" = "需处理";
-"connect_apps_device_subtitle" = "在此开启本机连接器，或者在首次需要时于对话中询问你。";
+"connect_apps_device_subtitle" = "可在这里授权，也可以等对话中用到时再决定。";
 "connect_apps_device_allow" = "允许";
 "connect_apps_device_enabled" = "已开启";
 "connect_apps_device_disable" = "关闭";
@@ -988,7 +988,7 @@
 "connect_apps_section_device_enabled" = "此设备已开启";
 "connect_apps_installed_empty" = "暂未连接应用或设备能力";
 "connect_apps_browse_all" = "去连接应用";
-"connect_apps_search_placeholder" = "搜索连接器和设备能力";
+"connect_apps_search_placeholder" = "搜索应用和设备能力";
 "connect_apps_search_installed_placeholder" = "搜索已连接的应用";
 
 "密码箱" = "密码箱";
@@ -1079,3 +1079,7 @@
 "已拦截填入" = "已拦截填入";
 "已拦截" = "已拦截";
 "跳过" = "跳过";
+"connect_apps_mine" = "我的应用";
+"connect_apps_add_apps" = "添加应用";
+"connect_apps_create" = "新建连接器";
+"connect_apps_view_all" = "查看全部";

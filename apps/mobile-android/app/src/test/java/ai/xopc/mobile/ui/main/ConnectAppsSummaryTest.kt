@@ -12,6 +12,15 @@ import org.junit.Test
 
 class ConnectAppsSummaryTest {
   @Test
+  fun storeCategoriesUseStableIdsAndLocalizedLabels() {
+    val app = CapabilityItem("one", "One", group = "available", storeCategory = "commerce", storeCategoryLabel = "电商零售")
+    val legacy = CapabilityItem("old", "Old", group = "connected")
+    val apps = listOf(app, app.copy(id = "two", group = "connected"), legacy, app.copy(storeCategory = "device", storeCategoryLabel = null))
+    assertEquals(listOf("store-commerce" to "电商零售", "store-device" to "device"), connectorChips(apps))
+    assertTrue(matchesCapabilityQuery(app, "零售"))
+  }
+
+  @Test
   fun resolvesSidebarUserDisplayNameAndInitialWithFallbackChain() {
     assertEquals(
       "Alice",
@@ -175,7 +184,7 @@ class ConnectAppsSummaryTest {
   }
 
   @Test
-  fun queryMatchingCoversEnglishChineseIdsAndCustomMcp() {
+  fun queryMatchingCoversEnglishChineseIds() {
     val item = CapabilityItem("slack-mcp", "Slack", "Team messaging", "available")
     assertTrue(matchesCapabilityQuery(item, ""))
     assertTrue(matchesCapabilityQuery(item, "slack"))
@@ -186,10 +195,5 @@ class ConnectAppsSummaryTest {
     assertTrue(matchesDeviceCapabilityQuery(cap, "日历"))
     assertTrue(matchesDeviceCapabilityQuery(cap, "cal"))
     assertFalse(matchesDeviceCapabilityQuery(cap, "location"))
-
-    assertTrue(matchesCustomMcpQuery("", "Add custom MCP", "Connect a custom MCP server URL"))
-    assertTrue(matchesCustomMcpQuery("mcp", "添加自定义 MCP", "连接自定义 MCP 服务地址"))
-    assertTrue(matchesCustomMcpQuery("自定义", "添加自定义 MCP", "连接自定义 MCP 服务地址"))
-    assertFalse(matchesCustomMcpQuery("github", "Add custom MCP", "Connect a custom MCP server URL"))
   }
 }

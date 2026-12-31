@@ -33,6 +33,7 @@ import {
   XOPC_PAGE_HEADER_HEIGHT_VP,
   XopcActiveSearchChip,
   XopcBottomActionSearchBar,
+  XopcDockCreateButton,
   XopcBrandLoading,
   XopcEmptyHint,
   XopcErrorState,
@@ -997,19 +998,11 @@ export struct XopcWorkspaceView {
           this.getUIContext().getFocusController().clearFocus();
           this.openSheet('automation-examples');
         }, SEGMENTED_PAGE_TAP_SLOP_VP)
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.plus')).fontSize(17).fontColor([this.colors.accent])
-          Text($r('app.string.automation_new_short')).fontSize(14).fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.accent).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        }.justifyContent(FlexAlign.Center)
-      }.id('automation-create').height(ROOT_DOCK_CONTROL_HEIGHT_VP - 8).padding({ left: 12, right: 12 })
-        .borderRadius(20).backgroundColor(this.colors.accentSoft).enabled(!this.model.busy)
-        .accessibilityText(this.createLabel())
-        .onClick((): void => {
-          this.getUIContext().getFocusController().clearFocus();
-          this.openCreate();
-        }, SEGMENTED_PAGE_TAP_SLOP_VP)
+      XopcDockCreateButton({
+        accessibleLabel: this.createLabel(),
+        available: !this.model.busy,
+        onCreate: (): void => { this.openCreate(); },
+      }).id('automation-create')
     }.id('automation-capture-actions').height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(4)
       .borderRadius(ROOT_DOCK_CONTROL_HEIGHT_VP / 2).backgroundColor(this.colors.panel)
   }

@@ -6,6 +6,8 @@ export interface XopcCapabilityItem {
   name: string;
   group: string;
   status?: string;
+  storeCategory?: string;
+  storeCategoryLabel?: string;
   description?: string;
   avatar?: string;
   iconUrl?: string;

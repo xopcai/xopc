@@ -10,6 +10,8 @@ import { materializeConnectorMcpServer } from '../../connectors/materialize.js';
 import { resolveConnectorSecretReferences } from '../../connectors/secret-store.js';
 import {
   getStoreConnectorInstallPlan,
+  clearStoreConnectorCatalogCache,
+  storeConnectorCategoryLabels,
   listStoreConnectors,
   parseStoreConnectorCandidateRef,
   searchStoreConnectorInstallCandidates,
@@ -97,6 +99,24 @@ function mockStore(archive: Buffer, sha256 = createHash('sha256').update(archive
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+describe('Store connector categories', () => {
+  afterEach(clearStoreConnectorCatalogCache);
+
+  it('shares requests per locale, keeps raw category ids, and retries after a failed lookup', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ items: [{ id: 'commerce', label: '电商零售' }] }))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(Response.json({ items: [{ id: 'commerce', label: 'Commerce' }] }));
+    const zh = await Promise.all([storeConnectorCategoryLabels(config(), 'zh-CN'), storeConnectorCategoryLabels(config(), 'zh-CN')]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0]?.[0]).toBe('https://store.example.com/api/v1/packages/categories?type=connector&locale=zh-CN');
+    expect(zh[0].get('commerce')).toBe('电商零售');
+    expect((await storeConnectorCategoryLabels(config(), 'en')).size).toBe(0);
+    expect((await storeConnectorCategoryLabels(config(), 'en')).get('commerce')).toBe('Commerce');
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe('store connector install plans', () => {
   it('accepts a Store Composio connector with sourceMeta and benefits, and attaches understanding capability', async () => {

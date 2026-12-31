@@ -17,13 +17,17 @@ enum ConnectItemClassification: Equatable, Sendable {
     case available
 }
 
-enum ConnectAppsCategory: String, CaseIterable, Identifiable, Sendable {
+enum ConnectAppsCategory: Hashable, Sendable {
     case all
     case device
-    case connections
+    case store(String)
 
-    var id: String {
-        rawValue
+    var key: String {
+        switch self {
+        case .all: "all"
+        case .device: "device"
+        case let .store(id): "store-" + id
+        }
     }
 }
 
@@ -191,14 +195,14 @@ final class SidebarConnectSummaryStore: ObservableObject {
         return requestID
     }
 
-    private func applyRefreshResults(
-        connections loadedConnections: [CapabilityCatalogItem]?,
+    func applyRefreshResults(
+        connections loadedConnections: CapabilityCatalogPage?,
         devices loadedDevices: DeviceConnectionCatalog?
     ) {
         var anySucceeded = false
         if let loadedConnections {
-            connections = loadedConnections
-            connectionsFailed = false
+            connections = loadedConnections.items
+            connectionsFailed = loadedConnections.incomplete == true
             anySucceeded = true
         } else {
             connectionsFailed = true
@@ -367,7 +371,7 @@ extension SidebarConnectSummaryStore {
         client: GatewayClient,
         category: String,
         localeID: String
-    ) async -> [CapabilityCatalogItem]? {
+    ) async -> CapabilityCatalogPage? {
         do {
             let response: GatewayEnvelope<CapabilityCatalogPage> = try await client.request(
                 path: "/api/capabilities/mobile-catalog",
@@ -377,7 +381,7 @@ extension SidebarConnectSummaryStore {
                 ]
             )
             guard response.isSuccessful, let payload = response.payload else { return nil }
-            return payload.items
+            return payload
         } catch {
             return nil
         }
