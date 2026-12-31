@@ -34,8 +34,7 @@ describe('useNextTurnSuggestion', () => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     localStorage.clear();
     container = document.createElement('div'); document.body.append(container); root = createRoot(container);
-    apiFetch.mockReset().mockImplementation(async (_url, options) => options?.method === 'POST'
-      ? { ok: true } : ready());
+    apiFetch.mockReset().mockImplementation(async () => ready());
     readSessionTranscript.mockReset().mockResolvedValue('transcript-a');
     readLocalSessionDraft.mockReset().mockResolvedValue(null);
   });
@@ -93,10 +92,13 @@ describe('useNextTurnSuggestion', () => {
     expect(apiFetch).toHaveBeenCalledTimes(2);
   });
 
-  it('accepts once without posting or polling', async () => {
+  it('keeps showing the suggestion again after accepting and clearing the draft', async () => {
     await render();
     act(() => { expect(current.accept()).toBe(suggestion.prompt); });
+    await render(id, true, 'zh', suggestion.prompt);
     expect(current.suggestion).toBeNull();
+    await render(id, true, 'zh', '');
+    expect(current.suggestion?.prompt).toBe(suggestion.prompt);
     expect(apiFetch).toHaveBeenCalledTimes(1);
   });
   it('discards a delayed response after drafting starts without changing draft content', async () => {
@@ -109,16 +111,15 @@ describe('useNextTurnSuggestion', () => {
     expect(current.accept()).toBeNull();
     await render();
     expect(current.suggestion?.prompt).toBe(suggestion.prompt);
-    expect(apiFetch.mock.calls.filter(call => call[1]?.method !== 'POST')).toHaveLength(1);
+    expect(apiFetch).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps an explicitly dismissed suggestion hidden after drafting and clearing', async () => {
+  it('keeps the suggestion visible even past expiresAt as long as the turn is still current', async () => {
+    const pastExpiry = { ...suggestion, expiresAt: Date.now() - 60_000 };
+    apiFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'ready', suggestion: pastExpiry }) });
     await render();
-    act(() => current.dismiss());
-    await render(id, true, 'zh', '手写草稿');
-    await render();
-    expect(current.suggestion).toBeNull();
-    expect(current.accept()).toBeNull();
+    expect(current.suggestion?.prompt).toBe(suggestion.prompt);
+    expect(current.accept()).toBe(suggestion.prompt);
   });
 
   it('never shows another conversation or locale response after switching', async () => {

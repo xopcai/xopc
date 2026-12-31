@@ -11,7 +11,10 @@ import { generateNextTurnSuggestion, isClosingTurn } from './generator.js';
 import { readSuggestionSnapshot, type SuggestionSnapshot } from './snapshot.js';
 
 const log = createLogger('NextTurnSuggestion');
-const WINDOW_MS = 15 * 60_000;
+const STALE_COMPLETION_WINDOW_MS = 15 * 60_000;
+// Keep wire expiresAt safely within 32-bit signed setTimeout range (~24.8 days) for other clients.
+const WIRE_EXPIRES_MS = 7 * 24 * 60 * 60_000;
+const MAX_CACHED_SUGGESTIONS = 200;
 export const DEFAULT_PREDICTION_TIMEOUT_MS = 8_000;
 type Prediction = {
   sourceRunId: string;
@@ -61,7 +64,7 @@ export class NextTurnSuggestionService {
   completed(id: string, sourceRunId: string, completedAtMs: number) {
     try {
       if (!this.enabled()) return;
-      if (Date.now() - completedAtMs > WINDOW_MS) {
+      if (Date.now() - completedAtMs > STALE_COMPLETION_WINDOW_MS) {
         log.debug({ conversationId: id, sourceRunId, phase: 'completed', reason: 'stale_window' }, 'Next-turn prediction skipped: stale completion window');
         return;
       }
@@ -82,12 +85,15 @@ export class NextTurnSuggestionService {
       if (previous?.sourceRunId === sourceRunId && previous.transcriptId === snapshot.transcriptId) return;
       previous?.controller.abort();
       const entry: Prediction = { sourceRunId, transcriptId: snapshot.transcriptId, controller: new AbortController() };
+      this.latest.delete(id);
       this.latest.set(id, entry);
-      const expiry = setTimeout(() => {
-        if (this.latest.get(id) === entry) this.changed(id);
-      }, WINDOW_MS);
-      expiry.unref();
-      entry.controller.signal.addEventListener('abort', () => clearTimeout(expiry), { once: true });
+      while (this.latest.size > MAX_CACHED_SUGGESTIONS) {
+        const oldestKey = this.latest.keys().next().value;
+        if (!oldestKey || oldestKey === id) break;
+        const oldest = this.latest.get(oldestKey);
+        this.latest.delete(oldestKey);
+        oldest?.controller.abort();
+      }
       if (this.running < 4) {
         void this.predict(snapshot, entry);
       } else {
@@ -100,7 +106,7 @@ export class NextTurnSuggestionService {
 
   private async predict(snapshot: SuggestionSnapshot, entry: Prediction) {
     const { conversationId, transcriptId, sourceRunId, inputRevision, transcriptCursor, agentId } = snapshot;
-    const expiresAt = Date.now() + WINDOW_MS;
+    const expiresAt = Date.now() + WIRE_EXPIRES_MS;
     const timeoutMs = this.deps.timeoutMs ?? DEFAULT_PREDICTION_TIMEOUT_MS;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = AbortSignal.any([entry.controller.signal, timeoutSignal]);
@@ -140,7 +146,14 @@ export class NextTurnSuggestionService {
 
   get(id: string, locale: 'zh' | 'en'): NextTurnSuggestionResponse {
     const result = this.latest.get(id)?.result;
-    if (!result || !this.enabled() || result.expiresAt <= Date.now()) return { status: 'none' };
-    return { status: 'ready', suggestion: { ...result, locale } };
+    if (!result || !this.enabled()) return { status: 'none' };
+    return {
+      status: 'ready',
+      suggestion: {
+        ...result,
+        expiresAt: Math.max(result.expiresAt, Date.now() + WIRE_EXPIRES_MS),
+        locale,
+      },
+    };
   }
 }

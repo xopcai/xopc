@@ -45,7 +45,6 @@ export interface ComposerKbdContext {
   editorRef: MutableRefObject<HTMLDivElement | null>;
   tryInputHistoryArrow?: (dir: 'up' | 'down') => boolean;
   acceptEmptySuggestion?: () => boolean;
-  dismissEmptySuggestion?: () => void;
 }
 
 export const ChatComposerInput = memo(function ChatComposerInput({
@@ -194,8 +193,10 @@ export const ChatComposerInput = memo(function ChatComposerInput({
         }
 
         // 3. Accept the contextual empty-state suggestion after picker key handling.
+        // Keep Enter free to send attachment/reference-only drafts; Tab still fills the suggestion.
+        const hasNonTextDraft = k.attachmentsLen > 0 || k.contextRefsLen > 0;
         if (
-          (e.key === 'Tab' || e.key === 'Enter') &&
+          (e.key === 'Tab' || (e.key === 'Enter' && !hasNonTextDraft)) &&
           !e.shiftKey &&
           !e.metaKey &&
           !e.ctrlKey &&
@@ -203,7 +204,7 @@ export const ChatComposerInput = memo(function ChatComposerInput({
           !k.isComposing &&
           !isComposingRef.current && !e.nativeEvent.isComposing &&
           !disabled && !hidden && !k.runBusy && !k.pendingFollowUpsCount && !k.editingFollowUpId &&
-          !k.attachmentsLen && !k.contextRefsLen && k.valueRef.current.length === 0 &&
+          k.valueRef.current.length === 0 &&
           k.acceptEmptySuggestion?.()
         ) {
           e.preventDefault();
@@ -238,11 +239,8 @@ export const ChatComposerInput = memo(function ChatComposerInput({
           return;
         }
 
-        // 6. Dismiss empty suggestion / arm double-Esc abort while running.
+        // 6. Arm double-Esc abort while running.
         if (e.key === 'Escape' && !k.isComposing && !isComposingRef.current) {
-          if (k.valueRef.current.length === 0) {
-            k.dismissEmptySuggestion?.();
-          }
           if (!e.repeat && k.runBusy && !k.editingUserTurnId && !k.editingFollowUpId && !disabled && !hidden && k.onEscapeWhileRunning) {
             e.preventDefault();
             k.onEscapeWhileRunning();

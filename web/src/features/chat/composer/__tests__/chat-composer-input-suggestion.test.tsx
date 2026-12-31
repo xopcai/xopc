@@ -74,22 +74,33 @@ describe('ChatComposerInput contextual suggestion', () => {
     expect(acceptEmptySuggestion).toHaveBeenCalledTimes(1);
 
     valueRef.current = '';
-    for (const change of [
-      { attachmentsLen: 1 }, { contextRefsLen: 1 }, { isComposing: true },
+    const blockedChanges = [
+      ...(key === 'Enter' ? [{ attachmentsLen: 1 }, { contextRefsLen: 1 }] : []),
+      { isComposing: true },
       { runBusy: true }, { pendingFollowUpsCount: 1 }, { editingFollowUpId: 'queued-input' },
-    ]) {
+    ];
+    for (const change of blockedChanges) {
       const previous = { ...kbdRef.current };
       Object.assign(kbdRef.current, change);
       act(() => editor?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
       expect(acceptEmptySuggestion).toHaveBeenCalledTimes(1);
       kbdRef.current = previous;
     }
+    if (key === 'Tab') {
+      const previous = { ...kbdRef.current };
+      Object.assign(kbdRef.current, { attachmentsLen: 1 });
+      act(() => editor?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })));
+      expect(acceptEmptySuggestion).toHaveBeenCalledTimes(2);
+      acceptEmptySuggestion.mockClear();
+      acceptEmptySuggestion.mockReturnValue(true);
+      kbdRef.current = previous;
+    }
     valueRef.current = ' ';
     act(() => editor?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
-    expect(acceptEmptySuggestion).toHaveBeenCalledTimes(1);
+    expect(acceptEmptySuggestion).toHaveBeenCalledTimes(key === 'Tab' ? 0 : 1);
     valueRef.current = '';
     act(() => editor?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, isComposing: true })));
-    expect(acceptEmptySuggestion).toHaveBeenCalledTimes(1);
+    expect(acceptEmptySuggestion).toHaveBeenCalledTimes(key === 'Tab' ? 0 : 1);
     expect(editor?.getAttribute('aria-label')).toBe('输入消息');
 
     if (editor) {
@@ -112,7 +123,7 @@ describe('ChatComposerInput contextual suggestion', () => {
     act(() => editor?.dispatchEvent(secondTab));
     expect(secondTab.defaultPrevented).toBe(key === 'Enter');
     expect(kbdRef.current.send).toHaveBeenCalledTimes(key === 'Enter' ? 1 : 0);
-    expect(acceptEmptySuggestion).toHaveBeenCalledTimes(1);
+    expect(acceptEmptySuggestion).toHaveBeenCalledTimes(key === 'Tab' ? 0 : 1);
   });
 
   it('sends a reference-only draft with Enter', () => {

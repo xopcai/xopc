@@ -7,24 +7,21 @@ import { readLocalSessionDraft, readSessionTranscript } from '@/features/chat/se
 import { useGatewayStore } from '@/stores/gateway-store';
 
 export function useNextTurnSuggestion(options: {
-  conversationId: string | null; agentId?: string; modelKey?: string; locale: 'zh' | 'en'; enabled: boolean;
+  conversationId: string | null; agentId?: string; locale: 'zh' | 'en'; enabled: boolean;
   draftText: string;
   canShow: boolean;
 }) {
-  const { conversationId, agentId, modelKey, locale, enabled, draftText, canShow } = options;
+  const { conversationId, agentId, locale, enabled, draftText, canShow } = options;
   const gatewayIdentity = useGatewayStore(state => state.conversationId);
 
   const [result, setResult] = useState<NextTurnSuggestion | null>(null);
-  const [dismissed, setDismissed] = useState<string>();
   useEffect(() => {
     setResult(null);
     if (!enabled || !conversationId) return;
     let generation = 0;
     let revision = 0;
     let currentResult: NextTurnSuggestion | null = null;
-    let expiry: ReturnType<typeof setTimeout> | undefined;
     const clearResult = () => {
-      clearTimeout(expiry);
       currentResult = null;
       setResult(null);
     };
@@ -56,10 +53,9 @@ export function useNextTurnSuggestion(options: {
         if (data.status !== 'ready' || !item || item.conversationId !== conversationId ||
           item.locale !== locale || (agentId && item.agentId !== agentId) || item.inputRevision < revision ||
           (knownTranscript && item.transcriptId !== knownTranscript) ||
-          request !== generation || item.expiresAt <= Date.now()) return;
+          request !== generation) return;
         currentResult = item;
         setResult(item);
-        expiry = setTimeout(clearResult, item.expiresAt - Date.now());
       } catch {
         // A missed prediction must not interrupt composition.
       }
@@ -70,19 +66,13 @@ export function useNextTurnSuggestion(options: {
     void refresh();
     return () => {
       generation++;
-      clearTimeout(expiry);
       events.forEach(name => window.removeEventListener(name, refresh));
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [conversationId, agentId, modelKey, locale, gatewayIdentity, enabled]);
+  }, [conversationId, agentId, locale, gatewayIdentity, enabled]);
 
   const suggestion = enabled && canShow && !draftText && result?.conversationId === conversationId &&
-    result?.locale === locale && result.id !== dismissed ? result : null;
-  const dismiss = useCallback(() => setDismissed(suggestion?.id), [suggestion]);
-  const accept = useCallback(() => {
-    if (!suggestion || suggestion.expiresAt <= Date.now()) return null;
-    dismiss();
-    return suggestion.prompt;
-  }, [suggestion, dismiss]);
-  return { suggestion, accept, dismiss };
+    result?.locale === locale ? result : null;
+  const accept = useCallback(() => suggestion?.prompt ?? null, [suggestion]);
+  return { suggestion, accept };
 }

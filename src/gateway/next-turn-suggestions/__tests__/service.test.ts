@@ -67,6 +67,19 @@ describe('next turn suggestions', () => {
     expect(generate).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps cached suggestion available beyond 15 minutes with a future expiresAt', async () => {
+    vi.useFakeTimers();
+    const start = new Date('2026-12-31T00:00:00Z');
+    vi.setSystemTime(start);
+    const run = completed();
+    service.completed(conversationId, run, Date.now());
+    await Promise.resolve();
+    vi.advanceTimersByTime(30 * 60_000);
+    const response = service.get(conversationId, 'zh');
+    expect(response.status).toBe('ready');
+    expect(response.suggestion?.expiresAt).toBeGreaterThan(Date.now());
+  });
+
   it('drops late results and never retries on read', async () => {
     service.completed(conversationId, completed(), Date.now());
     service.changed(conversationId);
@@ -121,10 +134,42 @@ describe('next turn suggestions', () => {
     expect(parsePrediction('```json\n{"text":"先实现第一步"}\n```')).toBe('先实现第一步');
     expect(parsePrediction('```\n{"text":"Check the failing test"}\n```')).toBe('Check the failing test');
     expect(parsePrediction('```json\n{"text":null}\n```')).toBeNull();
+    const longValid = '按这套模板直接起草一套 0→1 种子用户冷启动清单 + 官网/README/Reddit/X 首发素材初稿，并标注前两周每天的具体发帖节奏与验收指标，确保可以直接照表执行';
+    expect(longValid.length).toBeGreaterThan(80);
+    expect(longValid.length).toBeLessThanOrEqual(160);
+    expect(parsePrediction(JSON.stringify({ text: longValid }))).toBe(longValid);
     for (const raw of ['{}', '{"text":null}', '{"prompt":"继续"}', 'bad', '{"text":"ok","extra":true}', '{"text":"line1\\nline2"}']) {
       expect(parsePrediction(raw)).toBeNull();
     }
     expect(NEXT_TURN_SUGGESTION_MAX_TOKENS).toBe(160);
     expect(DEFAULT_PREDICTION_TIMEOUT_MS).toBe(8_000);
+  });
+
+  it('filters out low-momentum acknowledgements and passive deferrals while keeping action requests', () => {
+    for (const filler of [
+      '好的',
+      '收到，谢谢！',
+      '明白了',
+      'OK',
+      'Thanks!',
+      '我先看看，有问题再找你',
+      '好的，我先消化一下',
+      '回头再说',
+      "I'll check it later",
+      'I’ll check this over later.',
+      "I'll get back to you if needed.",
+    ]) {
+      expect(parsePrediction(JSON.stringify({ text: filler }))).toBeNull();
+    }
+    for (const actionable of [
+      '先按初稿改 README 首屏',
+      '帮我看看这个测试为什么挂了',
+      '先跑完测试再说',
+      'commit',
+      'Check why the unit test fails',
+      'Can you let me know when the build finishes?',
+    ]) {
+      expect(parsePrediction(JSON.stringify({ text: actionable }))).toBe(actionable);
+    }
   });
 });
