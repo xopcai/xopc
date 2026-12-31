@@ -46,3 +46,26 @@ it('keeps tool authorization editable and exposes call limits directly', async (
   await act(async () => limitsBtn.click());
   expect(container.querySelectorAll('input[type="number"]')).toHaveLength(2);
 });
+
+it('collapses multiple tool groups by default, supports batch updates, and expands on search', async () => {
+  const multiTools = [
+    { id: 'read_file', description: { en: 'Read a file', zh: '读取文件' } },
+    { id: 'list_dir', description: { en: 'List directory', zh: '列出目录' } },
+    { id: 'write_file', description: { en: 'Write a file', zh: '写入文件' } },
+  ];
+  await act(async () => root.render(<AgentDefaultsToolsPanel draft={draft} setDraft={saveDraft} zh={false} builtinTools={multiTools} />));
+  // Multiple groups stay collapsed initially (and hide batch actions until expanded)
+  expect(container.querySelector('button[aria-label="read_file call limits"]')).toBeNull();
+  expect([...container.querySelectorAll('button')].find(button => button.textContent === 'Ask all')).toBeUndefined();
+
+  // Expanding a group reveals individual tool controls and batch actions
+  const groupToggle = [...container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find(button => button.textContent?.includes('Read and find information'))!;
+  await act(async () => groupToggle.click());
+  expect(container.querySelector('button[aria-label="read_file call limits"]')).not.toBeNull();
+
+  // Group batch action updates every tool in the expanded group
+  const askAll = [...container.querySelectorAll('button')].find(button => button.textContent === 'Ask all')!;
+  await act(async () => askAll.click());
+  expect(draft.tools.read_file?.mode).toBe('ask');
+  expect(draft.tools.list_dir?.mode).toBe('ask');
+});

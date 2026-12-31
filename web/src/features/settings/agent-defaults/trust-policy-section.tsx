@@ -136,19 +136,12 @@ export function TrustPolicySection({ zh }: { zh: boolean }) {
   const activeTrustMeta = TRUST_LEVEL_OPTIONS.find((item) => item.id === policy.defaultActionLevel) ?? TRUST_LEVEL_OPTIONS[2];
 
   return (
-    <section className="rounded-xl bg-surface-hover/20 p-5">
-      <div>
-        <h2 className="text-base font-semibold text-fg">
-          {zh ? '默认授权' : 'Default authorization'}
-        </h2>
-        <p className="mt-1 text-sm text-fg-muted">
-          {zh
-            ? '控制对话审批与主动任务的默认权限。'
-            : 'Control default permissions for chats and proactive tasks.'}
-        </p>
-      </div>
+    <section className="rounded-xl bg-surface-hover/20 px-4 py-4 sm:px-5">
+      <h2 className="text-sm font-semibold text-fg">
+        {zh ? '默认授权' : 'Default authorization'}
+      </h2>
 
-      <div className="mt-4 divide-y divide-edge-subtle">
+      <div className="mt-3 divide-y divide-edge-subtle">
         <div className="flex flex-col gap-2.5 py-3 first:pt-0 md:flex-row md:items-center md:justify-between md:gap-4">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-fg">

@@ -1,8 +1,9 @@
-import { CheckCircle2, ListChecks, Loader2, Search } from 'lucide-react';
+import { Info, Loader2, Search, X } from 'lucide-react';
 import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import useSWR from 'swr';
 
 import { Skeleton } from '@/components/ui/skeleton';
+import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { installMarketplaceSkill } from '@/features/skills/skill-api';
 import { getSkills } from '@/features/skills/skill-list-api';
 import type { SkillCatalogEntry } from '@/features/skills/skill.types';
@@ -51,6 +52,8 @@ const SKILL_PRESETS = [
   },
 ] as const;
 
+type SkillFilter = 'all' | 'enabled' | 'excluded';
+
 export function AgentDefaultsSkillsPanel({
   draft,
   setDraft,
@@ -62,25 +65,37 @@ export function AgentDefaultsSkillsPanel({
 }) {
   const { data, error, isLoading, mutate } = useSWR('agent-defaults-skills-catalog', getSkills, { revalidateOnFocus: false });
   const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<SkillFilter>('all');
+  const [inspectedSkillName, setInspectedSkillName] = useState<string>();
   const [installingOffice, setInstallingOffice] = useState(false);
   const [officeError, setOfficeError] = useState<string>();
   const officeNeedsInstall = data && resolveOfficeSkills(data.catalog).some(({ installed }) => !installed);
   const configuredIds = draft.skills.mode === 'selected' ? draft.skills.include : draft.skills.exclude;
-  const skills = useMemo(() => {
+
+  const isIncluded = (name: string) => draft.skills.mode === 'selected'
+    ? draft.skills.include.includes(name)
+    : !draft.skills.exclude.includes(name);
+
+  const fullCatalog = useMemo(() => {
     const catalog = [...(data?.catalog ?? [])];
     const known = new Set(catalog.map((skill) => skill.name));
     for (const name of configuredIds) {
       if (!known.has(name)) catalog.push({ name, description: '', enabled: true } as SkillCatalogEntry);
     }
-    const normalizedQuery = query.trim().toLowerCase();
-    return catalog
-      .filter((skill) => !normalizedQuery || `${skill.name} ${skill.description}`.toLowerCase().includes(normalizedQuery))
-      .sort((left, right) => left.name.localeCompare(right.name));
-  }, [configuredIds, data?.catalog, query]);
+    return catalog.sort((left, right) => left.name.localeCompare(right.name));
+  }, [configuredIds, data?.catalog]);
 
-  const isIncluded = (name: string) => draft.skills.mode === 'selected'
-    ? draft.skills.include.includes(name)
-    : !draft.skills.exclude.includes(name);
+  const skills = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    return fullCatalog.filter((skill) => {
+      const included = draft.skills.mode === 'selected'
+        ? draft.skills.include.includes(skill.name)
+        : !draft.skills.exclude.includes(skill.name);
+      if (filter === 'enabled' && !(skill.enabled && included)) return false;
+      if (filter === 'excluded' && (!skill.enabled || included)) return false;
+      return !normalizedQuery || `${skill.name} ${skill.description}`.toLowerCase().includes(normalizedQuery);
+    });
+  }, [draft.skills, filter, fullCatalog, query]);
 
   const toggleSkill = (name: string) => {
     if (draft.skills.mode === 'selected') {
@@ -96,7 +111,11 @@ export function AgentDefaultsSkillsPanel({
     setDraft({ ...draft, skills: { mode: 'all-enabled', exclude } });
   };
 
-  const selectedCount = (data?.catalog ?? []).filter((skill) => skill.enabled && isIncluded(skill.name)).length;
+  const enabledCatalogCount = fullCatalog.filter((skill) => skill.enabled).length;
+  const selectedCount = fullCatalog.filter((skill) => skill.enabled && isIncluded(skill.name)).length;
+  const inspectedSkill = inspectedSkillName
+    ? fullCatalog.find((skill) => skill.name === inspectedSkillName)
+    : undefined;
 
   const selectPreset = async (preset: (typeof SKILL_PRESETS)[number]) => {
     if (!data || installingOffice) return;
@@ -109,9 +128,9 @@ export function AgentDefaultsSkillsPanel({
       let office = resolveOfficeSkills(catalog);
       const missing = office.filter(({ installed }) => !installed);
       const disabled = office.filter(({ installed }) => installed?.enabled === false).map(({ name }) => name);
-      const enableMessage = (skills: string[]) => zh
-        ? `请先在技能页面启用 ${skills.join(', ')}，再应用办公成果预设。`
-        : `Enable ${skills.join(', ')} on the Skills page before applying the Office preset.`;
+      const enableMessage = (skillNames: string[]) => zh
+        ? `请先在技能页面启用 ${skillNames.join(', ')}，再应用办公成果预设。`
+        : `Enable ${skillNames.join(', ')} on the Skills page before applying the Office preset.`;
       if (disabled.length > 0) {
         setOfficeError(enableMessage(disabled));
         return;
@@ -142,8 +161,8 @@ export function AgentDefaultsSkillsPanel({
             setOfficeError(enableMessage(newlyDisabled));
             return;
           }
-        } catch (error) {
-          setOfficeError(error instanceof Error ? error.message : String(error));
+        } catch (err) {
+          setOfficeError(err instanceof Error ? err.message : String(err));
           return;
         } finally {
           setInstallingOffice(false);
@@ -159,65 +178,223 @@ export function AgentDefaultsSkillsPanel({
       : current);
   };
 
+  const filterOptions: Array<{ id: SkillFilter; label: string }> = [
+    { id: 'all', label: zh ? '全部' : 'All' },
+    { id: 'enabled', label: zh ? '已启用' : 'Enabled' },
+    { id: 'excluded', label: zh ? '已排除' : 'Excluded' },
+  ];
+
   return (
-    <div className="space-y-5">
-      <section className="rounded-xl bg-surface-hover/20 p-5">
-        <h2 className="text-base font-semibold text-fg">{zh ? '技能策略' : 'Skill policy'}</h2>
-        <p className="mt-1 text-sm text-fg-muted">{zh ? '决定所有智能体默认可以使用哪些技能。' : 'Choose which skills every agent can discover and use by default.'}</p>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2">
-          <button type="button" onClick={() => setDraft({ ...draft, skills: { mode: 'all-enabled', exclude: [] } })} className={cn('flex items-start gap-3 rounded-xl bg-surface-base/55 p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent', draft.skills.mode === 'all-enabled' ? 'bg-accent-soft shadow-surface' : 'hover:bg-surface-hover')}>
-            <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-accent" />
-            <span><span className="block text-sm font-medium text-fg">{zh ? '使用所有已启用技能' : 'Use every enabled skill'}</span><span className="mt-1 block text-xs leading-5 text-fg-muted">{zh ? '适合需要完整目录的高级智能体；新增技能会自动加入。' : 'For advanced agents that need the full catalog; newly enabled skills are added automatically.'}</span></span>
-          </button>
-          <button type="button" onClick={() => setDraft({ ...draft, skills: { mode: 'selected', include: [] } })} className={cn('flex items-start gap-3 rounded-xl bg-surface-base/55 p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent', draft.skills.mode === 'selected' ? 'bg-accent-soft shadow-surface' : 'hover:bg-surface-hover')}>
-            <ListChecks className="mt-0.5 size-5 shrink-0 text-accent" />
-            <span><span className="block text-sm font-medium text-fg">{zh ? '只使用选中的技能' : 'Use selected skills only'}</span><span className="mt-1 block text-xs leading-5 text-fg-muted">{zh ? '适合严格受控的环境；新增技能不会自动加入。' : 'For tightly controlled environments; new skills are not added automatically.'}</span></span>
-          </button>
-        </div>
-        <div className="mt-4">
-          <p className="text-xs font-medium text-fg-muted">{zh ? '能力组合（会替换当前选择）' : 'Capability packs (replaces the current selection)'}</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {SKILL_PRESETS.map((preset) => (
+    <div className="space-y-4">
+      <section className="rounded-xl bg-surface-hover/20 px-4 py-1 sm:px-5">
+        <div className="divide-y divide-edge-subtle">
+          <div className="flex flex-col gap-2.5 py-3.5 md:flex-row md:items-center md:justify-between md:gap-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-fg">{zh ? '默认范围' : 'Default scope'}</p>
+              <p className="mt-0.5 text-xs text-fg-subtle">
+                {draft.skills.mode === 'all-enabled'
+                  ? (zh ? '新安装的技能将自动对所有智能体可用。' : 'Newly enabled skills are added automatically.')
+                  : (zh ? '严格受控：新安装的技能不会自动加入。' : 'Controlled mode: new skills are not added automatically.')}
+              </p>
+            </div>
+            <SlidingTabList
+              className="inline-flex w-fit max-w-full shrink-0 gap-0.5 rounded-lg bg-surface-base p-1"
+              role="group"
+              aria-label={zh ? '技能策略' : 'Skill policy'}
+              indicatorClassName="rounded-md bg-surface-panel shadow-surface"
+            >
               <button
-                key={preset.id}
                 type="button"
-                onClick={() => void selectPreset(preset)}
-                disabled={!data || installingOffice}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
+                aria-pressed={draft.skills.mode === 'all-enabled'}
+                onClick={() => setDraft({ ...draft, skills: { mode: 'all-enabled', exclude: [] } })}
+                className={cn(
+                  'whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-colors',
+                  draft.skills.mode === 'all-enabled'
+                    ? 'bg-surface-panel text-fg shadow-surface'
+                    : 'text-fg-muted hover:text-fg',
+                )}
               >
-                {preset.id === 'office' && installingOffice ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-                {preset.id === 'office' && installingOffice
-                  ? (zh ? '正在安装办公技能' : 'Installing Office skills')
-                  : preset.id === 'office' && officeNeedsInstall
-                    ? (zh ? '安装并应用办公成果' : 'Install and apply Office')
-                    : (zh ? preset.zh : preset.en)}
+                {zh ? '全部已启用' : 'All enabled'}
               </button>
-            ))}
+              <button
+                type="button"
+                aria-pressed={draft.skills.mode === 'selected'}
+                onClick={() => setDraft({ ...draft, skills: { mode: 'selected', include: [] } })}
+                className={cn(
+                  'whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-colors',
+                  draft.skills.mode === 'selected'
+                    ? 'bg-surface-panel text-fg shadow-surface'
+                    : 'text-fg-muted hover:text-fg',
+                )}
+              >
+                {zh ? '仅选中' : 'Selected only'}
+              </button>
+            </SlidingTabList>
           </div>
-          {officeError ? <p className="mt-2 text-sm text-danger-fg" role="alert">{officeError}</p> : null}
+
+          <div className="py-3.5">
+            <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between md:gap-4">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-fg">{zh ? '快捷组合' : 'Capability packs'}</p>
+                <p className="mt-0.5 text-xs text-fg-subtle">
+                  {zh ? '一键切换为对应能力包，替换当前选择。' : 'Replace current selection with a preset pack.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {SKILL_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => void selectPreset(preset)}
+                    disabled={!data || installingOffice}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {preset.id === 'office' && installingOffice ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+                    {preset.id === 'office' && installingOffice
+                      ? (zh ? '正在安装办公技能' : 'Installing Office skills')
+                      : preset.id === 'office' && officeNeedsInstall
+                        ? (zh ? '安装并应用办公成果' : 'Install and apply Office')
+                        : (zh ? preset.zh : preset.en)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {officeError ? <p className="mt-2.5 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger-fg" role="alert">{officeError}</p> : null}
+          </div>
         </div>
       </section>
 
-      <section className="rounded-xl bg-surface-hover/20 p-5">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div><h2 className="text-base font-semibold text-fg">{draft.skills.mode === 'selected' ? (zh ? '选择可用技能' : 'Select available skills') : (zh ? '管理例外' : 'Manage exceptions')}</h2><p className="mt-1 text-sm text-fg-muted">{zh ? `当前默认可用 ${selectedCount} 个技能。` : `${selectedCount} skills are available by default.`}</p></div>
-          <label className="relative block w-full sm:w-72"><span className="sr-only">{zh ? '搜索技能' : 'Search skills'}</span><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={zh ? '搜索技能' : 'Search skills'} className="w-full rounded-lg border border-edge bg-surface-panel py-2 pl-9 pr-3 text-sm text-fg outline-none focus:border-accent" /></label>
+      <section className="rounded-xl bg-surface-hover/20 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold text-fg">
+              {draft.skills.mode === 'selected' ? (zh ? '可用技能' : 'Selected skills') : (zh ? '可用技能' : 'Available skills')}
+            </h2>
+            <span className="rounded-full bg-surface-base px-2 py-0.5 font-mono text-xs text-fg-subtle">
+              {selectedCount} / {enabledCatalogCount}
+            </span>
+            <SlidingTabList
+              className="inline-flex gap-0.5 rounded-lg bg-surface-base p-0.5"
+              role="group"
+              aria-label={zh ? '技能筛选' : 'Skill filter'}
+              indicatorClassName="rounded-md bg-surface-panel shadow-surface"
+            >
+              {filterOptions.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={filter === option.id}
+                  onClick={() => setFilter(option.id)}
+                  className={cn(
+                    'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                    filter === option.id ? 'bg-surface-panel text-fg shadow-surface' : 'text-fg-muted hover:text-fg',
+                  )}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </SlidingTabList>
+          </div>
+          <label className="relative block w-full sm:w-56">
+            <span className="sr-only">{zh ? '搜索技能' : 'Search skills'}</span>
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" aria-hidden />
+            <input
+              type="search"
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={zh ? '搜索技能…' : 'Search skills…'}
+              className="w-full rounded-lg border border-edge bg-surface-panel py-1.5 pl-8 pr-3 text-sm text-fg placeholder:text-fg-subtle outline-none focus:border-accent"
+            />
+          </label>
         </div>
-        {error ? <p className="mt-4 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-600">{error instanceof Error ? error.message : String(error)}</p> : null}
-        {isLoading ? <div className="mt-4 space-y-2">{[0, 1, 2, 3].map((item) => <Skeleton key={item} className="h-14 rounded-xl" />)}</div> : (
-          <div className="mt-4 flex max-h-[32rem] flex-col gap-1 overflow-y-auto rounded-xl bg-surface-base/45 p-1 [&>label]:rounded-lg [&>label]:bg-surface-panel/55">
-            {skills.map((skill) => {
-              const checked = isIncluded(skill.name);
-              return (
-                <label key={skill.name} className={cn('flex cursor-pointer items-start gap-3 px-4 py-3 hover:bg-surface-hover/60', !skill.enabled && 'cursor-not-allowed opacity-55')}>
-                  <input type="checkbox" checked={checked} disabled={!skill.enabled} onChange={() => toggleSkill(skill.name)} className="mt-0.5 size-4 rounded border-edge accent-[var(--color-accent)]" />
-                  <span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2"><span className="text-sm font-medium text-fg">{skill.name}</span>{!skill.enabled ? <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[10px] text-fg-muted">{zh ? '全局未启用' : 'Disabled globally'}</span> : null}</span>{skill.description ? <span className="mt-1 block line-clamp-2 text-xs leading-5 text-fg-muted">{skill.description}</span> : null}</span>
-                </label>
-              );
-            })}
-            {skills.length === 0 ? <p className="px-4 py-8 text-center text-sm text-fg-muted">{zh ? '没有匹配的技能。' : 'No matching skills.'}</p> : null}
+
+        {error ? (
+          <p className="mt-3 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger-fg" role="alert">
+            {error instanceof Error ? error.message : String(error)}
+          </p>
+        ) : null}
+
+        {isLoading ? (
+          <div className="mt-3 grid gap-1.5 sm:grid-cols-2">
+            {[0, 1, 2, 3, 4, 5].map((item) => <Skeleton key={item} className="h-9 rounded-lg" />)}
+          </div>
+        ) : (
+          <div className="mt-3 max-h-[26rem] overflow-y-auto rounded-xl bg-surface-base/45 p-1.5">
+            {skills.length > 0 ? (
+              <div className="grid gap-1 sm:grid-cols-2">
+                {skills.map((skill) => {
+                  const checked = isIncluded(skill.name);
+                  const inspecting = inspectedSkillName === skill.name;
+                  return (
+                    <div
+                      key={skill.name}
+                      className={cn(
+                        'flex items-center justify-between gap-2 rounded-lg border px-3 py-2 transition-colors',
+                        inspecting
+                          ? 'border-accent/50 bg-accent-soft/60'
+                          : 'border-transparent bg-surface-panel/75 hover:bg-surface-hover/70',
+                        !skill.enabled && 'opacity-55',
+                      )}
+                    >
+                      <label className={cn('flex min-w-0 flex-1 items-center gap-2.5', skill.enabled ? 'cursor-pointer' : 'cursor-not-allowed')}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={!skill.enabled}
+                          onChange={() => toggleSkill(skill.name)}
+                          className="ui-checkbox"
+                        />
+                        <span className={cn('truncate text-sm font-medium', checked && skill.enabled ? 'text-fg' : 'text-fg-muted')}>
+                          {skill.name}
+                        </span>
+                        {!skill.enabled ? (
+                          <span className="shrink-0 rounded-full bg-surface-hover px-1.5 py-0.5 text-[10px] text-fg-subtle">
+                            {zh ? '全局未启用' : 'Off'}
+                          </span>
+                        ) : null}
+                      </label>
+                      {skill.description ? (
+                        <button
+                          type="button"
+                          aria-label={zh ? `查看 ${skill.name} 说明` : `Inspect ${skill.name}`}
+                          aria-pressed={inspecting}
+                          onClick={() => setInspectedSkillName(inspecting ? undefined : skill.name)}
+                          className={cn(
+                            'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md p-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                            inspecting ? 'text-accent-fg' : 'text-fg-subtle hover:bg-surface-hover hover:text-fg',
+                          )}
+                        >
+                          <Info className="size-3.5" aria-hidden />
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="px-4 py-8 text-center text-xs text-fg-muted">{zh ? '没有匹配的技能。' : 'No matching skills.'}</p>
+            )}
           </div>
         )}
+
+        {inspectedSkill?.description ? (
+          <div className="mt-3 rounded-lg border border-edge bg-surface-panel px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <code className="text-xs font-semibold text-fg">{inspectedSkill.name}</code>
+              <button
+                type="button"
+                aria-label={zh ? '收起技能说明' : 'Close skill details'}
+                onClick={() => setInspectedSkillName(undefined)}
+                className="inline-flex cursor-pointer items-center rounded p-0.5 text-fg-subtle hover:bg-surface-hover hover:text-fg"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            </div>
+            <p className="mt-1 text-xs leading-5 text-fg-muted">{inspectedSkill.description}</p>
+          </div>
+        ) : null}
       </section>
     </div>
   );
