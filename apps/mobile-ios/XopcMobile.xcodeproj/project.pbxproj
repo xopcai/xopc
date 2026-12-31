@@ -2322,7 +2322,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.249;
+				MARKETING_VERSION = 0.0.250;
 				OTHER_LDFLAGS = "$(inherited) $(XOPC_CALLKIT_LDFLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_MAIN_PROFILE_UUID)";
@@ -2484,7 +2484,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.0.249;
+				MARKETING_VERSION = 0.0.250;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.dev.share;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_SHARE_PROFILE_UUID)";
 				SDKROOT = iphoneos;
@@ -2589,7 +2589,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.249;
+				MARKETING_VERSION = 0.0.250;
 				OTHER_LDFLAGS = "$(inherited) $(XOPC_CALLKIT_LDFLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.dev;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_MAIN_PROFILE_UUID)";
@@ -2674,7 +2674,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.249;
+				MARKETING_VERSION = 0.0.250;
 				OTHER_LDFLAGS = "$(inherited) $(XOPC_CALLKIT_LDFLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_MAIN_PROFILE_UUID)";
@@ -2705,7 +2705,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.0.249;
+				MARKETING_VERSION = 0.0.250;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.share;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_SHARE_PROFILE_UUID)";
 				SDKROOT = iphoneos;
@@ -2729,7 +2729,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.0.249;
+				MARKETING_VERSION = 0.0.250;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.share;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_SHARE_PROFILE_UUID)";
 				SDKROOT = iphoneos;
