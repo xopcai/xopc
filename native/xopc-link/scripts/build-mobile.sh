@@ -79,7 +79,8 @@ MODULEMAP
       "$ROOT_DIR/target/x86_64-apple-ios/release/libxopc_link_mobile_ffi.a" \
       -output "$OUT_DIR/ios-simulator/libxopc_link_mobile_ffi.a"
     simulator_lib="$OUT_DIR/ios-simulator/libxopc_link_mobile_ffi.a"
-    xcrun lipo "$simulator_lib" -verify_arch arm64 x86_64
+    xcrun lipo "$simulator_lib" -verify_arch arm64
+    xcrun lipo "$simulator_lib" -verify_arch x86_64
   fi
   if [[ "$mode" != device ]]; then
     libraries+=(-library "$simulator_lib" -headers "$headers_dir")
