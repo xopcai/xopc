@@ -65,10 +65,6 @@ on:
     tags:
       - 'v*'
 
-# @vscode/ripgrep postinstall uses GITHUB_TOKEN for api.github.com (avoids 403 / rate limits on shared runners).
-env:
-  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
 permissions:
   contents: read
   actions: read
@@ -79,13 +75,17 @@ concurrency:
 
 jobs:
   candidate:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       run_id: ${{ steps.resolve.outputs.run_id }}
       skip_macos: ${{ steps.plan.outputs.skip_macos }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: Resolve verified candidate for release tag
         id: resolve
         if: ${{ !inputs.prepare_only && (startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '') }}
@@ -131,13 +131,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 26.12.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: pnpm run build:ci
       - name: Build platform-independent Electron JS bundles
         run: |
@@ -162,7 +166,7 @@ jobs:
           fi
       - name: Pack the compiled JavaScript and static assets
         run: tar -cf "$RUNNER_TEMP/electron-shared.tar" dist out
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: electron-shared-build
           path: ${{ runner.temp }}/electron-shared.tar
@@ -173,6 +177,7 @@ jobs:
   package:
     needs: [candidate, shared-build]
     name: ${{ matrix.artifact_name }}
+    environment: release-production
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -181,29 +186,33 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 26.12.1
           cache: pnpm
 
       - name: Setup Rust toolchain (xopc-link-daemon)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.rust_targets }}
 
       - name: Cache Rust desktop native builds
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: |
             native/xopc-link
 
       - name: Install dependencies
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm install --frozen-lockfile
 
       - name: Resolve Electron cache key
@@ -215,7 +224,7 @@ jobs:
           echo "key=${electron_ver}-${builder_ver}" >> "$GITHUB_OUTPUT"
 
       - name: Cache Electron and electron-builder binaries
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         continue-on-error: true
         with:
           path: |
@@ -226,7 +235,7 @@ jobs:
             electron-bins-${{ runner.os }}-${{ runner.arch }}-${{ matrix.artifact_name }}-
 
       - name: Download shared Gateway and web assets
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: electron-shared-build
           path: electron-shared
@@ -242,6 +251,13 @@ jobs:
         shell: bash
         run: test -f dist/browser-ext/dist/background.js
 
+      - name: Build Electron native daemon
+        shell: bash
+        env:
+          # Build exact Rust P2P daemon slice(s) for this matrix job before signing secrets are exposed.
+          XOPC_LINK_DAEMON_TARGETS: ${{ matrix.rust_targets }}
+        run: pnpm run electron:native:build
+
       - name: Build Electron app
         shell: bash
         env:
@@ -252,25 +268,18 @@ jobs:
           ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
           # Avoid hard-link issues on some Windows runners when packaging.
           USE_HARD_LINKS: false
-          # Build exact Rust P2P daemon slice(s) for this matrix job.
-          XOPC_LINK_DAEMON_TARGETS: ${{ matrix.rust_targets }}
-          # Signing: only export CSC_* when BOTH secrets are set. Partial config (e.g. CSC_LINK
-          # without CSC_KEY_PASSWORD) makes electron-builder attempt import and fail with
-          # "empty password" and ".../xopc not a file" on the workspace path.
-          # Windows must never fall back to generic CSC_* because macOS Developer ID
-          # certificates can be Authenticode-applied to .exe files but fail updater trust checks.
-          _EB_CSC_LINK: ${{ secrets.CSC_LINK }}
-          _EB_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          _EB_WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          _EB_WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          # Signing: only export CSC_* on macOS and WIN_CSC_* on Windows when BOTH secrets are set.
+          # Partial config (e.g. CSC_LINK without CSC_KEY_PASSWORD) makes electron-builder attempt
+          # import and fail. Windows must never fall back to generic CSC_* and Linux must not receive
+          # macOS Developer ID credentials.
+          _EB_CSC_LINK: ${{ runner.os == 'macOS' && secrets.CSC_LINK || '' }}
+          _EB_CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.CSC_KEY_PASSWORD || '' }}
+          _EB_WIN_CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
+          _EB_WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
           # Optional full Windows certificate Subject DN; unsigned builds do not require it.
           XOPC_WINDOWS_PUBLISHER: ${{ vars.WINDOWS_PUBLISHER }}
-          # Notarization (used when mac.notarize is true in scripts/electron-builder.pack.yml)
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [[ "${{ matrix.os }}" == windows* ]]; then
+          if [[ "$RUNNER_OS" == Windows ]]; then
             if [[ -n "${_EB_WIN_CSC_LINK:-}" && -n "${_EB_WIN_CSC_KEY_PASSWORD:-}" ]]; then
               export WIN_CSC_LINK="$_EB_WIN_CSC_LINK"
               export WIN_CSC_KEY_PASSWORD="$_EB_WIN_CSC_KEY_PASSWORD"
@@ -279,13 +288,12 @@ jobs:
               unset CSC_LINK CSC_KEY_PASSWORD
               export CSC_IDENTITY_AUTO_DISCOVERY=false
             fi
-          elif [[ -n "${_EB_CSC_LINK:-}" && -n "${_EB_CSC_KEY_PASSWORD:-}" ]]; then
+          elif [[ "$RUNNER_OS" == macOS && -n "${_EB_CSC_LINK:-}" && -n "${_EB_CSC_KEY_PASSWORD:-}" ]]; then
             export CSC_LINK="$_EB_CSC_LINK"
             export CSC_KEY_PASSWORD="$_EB_CSC_KEY_PASSWORD"
           fi
           unset _EB_CSC_LINK _EB_CSC_KEY_PASSWORD _EB_WIN_CSC_LINK _EB_WIN_CSC_KEY_PASSWORD
 
-          pnpm run electron:native:build
           if [ ! -f out/main/index.js ]; then
             echo "❌ out/main/index.js missing from shared build artifact"
             exit 1
@@ -391,7 +399,7 @@ jobs:
 
       - name: Upload macOS notarization evidence
         if: ${{ !cancelled() && runner.os == 'macOS' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos-notarization-evidence
           path: ${{ runner.temp }}/xopc-notary-*.json
@@ -473,7 +481,7 @@ jobs:
           find "$upload_dir" -type f -print | sort
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: xopc-electron-${{ matrix.artifact_name }}
           path: dist/release-upload
@@ -492,16 +500,20 @@ jobs:
       ${{ !cancelled() && !inputs.prepare_only && needs.candidate.result == 'success' &&
           (needs.candidate.outputs.run_id != '' || needs.package.result == 'success') &&
           (startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.release_tag, 'v')) }}
+    environment: release-production
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
       actions: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: Download all build artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: xopc-electron-*
           path: release-assets

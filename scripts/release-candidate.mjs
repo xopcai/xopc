@@ -106,7 +106,7 @@ export function loadCandidateRun(repository, runId, sha, options) {
   return run;
 }
 
-function resolveTagCandidate({ tag, version, sha, repository, output, event, tagPrefix = 'v', recoverTag = false }) {
+export function resolveTagCandidate({ tag, version, sha, repository, output, event, tagPrefix = 'v', recoverTag = false }) {
   let runId = '';
   let localApple = false;
   if (tag) {
@@ -120,7 +120,7 @@ function resolveTagCandidate({ tag, version, sha, repository, output, event, tag
       if (!runId || event !== 'workflow_dispatch') throw new Error('Recovery requires a tagged release candidate');
       sha = tagSha;
     }
-    if ((runId || event === 'push') && tagSha !== sha) {
+    if (tagSha !== sha) {
       throw new Error(`Tag ${tag} does not point to ${sha}`);
     }
     if (runId) {

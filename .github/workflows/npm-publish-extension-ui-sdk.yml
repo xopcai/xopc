@@ -14,59 +14,73 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: npm-publish-extension-ui-sdk
   cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      changed: ${{ steps.version.outputs.changed }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Detect version change
         id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
         run: |
+          set -euo pipefail
           PKG=packages/extension-ui-sdk/package.json
           NEW=$(jq -r .version "$PKG")
 
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            if [[ -z "$NEW" || "$NEW" == "null" ]]; then
-              echo "::error::Missing version in $PKG"
-              exit 1
-            fi
-            echo "old=(workflow_dispatch)" >> "$GITHUB_OUTPUT"
-            echo "new=$NEW" >> "$GITHUB_OUTPUT"
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          BEFORE="${{ github.event.before }}"
-
-          if [[ -z "$NEW" || "$NEW" == "null" ]]; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "new=" >> "$GITHUB_OUTPUT"
-            echo "::error::Missing version in $PKG"
+          if [[ -z "$NEW" || "$NEW" == "null" || ! "$NEW" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid or missing semver version in $PKG"
             exit 1
           fi
 
+          if [[ "$NEW" == *"-beta"* ]]; then
+            NPM_TAG="beta"
+          elif [[ "$NEW" == *"-dev"* || "$NEW" == *"-alpha"* ]]; then
+            NPM_TAG="dev"
+          else
+            NPM_TAG="latest"
+          fi
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            {
+              echo "old=(workflow_dispatch)"
+              echo "new=$NEW"
+              echo "tag=$NPM_TAG"
+              echo "changed=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           OLD=""
-          if [[ "$BEFORE" =~ ^0+$ ]]; then
+          if [[ "$EVENT_BEFORE" =~ ^0+$ ]]; then
             if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
               OLD=$(git show "HEAD~1:$PKG" | jq -r .version)
             fi
-          elif git cat-file -e "${BEFORE}:$PKG" 2>/dev/null; then
-            OLD=$(git show "${BEFORE}:$PKG" | jq -r .version)
+          elif git cat-file -e "${EVENT_BEFORE}:$PKG" 2>/dev/null; then
+            OLD=$(git show "${EVENT_BEFORE}:$PKG" | jq -r .version)
           fi
 
-          echo "old=${OLD:-}" >> "$GITHUB_OUTPUT"
-          echo "new=$NEW" >> "$GITHUB_OUTPUT"
+          {
+            echo "old=${OLD:-}"
+            echo "new=$NEW"
+            echo "tag=$NPM_TAG"
+          } >> "$GITHUB_OUTPUT"
           if [[ "$OLD" != "$NEW" ]]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
@@ -75,20 +89,22 @@ jobs:
 
       - name: Skip (version unchanged)
         if: steps.version.outputs.changed != 'true'
+        env:
+          OLD_VERSION: ${{ steps.version.outputs.old }}
+          NEW_VERSION: ${{ steps.version.outputs.new }}
         run: |
-          echo "Skipping publish: version field unchanged (${{ steps.version.outputs.old }} → ${{ steps.version.outputs.new }})."
+          printf 'Skipping publish: version field unchanged (%s -> %s).\n' "$OLD_VERSION" "$NEW_VERSION"
 
       - name: Install pnpm
         if: steps.version.outputs.changed == 'true'
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
 
       - name: Setup Node.js
         if: steps.version.outputs.changed == 'true'
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 26.12.1
           cache: pnpm
-          registry-url: 'https://registry.npmjs.org'
 
       - name: Install dependencies
         if: steps.version.outputs.changed == 'true'
@@ -98,20 +114,64 @@ jobs:
         if: steps.version.outputs.changed == 'true'
         run: pnpm -C packages/extension-ui-sdk run typecheck
 
-      - name: Determine npm dist-tag
+      - name: Pack verified tarball
         if: steps.version.outputs.changed == 'true'
-        id: npm-tag
         run: |
-          NEW="${{ steps.version.outputs.new }}"
-          if [[ "$NEW" == *"-beta"* ]]; then
-            echo "tag=beta" >> "$GITHUB_OUTPUT"
-          elif [[ "$NEW" == *"-dev"* ]] || [[ "$NEW" == *"-alpha"* ]]; then
-            echo "tag=dev" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=latest" >> "$GITHUB_OUTPUT"
-          fi
+          set -euo pipefail
+          mkdir -p release-package
+          pnpm -C packages/extension-ui-sdk pack --out "$PWD/release-package/extension-ui-sdk.tgz"
+          test -s release-package/extension-ui-sdk.tgz
+          (cd release-package && sha256sum extension-ui-sdk.tgz > SHA256SUMS)
+
+      - name: Upload packed tarball
+        if: steps.version.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: extension-ui-sdk-package-${{ github.sha }}
+          path: release-package/
+          overwrite: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: needs.build.outputs.changed == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Install pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+        with:
+          version: 11.9.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.12.1
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Download packed tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: extension-ui-sdk-package-${{ github.sha }}
+          path: release-package
+
+      - name: Verify tarball checksum
+        working-directory: release-package
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256SUMS
+          read -r digest name < SHA256SUMS
+          [[ "$digest" =~ ^[0-9a-f]{64}$ && "$name" == "extension-ui-sdk.tgz" ]]
 
       - name: Publish @xopcai/extension-ui-sdk
-        if: steps.version.outputs.changed == 'true'
-        run: pnpm publish --access public --no-git-checks --tag ${{ steps.npm-tag.outputs.tag }}
-        working-directory: packages/extension-ui-sdk
+        env:
+          NPM_TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$NPM_TAG" =~ ^(latest|beta|dev)$ ]]
+          pnpm publish release-package/extension-ui-sdk.tgz --ignore-scripts --access public --no-git-checks --tag "$NPM_TAG"

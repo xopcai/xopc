@@ -53,8 +53,10 @@ jobs:
             echo '::error::main moved before dispatch. Verify the intended SHA before preparing a candidate.'
             exit 1
           fi
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 26.12.1
       - name: Resolve candidate plan
@@ -67,14 +69,16 @@ jobs:
         run: node scripts/import-release-candidates.mjs
       - name: Record local Apple release marker
         if: steps.plan.outputs.skip_apple == 'true'
+        env:
+          CANDIDATE_LANE: ${{ inputs.lane }}
         run: |
           mkdir -p "$RUNNER_TEMP/local-apple"
-          jq -n --arg sha "$GITHUB_SHA" --arg lane "${{ inputs.lane }}" \
+          jq -n --arg sha "$GITHUB_SHA" --arg lane "$CANDIDATE_LANE" \
             '{mode:"local-apple", sha:$sha, lane:$lane}' > "$RUNNER_TEMP/local-apple/local-apple.json"
           echo "Local Apple mode active: macOS Electron and iOS are built and published directly from the local Apple Silicon Mac." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload local Apple release marker
         if: steps.plan.outputs.skip_apple == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: xopc-local-apple-${{ github.sha }}
           path: ${{ runner.temp }}/local-apple/local-apple.json
@@ -93,14 +97,14 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.source.outputs.artifacts) }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           artifact-ids: ${{ matrix.artifact_id }}
           merge-multiple: true
           run-id: ${{ matrix.run_id }}
           github-token: ${{ github.token }}
           path: candidate
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.name }}
           path: candidate/
@@ -172,9 +176,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 26.12.1
           cache: pnpm

@@ -60,7 +60,7 @@ jobs:
     outputs:
       native: ${{ steps.scope.outputs.native }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Test native CI scope and evidence helpers
         run: node --test scripts/apps/mobile-native/native-ci-scope.test.mjs scripts/apps/mobile-native/find-ios-test-evidence.test.mjs
       - name: Compare iOS inputs
@@ -85,13 +85,13 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Verify Xcode and iOS SDK
         run: |
           xcodebuild -version
           test "$(xcrun --sdk iphoneos --show-sdk-version)" = "27.2"
       - name: Cache native iOS CLI tools
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         continue-on-error: true
         with:
           path: |
@@ -121,17 +121,17 @@ jobs:
       - name: Check Swift code
         working-directory: apps/mobile-ios
         run: swiftlint lint --strict --config .swiftlint.yml
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v6
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 26.12.1
           cache: pnpm
       - name: Install Rust toolchain for iOS
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.98.0
       - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: native/xopc-link
       - name: Generate local math resources and Xcode project
@@ -141,7 +141,7 @@ jobs:
       - name: Verify generated project is committed
         run: git diff --exit-code -- apps/mobile-ios/XopcMobile.xcodeproj/project.pbxproj
       - name: Cache Swift packages
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         continue-on-error: true
         with:
           path: ${{ runner.temp }}/xopc-swift-packages
@@ -149,7 +149,7 @@ jobs:
           restore-keys: |
             swiftpm-v2-${{ runner.os }}-${{ runner.arch }}-
       - name: Cache Xcode simulator DerivedData
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         continue-on-error: true
         with:
           path: ${{ runner.temp }}/xopc-derived-data-sim
