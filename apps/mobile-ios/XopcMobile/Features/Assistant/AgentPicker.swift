@@ -45,8 +45,8 @@ extension AgentSummary {
         let value = description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if id.range(of: #"^assistant-[a-f0-9]{12}$"#, options: .regularExpression) != nil,
            value.isEmpty
-            || value.caseInsensitiveCompare("An AI agent that adapts its responses to the user and coordinates work.") == .orderedSame
-            || value.caseInsensitiveCompare("A personal AI that adapts its responses to the user and coordinates work.") == .orderedSame
+           || value.caseInsensitiveCompare("An AI agent that adapts its responses to the user and coordinates work.") == .orderedSame
+           || value.caseInsensitiveCompare("A personal AI that adapts its responses to the user and coordinates work.") == .orderedSame
         {
             return AppLocalization.string("agent_assistant_description", locale: locale)
         }
