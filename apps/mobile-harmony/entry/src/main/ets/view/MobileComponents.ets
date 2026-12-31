@@ -1083,7 +1083,6 @@ struct XopcAnimatedPanelFooterSkeleton {
 
   build() {
     Column() {
-      Divider().color(this.colors.border).strokeWidth(0.5)
       Column() {
         Column() {}
           .width('100%')
@@ -1136,9 +1135,9 @@ export struct XopcPulsingDot {
           .width(8)
           .height(8)
           .borderRadius(4)
-          .border({ width: 1.5, color: this.colors.accent })
+          .backgroundColor(this.colors.accent)
           .scale({ x: this.expanded ? 1.85 : 1, y: this.expanded ? 1.85 : 1 })
-          .opacity(this.expanded ? 0 : 0.55)
+          .opacity(this.expanded ? 0 : 0.28)
           .animation({
             duration: 1500,
             curve: Curve.EaseOut,

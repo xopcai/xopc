@@ -698,8 +698,6 @@ export struct XopcCapabilityPanelView {
       Column() {
         if (this.busy && this.panel) {
           this.submittingHairline()
-        } else {
-          Divider().color(this.colors.border).strokeWidth(0.5)
         }
         Column({ space: 4 }) {
           if (this.readyPrompt()) {
