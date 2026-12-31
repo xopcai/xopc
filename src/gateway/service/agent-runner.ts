@@ -998,6 +998,8 @@ export class GatewayAgentRunner {
     channelContext?: ClarificationChannelContext,
   ): boolean {
     if (!channelContext) return true;
+    const chatId = channelContext.chatId.trim();
+    if (!chatId) return false;
     const routing = getConversationRouting(conversationId);
     if (!routing) return false;
     if (routing.source !== channelContext.channel) return false;
@@ -1005,7 +1007,7 @@ export class GatewayAgentRunner {
       return false;
     }
     if (!routing.peerId) return false;
-    return routing.peerId === channelContext.chatId || routing.peerId.startsWith(`${channelContext.chatId}:`);
+    return routing.peerId === chatId || routing.peerId.startsWith(`${chatId}:`);
   }
 
   answerClarificationChoice(

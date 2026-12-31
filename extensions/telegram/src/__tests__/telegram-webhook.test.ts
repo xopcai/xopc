@@ -153,4 +153,33 @@ describe('TelegramChannelPlugin webhook mode', () => {
     await plugin.stop();
     plugin = undefined;
   });
+
+  it('fails closed when webhookUrl is configured without webhookSecret', async () => {
+    const cfg = {
+      channels: {
+        telegram: {
+          enabled: true,
+          accounts: {
+            default: {
+              accountId: 'default',
+              enabled: true,
+              botToken: '123456:TEST_WEBHOOK_TOKEN',
+              webhookUrl: 'https://app.xopc.ai/webhooks/t/whk_test123',
+            },
+          },
+        },
+      },
+    } as unknown as Config;
+
+    plugin = new TelegramChannelPlugin();
+    await plugin.init({
+      bus: new MessageBus(),
+      config: cfg,
+      channelConfig: cfg.channels?.telegram as Record<string, unknown>,
+    });
+
+    await plugin.start();
+    expect(setWebhookMock).not.toHaveBeenCalled();
+    expect(listRegisteredChannelWebhooks().some((entry) => entry.path === '/webhooks/telegram')).toBe(false);
+  });
 });

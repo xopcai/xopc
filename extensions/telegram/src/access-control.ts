@@ -138,7 +138,7 @@ export function evaluateGroupBaseAccess(params: {
   // Check allowFrom override if present
   if (params.hasGroupAllowOverride) {
     const senderId = params.senderId ?? '';
-    if (!senderId) {
+    if (!senderId || (!params.effectiveGroupAllow.hasEntries && !params.effectiveGroupAllow.hasWildcard)) {
       return { allowed: false, reason: 'unauthorized' };
     }
     

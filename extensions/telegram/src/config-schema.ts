@@ -98,7 +98,15 @@ export const TelegramAccountConfigSchema = z.object({
   actions: TelegramActionsConfigSchema.optional(),
   execApprovals: TelegramExecApprovalsConfigSchema.optional(),
   threadBindings: TelegramThreadBindingsConfigSchema.optional(),
-}).strict();
+}).strict().superRefine((val, ctx) => {
+  if (val.webhookUrl?.trim() && !val.webhookSecret?.trim()) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['webhookSecret'],
+      message: 'webhookSecret is required when webhookUrl is configured',
+    });
+  }
+});
 
 export const TelegramConfigSchema = z.object({
   enabled: z.boolean().default(false),

@@ -71,8 +71,9 @@ const DEFAULT_REDACT_PATTERNS: RegExp[] = [
   /X-Xopc-Proof\s*[:=]\s*([A-Za-z0-9._-]+)/gi,
   /\b[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)\b\s*[=:]\s*((?:\\?["'])?)([^\s"'\\]+)\1/gi,
   /"(?:apiKey|token|secret|password|passwd|accessToken|refreshToken|privateKey|signature|x-xopc-proof)"\s*:\s*"([^"]+)"/gi,
-  /(?:__Host-xopc-session|xopc-local-session)=([A-Za-z0-9_-]{43})/g,
+  /(?:__Host-xopc-session|__Host-xopc-tunnel-session|xopc-local-session)=([A-Za-z0-9_-]{24,})/g,
   /Authorization\s*[:=]\s*Bearer\s+([A-Za-z0-9._\-+=]+)/gi,
+  /\b(xopc_(?:at|rt|mcp|web|secret)_[A-Za-z0-9._-]{8,})\b/g,
   /\b(sk-[A-Za-z0-9_-]{8,})\b/gi,
   /\b(ghp_[A-Za-z0-9]{20,})\b/gi,
   /\b(github_pat_[A-Za-z0-9_]{20,})\b/gi,
@@ -102,6 +103,12 @@ const SENSITIVE_KEYS = new Set([
   'credentials',
 ]);
 
+const SENSITIVE_KEY_SUFFIX_RE = /(?:apikey|api_key|secret|password|passwd|privatekey|private_key|bottoken|bot_token|accesstoken|access_token|refreshtoken|refresh_token|idtoken|id_token|sessiontoken|session_token|authtoken|auth_token|bearertoken|bearer_token|oauthtoken|oauth_token|webhooktoken|webhook_token)$/i;
+
+function isSensitiveObjectKey(lowerKey: string): boolean {
+  return SENSITIVE_KEYS.has(lowerKey) || SENSITIVE_KEY_SUFFIX_RE.test(lowerKey);
+}
+
 export function isLogRedactionEnabled(): boolean {
   return process.env.XOPC_LOG_REDACTION !== 'false';
 }
@@ -117,7 +124,7 @@ export function redactSecret(secret: string): string {
 
 export function redactPemBlock(text: string): string {
   const pemPattern =
-    /(-----BEGIN\s+\w+\s+PRIVATE KEY-----)[\s\S]*?(-----END\s+\w+\s+PRIVATE KEY-----)/g;
+    /(-----BEGIN(?:\s+[A-Z0-9]+)*\s+PRIVATE KEY-----)[\s\S]*?(-----END(?:\s+[A-Z0-9]+)*\s+PRIVATE KEY-----)/g;
   return text.replace(pemPattern, (_match, begin: string, end: string) => {
     return `${begin}\n[REDACTED]\n${end}`;
   });
@@ -174,7 +181,7 @@ export function redactObject(obj: unknown, depth = 0): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(record)) {
     const lowerKey = key.toLowerCase();
-    if (SENSITIVE_KEYS.has(lowerKey)) {
+    if (isSensitiveObjectKey(lowerKey)) {
       if (typeof value === 'string') {
         const scrubbed = scrubRuntimeSecrets(value);
         out[key] = scrubbed !== value ? scrubbed : redactSecret(value);

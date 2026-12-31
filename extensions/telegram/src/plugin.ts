@@ -568,6 +568,11 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
           account.webhookPath?.trim()
           || (account.accountId === 'default' ? '/webhooks/telegram' : `/webhooks/telegram/${account.accountId}`);
         const webhookSecret = account.webhookSecret?.trim();
+        if (!webhookSecret) {
+          throw new Error(
+            `Telegram account "${account.accountId}" requires a non-empty webhookSecret when webhookUrl is configured`,
+          );
+        }
         this.webhookUnregisters.get(account.accountId)?.();
         const unregister = registerChannelWebhookRoute({
           path: webhookPath,
@@ -576,17 +581,15 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
             if (req.method.toUpperCase() !== 'POST') {
               return { status: 405, body: { ok: false, error: 'Method Not Allowed' } };
             }
-            if (webhookSecret) {
-              const provided = req.headers['x-telegram-bot-api-secret-token']?.trim() ?? '';
-              const ok =
-                provided.length > 0
-                && timingSafeEqual(
-                  createHash('sha256').update(provided).digest(),
-                  createHash('sha256').update(webhookSecret).digest(),
-                );
-              if (!ok) {
-                return { status: 401, body: { ok: false, error: 'Invalid Telegram webhook secret token' } };
-              }
+            const provided = req.headers['x-telegram-bot-api-secret-token']?.trim() ?? '';
+            const ok =
+              provided.length > 0
+              && timingSafeEqual(
+                createHash('sha256').update(provided).digest(),
+                createHash('sha256').update(webhookSecret).digest(),
+              );
+            if (!ok) {
+              return { status: 401, body: { ok: false, error: 'Invalid Telegram webhook secret token' } };
             }
             let update: Update;
             try {

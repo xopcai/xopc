@@ -108,6 +108,9 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (/^\/api\/agents\/[^/]+\/(?:upgrade|store)$/.test(path)) {
     return 'gateway.admin';
   }
+  if (path === '/api/models-json' || path.startsWith('/api/models-json/')) {
+    return 'gateway.admin';
+  }
   if (path.startsWith('/api/agents') || path.startsWith('/api/models')) {
     return methodScope(method, 'agents.read', 'gateway.admin');
   }
