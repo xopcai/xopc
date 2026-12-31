@@ -25,15 +25,19 @@ export type XopcBrowserTakeoverKind = 'captcha' | 'login' | 'payment' | 'other';
 export type XopcBrowserTakeoverPhase = 'pending' | 'controlling' | 'in_progress' | 'completed' | 'expired';
 export type XopcBrowserTakeoverDriver = 'playwright' | 'desktop' | 'extension' | 'cdp' | 'remote' | 'device';
 
-export interface XopcBrowserInputFieldDefinition {
-  key: string;
+export interface XopcBrowserInputValidationFieldLike {
   purpose: XopcBrowserInputPurpose;
+  required?: boolean;
+  maxLength?: number;
+  options?: string[];
+}
+
+export interface XopcBrowserInputFieldDefinition extends XopcBrowserInputValidationFieldLike {
+  key: string;
   control: XopcBrowserInputControl;
   label: string;
   required: boolean;
   keyboard?: XopcBrowserInputKeyboard;
-  maxLength?: number;
-  options?: string[];
   prefill?: string;
 }
 
@@ -224,13 +228,6 @@ export interface XopcBrowserInputFieldValidationResult {
   message?: string;
 }
 
-export interface XopcBrowserInputValidationFieldLike {
-  purpose: XopcBrowserInputPurpose;
-  required?: boolean;
-  maxLength?: number;
-  options?: string[];
-}
-
 export class XopcBrowserInteractionApiError extends Error {
   code: string;
   status: number;
@@ -293,9 +290,6 @@ export function upsertBrowserInputForm(
   }
   const existing = current[index];
   if (existing.revision > incoming.revision) {
-    return current;
-  }
-  if (existing.phase === 'completed' && incoming.phase !== 'completed' && incoming.phase !== 'expired') {
     return current;
   }
   const next = current.slice();

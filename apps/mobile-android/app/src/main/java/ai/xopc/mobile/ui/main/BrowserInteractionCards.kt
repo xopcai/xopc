@@ -18,7 +18,6 @@ import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.LocalStatusColors
 import ai.xopc.mobile.theme.themedCorners
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -370,7 +369,6 @@ internal fun BrowserInputCard(
     Surface(
       shape = CircleShape,
       color = if (form.isFilled) chatColors.card else MaterialTheme.colorScheme.surfaceContainerLow,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
       modifier = modifier
         .fillMaxWidth()
         .alpha(if (form.isExpired) 0.78f else 1f)
@@ -461,7 +459,6 @@ internal fun BrowserInputCard(
       Surface(
         shape = CircleShape,
         color = chatColors.card,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
       ) {
         Row(
@@ -593,7 +590,6 @@ internal fun BrowserInputCard(
   Surface(
     shape = themedCorners(16),
     color = chatColors.card,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     modifier = modifier.fillMaxWidth().testTag("browser-input-card-${form.formId}"),
   ) {
     Column(
@@ -688,8 +684,7 @@ internal fun BrowserInputCard(
                 onClick = { selectSavedAccount(account) },
                 enabled = actions != null && submittingId == null,
                 shape = themedCorners(12),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth().testTag("browser-input-saved-${account.itemId}"),
               ) {
                 Row(
@@ -778,7 +773,6 @@ internal fun BrowserInputCard(
                 enabled = actions != null && submittingId == null,
                 shape = themedCorners(12),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                 modifier = Modifier.fillMaxWidth().testTag("browser-input-cred-${cred.itemId}"),
               ) {
                 Row(
@@ -887,13 +881,8 @@ internal fun BrowserInputCard(
               },
               enabled = submittingId == null,
               shape = themedCorners(12),
-              color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-              else MaterialTheme.colorScheme.surface,
-              border = BorderStroke(
-                width = 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-              ),
+              color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+              else MaterialTheme.colorScheme.surfaceContainerLow,
               modifier = Modifier.fillMaxWidth().testTag("browser-input-option-${option.optionId}"),
             ) {
               Row(
@@ -1645,11 +1634,6 @@ internal fun BrowserTakeoverCard(
         "expired" -> MaterialTheme.colorScheme.surfaceContainerLow
         else -> chatColors.card
       },
-      border = BorderStroke(
-        1.dp,
-        if (takeover.isTerminal) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-        else MaterialTheme.colorScheme.outlineVariant,
-      ),
       modifier = Modifier
         .fillMaxWidth()
         .alpha(if (takeover.phase == "expired") 0.78f else 1f),

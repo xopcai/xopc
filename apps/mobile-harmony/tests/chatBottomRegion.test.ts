@@ -159,7 +159,9 @@ describe('chat bottom region composition', () => {
     expect(chatRoots.match(/rootChat: true/g)).toHaveLength(2);
     expect(chatRoots.match(/bottomChromeInset: this.rootChatBottomInset/g)).toHaveLength(2);
     expect(chatRoots.match(/\.height\(LayoutPolicy\.matchParent\)\s+\.ignoreLayoutSafeArea\(\[LayoutSafeAreaType\.SYSTEM\], this.rootChatSafeAreaEdges\)/g)).toHaveLength(2);
-    expect(home).toContain('this.bottomChromeInset + this.getUIContext().px2vp(this.layout.systemBottomInsetPx) : 0');
+    expect(home).toContain(
+      "this.bottomChromeInset\n        + (this.compliance.policy.chat.persistentNotice !== 'off' ? CHAT_COMPLIANCE_FOOTER_HEIGHT_VP : 0)\n        + this.getUIContext().px2vp(this.layout.systemBottomInsetPx)\n      : 0",
+    );
     expect(home).toContain('this.showBottomTabBar || this.layout.keyboardVisible');
     const sidebarStart = home.indexOf('XopcChatSidebar({');
     const sidebarOverlay = home.slice(sidebarStart, home.indexOf('if (this.recordingAvailable', sidebarStart));
