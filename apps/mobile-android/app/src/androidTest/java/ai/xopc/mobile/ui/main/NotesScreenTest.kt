@@ -105,6 +105,7 @@ class NotesScreenTest {
     composeTestRule.onNodeWithTag("notes-open-search").performClick()
     composeTestRule.onNodeWithTag("notes-search").performTextInput("idea")
     composeTestRule.waitUntil(5_000) { submitted == "idea" }
+    composeTestRule.onNodeWithTag("notes-page-menu").performClick()
     composeTestRule.onNodeWithTag("notes-filter-inbox").performClick()
     assertEquals("inbox", status)
     composeTestRule.onNodeWithTag("notes-open-search-close").performClick()

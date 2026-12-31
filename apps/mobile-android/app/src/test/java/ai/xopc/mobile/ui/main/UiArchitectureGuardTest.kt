@@ -233,8 +233,11 @@ class UiArchitectureGuardTest {
     assertTrue("ProgressScreen projects must use unified BottomActionSearchBar input tag",
       progress.contains("inputTag = \"progress-project-search\""))
     val notes = File(uiMainDir(), "NotesScreen.kt").readText()
-    assertTrue("NotesScreen must switch filters via PageTitleMenu without HorizontalPager",
-      notes.contains("PageTitleMenu(") && !notes.contains("HorizontalPager("))
+    assertTrue("NotesScreen must switch filters via header PageTitleMenu without SegmentedTabs or HorizontalPager",
+      notes.contains("PageTitleMenu(noteStatusOptions") &&
+        !notes.contains("SegmentedTabs(") &&
+        !notes.contains("HorizontalPager(") &&
+        !notes.contains("swipePageSelection("))
     val capabilities = File(uiMainDir(), "CapabilitiesScreen.kt").readText()
     assertTrue("CapabilitiesScreen must dock search below list content",
       capabilities.indexOf("XopcPullToRefreshBox(") in 0 until capabilities.indexOf("PageBottomSearchBar("))
@@ -242,6 +245,11 @@ class UiArchitectureGuardTest {
     assertTrue("CapabilitiesScreen must not use HorizontalPager", !capabilities.contains("HorizontalPager("))
     assertTrue("CapabilitiesScreen skill market button must use action_capabilities icon",
       capabilities.contains("R.drawable.action_capabilities"))
+    val skillLibrary = capabilities.substringAfter("private fun SkillLibrary(").substringBefore("@Composable\ninternal fun CapabilityListSkeleton")
+    assertTrue("SkillLibrary must not render top SegmentedTabs or skill-mine tab",
+      !skillLibrary.contains("SegmentedTabs(") && !skillLibrary.contains("\"skill-mine\""))
+    assertTrue("SkillLibrary must dock skill store action in BottomActionSearchBar",
+      skillLibrary.substringAfter("BottomActionSearchBar(").contains("\"capability-add-skills\""))
 
     val moreScreen = File(uiMainDir(), "MobileMoreScreen.kt").readText()
     assertTrue("More screen must not collapse capabilities into a single card",

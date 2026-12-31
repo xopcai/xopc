@@ -4,12 +4,10 @@ import { xopcConfirmDialog } from '../common/dialogActions';
 import {
   XOPC_MOTION_STANDARD_MS,
   xopcClickEffect,
-  xopcPagerAnimated,
-  xopcPagerDuration,
   xopcStandardCurve,
   xopcWithMotion,
 } from '../common/motionTokens';
-import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcPagerProgress, XopcSegmentedTabs, XopcSegmentOption } from './SegmentedTabs';
+import { SEGMENTED_PAGE_TAP_SLOP_VP } from './SegmentedTabs';
 import { generatedMusicPlayback, XopcGeneratedMusicPlayback } from '../service/generatedMusicPlayback';
 import { XopcMusicMiniPlayer } from './MusicPlaybackView';
 import { common } from '@kit.AbilityKit';
@@ -88,8 +86,6 @@ export struct XopcNotesTabView {
     void this.model.list(false, true);
   }
   private listScroller: Scroller = new Scroller();
-  private pager: SwiperController = new SwiperController();
-  private pagerProgress: XopcPagerProgress = new XopcPagerProgress();
   private readonly statusOptions: XopcPageTitleOption[] = [
     { key: '', label: $r('app.string.note_all'), id: 'notes-status-all' },
     { key: 'inbox', label: $r('app.string.inbox'), id: 'notes-status-inbox' },
@@ -106,15 +102,9 @@ export struct XopcNotesTabView {
   }
 
   private selectStatus(key: string): void {
-    const target = this.statusOptions.findIndex((option: XopcPageTitleOption): boolean => option.key === key);
-    if (target < 0 || key === this.model.status) return;
-    this.pager.changeIndex(target, xopcPagerAnimated(this.layout.reduceMotion, target - this.statusIndex()));
-  }
-
-  private commitStatus(index: number): void {
-    const next = this.statusOptions[index]?.key ?? '';
-    if (next === this.model.status) return;
-    this.model.status = next as XopcNoteStatus | '';
+    if (key === this.model.status || !this.statusOptions.some((option: XopcPageTitleOption): boolean => option.key === key)) return;
+    this.model.status = key as XopcNoteStatus | '';
+    this.listScroller.scrollEdge(Edge.Top);
     void this.model.list(false, true);
   }
 
@@ -421,16 +411,15 @@ export struct XopcNotesTabView {
   }
 
   private headerClearance(): number {
-    return this.rootTab ? XOPC_PAGE_HEADER_HEIGHT_VP + (this.hasActiveSearchChip() ? 42 : 0) : 0;
+    return XOPC_PAGE_HEADER_HEIGHT_VP + (this.hasActiveSearchChip() ? 42 : 0);
   }
 
   @Builder
   listHeader() {
     Column() {
-      XopcPageHeader({ heading: this.rootTab ? this.currentStatusLabel() : $r('app.string.notes'),
-        showStaticTitle: !this.rootTab, plainTitle: !this.rootTab,
+      XopcPageHeader({ heading: this.currentStatusLabel(),
         selectionTitle: this.model.selecting ? $r('app.string.sessions_selected', this.model.selectedIds.length) : '',
-        titleOptions: this.rootTab ? this.statusOptions : [],
+        titleOptions: this.statusOptions,
         selectedTitle: this.model.status, titleMenuId: 'notes-page-menu',
         onSelectTitle: (key: string): void => { this.selectStatus(key); },
         backVisible: !this.rootTab || this.model.selecting, backId: 'notes-back',
@@ -448,23 +437,12 @@ export struct XopcNotesTabView {
         }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
           .hitTestBehavior(HitTestMode.None)
       }
-      if (!this.rootTab && !this.model.selecting) {
-        Column() {
-          XopcSegmentedTabs({
-            options: this.statusOptions.map((option: XopcPageTitleOption): XopcSegmentOption =>
-              ({ key: option.key, label: option.label, testId: option.id })),
-            selectedKey: this.model.status, pagerProgress: this.pagerProgress, swipeToSelect: true,
-            onSelect: (key: string): void => { this.selectStatus(key); },
-          })
-        }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 6 })
-      }
     }.width('100%').hitTestBehavior(HitTestMode.None)
   }
 
   @Builder
   listPane() {
     Column() {
-      if (!this.rootTab) this.listHeader()
       this.listContent()
     }.id('notes-tab-list-pane').width(this.contentWidth >= 840 ? 400 : '100%').height('100%')
       .backgroundColor(this.contentWidth >= 840 ? this.colors.grouped : Color.Transparent)
@@ -485,26 +463,7 @@ export struct XopcNotesTabView {
           }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: this.headerClearance(), bottom: 8 })
         }
         Stack({ alignContent: Alignment.Bottom }) {
-          Swiper(this.pager) {
-            ForEach(this.statusOptions, (option: XopcPageTitleOption) => {
-              Column() {
-                if (option.key === this.model.status) {
-                  this.notesListBody()
-                } else {
-                  Column() { XopcListSkeleton() }.width('100%')
-                    .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: this.headerClearance() })
-                }
-              }.width('100%').height('100%')
-                .accessibilityLevel(option.key === this.model.status ? 'auto' : 'no-hide-descendants')
-            }, (option: XopcPageTitleOption): string => option.key || 'all')
-          }.id('notes-tab-pager').index(this.statusIndex()).loop(false).indicator(false).cachedCount(1)
-            .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(this.rootTab || this.model.selecting)
-            .onContentDidScroll((_selected: number, index: number, position: number, length: number): void => {
-              this.pagerProgress.update(index, position, length);
-            })
-            .onAnimationEnd((): void => { this.pagerProgress.reset(); })
-            .onChange((index: number): void => { this.commitStatus(index); })
-            .width('100%').height('100%')
+          this.notesListBody()
           if (!this.model.selecting) {
             XopcBottomActionSearchBar({
               searchLabel: $r('app.string.search_notes'),
@@ -533,7 +492,7 @@ export struct XopcNotesTabView {
             .padding({ top: 4, bottom: this.bottomChromeInset > 0 ? this.bottomChromeInset + 8 : 4 })
         }
       }.width('100%').height('100%')
-      if (this.rootTab) this.listHeader()
+      this.listHeader()
     }.width('100%').layoutWeight(1)
   }
 

@@ -361,10 +361,13 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(sessions).toContain("drawerId: 'sessions-header-sidebar'");
     expect(sessions).not.toContain('sessions-mode-experts');
 
-    // Bottom tabs (Conversations, Notes, Library) switch via top header menu only (no horizontal swipe),
-    // while pushed sub-pages with top SegmentedTabs enable horizontal swipe switching.
+    // Conversations, Notes, and Library switch via top header menu only (no horizontal swipe or SegmentedTabs).
     expect(sessions).toContain('.disableSwipe(true)');
-    expect(notes).toContain('.disableSwipe(this.rootTab || this.model.selecting)');
+    expect(notes).toContain("titleMenuId: 'notes-page-menu'");
+    expect(notes).toContain('titleOptions: this.statusOptions,');
+    expect(notes).not.toContain('XopcSegmentedTabs(');
+    expect(notes).not.toContain('Swiper(');
+    expect(notes).toContain('this.notesListBody()');
     expect(library).toContain("titleMenuId: 'space-scope-menu'");
     expect(library).not.toContain('XopcSegmentedTabs(');
     expect(library).not.toContain('Swiper(');
@@ -386,6 +389,13 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(capabilities).toContain('showStaticTitle: true');
     expect(capabilities).not.toContain('titleOptions:');
     expect(capabilities).not.toContain('Swiper(');
+    expect(capabilities).not.toContain('XopcSegmentedTabs(');
+    expect(capabilities).not.toContain("'skill-mine'");
+    const dockActionBlock = capabilities.slice(
+      capabilities.indexOf('private capabilityDockAction()'),
+      capabilities.indexOf('@Computed get skillItems()'),
+    );
+    expect(dockActionBlock).toContain("'cap-native-open-skills'");
 
     expect(home).toContain('new XopcSessionsViewModel(true)');
     expect(sidebar).toContain('this.recentConversations');

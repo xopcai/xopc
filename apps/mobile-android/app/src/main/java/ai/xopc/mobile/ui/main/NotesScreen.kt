@@ -604,13 +604,14 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
             ?: filePath.substringAfterLast('/').takeIf { it.isNotEmpty() }
             ?: fileSpaces.firstOrNull { it.id == fileSpaceId }?.title
             ?: stringResource(R.string.notes_files)
-          showingNotesList -> stringResource(R.string.tab_notes)
           else -> null
         },
-        plainTitle = showingNotesList && !isNotesRoot,
-        titleContent = if (showingNotesList && isNotesRoot) ({
-          PageTitleMenu(noteStatusOptions, state.status, "notes-page-menu") { next ->
-            onSearch(query.trim(), next)
+        titleContent = if (showingNotesList) ({
+          PageTitleMenu(noteStatusOptions, state.status, "notes-page-menu", Modifier.fillMaxWidth()) { next ->
+            if (next != state.status) {
+              scope.launch { notesListState.scrollToItem(0) }
+              onSearch(query.trim(), next)
+            }
           }
         }) else null,
       ) {
@@ -915,7 +916,6 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
               editorOpen = true; onOpenDraft(id)
             }
           }, searchOpen = false,
-          statusOptions = if (isNotesRoot) emptyList() else noteStatusOptions,
           listState = notesListState, bottomContentPadding = 84.dp + effectiveBottomInset)
         BottomActionSearchBar(
           label = stringResource(R.string.notes_search),
@@ -1622,7 +1622,6 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
   onSubmit: () -> Unit, onStatus: (String) -> Unit, onOpen: (String) -> Unit,
   onLoadMore: () -> Unit, modifier: Modifier = Modifier, onOpenDraft: (String) -> Unit = {},
   searchOpen: Boolean = false, listState: LazyListState = rememberLazyListState(),
-  statusOptions: List<SegmentOption<String>> = emptyList(),
   bottomContentPadding: Dp = 20.dp) {
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
   var userPullRefreshing by remember { mutableStateOf(false) }
@@ -1630,17 +1629,13 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
     if (!state.loading) userPullRefreshing = false
   }
   Column(modifier = modifier.padding(top = headerTopPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    if (statusOptions.isNotEmpty()) {
-      SegmentedTabs(statusOptions, state.status, onStatus, minimumSegmentWidth = 56.dp, swipeToSelect = true)
-    }
     XopcPullToRefreshBox(
       isRefreshing = userPullRefreshing && state.loading && state.items.isNotEmpty(),
       onRefresh = {
         userPullRefreshing = true
         onSubmit()
       },
-      modifier = Modifier.weight(1f).fillMaxWidth()
-        .then(if (statusOptions.isNotEmpty()) Modifier.swipePageSelection(statusOptions.map { it.value }, state.status, onSelect = onStatus) else Modifier),
+      modifier = Modifier.weight(1f).fillMaxWidth(),
     ) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("notes-list"),
       verticalArrangement = Arrangement.spacedBy(8.dp),

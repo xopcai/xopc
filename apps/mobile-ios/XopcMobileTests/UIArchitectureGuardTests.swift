@@ -158,6 +158,10 @@ struct UIArchitectureGuardTests {
         #expect(!source.contains(".toolbar {"), "CapabilitiesView must not place create actions in the top navigation bar")
         #expect(!source.contains("MobilePageTitleMenu("), "CapabilitiesView must use a static header title without category menu switching")
         #expect(!source.contains(".tabViewStyle(.page"), "CapabilitiesView must not use horizontal swipe paging across categories")
+        let skillSection = try String(source[#require(source.range(of: "var skillDock:")).lowerBound ..< #require(source.range(of: "private struct CapabilityPanelPayload")).lowerBound])
+        #expect(!skillSection.contains("SegmentedTabs(") && !skillSection.contains("\"skill-mine\""), "Skills screen must not render top SegmentedTabs or skill-mine tab")
+        let skillDockSection = try String(skillSection[..<#require(skillSection.range(of: "var skillLibrary:")).lowerBound])
+        #expect(skillDockSection.contains("\"capability-add-skills\""), "Skills screen must dock skill store button in BottomActionSearchBar")
     }
 
     @Test func sharedSkeletonHapticsAndSheetPresetAdoption() throws {
@@ -324,6 +328,13 @@ extension UIArchitectureGuardTests {
         #expect(progress.contains("identifier: \"tasks-filter-menu\""), "TasksView must switch filters via header MobilePageTitleMenu")
         #expect(progress.contains("identifier: \"projects-filter-menu\""), "ProjectsView must switch filters via header MobilePageTitleMenu")
         #expect(!progress.contains("SegmentedTabs(") && !progress.contains("MobilePagePager("), "TasksView and ProjectsView must not render SegmentedTabs or MobilePagePager")
+
+        let notes = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Notes/NotesView.swift"),
+            encoding: .utf8
+        )
+        #expect(notes.contains("identifier: \"notes-page-menu\""), "NotesView must switch status filters via header MobilePageTitleMenu")
+        #expect(!notes.contains("SegmentedTabs(") && !notes.contains("MobilePagePager("), "NotesView must not render SegmentedTabs or MobilePagePager")
 
         let automations = try String(
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Progress/AutomationsView.swift"),

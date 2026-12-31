@@ -201,8 +201,9 @@ describe('chat bottom region composition', () => {
     expect(notesTab).toContain(".padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X }).scrollBar(BarState.Off)");
     expect(notesTab).not.toContain("padding({ left: 20, right: 20, bottom: 24 })");
     expect(notesTab).toContain("titleMenuId: 'notes-page-menu'");
-    expect(notesTab).toContain('titleOptions: this.rootTab ? this.statusOptions : []');
-    expect(notesTab).toMatch(/if \(!this\.rootTab && !this\.model\.selecting\) \{\s*Column\(\) \{\s*XopcSegmentedTabs\(/);
+    expect(notesTab).toContain('titleOptions: this.statusOptions,');
+    expect(notesTab).not.toContain('XopcSegmentedTabs(');
+    expect(notesTab).not.toContain('Swiper(');
     expect(sessions).not.toContain("padding({ left: 20, right: 20, bottom: 20 }).cachedCount(5)");
   });
 
