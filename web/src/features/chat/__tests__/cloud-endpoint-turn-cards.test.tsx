@@ -23,6 +23,7 @@ import {
   extractCloudEndpointTurnState,
 } from '@/features/chat/messages/cloud-endpoint-turn-cards';
 import { atMentionProviders } from '@/features/chat/palette/at-mention-api';
+import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
 describe('CloudEndpointTurnCards & lazy @device pairing UX', () => {
@@ -34,6 +35,7 @@ describe('CloudEndpointTurnCards & lazy @device pairing UX', () => {
     fetchJsonMock.mockReset();
     fetchManagedDevicesMock.mockReset();
     useLocaleStore.setState({ language: 'zh' });
+    useGatewayStore.setState({ cloudMode: true });
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -42,6 +44,9 @@ describe('CloudEndpointTurnCards & lazy @device pairing UX', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    Object.defineProperty(window, 'electronAPI', { configurable: true, value: undefined });
+    useGatewayStore.setState({ cloudMode: false });
+    window.location.hash = '';
   });
 
   it('stays completely invisible on pure chat or non-sandbox tool turns', () => {
@@ -190,6 +195,44 @@ describe('CloudEndpointTurnCards & lazy @device pairing UX', () => {
     expect(container.textContent).toContain('已切换至云工作区');
   });
 
+  it('ignores literal ENDPOINT_OFFLINE tags in non-endpoint tools, successful endpoint reads, and cloud sandbox failures', () => {
+    const literalTag = '[ENDPOINT_OFFLINE endpointId=mac:desktop kind=desktop displayName=Joyce%20MacBook] Endpoint is offline';
+
+    const state = extractCloudEndpointTurnState([
+      {
+        type: 'tool_use',
+        id: 't-read-source',
+        name: 'read_file',
+        status: 'done',
+        result: `const sample = '${literalTag}';`,
+      },
+      {
+        type: 'tool_use',
+        id: 't-bash-fail',
+        name: 'bash',
+        status: 'error',
+        result: `AssertionError: expected ${literalTag}`,
+      },
+      {
+        type: 'tool_use',
+        id: 't-sandbox-read-ok',
+        name: 'sandbox_read_file',
+        status: 'done',
+        result: literalTag,
+      },
+      {
+        type: 'tool_use',
+        id: 't-sandbox-exec-fail',
+        name: 'sandbox_exec_command',
+        status: 'error',
+        details: { endpointId: 'sandbox:default', endpointKind: 'sandbox' },
+        result: `Test failed: ${literalTag}`,
+      },
+    ]);
+
+    expect(state.offlinePersonalEndpoint).toBeNull();
+  });
+
   it('surfaces lazy on-demand companion pairing item in @endpoint provider only when zero personal devices exist', async () => {
     const endpointProvider = atMentionProviders.find((p) => p.kind === 'endpoint')!;
 
@@ -248,5 +291,142 @@ describe('CloudEndpointTurnCards & lazy @device pairing UX', () => {
     });
     expect(withPersonal.some((item) => item.kind === 'endpoint' && item.action === 'pair_device')).toBe(false);
     expect(withPersonal[0]?.name).toBe('Joyce MacBook');
+  });
+
+  it('shows quick authorize-folder, companion-settings, and Full Disk Access buttons when local companion lacks permission', async () => {
+    const addMount = vi.fn(async () => ({ id: 'proj-1', label: 'Downloads', path: '/Users/test/Downloads', tier: 'read_only' }));
+    const openPermissionGuide = vi.fn(async () => ({ ok: true }));
+    const openPrivacy = vi.fn(async () => ({ ok: true as const }));
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        projectMounts: { add: addMount },
+        system: { openPrivacy, openPermissionGuide },
+      },
+    });
+
+    const state = extractCloudEndpointTurnState([
+      {
+        type: 'tool_use',
+        id: 't-list',
+        name: 'companion_project_list',
+        status: 'done',
+        details: { executionTarget: 'local_companion', deviceName: 'Mic MacBook', needsFolderAuth: true, permissionDenied: true },
+        result: JSON.stringify({ ok: true, projects: [] }),
+      },
+    ]);
+
+    expect(state.localCompanion).toMatchObject({
+      status: 'ready',
+      deviceName: 'Mic MacBook',
+      needsFolderAuth: true,
+      permissionDenied: true,
+    });
+
+    act(() => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <CloudEndpointTurnCards state={state} conversationId="11111111-2222-3333-4444-555555555555" />
+        </SWRConfig>,
+      );
+    });
+
+    const authBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('授权本地目录'),
+    );
+    const settingsBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('前往伴侣设置'),
+    );
+    const diskBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('打开完全磁盘访问'),
+    );
+    expect(authBtn).toBeDefined();
+    expect(settingsBtn).toBeDefined();
+    expect(diskBtn).toBeDefined();
+
+    await act(async () => {
+      authBtn!.click();
+    });
+    expect(addMount).toHaveBeenCalledWith({ tier: 'read_only' });
+    expect(container.textContent).toContain('已授权目录，请重试');
+
+    await act(async () => {
+      diskBtn!.click();
+    });
+    expect(openPermissionGuide).toHaveBeenCalledWith('fullDisk');
+
+    act(() => {
+      settingsBtn!.click();
+    });
+    expect(window.location.hash).toBe('#/capabilities/devices');
+  });
+
+  it('flags tier-forbidden errors for settings guidance and clears stale needsFolderAuth after a later successful project read', () => {
+    const tierBlocked = extractCloudEndpointTurnState([
+      {
+        type: 'tool_use',
+        id: 't-exec-blocked',
+        name: 'companion_project_exec',
+        status: 'done',
+        details: { executionTarget: 'local_companion', deviceName: 'Mic MacBook', projectLabel: 'xopc' },
+        result: JSON.stringify({ ok: false, error: 'PROJECT_EXEC_FORBIDDEN', message: 'Upgrade to dev_exec' }),
+      },
+    ]);
+    expect(tierBlocked.localCompanion?.needsFolderAuth).toBe(true);
+
+    const recovered = extractCloudEndpointTurnState([
+      {
+        type: 'tool_use',
+        id: 't-miss',
+        name: 'companion_project_read',
+        status: 'done',
+        details: { executionTarget: 'local_companion', deviceName: 'Mic MacBook', needsFolderAuth: true },
+        result: JSON.stringify({ ok: false, error: 'PROJECT_NOT_FOUND' }),
+      },
+      {
+        type: 'tool_use',
+        id: 't-hit',
+        name: 'companion_project_read',
+        status: 'done',
+        details: { executionTarget: 'local_companion', deviceName: 'Mic MacBook', projectLabel: 'xopc' },
+        result: JSON.stringify({ ok: true, result: { content: 'hello' } }),
+      },
+    ]);
+    expect(recovered.localCompanion?.needsFolderAuth).toBeUndefined();
+    expect(recovered.localCompanion?.projectLabel).toBe('xopc');
+  });
+
+  it('hides local companion and cloud workspace tips when running against a local gateway', () => {
+    useGatewayStore.setState({ cloudMode: false });
+    const state = extractCloudEndpointTurnState([
+      {
+        type: 'tool_use',
+        id: 't-local-companion',
+        name: 'companion_project_list',
+        status: 'done',
+      },
+      {
+        type: 'tool_use',
+        id: 't-sandbox',
+        name: 'sandbox_exec_command',
+        status: 'done',
+        details: { endpointId: 'sandbox:default', endpointKind: 'sandbox' },
+      },
+    ]);
+
+    expect(state.localCompanion).toEqual({ status: 'ready' });
+    expect(state.cloudWorkspaceStatus).toBe('ready');
+
+    act(() => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <CloudEndpointTurnCards state={state} conversationId="11111111-2222-3333-4444-555555555555" />
+        </SWRConfig>,
+      );
+    });
+
+    expect(container.innerHTML).toBe('');
+    expect(container.querySelector('[data-local-companion-strip]')).toBeNull();
+    expect(container.querySelector('[data-cloud-workspace-strip]')).toBeNull();
   });
 });

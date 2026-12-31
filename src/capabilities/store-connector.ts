@@ -24,6 +24,7 @@ import {
   fetchStoreConnectorPackageDetail,
   listConnectorPackages,
   listConnectorCategories,
+  listRecommendedStoreConnections,
   resolveSkillsStoreBaseUrl,
   type SkillsStoreListParams,
 } from '../agent/skills/marketplace/adapters/store/store-api-client.js';
@@ -596,6 +597,20 @@ export async function listStoreConnectors(config: Config, params: SkillsStoreLis
   const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
   const page = Math.max(1, Math.min(params.page ?? 1, totalPages));
   return { items: visible.slice((page - 1) * pageSize, page * pageSize), meta: { page, pageSize, total: visible.length, totalPages } };
+}
+
+export async function listEnrichedRecommendedStoreConnections(config: Config, locale: string) {
+  const [recommended, catalog] = await Promise.all([
+    listRecommendedStoreConnections(config, locale),
+    listStoreConnectorCatalog(config, { sort: 'downloads' }).catch(() => []),
+  ]);
+  const byName = new Map(catalog.map((item) => [item.name, item]));
+  return {
+    items: recommended.items.map((item) => {
+      const catalogItem = byName.get(item.name);
+      return catalogItem ? { ...item, catalogItem } : item;
+    }),
+  };
 }
 
 export async function getStoreConnectorInstallPlan(

@@ -18,7 +18,7 @@ import {
 
 import type { GuidedPrivacyPane, PrivacyPaneKind, ShellPermissionSnapshot, SystemSettingsBehavior, TccTriState, PermissionRequestResult } from './system-settings-types.js';
 import { rawMediaAccessStatus, tccToTriState } from './shell-permission-gates.js';
-import { openMacosPrivacyPane, openWinPrivacyPane } from './privacy-deep-links.js';
+import { isPrivacyPaneKind, openMacosPrivacyPane, openWinPrivacyPane } from './privacy-deep-links.js';
 import { assertTrustedRenderer } from './trusted-renderer.js';
 import { hasSystemTray } from '../tray.js';
 import { normalizeElectronUiLanguage, type ElectronUiLanguage } from '../i18n.js';
@@ -492,6 +492,10 @@ function buildSnapshotLinux(): ShellPermissionSnapshot {
 
 const LINUX_PANEL_COMMANDS: Partial<Record<PrivacyPaneKind, Array<{ cmd: string; args: string[] }>>> = {
   fullDisk: [{ cmd: 'gnome-control-center', args: ['privacy'] }],
+  storage: [
+    { cmd: 'baobab', args: [] },
+    { cmd: 'gnome-control-center', args: ['info-overview'] },
+  ],
   screen: [
     { cmd: 'gnome-control-center', args: ['display'] },
     { cmd: 'systemsettings', args: ['kcm_screensaver'] },
@@ -1013,6 +1017,9 @@ export function registerSystemSettingsIpc(
 
   const openHandler = async (event: IpcMainInvokeEvent, kind: PrivacyPaneKind) => {
     assertTrustedRenderer(event);
+    if (!isPrivacyPaneKind(kind)) {
+      return { ok: false as const, error: 'UNSUPPORTED_PRIVACY_PANE' };
+    }
     const ok = await openPrivacyForPlatform(kind);
     return ok ? ({ ok: true as const }) : ({ ok: false as const, error: 'OPEN_SETTINGS_FAILED' });
   };

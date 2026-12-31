@@ -634,6 +634,34 @@
           "running": "Updating task list…",
           "completed": "Updated task list"
         },
+        "companionProjectList": {
+          "running": "Checking authorized local folders…",
+          "completed": "Checked authorized local folders"
+        },
+        "companionProjectRead": {
+          "running": "Reading local file…",
+          "completed": "Read local file"
+        },
+        "companionProjectSearch": {
+          "running": "Searching local project…",
+          "completed": "Searched local project"
+        },
+        "companionProjectGit": {
+          "running": "Checking local Git status…",
+          "completed": "Checked local Git status"
+        },
+        "companionProjectEdit": {
+          "running": "Editing local file…",
+          "completed": "Edited local file"
+        },
+        "companionProjectExec": {
+          "running": "Running local command…",
+          "completed": "Ran local command"
+        },
+        "companionCoding": {
+          "running": "Running local coding agent…",
+          "completed": "Ran local coding agent"
+        },
         "webExtract": {
           "running": "Extracting webpage…",
           "completed": "Extracted webpage"

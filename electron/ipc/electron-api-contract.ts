@@ -511,6 +511,7 @@ export type ShellPermissionSnapshot = {
 
 export type PrivacyPaneKind =
   | 'fullDisk'
+  | 'storage'
   | 'screen'
   | 'microphone'
   | 'accessibility'

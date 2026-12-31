@@ -1,5 +1,6 @@
-import { Cloud, Download, FileCheck2, GitBranch, Laptop, Loader2, Lock, PauseCircle, PlayCircle, RefreshCw, WifiOff } from 'lucide-react';
-import { memo, useState } from 'react';
+import { Cloud, Download, FileCheck2, FolderPlus, GitBranch, Laptop, Loader2, Lock, PauseCircle, PlayCircle, RefreshCw, Settings, ShieldAlert, WifiOff } from 'lucide-react';
+import { memo, useContext, useState } from 'react';
+import { UNSAFE_NavigationContext } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
 
 import type { ToolUseContent } from '@/features/chat/messages/messages.types';
@@ -7,10 +8,12 @@ import { parseToolResult } from '@/features/chat/tool-results/parse-tool-result'
 import { executionTargetPath } from '@/features/endpoint-tools/execution-device-picker';
 import { managedDevicesKey } from '@/features/endpoint-tools/management-api';
 import { CLOUD_COMPANION_DEVICES_KEY } from '@/features/gateway/use-cloud-companion-devices';
-import { setCloudCompanionPaused } from '@/lib/cloud-mode';
+import { openDesktopSystemSettingsPane } from '@/lib/app-link';
+import { isCloudModeEnabled, setCloudCompanionPaused } from '@/lib/cloud-mode';
 import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
+import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
 export interface ExportedCloudArtifact {
@@ -33,6 +36,8 @@ export interface LocalCompanionExecutionNotice {
   projectLabel?: string;
   worktreeBranch?: string;
   driver?: string;
+  needsFolderAuth?: boolean;
+  permissionDenied?: boolean;
 }
 
 export interface OfflineLocalCompanionNotice {
@@ -69,6 +74,16 @@ const LOCAL_COMPANION_TOOLS = new Set([
   'companion_coding_diff',
   'companion_coding_finalize',
   'companion_coding_cancel',
+]);
+
+const COMPANION_AUTH_ERRORS = new Set([
+  'PROJECT_NOT_FOUND',
+  'PROJECT_WRITE_FORBIDDEN',
+  'PROJECT_EXEC_FORBIDDEN',
+  'PROJECT_PATH_DENIED',
+  'PROJECT_CODING_FORBIDDEN',
+  'PROJECT_CODING_DISABLED',
+  'COMPANION_PERMISSION_DENIED',
 ]);
 
 const ARTIFACT_TOOLS = new Set([
@@ -161,15 +176,28 @@ export function extractCloudEndpointTurnState(
       const worktreeBranch = typeof mergedDetails.worktreeBranch === 'string' ? mergedDetails.worktreeBranch : undefined;
       const driver = typeof mergedDetails.driver === 'string' ? mergedDetails.driver : undefined;
       const rawReason = mergedDetails.offlineReason;
+      let parsedBodyOk: boolean | undefined;
       let parsedBodyError = '';
+      let parsedEmptyProjects = false;
       if (parsed.text) {
         try {
-          const json = JSON.parse(parsed.text) as { ok?: boolean; error?: unknown };
+          const json = JSON.parse(parsed.text) as { ok?: boolean; error?: unknown; projects?: unknown };
+          if (typeof json.ok === 'boolean') parsedBodyOk = json.ok;
           if (json.ok === false && typeof json.error === 'string') parsedBodyError = json.error;
+          if (block.name === 'companion_project_list' && json.ok === true && Array.isArray(json.projects) && json.projects.length === 0) {
+            parsedEmptyProjects = true;
+          }
         } catch {
           /* ignore non-JSON partial output */
         }
       }
+      const permissionDenied = mergedDetails.permissionDenied === true || parsedBodyError === 'COMPANION_PERMISSION_DENIED';
+      const needsFolderAuth = Boolean(
+        mergedDetails.needsFolderAuth === true
+          || permissionDenied
+          || COMPANION_AUTH_ERRORS.has(parsedBodyError)
+          || parsedEmptyProjects,
+      );
       const offlineReason: 'offline' | 'paused' | 'screen_locked' | null =
         rawReason === 'paused' || parsedBodyError === 'COMPANION_PAUSED'
           ? 'paused'
@@ -181,15 +209,24 @@ export function extractCloudEndpointTurnState(
 
       if (offlineReason) {
         offlineLocalCompanion = { reason: offlineReason, deviceId, deviceName };
-      } else if (block.status !== 'error' && block.activity?.status !== 'failed') {
+      } else if (permissionDenied || (block.status !== 'error' && block.activity?.status !== 'failed')) {
         const running = block.status === 'running' || block.activity?.status === 'running';
         const prev: LocalCompanionExecutionNotice | null = localCompanion;
+        const succeededTargetedOp = !running
+          && !needsFolderAuth
+          && !permissionDenied
+          && parsedBodyOk !== false
+          && (Boolean(projectLabel) || block.name !== 'companion_project_list');
+        const nextNeedsFolderAuth = succeededTargetedOp ? false : Boolean(needsFolderAuth || prev?.needsFolderAuth);
+        const nextPermissionDenied = succeededTargetedOp ? false : Boolean(permissionDenied || prev?.permissionDenied);
         localCompanion = {
           status: running ? 'running' : 'ready',
           deviceName: deviceName ?? prev?.deviceName,
           projectLabel: projectLabel ?? prev?.projectLabel,
           worktreeBranch: worktreeBranch ?? prev?.worktreeBranch,
           driver: driver ?? prev?.driver,
+          ...(nextNeedsFolderAuth ? { needsFolderAuth: true } : {}),
+          ...(nextPermissionDenied ? { permissionDenied: true } : {}),
         };
       }
     }
@@ -225,31 +262,36 @@ export function extractCloudEndpointTurnState(
       }
     }
 
-    const errorCorpus = `${parsed.text || ''} ${typeof block.result === 'string' ? block.result : ''}`;
-    const tagMatch = errorCorpus.match(OFFLINE_TAG_RE);
-    if (tagMatch) {
-      const [, endpointId, kind, encodedName] = tagMatch;
-      if (kind !== 'sandbox') {
-        let displayName = encodedName;
-        try {
-          displayName = decodeURIComponent(encodedName);
-        } catch {
-          // Keep raw string if malformed URI component
+    const isFailed = block.status === 'error' || block.activity?.status === 'failed';
+    const isEndpointTool = SANDBOX_WORKSPACE_TOOLS.has(block.name)
+      || ARTIFACT_TOOLS.has(block.name)
+      || Boolean(inferredKind);
+
+    if (isEndpointTool && isFailed && inferredKind !== 'sandbox') {
+      const errorCorpus = `${parsed.text || ''} ${typeof block.result === 'string' ? block.result : ''}`;
+      const tagMatch = errorCorpus.match(OFFLINE_TAG_RE);
+      if (tagMatch) {
+        const [, endpointId, kind, encodedName] = tagMatch;
+        if (kind !== 'sandbox') {
+          let displayName = encodedName;
+          try {
+            displayName = decodeURIComponent(encodedName);
+          } catch {
+            // Keep raw string if malformed URI component
+          }
+          offlinePersonalEndpoint = { endpointId, kind, displayName };
         }
-        offlinePersonalEndpoint = { endpointId, kind, displayName };
+      } else if (
+        errorCorpus.includes('ENDPOINT_OFFLINE')
+        && inferredKind
+      ) {
+        const endpointId = typeof mergedDetails.endpointId === 'string' ? mergedDetails.endpointId : inferredKind;
+        offlinePersonalEndpoint = {
+          endpointId,
+          kind: inferredKind,
+          displayName: endpointId,
+        };
       }
-    } else if (
-      (block.status === 'error' || block.activity?.status === 'failed')
-      && errorCorpus.includes('ENDPOINT_OFFLINE')
-      && inferredKind
-      && inferredKind !== 'sandbox'
-    ) {
-      const endpointId = typeof mergedDetails.endpointId === 'string' ? mergedDetails.endpointId : inferredKind;
-      offlinePersonalEndpoint = {
-        endpointId,
-        kind: inferredKind,
-        displayName: endpointId,
-      };
     }
   }
 
@@ -272,6 +314,8 @@ export const CloudEndpointTurnCards = memo(function CloudEndpointTurnCards({
   readonly?: boolean;
 }) {
   const zh = useLocaleStore((s) => s.language) === 'zh';
+  const cloudMode = useGatewayStore((s) => s.cloudMode) || isCloudModeEnabled();
+  const navContext = useContext(UNSAFE_NavigationContext);
   const { mutate } = useSWRConfig();
   const [downloadingSha, setDownloadingSha] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -280,11 +324,29 @@ export const CloudEndpointTurnCards = memo(function CloudEndpointTurnCards({
   const [rechecking, setRechecking] = useState(false);
   const [resumingCompanion, setResumingCompanion] = useState(false);
   const [resumedCompanion, setResumedCompanion] = useState(false);
+  const [authorizingFolder, setAuthorizingFolder] = useState(false);
+  const [authorizedFolder, setAuthorizedFolder] = useState(false);
+  const [openingFullDisk, setOpeningFullDisk] = useState(false);
+
+  const navigateToRoute = (route: string) => {
+    if (navContext?.navigator) {
+      navContext.navigator.push(route);
+      return;
+    }
+    window.location.hash = route.startsWith('#') ? route : `#${route}`;
+  };
+
+  const canAuthorizeDesktopFolder = Boolean(window.electronAPI?.projectMounts?.add);
+  const canOpenDesktopSystemSettings = Boolean(window.electronAPI?.system?.openPrivacy);
+
+  const localCompanion = cloudMode ? state.localCompanion : null;
+  const offlineLocalCompanion = cloudMode ? state.offlineLocalCompanion : null;
+  const cloudWorkspaceStatus = cloudMode ? state.cloudWorkspaceStatus : null;
 
   const hasContent = Boolean(
-    state.cloudWorkspaceStatus
-      || state.localCompanion
-      || state.offlineLocalCompanion
+    cloudWorkspaceStatus
+      || localCompanion
+      || offlineLocalCompanion
       || state.artifacts.length > 0
       || state.offlinePersonalEndpoint,
   );
@@ -360,71 +422,148 @@ export const CloudEndpointTurnCards = memo(function CloudEndpointTurnCards({
     }
   };
 
+  const handleAuthorizeLocalFolder = async () => {
+    const addProject = window.electronAPI?.projectMounts?.add;
+    if (!addProject || authorizingFolder) return;
+    setAuthorizingFolder(true);
+    try {
+      const added = await addProject({ tier: 'read_only' });
+      if (added) {
+        setAuthorizedFolder(true);
+        await mutate(CLOUD_COMPANION_DEVICES_KEY);
+      }
+    } catch {
+      navigateToRoute('/capabilities/devices');
+    } finally {
+      setAuthorizingFolder(false);
+    }
+  };
+
+  const handleOpenFullDiskSettings = async () => {
+    if (openingFullDisk) return;
+    setOpeningFullDisk(true);
+    try {
+      const opened = await openDesktopSystemSettingsPane('fullDisk');
+      if (!opened) navigateToRoute('/settings/system');
+    } finally {
+      setOpeningFullDisk(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-2" data-cloud-endpoint-turn-cards>
-      {state.localCompanion ? (
-        <div
-          data-local-companion-strip={state.localCompanion.status}
-          className="inline-flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-lg border border-edge-subtle bg-surface-inset px-2.5 py-1 text-xs text-fg-muted"
-        >
-          {state.localCompanion.status === 'running' ? (
-            <Loader2 className="size-3.5 shrink-0 animate-spin text-accent-fg" aria-hidden />
-          ) : (
-            <Laptop className="size-3.5 shrink-0 text-accent-fg" aria-hidden />
-          )}
-          <span className="truncate font-medium text-fg">
-            {state.localCompanion.deviceName ?? (zh ? '本机伴侣' : 'Local Companion')}
-          </span>
-          {state.localCompanion.projectLabel ? (
-            <span className="truncate text-fg-muted">· {state.localCompanion.projectLabel}</span>
-          ) : null}
-          {state.localCompanion.driver ? (
-            <span className="rounded bg-surface-panel px-1.5 py-0.5 font-mono text-[10px] text-fg">
-              {state.localCompanion.driver}
+      {localCompanion ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            data-local-companion-strip={localCompanion.status}
+            className="inline-flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-lg border border-edge-subtle bg-surface-inset px-2.5 py-1 text-xs text-fg-muted"
+          >
+            {localCompanion.status === 'running' ? (
+              <Loader2 className="size-3.5 shrink-0 animate-spin text-accent-fg" aria-hidden />
+            ) : (
+              <Laptop className="size-3.5 shrink-0 text-accent-fg" aria-hidden />
+            )}
+            <span className="truncate font-medium text-fg">
+              {localCompanion.deviceName ?? (zh ? '本机伴侣' : 'Local Companion')}
             </span>
-          ) : null}
-          {state.localCompanion.worktreeBranch ? (
-            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-fg-subtle">
-              <GitBranch className="size-3 shrink-0" aria-hidden />
-              {state.localCompanion.worktreeBranch}
-            </span>
+            {localCompanion.projectLabel ? (
+              <span className="truncate text-fg-muted">· {localCompanion.projectLabel}</span>
+            ) : null}
+            {localCompanion.driver ? (
+              <span className="rounded bg-surface-panel px-1.5 py-0.5 font-mono text-[10px] text-fg">
+                {localCompanion.driver}
+              </span>
+            ) : null}
+            {localCompanion.worktreeBranch ? (
+              <span className="inline-flex items-center gap-1 font-mono text-[11px] text-fg-subtle">
+                <GitBranch className="size-3 shrink-0" aria-hidden />
+                {localCompanion.worktreeBranch}
+              </span>
+            ) : null}
+          </div>
+          {!readonly && localCompanion.needsFolderAuth ? (
+            <div className="flex flex-wrap items-center gap-1.5" data-local-companion-auth-actions>
+              {canAuthorizeDesktopFolder ? (
+                <button
+                  type="button"
+                  disabled={authorizingFolder || authorizedFolder}
+                  onClick={() => void handleAuthorizeLocalFolder()}
+                  className={cn(
+                    'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60',
+                    authorizedFolder
+                      ? 'border border-edge bg-surface-inset text-fg-muted'
+                      : 'bg-accent text-white hover:opacity-95',
+                  )}
+                >
+                  {authorizingFolder ? (
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                  ) : (
+                    <FolderPlus className="size-3.5" aria-hidden />
+                  )}
+                  <span>
+                    {authorizedFolder
+                      ? (zh ? '已授权目录，请重试' : 'Folder authorized — retry')
+                      : (zh ? '授权本地目录' : 'Authorize folder')}
+                  </span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => navigateToRoute('/capabilities/devices')}
+                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-2.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <Settings className="size-3.5" aria-hidden />
+                <span>{zh ? '前往伴侣设置' : 'Companion settings'}</span>
+              </button>
+              {localCompanion.permissionDenied && canOpenDesktopSystemSettings ? (
+                <button
+                  type="button"
+                  disabled={openingFullDisk}
+                  onClick={() => void handleOpenFullDiskSettings()}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-2.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+                >
+                  <ShieldAlert className="size-3.5" aria-hidden />
+                  <span>{zh ? '打开完全磁盘访问' : 'Open Full Disk Access'}</span>
+                </button>
+              ) : null}
+            </div>
           ) : null}
         </div>
       ) : null}
 
-      {state.offlineLocalCompanion ? (
+      {offlineLocalCompanion ? (
         <div
-          data-offline-local-companion={state.offlineLocalCompanion.reason}
+          data-offline-local-companion={offlineLocalCompanion.reason}
           className="rounded-xl border border-warning/30 bg-warning-soft/30 p-3.5 text-xs"
         >
           <div className="flex items-start gap-2.5">
-            {state.offlineLocalCompanion.reason === 'paused' ? (
+            {offlineLocalCompanion.reason === 'paused' ? (
               <PauseCircle className="mt-0.5 size-4 shrink-0 text-warning-fg" aria-hidden />
-            ) : state.offlineLocalCompanion.reason === 'screen_locked' ? (
+            ) : offlineLocalCompanion.reason === 'screen_locked' ? (
               <Lock className="mt-0.5 size-4 shrink-0 text-warning-fg" aria-hidden />
             ) : (
               <WifiOff className="mt-0.5 size-4 shrink-0 text-warning-fg" aria-hidden />
             )}
             <div className="min-w-0 flex-1 space-y-1">
               <p className="font-medium text-fg">
-                {state.offlineLocalCompanion.reason === 'paused'
+                {offlineLocalCompanion.reason === 'paused'
                   ? (zh
-                      ? `本机伴侣「${state.offlineLocalCompanion.deviceName ?? 'Mac'}」已暂停（Kill Switch）`
-                      : `Local Companion “${state.offlineLocalCompanion.deviceName ?? 'Desktop'}” is paused (Kill Switch)`)
-                  : state.offlineLocalCompanion.reason === 'screen_locked'
+                      ? `本机伴侣「${offlineLocalCompanion.deviceName ?? 'Mac'}」已暂停（Kill Switch）`
+                      : `Local Companion “${offlineLocalCompanion.deviceName ?? 'Desktop'}” is paused (Kill Switch)`)
+                  : offlineLocalCompanion.reason === 'screen_locked'
                     ? (zh
-                        ? `本机伴侣「${state.offlineLocalCompanion.deviceName ?? 'Mac'}」已锁屏拦截`
-                        : `Local Companion “${state.offlineLocalCompanion.deviceName ?? 'Desktop'}” is screen-locked`)
+                        ? `本机伴侣「${offlineLocalCompanion.deviceName ?? 'Mac'}」已锁屏拦截`
+                        : `Local Companion “${offlineLocalCompanion.deviceName ?? 'Desktop'}” is screen-locked`)
                     : (zh
                         ? '本机伴侣当前离线，未在云端盲猜本地仓库'
                         : 'Local Companion is offline — skipped reading local repo')}
               </p>
               <p className="leading-relaxed text-fg-muted">
-                {state.offlineLocalCompanion.reason === 'paused'
+                {offlineLocalCompanion.reason === 'paused'
                   ? (zh
                       ? '可以一键远程恢复本机桥接并重试，或切换至云端沙箱处理便携任务。'
                       : 'Resume the remote bridge below and retry, or continue portable work in Cloud Sandbox.')
-                  : state.offlineLocalCompanion.reason === 'screen_locked'
+                  : offlineLocalCompanion.reason === 'screen_locked'
                     ? (zh
                         ? '请在桌面端开启「出门无值守模式（锁屏允许项目读写）」以支持锁屏远程访问，或改在云端沙箱处理。'
                         : 'Enable “Unattended mode while locked” in Desktop Settings for lock-screen project access, or continue in Cloud Sandbox.')
@@ -434,11 +573,11 @@ export const CloudEndpointTurnCards = memo(function CloudEndpointTurnCards({
               </p>
               {!readonly ? (
                 <div className="flex flex-wrap items-center gap-2 pt-1.5">
-                  {state.offlineLocalCompanion.reason === 'paused' && state.offlineLocalCompanion.deviceId ? (
+                  {offlineLocalCompanion.reason === 'paused' && offlineLocalCompanion.deviceId ? (
                     <button
                       type="button"
                       disabled={resumingCompanion || resumedCompanion}
-                      onClick={() => void handleResumeLocalCompanion(state.offlineLocalCompanion!.deviceId!)}
+                      onClick={() => void handleResumeLocalCompanion(offlineLocalCompanion.deviceId!)}
                       className={cn(
                         'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60',
                         resumedCompanion
@@ -471,6 +610,14 @@ export const CloudEndpointTurnCards = memo(function CloudEndpointTurnCards({
                   ) : null}
                   <button
                     type="button"
+                    onClick={() => navigateToRoute('/capabilities/devices')}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-2.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <Settings className="size-3.5" aria-hidden />
+                    <span>{zh ? '前往伴侣设置' : 'Companion settings'}</span>
+                  </button>
+                  <button
+                    type="button"
                     disabled={rechecking}
                     onClick={() => void handleRecheckDevice()}
                     className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-2.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50"
@@ -484,18 +631,18 @@ export const CloudEndpointTurnCards = memo(function CloudEndpointTurnCards({
           </div>
         </div>
       ) : null}
-      {state.cloudWorkspaceStatus ? (
+      {cloudWorkspaceStatus ? (
         <div
-          data-cloud-workspace-strip={state.cloudWorkspaceStatus}
+          data-cloud-workspace-strip={cloudWorkspaceStatus}
           className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-lg border border-edge-subtle bg-surface-inset px-2.5 py-1 text-xs text-fg-muted"
         >
-          {state.cloudWorkspaceStatus === 'running' ? (
+          {cloudWorkspaceStatus === 'running' ? (
             <Loader2 className="size-3.5 shrink-0 animate-spin text-accent-fg" aria-hidden />
           ) : (
             <Cloud className="size-3.5 shrink-0 text-accent-fg" aria-hidden />
           )}
           <span className="truncate">
-            {state.cloudWorkspaceStatus === 'running'
+            {cloudWorkspaceStatus === 'running'
               ? (zh ? '正在唤醒并使用云工作区处理…' : 'Running in Cloud Workspace…')
               : (zh ? '云工作区已就绪 · 空闲自动休眠不计费' : 'Cloud Workspace ready · auto-hibernates at $0 idle')}
           </span>

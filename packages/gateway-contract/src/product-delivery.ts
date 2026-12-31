@@ -192,6 +192,38 @@ export function parseProductDeliveryText(text: string): ProductDeliveryEnvelope 
   }
 }
 
+export const SYSTEM_SETTINGS_PANE_IDS = [
+  'fullDisk',
+  'storage',
+  'screen',
+  'microphone',
+  'accessibility',
+  'automation',
+  'notifications',
+  'location',
+  'camera',
+] as const;
+
+export type SystemSettingsPaneId = (typeof SYSTEM_SETTINGS_PANE_IDS)[number];
+
+const SYSTEM_SETTINGS_PANE_SET: ReadonlySet<string> = new Set(SYSTEM_SETTINGS_PANE_IDS);
+
+export function parseSystemSettingsPaneId(value: string | null | undefined): SystemSettingsPaneId | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  return SYSTEM_SETTINGS_PANE_SET.has(trimmed) ? (trimmed as SystemSettingsPaneId) : null;
+}
+
+export function parseSystemSettingsRoutePane(route: string): SystemSettingsPaneId | null {
+  try {
+    const url = new URL(route, 'https://xopc.local');
+    if (url.pathname !== '/settings/system') return null;
+    return parseSystemSettingsPaneId(url.searchParams.get('open'));
+  } catch {
+    return null;
+  }
+}
+
 export function productReferenceRoute(reference: ProductReference & Pick<ProductReferenceLocator, 'taskView'>): string | null {
   const id = encodeURIComponent(reference.id);
   switch (reference.kind) {
@@ -224,6 +256,7 @@ export function productReferenceRoute(reference: ProductReference & Pick<Product
         'capabilities/connectors': '/capabilities/connectors',
         skills: '/capabilities/skills',
         'capabilities/skills': '/capabilities/skills',
+        devices: '/capabilities/devices',
         'capabilities/devices': '/capabilities/devices',
         'capabilities/voice': '/settings/capabilities/models?configure=speech',
         'capabilities/image': '/settings/capabilities/models?configure=image',
@@ -232,6 +265,10 @@ export function productReferenceRoute(reference: ProductReference & Pick<Product
       };
       if (Object.hasOwn(capabilityHubRoutes, normalized)) {
         return capabilityHubRoutes[normalized]!;
+      }
+      if (normalized.startsWith('system:')) {
+        const pane = parseSystemSettingsPaneId(normalized.slice('system:'.length));
+        return pane ? `/settings/system?open=${pane}` : '/settings/system';
       }
       if (normalized.startsWith('capabilities/connectors:') || normalized.startsWith('connectors:')) {
         const connectorId = normalized.slice(normalized.indexOf(':') + 1).trim();

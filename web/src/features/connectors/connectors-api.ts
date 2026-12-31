@@ -409,10 +409,11 @@ export type RecommendedStoreConnection = {
   displayName: string;
   description: string;
   iconUrl?: string;
+  catalogItem?: StoreConnectorCatalogItem;
 };
 
 export async function fetchRecommendedStoreConnections(locale: string): Promise<RecommendedStoreConnection[]> {
-  const query = new URLSearchParams({ locale });
+  const query = new URLSearchParams({ locale, enrich: '1' });
   const response = await fetchJson<ApiEnvelope<{ items: RecommendedStoreConnection[] }>>(
     apiUrl(`/api/capabilities/connectors/recommended?${query}`),
   );

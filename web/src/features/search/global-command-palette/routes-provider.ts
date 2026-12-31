@@ -272,7 +272,7 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
         ? '对外开放 xopc MCP 服务，供终端里的外部 AI 工具调用'
         : 'Expose xopc as an MCP server for external AI tools to call',
       path: '/settings/mcp-server',
-      keywords: ['mcp', 'mcp server', 'oauth', 'cursor', 'stdio', 'external ai', '外部 ai', '对外 mcp'],
+      keywords: ['mcp', 'mcp server', 'oauth', 'cursor', 'stdio', 'external ai', 'external access', '外部 ai', '外部接入', '对外 mcp'],
     },
     {
       id: 'route:settings:updates',

@@ -1,11 +1,13 @@
 import {
   HostEffectSpecSchema,
+  parseSystemSettingsRoutePane,
   productReferenceOpenRoute,
   type HostEffectSpec,
   type ProductReference,
 } from '@xopcai/gateway-contract';
 
 import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
+import { openDesktopSystemSettingsPane } from '@/lib/app-link';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 import { useUiSurfaceStore, type UiSurfaceHostKind } from './ui-surface-store';
@@ -83,6 +85,24 @@ export function dispatchHostEffect(
       };
       const route = productReferenceOpenRoute(ref);
       if (!route) return false;
+      const openInternal = (targetRoute: string) => {
+        if (context.navigate) {
+          context.navigate(targetRoute);
+          return;
+        }
+        window.location.hash = targetRoute.startsWith('#') ? targetRoute : `#${targetRoute}`;
+      };
+      const systemPane = parseSystemSettingsRoutePane(route);
+      if (systemPane) {
+        if (window.electronAPI?.system?.openPrivacy) {
+          void openDesktopSystemSettingsPane(systemPane).then((opened) => {
+            if (!opened) openInternal('/settings/system');
+          });
+          return true;
+        }
+        openInternal('/settings/system');
+        return true;
+      }
       if (context.navigate) {
         context.navigate(route);
         return true;

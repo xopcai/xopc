@@ -5,6 +5,7 @@ import {
   parseProductDeliveryEnvelope,
   parseProductDeliveryText,
   parseProductReferenceDeepLink,
+  parseSystemSettingsRoutePane,
   productReferenceDeepLink,
   productReferenceOpenRoute,
   productReferenceRoute,
@@ -190,6 +191,34 @@ describe('product delivery contract', () => {
       title: 'GitHub',
       capabilities: ['open'],
     })).toBe('/capabilities/connectors?tab=discover&connector=composio-github');
+    expect(productReferenceRoute({
+      kind: 'settings',
+      id: 'devices',
+      title: 'Devices',
+      capabilities: ['open'],
+    })).toBe('/capabilities/devices');
+    expect(productReferenceRoute({
+      kind: 'settings',
+      id: 'system:storage',
+      title: 'Storage',
+      capabilities: ['open'],
+    })).toBe('/settings/system?open=storage');
+    expect(productReferenceRoute({
+      kind: 'settings',
+      id: 'system:fullDisk',
+      title: 'Full Disk Access',
+      capabilities: ['open'],
+    })).toBe('/settings/system?open=fullDisk');
+    expect(productReferenceRoute({
+      kind: 'settings',
+      id: 'system:not-allowed',
+      title: 'Invalid pane',
+      capabilities: ['open'],
+    })).toBe('/settings/system');
+    expect(parseSystemSettingsRoutePane('/settings/system?open=storage')).toBe('storage');
+    expect(parseSystemSettingsRoutePane('/settings/system?open=fullDisk')).toBe('fullDisk');
+    expect(parseSystemSettingsRoutePane('/settings/system?open=unknown')).toBeNull();
+    expect(parseSystemSettingsRoutePane('/capabilities/devices?open=storage')).toBeNull();
     expect(productReferenceRoute({
       kind: 'task',
       id: 'task/with spaces',

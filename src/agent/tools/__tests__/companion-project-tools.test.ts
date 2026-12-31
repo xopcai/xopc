@@ -5,7 +5,13 @@ import {
   ingestCloudCellCompanionHint,
 } from '../../../gateway/cloud-cell/cloud-cell-companion-hint.js';
 import { buildHybridCompanionPromptContext } from '../../../endpoint-tools/hybrid-companion-context.js';
-import { createCompanionProjectTools } from '../companion-project-tools.js';
+import { EndpointToolExecutionError } from '../../../endpoint-tools/invocation-service.js';
+import {
+  COMPANION_DEVICES_SETTINGS_LINK,
+  createCompanionProjectTools,
+  SYSTEM_FULL_DISK_SETTINGS_LINK,
+  SYSTEM_STORAGE_SETTINGS_LINK,
+} from '../companion-project-tools.js';
 import type { EndpointToolRuntime } from '../../../endpoint-tools/runtime.js';
 import { runWithEmbeddedExecutionSession } from '../../embedded/execution-context.js';
 
@@ -92,6 +98,98 @@ describe('Hybrid Companion prompt context & project tools', () => {
     expect(prompt).toContain('Project `xopc`');
     expect(prompt).toContain('coding_agents: [claude]');
     expect(prompt).toContain('Hybrid Routing & Fallback Rules');
+    expect(prompt).toContain(COMPANION_DEVICES_SETTINGS_LINK);
+    expect(prompt).toContain(SYSTEM_FULL_DISK_SETTINGS_LINK);
+    expect(prompt).toContain(SYSTEM_STORAGE_SETTINGS_LINK);
+  });
+
+  it('omits Hybrid Companion prompt context outside Cloud Cell mode even when a desktop endpoint is attached', () => {
+    const runtime = createFakeRuntime({ attachedDesktop: true });
+    expect(buildHybridCompanionPromptContext(runtime, { forceCloudMode: false })).toBeUndefined();
+  });
+
+  it('returns settings guidance links when no local folders are authorized yet', async () => {
+    const runtime = createFakeRuntime({
+      attachedDesktop: true,
+      invokeImpl: async () => ({
+        content: [{ type: 'json', value: { ok: true, result: { projects: [] } } }],
+      }),
+    });
+    const tools = createCompanionProjectTools({ runtime, getConversationId: () => 'conv-empty' });
+    const listTool = tools.find((t) => t.name === 'companion_project_list')!;
+
+    const res = await listTool.execute('call-empty', {});
+    const parsed = JSON.parse((res.content[0] as { text: string }).text);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.projects).toEqual([]);
+    expect(parsed.settingsLink).toBe(COMPANION_DEVICES_SETTINGS_LINK);
+    expect(parsed.systemPermissionsLink).toBe(SYSTEM_FULL_DISK_SETTINGS_LINK);
+    expect(parsed.systemStorageLink).toBe(SYSTEM_STORAGE_SETTINGS_LINK);
+    expect(res.details).toMatchObject({
+      executionTarget: 'local_companion',
+      authorizedProjectCount: 0,
+      needsFolderAuth: true,
+      settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
+    });
+  });
+
+  it('returns permission guidance without marking companion offline on PERMISSION_DENIED', async () => {
+    const runtime = createFakeRuntime({
+      attachedDesktop: true,
+      invokeImpl: async (req) => {
+        if (req.toolName === 'desktop.project.list_mounts') {
+          return {
+            content: [{ type: 'json', value: { ok: true, result: { projects: [{ id: PROJECT_ID, label: 'xopc', tier: 'read_only' }] } } }],
+          };
+        }
+        throw new EndpointToolExecutionError('PERMISSION_DENIED', 'Folder access denied');
+      },
+    });
+    const tools = createCompanionProjectTools({ runtime, getConversationId: () => 'conv-denied' });
+    const readTool = tools.find((t) => t.name === 'companion_project_read')!;
+
+    const res = await readTool.execute('call-denied', { project: 'xopc', relativePath: 'README.md' });
+    const parsed = JSON.parse((res.content[0] as { text: string }).text);
+    expect(parsed.ok).toBe(false);
+    expect(parsed.error).toBe('COMPANION_PERMISSION_DENIED');
+    expect(parsed.settingsLink).toBe(COMPANION_DEVICES_SETTINGS_LINK);
+    expect(parsed.systemPermissionsLink).toBe(SYSTEM_FULL_DISK_SETTINGS_LINK);
+    expect(res.details).toMatchObject({
+      executionTarget: 'local_companion',
+      needsFolderAuth: true,
+      permissionDenied: true,
+      settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
+    });
+    expect((res.details as { offlineReason?: string }).offlineReason).toBeUndefined();
+  });
+
+  it('enriches desktop tier-forbidden errors with Companion settings deep link', async () => {
+    const runtime = createFakeRuntime({
+      attachedDesktop: true,
+      invokeImpl: async (req) => {
+        if (req.toolName === 'desktop.project.list_mounts') {
+          return {
+            content: [{ type: 'json', value: { ok: true, result: { projects: [{ id: PROJECT_ID, label: 'xopc', tier: 'read_only' }] } } }],
+          };
+        }
+        return {
+          content: [{ type: 'json', value: { ok: false, error: 'PROJECT_EXEC_FORBIDDEN', message: 'Upgrade to dev_exec' } }],
+        };
+      },
+    });
+    const tools = createCompanionProjectTools({ runtime, getConversationId: () => 'conv-tier' });
+    const execTool = tools.find((t) => t.name === 'companion_project_exec')!;
+
+    const res = await execTool.execute('call-tier', { project: 'xopc', argv: ['pnpm', 'test'] });
+    const parsed = JSON.parse((res.content[0] as { text: string }).text);
+    expect(parsed.ok).toBe(false);
+    expect(parsed.error).toBe('PROJECT_EXEC_FORBIDDEN');
+    expect(parsed.settingsLink).toBe(COMPANION_DEVICES_SETTINGS_LINK);
+    expect(res.details).toMatchObject({
+      executionTarget: 'local_companion',
+      needsFolderAuth: true,
+      settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
+    });
   });
 
   it('returns structured offline fallback guidance when Mac is offline', async () => {

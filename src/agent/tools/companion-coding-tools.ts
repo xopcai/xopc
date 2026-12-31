@@ -6,6 +6,7 @@ import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import { EndpointToolExecutionError, type EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import { resolveHybridCompanionViews } from '../../endpoint-tools/hybrid-companion-context.js';
 import { getEmbeddedExecutionRunId } from '../embedded/execution-context.js';
+import { COMPANION_DEVICES_SETTINGS_LINK } from './companion-project-tools.js';
 import type { GatewayClarifyRequestFn } from './clarify-tool.js';
 
 export interface CompanionCodingToolsDeps {
@@ -27,6 +28,8 @@ export interface CompanionCodingToolDetails {
   driver?: 'claude' | 'codex';
   externalSessionId?: string;
   worktreeBranch?: string;
+  needsFolderAuth?: boolean;
+  settingsLink?: string;
   offlineReason?: 'offline' | 'paused' | 'screen_locked';
   suggestedActions?: Array<'resume_companion' | 'fallback_cloud_sandbox' | 'retry'>;
 }
@@ -439,9 +442,17 @@ export function createCompanionCodingTools(deps: CompanionCodingToolsDeps): Agen
               ok: false,
               error: 'PROJECT_NOT_FOUND',
               message: `Project "${params.project}" not found on ${desktop.displayName}. Available: ${projects.map((p) => p.label).join(', ') || 'none'}.`,
+              settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
+              fallbackHint: `Guide the user to authorize this local folder via ${COMPANION_DEVICES_SETTINGS_LINK}.`,
             }),
           }],
-          details: { executionTarget: 'local_companion', deviceName: desktop.displayName, endpointId: desktop.endpointId },
+          details: {
+            executionTarget: 'local_companion',
+            deviceName: desktop.displayName,
+            endpointId: desktop.endpointId,
+            needsFolderAuth: true,
+            settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
+          },
         };
       }
 
@@ -464,8 +475,19 @@ export function createCompanionCodingTools(deps: CompanionCodingToolsDeps): Agen
       );
 
       if (startRes.ok !== true || !startRes.result || typeof startRes.result !== 'object') {
+        const startError = typeof startRes.error === 'string' ? startRes.error : '';
+        const needsCodingAuth = startError === 'PROJECT_CODING_FORBIDDEN'
+          || startError === 'PROJECT_CODING_DISABLED'
+          || startError === 'PROJECT_EXEC_FORBIDDEN';
+        const payload = needsCodingAuth
+          ? {
+              ...startRes,
+              settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
+              fallbackHint: `Guide the user to enable local coding agent permissions via ${COMPANION_DEVICES_SETTINGS_LINK}.`,
+            }
+          : startRes;
         return {
-          content: [{ type: 'text', text: JSON.stringify(startRes) }],
+          content: [{ type: 'text', text: JSON.stringify(payload) }],
           details: {
             executionTarget: 'local_companion',
             deviceName: desktop.displayName,
@@ -473,6 +495,7 @@ export function createCompanionCodingTools(deps: CompanionCodingToolsDeps): Agen
             projectId: project.id,
             projectLabel: project.label,
             driver,
+            ...(needsCodingAuth ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK } : {}),
           },
         };
       }

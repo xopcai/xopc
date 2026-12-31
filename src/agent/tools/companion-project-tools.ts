@@ -19,6 +19,10 @@ export interface CompanionProjectToolsDeps {
   requestClarification?: GatewayClarifyRequestFn;
 }
 
+export const COMPANION_DEVICES_SETTINGS_LINK = 'xopc://open?kind=settings&id=capabilities%2Fdevices';
+export const SYSTEM_FULL_DISK_SETTINGS_LINK = 'xopc://open?kind=settings&id=system%3AfullDisk';
+export const SYSTEM_STORAGE_SETTINGS_LINK = 'xopc://open?kind=settings&id=system%3Astorage';
+
 export interface CompanionProjectToolDetails {
   executionTarget: 'local_companion';
   deviceId?: string;
@@ -26,6 +30,10 @@ export interface CompanionProjectToolDetails {
   endpointId?: string;
   projectId?: string;
   projectLabel?: string;
+  authorizedProjectCount?: number;
+  needsFolderAuth?: boolean;
+  permissionDenied?: boolean;
+  settingsLink?: string;
   fallbackHint?: string;
   offlineReason?: 'offline' | 'paused' | 'screen_locked';
   suggestedActions?: Array<'resume_companion' | 'fallback_cloud_sandbox' | 'retry'>;
@@ -164,6 +172,7 @@ async function resolveProjectOnDesktop(
       ok: false;
       error: string;
       message: string;
+      settingsLink?: string;
       fallbackHint?: string;
       offlineReason?: 'offline' | 'paused' | 'screen_locked';
       deviceId?: string;
@@ -214,18 +223,44 @@ async function resolveProjectOnDesktop(
       ok: false,
       error: 'PROJECT_NOT_FOUND',
       message: `No authorized local project matched "${trimmed}" on "${desktop.displayName}". Available projects: ${available}.`,
+      settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
+      fallbackHint: `Guide the user to authorize this local folder via ${COMPANION_DEVICES_SETTINGS_LINK}.`,
     };
   }
   return { ok: true, endpointId: desktop.endpointId, principalId: desktop.principalId, deviceName: desktop.displayName, project: chosen };
 }
 
+const COMPANION_AUTH_GUIDANCE_ERRORS = new Set([
+  'PROJECT_WRITE_FORBIDDEN',
+  'PROJECT_EXEC_FORBIDDEN',
+  'PROJECT_PATH_DENIED',
+  'PROJECT_CODING_FORBIDDEN',
+  'PROJECT_CODING_DISABLED',
+]);
+
 function formatToolResult(
   payload: Record<string, unknown>,
   details: CompanionProjectToolDetails,
 ): AgentToolResult<CompanionProjectToolDetails> {
+  const errorCode = payload.ok === false && typeof payload.error === 'string' ? payload.error : '';
+  const needsAuthUpgrade = COMPANION_AUTH_GUIDANCE_ERRORS.has(errorCode);
+  const enrichedPayload = needsAuthUpgrade && !payload.settingsLink
+    ? {
+        ...payload,
+        settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
+        fallbackHint: `Guide the user to update folder permissions in Companion settings via ${COMPANION_DEVICES_SETTINGS_LINK}.`,
+      }
+    : payload;
+  const enrichedDetails = needsAuthUpgrade
+    ? {
+        ...details,
+        needsFolderAuth: true,
+        settingsLink: details.settingsLink ?? COMPANION_DEVICES_SETTINGS_LINK,
+      }
+    : details;
   return {
-    content: [{ type: 'text', text: JSON.stringify(payload) }],
-    details,
+    content: [{ type: 'text', text: JSON.stringify(enrichedPayload) }],
+    details: enrichedDetails,
   };
 }
 
@@ -309,16 +344,37 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
       return await fn();
     } catch (error) {
       if (error instanceof EndpointToolExecutionError && (error.code === 'ENDPOINT_OFFLINE' || error.code === 'PERMISSION_DENIED')) {
+        if (error.code === 'PERMISSION_DENIED') {
+          return formatToolResult(
+            {
+              ok: false,
+              error: 'COMPANION_PERMISSION_DENIED',
+              message: error.message || 'Local Companion denied access to this folder or operation.',
+              settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
+              systemPermissionsLink: SYSTEM_FULL_DISK_SETTINGS_LINK,
+              fallbackHint: `Guide the user to adjust folder permissions at ${COMPANION_DEVICES_SETTINGS_LINK} or grant macOS Full Disk Access via ${SYSTEM_FULL_DISK_SETTINGS_LINK}.`,
+            },
+            {
+              executionTarget: 'local_companion',
+              needsFolderAuth: true,
+              permissionDenied: true,
+              settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
+              fallbackHint: `Guide the user to adjust folder permissions at ${COMPANION_DEVICES_SETTINGS_LINK} or grant macOS Full Disk Access via ${SYSTEM_FULL_DISK_SETTINGS_LINK}.`,
+            },
+          );
+        }
         const offline = buildOfflineGuidance(deps.runtime);
         return formatToolResult(
           {
             ok: false,
-            error: error.code === 'PERMISSION_DENIED' ? 'COMPANION_PERMISSION_DENIED' : offline.code,
+            error: offline.code,
             message: error.message || offline.message,
+            settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
             fallbackHint: offline.fallbackHint,
           },
           {
             executionTarget: 'local_companion',
+            settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
             fallbackHint: offline.fallbackHint,
             offlineReason: offline.offlineReason,
             ...(offline.deviceId ? { deviceId: offline.deviceId } : {}),
@@ -357,9 +413,28 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
             );
           }
           const projects = await fetchMountedProjects(deps.runtime, desktop.endpointId, toolCallId, signal);
+          const empty = projects.length === 0;
           return formatToolResult(
-            { ok: true, deviceName: desktop.displayName, projects },
-            { executionTarget: 'local_companion', deviceName: desktop.displayName, endpointId: desktop.endpointId },
+            {
+              ok: true,
+              deviceName: desktop.displayName,
+              projects,
+              ...(empty
+                ? {
+                    settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
+                    systemPermissionsLink: SYSTEM_FULL_DISK_SETTINGS_LINK,
+                    systemStorageLink: SYSTEM_STORAGE_SETTINGS_LINK,
+                    hint: `No local folders are authorized on "${desktop.displayName}" yet. Guide the user with a clickable link to authorize folders (${COMPANION_DEVICES_SETTINGS_LINK}), or open macOS Storage (${SYSTEM_STORAGE_SETTINGS_LINK}) / Full Disk Access (${SYSTEM_FULL_DISK_SETTINGS_LINK}) directly when relevant.`,
+                  }
+                : {}),
+            },
+            {
+              executionTarget: 'local_companion',
+              deviceName: desktop.displayName,
+              endpointId: desktop.endpointId,
+              authorizedProjectCount: projects.length,
+              ...(empty ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK } : {}),
+            },
           );
         }
 
@@ -368,6 +443,9 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
           return formatToolResult(resolved, {
             executionTarget: 'local_companion',
             fallbackHint: resolved.fallbackHint,
+            ...(resolved.error === 'PROJECT_NOT_FOUND'
+              ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK }
+              : {}),
             ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
             ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
             ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
@@ -410,6 +488,9 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
           return formatToolResult(resolved, {
             executionTarget: 'local_companion',
             fallbackHint: resolved.fallbackHint,
+            ...(resolved.error === 'PROJECT_NOT_FOUND'
+              ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK }
+              : {}),
             ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
             ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
             ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
@@ -453,6 +534,9 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
           return formatToolResult(resolved, {
             executionTarget: 'local_companion',
             fallbackHint: resolved.fallbackHint,
+            ...(resolved.error === 'PROJECT_NOT_FOUND'
+              ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK }
+              : {}),
             ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
             ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
             ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
@@ -498,6 +582,9 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
           return formatToolResult(resolved, {
             executionTarget: 'local_companion',
             fallbackHint: resolved.fallbackHint,
+            ...(resolved.error === 'PROJECT_NOT_FOUND'
+              ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK }
+              : {}),
             ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
             ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
             ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
@@ -541,6 +628,9 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
           return formatToolResult(resolved, {
             executionTarget: 'local_companion',
             fallbackHint: resolved.fallbackHint,
+            ...(resolved.error === 'PROJECT_NOT_FOUND'
+              ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK }
+              : {}),
             ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
             ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
             ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
@@ -593,6 +683,9 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
           return formatToolResult(resolved, {
             executionTarget: 'local_companion',
             fallbackHint: resolved.fallbackHint,
+            ...(resolved.error === 'PROJECT_NOT_FOUND'
+              ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK }
+              : {}),
             ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
             ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
             ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),

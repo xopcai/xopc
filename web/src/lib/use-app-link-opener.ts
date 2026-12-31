@@ -1,11 +1,12 @@
 import { useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { parseSystemSettingsRoutePane } from '@xopcai/gateway-contract';
 
 import { rememberLinkedChatPosition } from '@/features/chat/scroll/chat-scroll-anchor';
 import { chatProductHref } from '@/features/chat/product-preview/product-preview-route';
 
 import { withDetailReturnTo } from './navigation-return';
-import { openExternalHttpLink, resolveAppLink } from './app-link';
+import { openExternalHttpLink, resolveAppLink, tryOpenDesktopSystemSettingsRoute } from './app-link';
 
 export type OpenAppLinkResult =
   | { ok: true; kind: 'internal-route' | 'external-http' }
@@ -18,6 +19,13 @@ export function useAppLinkOpener() {
   return useCallback(async (href: string): Promise<OpenAppLinkResult> => {
     const intent = resolveAppLink(href);
     if (intent.kind === 'internal-route') {
+      if (parseSystemSettingsRoutePane(intent.route)) {
+        if (await tryOpenDesktopSystemSettingsRoute(intent.route)) {
+          return { ok: true, kind: intent.kind };
+        }
+        navigate('/settings/system');
+        return { ok: true, kind: intent.kind };
+      }
       const backgroundPath = `${location.pathname}${location.search}`;
       const destination = withDetailReturnTo(chatProductHref(backgroundPath, intent.route), backgroundPath);
       const opensLinkedChat = destination.startsWith('/chat/') && destination.split('?')[0] !== location.pathname;

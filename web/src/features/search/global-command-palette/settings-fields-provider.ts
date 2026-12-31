@@ -66,10 +66,10 @@ function buildFieldSeeds(language: StoredLanguage): FieldSeed[] {
     },
     {
       id: 'field:mcp-server',
-      title: isZh ? '外部 AI 接入（MCP 服务）' : 'External AI Access (MCP Server)',
+      title: isZh ? '外部接入（MCP 服务）' : 'External access (MCP Server)',
       subtitle: isZh ? '通过 stdio 或 Streamable HTTP + OAuth 2.1 对外开放能力' : 'Expose xopc tools over stdio or Streamable HTTP with OAuth 2.1',
       path: '/settings/mcp-server',
-      keywords: ['mcp', 'oauth', 'claude', 'cursor', 'codex', 'stdio', '外部 ai'],
+      keywords: ['mcp', 'oauth', 'claude', 'cursor', 'codex', 'stdio', 'external ai', 'external access', '外部 ai', '外部接入'],
     },
     {
       id: 'field:updates:channel',

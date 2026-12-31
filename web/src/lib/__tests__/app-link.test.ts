@@ -4,8 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   decorateAppLinks,
+  openDesktopSystemSettingsPane,
   openExternalHttpLink,
   resolveAppLink,
+  tryOpenDesktopSystemSettingsRoute,
 } from '../app-link';
 
 afterEach(() => {
@@ -74,5 +76,39 @@ describe('app links', () => {
     await expect(openExternalHttpLink('https://example.com/docs')).resolves.toEqual({ ok: true });
 
     expect(openExternalUrl).toHaveBeenCalledWith('https://example.com/docs');
+  });
+
+  it('resolves allowlisted OS system settings deep links and triggers Electron settings bridge', async () => {
+    expect(resolveAppLink('xopc://open?kind=settings&id=system%3Astorage')).toEqual({
+      kind: 'internal-route',
+      route: '/settings/system?open=storage',
+    });
+    expect(resolveAppLink('xopc://open?kind=settings&id=system%3AfullDisk')).toEqual({
+      kind: 'internal-route',
+      route: '/settings/system?open=fullDisk',
+    });
+    expect(resolveAppLink('x-apple.systempreferences:com.apple.settings.Storage')).toEqual({
+      kind: 'blocked',
+    });
+
+    await expect(tryOpenDesktopSystemSettingsRoute('/settings/system?open=storage')).resolves.toBe(false);
+
+    const openPrivacy = vi.fn(async () => ({ ok: true as const }));
+    const openPermissionGuide = vi.fn(async () => ({ ok: true }));
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: { system: { openPrivacy, openPermissionGuide } },
+    });
+
+    await expect(tryOpenDesktopSystemSettingsRoute('/settings/system?open=storage')).resolves.toBe(true);
+    expect(openPrivacy).toHaveBeenCalledWith('storage');
+    expect(openPermissionGuide).not.toHaveBeenCalled();
+
+    await expect(openDesktopSystemSettingsPane('fullDisk')).resolves.toBe(true);
+    expect(openPermissionGuide).toHaveBeenCalledWith('fullDisk');
+
+    openPermissionGuide.mockRejectedValueOnce(new Error('non-main window'));
+    await expect(openDesktopSystemSettingsPane('fullDisk')).resolves.toBe(true);
+    expect(openPrivacy).toHaveBeenCalledWith('fullDisk');
   });
 });

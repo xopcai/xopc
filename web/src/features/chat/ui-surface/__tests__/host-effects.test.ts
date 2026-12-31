@@ -15,6 +15,7 @@ import { registerUiSurfaceSidepaneRenderer, useUiSurfaceStore } from '../ui-surf
 afterEach(() => {
   useRightWorkspaceStore.getState().reset();
   useUiSurfaceStore.getState().reset();
+  Object.defineProperty(window, 'electronAPI', { configurable: true, value: undefined });
 });
 
 describe('HostEffectDispatcher', () => {
@@ -134,5 +135,33 @@ describe('HostEffectDispatcher', () => {
     expect(useUiSurfaceStore.getState().sidepaneRendererVersion).toBe(before + 1);
     unregister();
     expect(useUiSurfaceStore.getState().sidepaneRendererVersion).toBe(before + 2);
+  });
+
+  it('opens native OS system settings on desktop for system:<pane> open_product effects and falls back on web', async () => {
+    const navigate = vi.fn();
+    expect(
+      dispatchHostEffect(
+        { kind: 'open_product', locator: { kind: 'settings', id: 'system:storage' } },
+        { navigate },
+      ),
+    ).toBe(true);
+    expect(navigate).toHaveBeenCalledWith('/settings/system');
+
+    navigate.mockReset();
+    const openPrivacy = vi.fn(async () => ({ ok: true as const }));
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: { system: { openPrivacy } },
+    });
+
+    expect(
+      dispatchHostEffect(
+        { kind: 'open_product', locator: { kind: 'settings', id: 'system:storage' } },
+        { navigate },
+      ),
+    ).toBe(true);
+    await Promise.resolve();
+    expect(openPrivacy).toHaveBeenCalledWith('storage');
+    expect(navigate).not.toHaveBeenCalled();
   });
 });

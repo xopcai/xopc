@@ -34,7 +34,7 @@ export type ToolExecutionLabels = {
   waitingApproval: string;
   waitingInput: string;
   builtins: Record<
-    'automation' | 'browser' | 'clarification' | 'codeExecution' | 'connectedAppLookup' | 'toolSearch' | 'connection' | 'delegation' | 'diagnostics' | 'imageGeneration' | 'imageInspection' | 'job' | 'manual' | 'mediaRead' | 'mediaSend' | 'memoryMaintenance' | 'memoryRead' | 'memoryUpdate' | 'message' | 'musicGeneration' | 'publish' | 'planning' | 'review' | 'sessionRecall' | 'sessionSearch' | 'sessionStatus' | 'share' | 'skillInstall' | 'skillManage' | 'skillSearch' | 'skillView' | 'speech' | 'structuredOutput' | 'todo' | 'videoDraft' | 'webExtract' | 'workspaceRecordsRead',
+    'automation' | 'browser' | 'clarification' | 'codeExecution' | 'companionCoding' | 'companionProjectEdit' | 'companionProjectExec' | 'companionProjectGit' | 'companionProjectList' | 'companionProjectRead' | 'companionProjectSearch' | 'connectedAppLookup' | 'toolSearch' | 'connection' | 'delegation' | 'diagnostics' | 'imageGeneration' | 'imageInspection' | 'job' | 'manual' | 'mediaRead' | 'mediaSend' | 'memoryMaintenance' | 'memoryRead' | 'memoryUpdate' | 'message' | 'musicGeneration' | 'publish' | 'planning' | 'review' | 'sessionRecall' | 'sessionSearch' | 'sessionStatus' | 'share' | 'skillInstall' | 'skillManage' | 'skillSearch' | 'skillView' | 'speech' | 'structuredOutput' | 'todo' | 'videoDraft' | 'webExtract' | 'workspaceRecordsRead',
     ToolExecutionLabel
   >;
   actions: Record<
@@ -114,6 +114,18 @@ const BUILTIN_SEMANTICS: Readonly<Record<string, keyof ToolExecutionLabels['buil
   browser_use: 'browser',
   clarify: 'clarification',
   codemode: 'codeExecution',
+  companion_project_list: 'companionProjectList',
+  companion_project_read: 'companionProjectRead',
+  companion_project_grep: 'companionProjectSearch',
+  companion_project_git: 'companionProjectGit',
+  companion_project_edit: 'companionProjectEdit',
+  companion_project_exec: 'companionProjectExec',
+  companion_coding_run: 'companionCoding',
+  companion_coding_status: 'companionCoding',
+  companion_coding_respond: 'companionCoding',
+  companion_coding_diff: 'companionCoding',
+  companion_coding_finalize: 'companionCoding',
+  companion_coding_cancel: 'companionCoding',
   tool_search: 'toolSearch',
   xopc_discover: 'toolSearch',
   create_share: 'share',

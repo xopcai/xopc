@@ -25,7 +25,7 @@
     "settingsModels": "模型",
     "settingsSearch": "网络搜索",
     "settingsGateway": "网关服务",
-    "settingsMcpServer": "外部 AI 接入",
+    "settingsMcpServer": "外部接入",
     "settingsUpdates": "软件更新",
     "settingsRuntimes": "运行环境",
     "settingsDevices": "设备",
@@ -34,7 +34,7 @@
     "settingsAgentBrowser": "浏览器",
     "settingsAgentDefaults": "默认设置",
     "settingsAssistant": "Ada",
-    "settingsSystem": "本机权限与系统",
+    "settingsSystem": "系统权限",
     "settingsImports": "导入",
     "tracing": "运行追踪"
   },

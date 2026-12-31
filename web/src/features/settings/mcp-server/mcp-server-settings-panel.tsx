@@ -42,7 +42,7 @@ export function McpServerSettingsPanel() {
           else next.set('tab', nextTab);
           return next;
         }, { replace: true })}
-        ariaLabel={zh ? '外部 AI 接入' : 'External AI access'}
+        ariaLabel={zh ? '外部接入' : 'External access'}
         tabIdPrefix="mcp-settings-tab"
         panelIdPrefix="mcp-settings-panel"
         scrollActiveIntoView

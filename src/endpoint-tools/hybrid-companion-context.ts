@@ -112,18 +112,16 @@ function formatDeviceStatus(view: ResolvedCompanionDeviceView): string {
 /**
  * Builds a bounded (<= 1.8 KiB) dynamic system prompt section describing connected Local Companions,
  * their mounted projects, local coding agents, and Cloud Sandbox fallback routing rules.
- * Returns `undefined` outside Cloud Cell mode when no desktop companion with project tools is connected.
+ * Returns `undefined` outside Cloud Cell mode.
  */
 export function buildHybridCompanionPromptContext(
   runtime: EndpointToolRuntime | undefined,
   options?: { nowMs?: number; forceCloudMode?: boolean },
 ): string | undefined {
   const cloudMode = options?.forceCloudMode ?? isCloudCellMode();
+  if (!cloudMode) return undefined;
   const views = resolveHybridCompanionViews(runtime, options?.nowMs);
-  const relevant = views.filter(
-    (v) => v.hasProjectTools || v.hasCodingTools || v.projects.length > 0 || v.chromeConnected || cloudMode,
-  );
-  if (!cloudMode && relevant.length === 0) return undefined;
+  const relevant = views;
 
   const lines: string[] = ['## Hybrid Execution Targets (Live Snapshot)'];
 
@@ -160,10 +158,13 @@ export function buildHybridCompanionPromptContext(
     '3. Offline/paused fallback: If the Local Companion is offline, paused, or screen-locked:',
     '   - Portable tasks & public browsing -> seamlessly fall back to Cloud Sandbox / Cloud Browser and briefly note that it ran in Cloud Sandbox.',
     '   - Strictly local repo/code tasks -> NEVER guess or read the empty Cloud workspace as a substitute; clearly state the Mac is offline/locked and offer to wait or clone from GitHub into Cloud Sandbox.',
+    '4. Guiding users to Settings (clickable links, never invent `x-apple.systempreferences:` or `file://` URLs):',
+    '   - Authorize local folders / manage companion bridge or unattended lock-screen mode -> link to `xopc://open?kind=settings&id=capabilities%2Fdevices` (or A2UI `open_product` with `kind: "settings"`, `id: "capabilities/devices"`).',
+    '   - Open OS System Settings directly on desktop (falls back to xopc System Settings on web): Full Disk Access -> `xopc://open?kind=settings&id=system%3AfullDisk`, Storage / disk cleanup -> `xopc://open?kind=settings&id=system%3Astorage`, general desktop permissions -> `xopc://open?kind=settings&id=system`.',
   );
 
   const text = lines.join('\n');
-  return text.length > 2_048 ? `${text.slice(0, 2_000)}\n...(truncated)` : text;
+  return text.length > 2_600 ? `${text.slice(0, 2_550)}\n...(truncated)` : text;
 }
 
 export function getHybridCompanionContextVersion(

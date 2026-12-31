@@ -12,7 +12,6 @@ import {
   CapabilityHeaderSearch,
   type CapabilityHeaderActionChange,
 } from '@/features/capabilities/capability-header-actions';
-import { RecommendedStoreConnections } from '@/features/connectors/components/recommended-store-connections';
 import { ConnectorCard } from '@/features/connectors/components/connector-card';
 import { CONNECTION_CARD_GRID_CLASS } from '@/features/connectors/components/connection-summary-card';
 import { connectorIsInstalled, CONNECTOR_SKELETON_KEYS } from '@/features/connectors/components/connector-card-data';
@@ -43,6 +42,7 @@ import {
   type ConnectorDefinition,
   type ConnectorInstance,
   type ConnectorSourceMeta,
+  type RecommendedStoreConnection,
   type StoreConnectorCatalogItem,
 } from './connectors-api';
 import { CustomMcpServerDialog } from './custom-mcp-server-dialog';
@@ -65,7 +65,7 @@ import {
 } from './utils/connector-filters';
 
 type TabId = 'connected' | 'discover';
-type ConnectorSort = 'name' | 'newest';
+type ConnectorSort = 'popular' | 'name' | 'newest';
 type DiscoveryTask = 'all' | ConnectorBenefit;
 
 type LoadState = {
@@ -195,6 +195,46 @@ function connectorFromStoreItem(item: StoreConnectorCatalogItem, language: strin
   };
 }
 
+function connectorFromRecommendedItem(
+  item: RecommendedStoreConnection,
+  language: string,
+  definitionsById: Map<string, ConnectorDefinition>,
+): { definition: ConnectorDefinition; hasFullDefinition: boolean } {
+  const base = (item.catalogItem ? connectorFromStoreItem(item.catalogItem, language) : null)
+    ?? definitionsById.get(item.name)
+    ?? null;
+  if (base) {
+    return {
+      hasFullDefinition: true,
+      definition: {
+        ...base,
+        displayName: item.displayName || base.displayName,
+        description: item.description || base.description,
+        ...(item.iconUrl
+          ? { branding: { logoUrl: item.iconUrl, source: 'registry' as const } }
+          : {}),
+      },
+    };
+  }
+  return {
+    hasFullDefinition: false,
+    definition: {
+      id: item.name,
+      version: 'store',
+      displayName: item.displayName,
+      description: item.description,
+      category: 'custom',
+      kind: 'mcp',
+      source: 'store',
+      ...(item.iconUrl ? { branding: { logoUrl: item.iconUrl, source: 'registry' as const } } : {}),
+      capabilities: [],
+      auth: { mode: 'none' },
+      setup: {},
+      runtime: { type: 'mcp', serverId: item.name },
+    },
+  };
+}
+
 function safeReturnPath(value: string | null): string {
   return value?.startsWith('/') && !value.startsWith('//') ? value : '/user-model';
 }
@@ -234,7 +274,7 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
   const [discoverSearchQuery, setDiscoverSearchQuery] = useState(
     understandingIntent || recoveryIntent ? searchParams.get('connector') ?? '' : '',
   );
-  const [connectorSort, setConnectorSort] = useState<ConnectorSort>('name');
+  const [connectorSort, setConnectorSort] = useState<ConnectorSort>('popular');
   const [selectedTask, setSelectedTask] = useState<DiscoveryTask>(understandingIntent ? 'understand' : 'all');
   const activeTask: DiscoveryTask = understandingIntent ? 'understand' : selectedTask;
   const showRecommendations = hasToken && initialTabResolved && tab === 'discover'
@@ -478,16 +518,24 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
     setInstallDraft(buildInitialDraft(definition));
   }, [selectTab, state.instances]);
 
-  const openRecommendedConnector = useCallback((name: string) => {
-    const instance = state.instances.find(row => row.connectorId === name);
+  const handleInstallConnector = useCallback((selected: ConnectorDefinition) => {
+    if (selected.source === 'store') {
+      void openStoreInstall(selected.id);
+      return;
+    }
+    setInstallDraft(buildInitialDraft(selected));
+  }, [openStoreInstall]);
+
+  const handleManageConnector = useCallback((selected: ConnectorDefinition) => {
+    const instance = state.instances.find(row => row.connectorId === selected.id);
     if (instance) {
       setDetailInstanceId(instance.instanceId);
       setDetailInstanceSnapshot(instance);
       selectTab('connected');
-    } else {
-      void openStoreInstall(name);
+      return;
     }
-  }, [openStoreInstall, selectTab, state.instances]);
+    handleInstallConnector(selected);
+  }, [handleInstallConnector, selectTab, state.instances]);
 
   const setPageHeader = usePageHeaderStore((state) => state.setPageHeader);
   const clearPageHeader = usePageHeaderStore((state) => state.clearPageHeader);
@@ -570,9 +618,15 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
   const visibleInstalledCount = visibleInstances.length + visibleCustomServers.length;
 
   const featured = showRecommendations ? recommendations : undefined;
+  const featuredCards = useMemo(
+    () => (featured ?? [])
+      .filter(item => item.type === 'connector')
+      .map(item => connectorFromRecommendedItem(item, language, connectorDefinitionsById)),
+    [connectorDefinitionsById, featured, language],
+  );
   const featuredConnectors = useMemo(
-    () => new Set(featured?.filter(item => item.type === 'connector').map(item => item.name)),
-    [featured],
+    () => new Set(featuredCards.map(({ definition }) => definition.id)),
+    [featuredCards],
   );
   const discoveryCatalog = useMemo(() => {
     const filtered = state.registryCatalog.filter(connector => (
@@ -746,63 +800,87 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
                 </SlidingTabList> : null}
 
                 <div className="ml-auto flex w-full justify-end sm:w-auto">
-                  <div className="min-w-0 sm:w-40">
+                  <div className="min-w-0 sm:w-44">
                     <PopoverSelect
                       value={connectorSort}
                       options={[
+                        { value: 'popular', label: cs.sortPopular },
                         { value: 'name', label: cs.sortName },
                         { value: 'newest', label: cs.sortNewest },
                       ]}
-                      placeholder={cs.sortName}
+                      placeholder={cs.sortPopular}
                       allowEmpty={false}
                       ariaLabel={cs.sortAria}
                       triggerClassName="h-9 bg-surface-panel text-xs"
-                      onChange={(value) => setConnectorSort(value === 'newest' ? 'newest' : 'name')}
+                      onChange={(value) => setConnectorSort(
+                        value === 'newest' ? 'newest' : value === 'name' ? 'name' : 'popular',
+                      )}
                     />
                   </div>
                 </div>
               </div>
 
-              {featured?.length ? (
-                <RecommendedStoreConnections
-                  items={featured}
-                  instances={state.instances}
-                  busy={storePlanLoading}
-                  onConnect={openRecommendedConnector}
-                />
-              ) : null}
-              {(state.loading || registryLoading) && discoveryCatalog.length === 0 ? (
-                <div className={CONNECTION_CARD_GRID_CLASS} aria-busy="true" aria-label={cs.loading}>
-                  {CONNECTOR_SKELETON_KEYS.map((key) => <ConnectorCardSkeleton key={key} />)}
-                </div>
-              ) : discoveryCatalog.length === 0 ? (
-                <div className="py-14 text-center text-sm text-fg-muted">{cs.discoverEmpty}</div>
-              ) : (
-                <div className="relative">
-                  {registryLoading ? (
-                    <div className="pointer-events-none absolute inset-0 z-[1] flex justify-center bg-surface-panel/40 pt-[min(28vh,7.5rem)] backdrop-blur-[1px] motion-reduce:backdrop-blur-none dark:bg-surface-base/35" aria-busy="true" aria-label={cs.loading}>
-                      <Loader2 className="size-8 shrink-0 animate-spin text-accent motion-reduce:animate-none" strokeWidth={2} aria-hidden />
-                    </div>
-                  ) : null}
+              {featuredCards.length > 0 ? (
+                <section className="space-y-3">
+                  <h2 className="text-sm font-semibold text-fg">{cs.recommendedServices}</h2>
                   <div className={CONNECTION_CARD_GRID_CLASS}>
-                    {discoveryCatalog.map((connector) => (
+                    {featuredCards.map(({ definition, hasFullDefinition }) => (
                       <ConnectorCard
-                        key={connector.id}
-                        connector={connector}
-                        installed={installedIds.has(connector.id) || connectorIsInstalled(connector, state.instances)}
-                        onInstall={(selected) => {
-                          if (selected.source === 'store') {
-                            void openStoreInstall(selected.id);
-                            return;
-                          }
-                          setInstallDraft(buildInitialDraft(selected));
-                        }}
+                        key={definition.id}
+                        connector={definition}
+                        installed={installedIds.has(definition.id) || connectorIsInstalled(definition, state.instances)}
+                        busy={storePlanLoading}
+                        showSource={hasFullDefinition}
+                        onInstall={handleInstallConnector}
+                        onManage={handleManageConnector}
                         onOpenDetails={setDetailConnector}
                         t={cs}
                       />
                     ))}
                   </div>
-                </div>
+                </section>
+              ) : null}
+
+              {(state.loading || registryLoading) && discoveryCatalog.length === 0 ? (
+                <section className="space-y-3">
+                  {featuredCards.length > 0 ? (
+                    <h2 className="text-sm font-semibold text-fg">{cs.allServices}</h2>
+                  ) : null}
+                  <div className={CONNECTION_CARD_GRID_CLASS} aria-busy="true" aria-label={cs.loading}>
+                    {CONNECTOR_SKELETON_KEYS.map((key) => <ConnectorCardSkeleton key={key} />)}
+                  </div>
+                </section>
+              ) : discoveryCatalog.length === 0 ? (
+                featuredCards.length === 0 ? (
+                  <div className="py-14 text-center text-sm text-fg-muted">{cs.discoverEmpty}</div>
+                ) : null
+              ) : (
+                <section className="space-y-3">
+                  {featuredCards.length > 0 ? (
+                    <h2 className="text-sm font-semibold text-fg">{cs.allServices}</h2>
+                  ) : null}
+                  <div className="relative">
+                    {registryLoading ? (
+                      <div className="pointer-events-none absolute inset-0 z-[1] flex justify-center bg-surface-panel/40 pt-[min(28vh,7.5rem)] backdrop-blur-[1px] motion-reduce:backdrop-blur-none dark:bg-surface-base/35" aria-busy="true" aria-label={cs.loading}>
+                        <Loader2 className="size-8 shrink-0 animate-spin text-accent motion-reduce:animate-none" strokeWidth={2} aria-hidden />
+                      </div>
+                    ) : null}
+                    <div className={CONNECTION_CARD_GRID_CLASS}>
+                      {discoveryCatalog.map((connector) => (
+                        <ConnectorCard
+                          key={connector.id}
+                          connector={connector}
+                          installed={installedIds.has(connector.id) || connectorIsInstalled(connector, state.instances)}
+                          busy={storePlanLoading}
+                          onInstall={handleInstallConnector}
+                          onManage={handleManageConnector}
+                          onOpenDetails={setDetailConnector}
+                          t={cs}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </section>
               )}
               {registryCanLoadMore ? (
                 <div className="flex justify-center">

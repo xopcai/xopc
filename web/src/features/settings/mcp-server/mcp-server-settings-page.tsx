@@ -15,6 +15,9 @@ export function McpServerSettingsPage() {
     <SettingsPageFrame gap="gap-6">
       <SettingsPageHeader
         title={m.settingsSections['mcp-server']}
+        subtitle={language === 'zh'
+          ? '让外部 AI 工具通过本机或远程 MCP 协议访问 xopc。'
+          : 'Let external AI tools connect to xopc over local or remote MCP.'}
         docsLink={docsGuidePageUrl(language, 'cli/mcp')}
         docsLabel={language === 'zh' ? 'MCP 文档' : 'MCP documentation'}
       />

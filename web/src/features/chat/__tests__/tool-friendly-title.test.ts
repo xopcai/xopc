@@ -99,9 +99,11 @@ describe('getToolExecutionTitle', () => {
     }
   });
 
-  it('names code execution and tool discovery explicitly', () => {
+  it('names code execution, companion tools, and tool discovery explicitly', () => {
     expect(title('zh', 'codemode', {}, 'running')).toBe('正在运行代码…');
     expect(title('zh', 'tool_search', {}, 'completed')).toBe('查找可用工具');
+    expect(title('zh', 'companion_project_list', {}, 'completed')).toBe('查看了本机已授权目录');
+    expect(title('en', 'companion_project_list', {}, 'running')).toBe('Checking authorized local folders…');
   });
 
   it('uses recognized browser actions and manual topics without displaying their payloads', () => {

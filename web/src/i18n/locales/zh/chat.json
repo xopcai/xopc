@@ -634,6 +634,34 @@
           "running": "正在更新任务清单…",
           "completed": "更新了任务清单"
         },
+        "companionProjectList": {
+          "running": "正在查看本机已授权目录…",
+          "completed": "查看了本机已授权目录"
+        },
+        "companionProjectRead": {
+          "running": "正在读取本机文件…",
+          "completed": "读取了本机文件"
+        },
+        "companionProjectSearch": {
+          "running": "正在搜索本机项目…",
+          "completed": "搜索了本机项目"
+        },
+        "companionProjectGit": {
+          "running": "正在查看本机 Git 状态…",
+          "completed": "查看了本机 Git 状态"
+        },
+        "companionProjectEdit": {
+          "running": "正在修改本机文件…",
+          "completed": "修改了本机文件"
+        },
+        "companionProjectExec": {
+          "running": "正在本机执行命令…",
+          "completed": "在本机执行了命令"
+        },
+        "companionCoding": {
+          "running": "正在调用本机编码代理…",
+          "completed": "调用了本机编码代理"
+        },
         "webExtract": {
           "running": "正在提取网页内容…",
           "completed": "提取了网页内容"

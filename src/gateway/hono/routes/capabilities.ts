@@ -7,6 +7,7 @@ import type { ConnectorInstallInput } from '../../../connectors/types.js';
 import {
   getStoreConnectorInstallPlan,
   installStoreConnector,
+  listEnrichedRecommendedStoreConnections,
   listStoreConnectors,
 } from '../../../capabilities/store-connector.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -68,7 +69,9 @@ export function registerCapabilityRoutes(authenticated: Hono, deps: Authenticate
   authenticated.get('/api/capabilities/connectors/recommended', async (c) => {
     try {
       const locale = c.req.query('locale') ?? c.req.header('Accept-Language') ?? 'en';
-      const payload = await listRecommendedStoreConnections(service.currentConfig, locale);
+      const payload = c.req.query('enrich') === '1'
+        ? await listEnrichedRecommendedStoreConnections(service.currentConfig as Config, locale)
+        : await listRecommendedStoreConnections(service.currentConfig, locale);
       return c.json({ ok: true, payload });
     } catch (error) {
       return c.json({ ok: false, error: errorMessage(error) }, 502);

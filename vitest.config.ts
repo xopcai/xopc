@@ -83,6 +83,7 @@ export default defineConfig({
             'electron/__tests__/understanding-sources-ipc.test.ts',
             'electron/__tests__/window-lifecycle.test.ts',
             'electron/__tests__/permission-guide.test.ts',
+            'electron/__tests__/privacy-deep-links.test.ts',
           ],
           setupFiles: [setupFile],
           maxWorkers: 2,

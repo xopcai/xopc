@@ -1,6 +1,8 @@
 import {
   parseProductReferenceDeepLink,
+  parseSystemSettingsRoutePane,
   productReferenceOpenRoute,
+  type SystemSettingsPaneId,
 } from '@xopcai/gateway-contract';
 
 const INTERNAL_ROUTE_ROOTS = new Set([
@@ -175,4 +177,35 @@ export async function openExternalHttpLink(url: string): Promise<OpenExternalHtt
 
   window.open(intent.url, '_blank', 'noopener,noreferrer');
   return { ok: true };
+}
+
+const GUIDED_DESKTOP_PANES = new Set<SystemSettingsPaneId>(['fullDisk', 'accessibility', 'screen']);
+
+/**
+ * Opens an allowlisted OS System Settings pane directly when running inside Electron desktop.
+ * Returns `true` when the native settings panel was opened, or `false` on web / unsupported platforms.
+ */
+export async function openDesktopSystemSettingsPane(pane: SystemSettingsPaneId): Promise<boolean> {
+  const systemApi = window.electronAPI?.system;
+  if (!systemApi?.openPrivacy) return false;
+  if (GUIDED_DESKTOP_PANES.has(pane) && systemApi.openPermissionGuide) {
+    try {
+      const guided = await systemApi.openPermissionGuide(pane as 'fullDisk' | 'accessibility' | 'screen');
+      if (guided?.ok) return true;
+    } catch {
+      /* Fall back to direct system privacy pane */
+    }
+  }
+  try {
+    const result = await systemApi.openPrivacy(pane);
+    return Boolean(result?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function tryOpenDesktopSystemSettingsRoute(route: string): Promise<boolean> {
+  const pane = parseSystemSettingsRoutePane(route);
+  if (!pane) return false;
+  return openDesktopSystemSettingsPane(pane);
 }

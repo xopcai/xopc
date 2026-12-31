@@ -8,6 +8,11 @@ const MACOS_PRIVACY_URLS: Record<PrivacyPaneKind, string[]> = {
     'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles',
     'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
   ],
+  storage: [
+    'x-apple.systempreferences:com.apple.settings.Storage',
+    'x-apple.systempreferences:com.apple.SystemProfiler.StorageExtension',
+    'x-apple.systempreferences:com.apple.preference.storage',
+  ],
   screen: [
     'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture',
     'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
@@ -42,6 +47,7 @@ const MACOS_PRIVACY_URLS: Record<PrivacyPaneKind, string[]> = {
 /** @see https://learn.microsoft.com/en-us/windows/uwp/launch-resume/launch-app-for-settings */
 const WIN_SETTINGS_URLS: Record<PrivacyPaneKind, string> = {
   fullDisk: 'ms-settings:privacy-broadfilesystemaccess',
+  storage: 'ms-settings:storagesense',
   screen: 'ms-settings:privacy-screencapture',
   microphone: 'ms-settings:privacy-microphone',
   accessibility: 'ms-settings:accessibility',
@@ -53,8 +59,13 @@ const WIN_SETTINGS_URLS: Record<PrivacyPaneKind, string> = {
 
 const WIN_SETTINGS_FALLBACKS: Partial<Record<PrivacyPaneKind, string>> = {
   fullDisk: 'ms-settings:privacy',
+  storage: 'ms-settings:system',
   screen: 'ms-settings:display',
 };
+
+export function isPrivacyPaneKind(value: unknown): value is PrivacyPaneKind {
+  return typeof value === 'string' && Object.hasOwn(MACOS_PRIVACY_URLS, value);
+}
 
 export async function openMacosPrivacyPane(kind: PrivacyPaneKind): Promise<boolean> {
   const urls = MACOS_PRIVACY_URLS[kind] ?? MACOS_PRIVACY_URLS.microphone;

@@ -25,7 +25,7 @@
     "settingsModels": "Models",
     "settingsSearch": "Web search",
     "settingsGateway": "Gateway",
-    "settingsMcpServer": "External AI (MCP)",
+    "settingsMcpServer": "External access",
     "settingsUpdates": "Software updates",
     "settingsRuntimes": "Runtime",
     "settingsDevices": "Devices",
@@ -34,7 +34,7 @@
     "settingsAgentBrowser": "Browser",
     "settingsAgentDefaults": "Default settings",
     "settingsAssistant": "Ada",
-    "settingsSystem": "Local permissions & system",
+    "settingsSystem": "System permissions",
     "settingsImports": "Import",
     "tracing": "Runtime tracing"
   },

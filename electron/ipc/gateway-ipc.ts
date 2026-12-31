@@ -203,11 +203,13 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
       window: deps.getMainWindow,
       embeddedBrowser: deps.embeddedBrowser,
       launchSecret: () => (activeGateway?.scope === 'local' ? getEmbeddedGatewayLaunchSecret() : undefined),
-      extraTools: () => [
-        ...projectMountStore.definitions(),
-        ...localCodingRunner.definitions(),
-        ...(chromeBridgeRelay?.getStatus().connected ? [chromeBridgeRelay.toolDefinition()] : []),
-      ],
+      extraTools: () => (activeGateway?.isCloud
+        ? [
+            ...projectMountStore.definitions(),
+            ...localCodingRunner.definitions(),
+            ...(chromeBridgeRelay?.getStatus().connected ? [chromeBridgeRelay.toolDefinition()] : []),
+          ]
+        : []),
       getStandbyProjects: () => projectMountStore.collectSummaries(),
       getCodingAgents: () => localCodingRunner.listAvailableAgentNames(),
       getChromeBridgeStatus: () => {
