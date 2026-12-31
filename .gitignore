@@ -54,6 +54,13 @@ coverage/
 
 # Misc
 *.pem
+*.key
+*.p12
+*.p8
+*.jks
+*.keystore
+*.mobileprovision
+*.provisioningprofile
 .cache/
 .xopc-evals/
 /coder-eval-results/
@@ -138,6 +145,7 @@ diagnosis/
 
 # HarmonyOS native compiler intermediates
 apps/mobile-harmony/entry/.cxx/
+apps/mobile-harmony/agc-locales/**/test-metadata.draft.json
 
 /apps/mobile-android/.kotlin/
 

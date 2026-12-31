@@ -14,7 +14,7 @@ ohpm install
 hvigorw assembleHap --mode module -p module=entry@default -p product=default --no-daemon
 ```
 
-The unsigned output is `entry/build/default/outputs/default/entry-default-unsigned.hap`. The target bundle is `ai.xopc.xopc` (AGC APP ID `6917618744771171142`; Release Profile and locally verified signed APP ready; Debug Profile pending; legacy APP ID `6917616647856901107` belongs to `ai.xopc.mobile`), version `0.1.0` / code `1`. Configure signing before device distribution. Keep certificates, private keys, passwords and AGC service-account files outside source control. No signing secrets or machine-specific SDK paths are committed to the app configuration. See [GitHub Actions and phone testing](docs/ci.md).
+The unsigned output is `entry/build/default/outputs/default/entry-default-unsigned.hap`. The target bundle is `ai.xopc.xopc` (AGC APP ID configured via the `harmony-testing` environment variable `HUAWEI_AGC_APP_ID`; Release Profile and locally verified signed APP ready; Debug Profile pending; legacy bundle `ai.xopc.mobile` is retired), version `0.1.0` / code `1`. Configure signing before device distribution. Keep certificates, private keys, passwords and AGC service-account files outside source control. No signing secrets or machine-specific SDK paths are committed to the app configuration. See [GitHub Actions and phone testing](docs/ci.md).
 
 ## Verification
 

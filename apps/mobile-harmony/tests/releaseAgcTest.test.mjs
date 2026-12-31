@@ -3,6 +3,8 @@ import { test } from 'node:test';
 
 import { releaseAgcTest } from '../scripts/release-agc-test.mjs';
 
+process.env.HUAWEI_AGC_APP_ID ??= '1000000000000000001';
+
 const build = { versionName: '0.1.37', versionCode: 38 };
 const group = { groupId: 'internal-group', groupName: 'xopc 内测', groupType: 1, addedTestersNum: 1 };
 const pkg = { packageId: '123', ...build };
@@ -66,4 +68,17 @@ test('requires operator inspection for an existing opinion that does not confirm
   const requests = mockHuawei(t, { existing: [version], auditOpinion: 'Review did not pass' });
   await assert.rejects(releaseAgcTest(build, 'unused.app', 'internal', group.groupName), /already has a review result/);
   assert(!requests.some(({ path }) => path.includes('/test/app/version')));
+});
+
+test('fails closed when HUAWEI_AGC_APP_ID is missing or non-numeric', async () => {
+  const original = process.env.HUAWEI_AGC_APP_ID;
+  try {
+    delete process.env.HUAWEI_AGC_APP_ID;
+    await assert.rejects(releaseAgcTest(build, 'unused.app', 'internal', group.groupName), /Set HUAWEI_AGC_APP_ID to the numeric AGC app ID/);
+    process.env.HUAWEI_AGC_APP_ID = 'not-numeric';
+    await assert.rejects(releaseAgcTest(build, 'unused.app', 'internal', group.groupName), /Set HUAWEI_AGC_APP_ID to the numeric AGC app ID/);
+  } finally {
+    if (original === undefined) delete process.env.HUAWEI_AGC_APP_ID;
+    else process.env.HUAWEI_AGC_APP_ID = original;
+  }
 });

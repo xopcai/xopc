@@ -43,6 +43,7 @@ function uploadWithCurl(url, headers, path, size) {
 }
 
 export async function uploadAgcApp(appId, packagePath) {
+  if (!/^\d{1,32}$/.test(appId ?? '')) throw new Error('Set HUAWEI_AGC_APP_ID to the numeric AGC app ID.');
   if (!packagePath || !packagePath.endsWith('.app')) throw new Error('Usage: node upload-agc-app.mjs /absolute/path/to/signed.app');
   const headers = { ...agcAuthHeaders(), Accept: 'application/json' };
   const file = await stat(packagePath);
@@ -77,7 +78,7 @@ export async function uploadAgcApp(appId, packagePath) {
 }
 
 if (import.meta.main) {
-  const appId = process.env.HUAWEI_AGC_APP_ID || '6917618744771171142';
+  const appId = process.env.HUAWEI_AGC_APP_ID;
   const packagePath = process.argv[2] && resolve(process.argv[2]);
   try {
     console.log(JSON.stringify(await uploadAgcApp(appId, packagePath), null, 2));

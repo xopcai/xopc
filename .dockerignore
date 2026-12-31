@@ -6,6 +6,47 @@
 .env.*
 !.env.example
 !.env.local.example
+fly.local.toml
+**/fly.local.toml
+*.pem
+**/*.pem
+*.key
+**/*.key
+*.p12
+**/*.p12
+*.p8
+**/*.p8
+*.cer
+**/*.cer
+*.p7b
+**/*.p7b
+*.jks
+**/*.jks
+*.keystore
+**/*.keystore
+*.mobileprovision
+**/*.mobileprovision
+*.provisioningprofile
+**/*.provisioningprofile
+apps/mobile-harmony/signing
+apps/mobile-harmony/agc-locales/**/test-metadata.draft.json
+
+# Local AI / editor / tool shims and eval outputs
+.claude
+**/.claude
+.cursor
+**/.cursor
+.windsurfrules
+opencode.json
+.agents
+.pi
+.deveco-flow
+.bundle-flow
+.docs-local
+.docs
+.xopc-evals
+.agent-evals
+coder-eval-results
 
 # Dependencies and package-manager caches
 node_modules

@@ -29,8 +29,7 @@ HARMONY_TOOLS_DIR=/absolute/path/to/command-line-tools node apps/mobile-harmony/
 ## 应用身份与待完成门禁
 
 - Bundle Name：`ai.xopc.xopc`
-- AGC APP ID：`6917618744771171142`；旧 `ai.xopc.mobile` 的 APP ID 为 `6917616647856901107`。
-- AGC 项目：`xopc`（`101653523865066304`）
+- AGC APP ID：通过 GitHub Environment `harmony-testing` 的 `vars.HUAWEI_AGC_APP_ID` 注入（旧包名 `ai.xopc.mobile` 已废弃）
 - 最低 API 23（HarmonyOS 6.1）/ 目标 API 26；低于 API 23 的手机不在支持范围。
 
 旧包名的应用注册及本机 DevEco 调试签名生成已完成；新包名 ai.xopc.xopc 已注册，已生成匹配 Release Profile 并完成本地签名回验。2026-10-24 已为新包名创建包含 3 台测试设备的 Debug Profile，但 CI 中的旧调试证书与该 Profile 不匹配，签名 Secrets 待换成同一密钥对应的证书、密钥库和 Profile。签名配置备份在 Git 忽略的 `signing/build-profile.local.json`（仅本机），材料在用户的 `.ohos/config` 目录。0.1.14 受邀测试版已提交预审；DevEco 登录或生成模拟器配置不等于真机安装已通过。
