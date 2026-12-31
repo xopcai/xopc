@@ -715,7 +715,7 @@ describe('Gateway Security Fixes', () => {
       expect((await app.request('/api/config', { headers })).status).toBe(429);
     });
 
-    it('allows immediate recovery with a valid token after block', async () => {
+    it('keeps rejecting requests with 429 during an active block even when a valid token is sent', async () => {
       const service = createMockService({
         gateway: {
           auth: {
@@ -747,17 +747,11 @@ describe('Gateway Security Fixes', () => {
       });
       expect(blocked.status).toBe(429);
 
-      // Correct token should bypass historical block and clear limiter state.
-      const good = await app.request('/api/config', {
+      // Fail-closed: an actively blocked client must not bypass rate limiting to test tokens.
+      const duringBlock = await app.request('/api/config', {
         headers: { Authorization: 'Bearer real' },
       });
-      expect(good.status).toBe(200);
-
-      // After successful auth, failures are counted from a clean slate.
-      const badAfterSuccess = await app.request('/api/config', {
-        headers: { Authorization: 'Bearer wrong' },
-      });
-      expect(badAfterSuccess.status).toBe(401);
+      expect(duringBlock.status).toBe(429);
     });
 
     it('rejects owner credentials in avatar query strings', async () => {

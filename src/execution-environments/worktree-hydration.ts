@@ -97,6 +97,7 @@ async function tryCowCloneDirectory(
 }
 
 async function hasSafeWorktreeDestination(canonicalWorktree: string, relPath: string): Promise<boolean> {
+  if (!relPath || relPath.includes('\0') || relPath.includes('\\')) return false;
   const parts = relPath.split('/').filter(Boolean);
   if (parts.length === 0) return false;
   let cursor = canonicalWorktree;

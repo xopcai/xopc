@@ -298,23 +298,30 @@ function copyDirectoryWithoutSymlinks(srcDir: string, dstDir: string): void {
 }
 
 function assertSafeTarArchive(archivePath: string): void {
-  const listing = execFileSync('tar', ['-tvzf', archivePath], {
+  const resolvedArchive = resolve(archivePath);
+  const nameListing = execFileSync('tar', ['-tzf', resolvedArchive], {
     stdio: 'pipe',
     encoding: 'utf-8',
     maxBuffer: 16 * 1024 * 1024,
   });
-  for (const line of listing.split('\n')) {
+  for (const rawLine of nameListing.split('\n')) {
+    const name = rawLine.replace(/\r$/, '');
+    if (!name) continue;
+    if (!isSafeArchivePath(name)) {
+      throw new Error(`Unsafe tar archive path: ${name}`);
+    }
+  }
+  const verboseListing = execFileSync('tar', ['-tvzf', resolvedArchive], {
+    stdio: 'pipe',
+    encoding: 'utf-8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  for (const line of verboseListing.split('\n')) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     const typeChar = trimmed[0];
-    if (typeChar === 'l' || typeChar === 'h') {
-      throw new Error(`Tar archive contains disallowed link entry: ${trimmed}`);
-    }
-    // Extract member path from tar -tvzf output (after date/time fields or -> target).
-    const parts = trimmed.split(/\s+/);
-    const name = parts.slice(5).join(' ');
-    if (name && !isSafeArchivePath(name)) {
-      throw new Error(`Unsafe tar archive path: ${name}`);
+    if (typeChar !== '-' && typeChar !== 'd') {
+      throw new Error(`Tar archive contains disallowed non-regular entry: ${trimmed}`);
     }
   }
 }

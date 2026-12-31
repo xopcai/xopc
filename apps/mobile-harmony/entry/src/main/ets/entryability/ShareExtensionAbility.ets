@@ -1,9 +1,9 @@
 import { ShareExtensionAbility, UIExtensionContentSession, Want } from '@kit.AbilityKit';
 import { systemShare } from '@kit.ShareKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { encodeShareHandoff, incomingShare, SHARE_INTAKE_URI } from '../service/shareIntake';
+import { encodeShareHandoff, incomingShare, openSafeSharedFile, SHARE_INTAKE_URI } from '../service/shareIntake';
 import { XopcIncomingShare, XopcIncomingShareAttachment } from '../model/share';
-import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { attachmentMime } from '../common/attachments';
 
@@ -28,12 +28,12 @@ export default class XopcShareExtensionAbility extends ShareExtensionAbility {
         if (record.content) values.push(record.content);
         if (record.uri?.startsWith('http://') || record.uri?.startsWith('https://')) values.push(record.uri);
         else if (record.uri) {
-          const source = await fs.open(record.uri, fs.OpenMode.READ_ONLY);
+          const opened = await openSafeSharedFile(record.uri, this.context.filesDir);
+          const source = opened.file;
           try {
             const size = (await fs.stat(source.fd)).size;
             if (size <= 0 || size > 20 * 1024 * 1024) { issues.push((record.title || 'File') + ': file must be between 1 byte and 20 MB'); continue; }
-            const original = new fileUri.FileUri(record.uri).name || 'attachment';
-            const safeName = original.replace(/[\\/]/g, '_');
+            const safeName = opened.name;
             const path = this.context.filesDir + '/share-' + util.generateRandomUUID() + '-' + safeName;
             const destination = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
             try { await fs.copyFile(source.fd, destination.fd); }

@@ -27,6 +27,7 @@ export class XopcConnectionViewModel {
   @Trace activeRouteId: string = '';
   @Trace switchingGatewayId: string = '';
   @Trace probes: XopcGatewayProbeState[] = [];
+  @Trace pendingExternalLinkVersion: number = 0;
   private pendingExternalLink: string = '';
   private probeGeneration: number = 0;
 
@@ -101,6 +102,7 @@ export class XopcConnectionViewModel {
     if (!trimmed) return;
     // Never auto-pair on an external deep link; prefill paste-link mode so the user confirms explicitly.
     this.pendingExternalLink = trimmed;
+    this.pendingExternalLinkVersion += 1;
     this.gatewayAddMode = 'paste-link';
     this.gatewayPage = 'add';
     this.errorMessage = '';

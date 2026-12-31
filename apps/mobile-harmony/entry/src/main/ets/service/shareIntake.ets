@@ -19,6 +19,65 @@ interface XopcShareHandoff { intakeId?: string; createdAt?: number; issues?: str
 
 export const SHARE_INTAKE_URI = 'xopc://intake';
 
+export interface OpenedSharedFile {
+  file: fs.File;
+  name: string;
+}
+
+function isAppPrivateSandboxPath(candidate: string, directory: string): boolean {
+  const normalized = candidate.replace(/\\/g, '/');
+  if (!normalized || normalized.includes('\0')) return true;
+  if (normalized.split('/').some((seg: string): boolean => seg === '..')) return true;
+  const normalizedDir = directory.replace(/\/+$/, '');
+  const sandboxBase = normalizedDir.replace(/\/files$/, '');
+  return (
+    normalized === normalizedDir
+    || normalized.startsWith(normalizedDir + '/')
+    || (sandboxBase.length > 0 && (normalized === sandboxBase || normalized.startsWith(sandboxBase + '/')))
+    || normalized.startsWith('/data/storage/el1/base/')
+    || normalized.startsWith('/data/storage/el2/base/')
+    || normalized.startsWith('/data/app/')
+  );
+}
+
+export async function openSafeSharedFile(uri: string, directory: string): Promise<OpenedSharedFile> {
+  if (!uri.startsWith('file://')) {
+    throw new Error('Shared attachment must use a file:// URI');
+  }
+  const parsedUri = new fileUri.FileUri(uri);
+  const rawPath = parsedUri.path || '';
+  if (!rawPath || isAppPrivateSandboxPath(rawPath, directory)) {
+    throw new Error('Blocked access to app-private sandbox file');
+  }
+  let openTarget = uri;
+  try {
+    const canonical = await fs.realpath(rawPath);
+    if (isAppPrivateSandboxPath(canonical, directory)) {
+      throw new Error('Blocked access to app-private sandbox file');
+    }
+    const preStat = await fs.stat(canonical);
+    if (!preStat.isFile()) {
+      throw new Error('Shared URI must reference a regular file');
+    }
+    openTarget = canonical;
+  } catch (err) {
+    const message = (err as Error).message || '';
+    if (message.includes('Blocked access') || message.includes('regular file')) {
+      throw err as Error;
+    }
+    // System-shared file://media or file://docs URIs may grant URI-scoped access without direct POSIX realpath.
+    openTarget = uri;
+  }
+  const file = await fs.open(openTarget, fs.OpenMode.READ_ONLY);
+  const fileStat = await fs.stat(file.fd);
+  if (!fileStat.isFile()) {
+    await fs.close(file);
+    throw new Error('Shared URI must reference a regular file');
+  }
+  const name = (parsedUri.name || 'attachment').replace(/[\\/]/g, '_');
+  return { file, name };
+}
+
 const SECRET_ASSIGNMENT = /\b(password|passwd|secret|token|api[_-]?key)(\s*[:=]\s*)(["']?)[^\n,;]+(["']?)/gi;
 const JWT = /\beyJ[a-zA-Z0-9_-]{12,}\.[a-zA-Z0-9_-]{12,}\.[a-zA-Z0-9_-]{12,}\b/g;
 const EMAIL = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
@@ -214,33 +273,13 @@ export class XopcShareIntake {
   async receiveFile(directory: string, uri: string): Promise<void> {
     let path: string = '';
     try {
-      const parsedUri = new fileUri.FileUri(uri);
-      const rawPath = parsedUri.path || '';
-      if (!rawPath) throw new Error('Invalid file URI');
-      const canonical = await fs.realpath(rawPath);
-      const normalizedDir = directory.replace(/\/+$/, '');
-      const sandboxBase = normalizedDir.replace(/\/files$/, '');
-      if (
-        canonical === normalizedDir
-        || canonical.startsWith(normalizedDir + '/')
-        || (sandboxBase && (canonical === sandboxBase || canonical.startsWith(sandboxBase + '/')))
-        || canonical.startsWith('/data/storage/el1/base/')
-        || canonical.startsWith('/data/storage/el2/base/')
-      ) {
-        throw new Error('Blocked access to app-private sandbox file');
-      }
-      const preStat = await fs.stat(canonical);
-      if (!preStat.isFile()) {
-        throw new Error('Shared URI must reference a regular file');
-      }
-      const file = await fs.open(canonical, fs.OpenMode.READ_ONLY);
+      const opened = await openSafeSharedFile(uri, directory);
+      const file = opened.file;
       let attachment: XopcIncomingShareAttachment;
       try {
-        const fileStat = await fs.stat(file.fd);
-        if (!fileStat.isFile()) throw new Error('Shared URI must reference a regular file');
-        const size = fileStat.size;
+        const size = (await fs.stat(file.fd)).size;
         if (size <= 0 || size > 20 * 1024 * 1024) throw new Error('File must be between 1 byte and 20 MB');
-        const name = (parsedUri.name || 'attachment').replace(/[\\/]/g, '_');
+        const name = opened.name;
         path = directory + '/share-' + util.generateRandomUUID() + '-' + name;
         const target = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
         try { await fs.copyFile(file.fd, target.fd); } finally { await fs.close(target); }

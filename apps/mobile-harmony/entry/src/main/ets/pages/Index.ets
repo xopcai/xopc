@@ -163,7 +163,7 @@ struct XopcIndex {
   @Monitor('music.openRevision')
   onOpenMusic(): void { if (!this.connection.busy) this.music.consumeOpenRequest(); }
 
-  @Monitor('connection.gatewayPage', 'connection.gatewayAddMode')
+  @Monitor('connection.gatewayPage', 'connection.gatewayAddMode', 'connection.pendingExternalLinkVersion')
   onGatewayPageChanged(): void {
     if (this.connection.gatewayPage === 'add') {
       this.invitation = this.connection.consumePendingExternalLink();

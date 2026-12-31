@@ -667,7 +667,9 @@ internal fun SpaceWebView(
             }
             val extensionId = host.removeSuffix(SPACE_VIRTUAL_HOST_SUFFIX)
             val segments = uri.pathSegments
-            if (segments.size < 2) return null
+            if (segments.size < 2) {
+              return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            }
             val releaseId = segments[0]
             if (releaseId != expected.second) {
               return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))

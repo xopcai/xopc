@@ -578,10 +578,26 @@ async function validateOpenWithTargetPath(targetPath: string): Promise<ShellOpen
 }
 
 const BLOCKED_OPEN_PATH_EXTENSIONS = new Set([
-  '.app', '.bat', '.cmd', '.com', '.command', '.csh', '.exe', '.hta', '.jar',
-  '.jse', '.lnk', '.msi', '.msp', '.pif', '.ps1', '.reg', '.scr', '.sh',
+  '.app', '.bat', '.cmd', '.com', '.command', '.csh', '.dmg', '.exe', '.hta', '.jar',
+  '.jse', '.lnk', '.msi', '.msp', '.pif', '.pkg', '.ps1', '.reg', '.scr', '.sh',
   '.vb', '.vbe', '.vbs', '.wsf', '.wsh', '.zsh',
 ]);
+
+const BLOCKED_OPEN_PATH_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.kube']);
+
+function isSensitiveSystemPath(targetPath: string): boolean {
+  const normalized = targetPath.replaceAll('\\', '/');
+  const segments = normalized.split('/').filter(Boolean);
+  for (const seg of segments) {
+    if (BLOCKED_OPEN_PATH_SEGMENTS.has(seg.toLowerCase())) return true;
+  }
+  return (
+    normalized === '/etc'
+    || normalized.startsWith('/etc/')
+    || normalized === '/private/etc'
+    || normalized.startsWith('/private/etc/')
+  );
+}
 
 async function validateOpenPath(filePath: string, options?: { allowExecutables?: boolean }): Promise<ShellOpenResult> {
   if (typeof filePath !== 'string' || !isAbsolute(filePath) || filePath.includes('\0')) {
@@ -590,14 +606,24 @@ async function validateOpenPath(filePath: string, options?: { allowExecutables?:
   if (filePath.startsWith('\\\\') || filePath.startsWith('//')) {
     return { ok: false, code: 'INVALID_PATH', error: 'Network UNC paths are not allowed.' };
   }
+  let canonicalPath = resolve(filePath);
+  try {
+    canonicalPath = realpathSync(canonicalPath);
+  } catch {
+    // Fall through to stat() below so missing files return NOT_FOUND cleanly.
+  }
   if (!options?.allowExecutables) {
-    const ext = extname(filePath).toLowerCase();
-    if (ext && BLOCKED_OPEN_PATH_EXTENSIONS.has(ext)) {
-      return { ok: false, code: 'INVALID_PATH', error: `Opening executable file type "${ext}" is blocked.` };
+    const rawExt = extname(filePath).toLowerCase();
+    const realExt = extname(canonicalPath).toLowerCase();
+    if ((rawExt && BLOCKED_OPEN_PATH_EXTENSIONS.has(rawExt)) || (realExt && BLOCKED_OPEN_PATH_EXTENSIONS.has(realExt))) {
+      return { ok: false, code: 'INVALID_PATH', error: `Opening executable file type "${realExt || rawExt}" is blocked.` };
+    }
+    if (isSensitiveSystemPath(filePath) || isSensitiveSystemPath(canonicalPath)) {
+      return { ok: false, code: 'INVALID_PATH', error: 'Opening sensitive system or credential paths is blocked.' };
     }
   }
   try {
-    await stat(filePath);
+    await stat(canonicalPath);
     return { ok: true };
   } catch {
     return { ok: false, code: 'NOT_FOUND', error: 'Path does not exist.' };
@@ -805,8 +831,6 @@ export function registerFileIpc(ipcMain: IpcMain, options: FileIpcOptions = {}):
 
   ipcMain.handle('shell:open-path', async (event, filePath: string) => {
     assertTrustedRenderer(event);
-    const managed = validateManagedPath(filePath, allowedRoots);
-    if (managed.ok === false) return managed;
     const validation = await validateOpenPath(filePath);
     if (validation.ok === false) return validation;
     const err = await shell.openPath(filePath);
@@ -856,7 +880,7 @@ export function registerFileIpc(ipcMain: IpcMain, options: FileIpcOptions = {}):
 
   ipcMain.handle('shell:show-item-in-folder', async (event, filePath: string) => {
     assertTrustedRenderer(event);
-    const validation = await validateOpenPath(filePath);
+    const validation = await validateOpenPath(filePath, { allowExecutables: true });
     if (validation.ok === false) return { success: false as const };
     shell.showItemInFolder(filePath);
     return { success: true as const };
@@ -866,7 +890,7 @@ export function registerFileIpc(ipcMain: IpcMain, options: FileIpcOptions = {}):
     assertTrustedRenderer(event);
     const resolved = await resolveFileResourceHostPath(fileResourceId);
     if (resolved.ok === false) return { success: false as const, error: resolved.error };
-    const validation = await validateOpenPath(resolved.path);
+    const validation = await validateOpenPath(resolved.path, { allowExecutables: true });
     if (validation.ok === false) return { success: false as const, error: validation.error };
     shell.showItemInFolder(resolved.path);
     return { success: true as const };
@@ -876,7 +900,7 @@ export function registerFileIpc(ipcMain: IpcMain, options: FileIpcOptions = {}):
     assertTrustedRenderer(event);
     const resolved = await resolveFileResourceHostPath(fileResourceId);
     if (resolved.ok === false) return resolved;
-    const validation = await validateOpenPath(resolved.path);
+    const validation = await validateOpenPath(resolved.path, { allowExecutables: true });
     if (validation.ok === false) return validation;
     await clipboard.writeText(resolved.path);
     return { ok: true };
@@ -886,7 +910,7 @@ export function registerFileIpc(ipcMain: IpcMain, options: FileIpcOptions = {}):
     assertTrustedRenderer(event);
     const resolved = await resolveFileResourceHostPath(fileResourceId);
     if (resolved.ok === false) return resolved;
-    const validation = await validateOpenPath(resolved.path);
+    const validation = await validateOpenPath(resolved.path, { allowExecutables: true });
     if (validation.ok === false) return validation;
     try {
       await shell.trashItem(resolved.path);
@@ -930,8 +954,17 @@ export function registerFileIpc(ipcMain: IpcMain, options: FileIpcOptions = {}):
     'shell:open-file-resource-with-app',
     async (event, fileResourceId: unknown, appPath: string): Promise<ShellOpenResult> => {
       assertTrustedRenderer(event);
+      if (typeof appPath !== 'string' || !isAbsolute(appPath) || appPath.includes('\0')) {
+        return {
+          ok: false,
+          code: 'INVALID_APP',
+          error: 'Application path must be an absolute path.',
+        };
+      }
       const resolved = await resolveFileResourceHostPath(fileResourceId);
       if (resolved.ok === false) return resolved;
+      const targetValidation = await validateOpenPath(resolved.path);
+      if (targetValidation.ok === false) return targetValidation;
       const [recommended, recent] = await Promise.all([
         getRecommendedOpenWithAppsForPath(resolved.path),
         readRecentOpenWithApps(),
