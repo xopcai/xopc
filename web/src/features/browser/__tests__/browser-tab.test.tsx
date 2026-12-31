@@ -177,3 +177,119 @@ it('removes workspace and embedded browser state when native tab emits closed, w
   expect(useEmbeddedBrowserStore.getState().tabs['notion-popup-tab']).toBeUndefined();
   expect(useRightWorkspaceStore.getState().panes['conv-1']?.tabs.some((t) => t.id === 'notion-popup-tab')).toBe(false);
 });
+
+it('defers ensure for inactive manual tabs, wakes sleeping tabs only when active, and withholds present while sleeping', async () => {
+  const api = {
+    ensure: vi.fn(async () => ({
+      id: 'native-lazy-1',
+      workspaceTabId: 'lazy-tab',
+      scope: 'conv-lazy',
+      url: 'https://example.com/docs',
+      title: 'Docs',
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      sleeping: false,
+    })),
+    close: vi.fn(async () => true),
+    present: vi.fn(async () => {}),
+    navigate: vi.fn(async () => {}),
+  };
+  window.electronAPI = { browser: api } as any;
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('requestAnimationFrame', vi.fn((cb: FrameRequestCallback) => { cb(0); return 1; }));
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  useGatewayStore.setState({ conversationId: 'public-test-identity' });
+  useEmbeddedBrowserStore.setState({ tabs: {}, pendingGrants: {} });
+  const tab = { id: 'lazy-tab', kind: 'browser' as const, title: 'Docs', visitedAt: 1 };
+  useRightWorkspaceStore.setState({ panes: { 'conv-lazy': { open: true, tabs: [tab], activeId: tab.id } } });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+
+  // Inactive manual tab does not eagerly allocate a WebContentsView.
+  await act(async () => root!.render(<BrowserTabView tab={tab} scope="conv-lazy" active={false} />));
+  expect(api.ensure).not.toHaveBeenCalled();
+
+  // Activating the tab triggers ensure once.
+  await act(async () => root!.render(<BrowserTabView tab={tab} scope="conv-lazy" active />));
+  expect(api.ensure).toHaveBeenCalledTimes(1);
+
+  // Switching away and marking the tab sleeping keeps it asleep (no auto-wake).
+  await act(async () => root!.render(<BrowserTabView tab={tab} scope="conv-lazy" active={false} />));
+  await act(async () => {
+    useEmbeddedBrowserStore.getState().update({
+      id: 'native-lazy-1',
+      workspaceTabId: 'lazy-tab',
+      scope: 'conv-lazy',
+      url: 'https://example.com/docs',
+      title: 'Docs',
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      sleeping: true,
+    });
+  });
+  expect(api.ensure).toHaveBeenCalledTimes(1);
+
+  // Activating the sleeping tab triggers wake via ensure() and does not present non-null bounds while sleeping.
+  let resolveWake!: (value: any) => void;
+  api.ensure.mockImplementationOnce(() => new Promise((resolve) => { resolveWake = resolve; }));
+  api.present.mockClear();
+  await act(async () => root!.render(<BrowserTabView tab={tab} scope="conv-lazy" active />));
+  expect(api.ensure).toHaveBeenCalledTimes(2);
+  expect(api.present).not.toHaveBeenCalledWith('native-lazy-1', expect.objectContaining({ width: expect.any(Number) }), expect.anything());
+
+  await act(async () => {
+    resolveWake({
+      id: 'native-lazy-1',
+      workspaceTabId: 'lazy-tab',
+      scope: 'conv-lazy',
+      url: 'https://example.com/docs',
+      title: 'Docs',
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      sleeping: false,
+    });
+  });
+  expect(useEmbeddedBrowserStore.getState().tabs['lazy-tab']?.sleeping).toBe(false);
+
+  // Scope migration (e.g. 'new' -> materialized conversation) syncs scope with main process.
+  api.ensure.mockResolvedValueOnce({
+    id: 'native-lazy-1',
+    workspaceTabId: 'lazy-tab',
+    scope: 'conv-materialized',
+    url: 'https://example.com/docs',
+    title: 'Docs',
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    sleeping: false,
+  });
+  await act(async () => root!.render(<BrowserTabView tab={tab} scope="conv-materialized" active />));
+  expect(api.ensure).toHaveBeenLastCalledWith({ workspaceTabId: 'lazy-tab', scope: 'conv-materialized', identity: 'public-test-identity' });
+  expect(useEmbeddedBrowserStore.getState().tabs['lazy-tab']?.scope).toBe('conv-materialized');
+
+  // Rapid tab switch while ensure() is in-flight still records native state if tab stays in workspace.
+  const tab2 = { id: 'rapid-tab', kind: 'browser' as const, title: 'Rapid', visitedAt: 2 };
+  useRightWorkspaceStore.setState({ panes: { 'conv-lazy': { open: true, tabs: [tab, tab2], activeId: tab2.id } } });
+  let resolveRapid!: (value: any) => void;
+  api.ensure.mockImplementationOnce(() => new Promise((resolve) => { resolveRapid = resolve; }));
+  await act(async () => root!.render(<BrowserTabView tab={tab2} scope="conv-lazy" active />));
+  await act(async () => root!.render(<BrowserTabView tab={tab2} scope="conv-lazy" active={false} />));
+  await act(async () => {
+    resolveRapid({
+      id: 'native-rapid-1',
+      workspaceTabId: 'rapid-tab',
+      scope: 'conv-lazy',
+      url: '',
+      title: 'Rapid',
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      sleeping: false,
+    });
+  });
+  expect(useEmbeddedBrowserStore.getState().tabs['rapid-tab']?.id).toBe('native-rapid-1');
+});

@@ -1318,6 +1318,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
           checkinPooledExternalSession<PooledAcpSession>(context.conversationId, {
             fingerprint: buildFingerprint(sessionId),
             nativeSessionId: sessionId,
+            executablePath: config.findExecutable?.(execution),
             resource: {
               client: pooledClient,
               sessionId,

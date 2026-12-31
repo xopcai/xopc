@@ -17,6 +17,10 @@ import {
   revokeSessionApprovalGrant,
 } from '../../authorization/approval-memory.js';
 import {
+  getPooledExternalSessionCount,
+  setExternalSessionPoolMaxIdleForTest,
+} from '../session-pool.js';
+import {
   approvalSignatureForRequest,
   canAccessExternalInteraction,
   captureTurnCheckpoint,
@@ -600,4 +604,115 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   const failed = await runExternalDirectTurn({ conversationId: conv.key, content: 'Fail after partial text' });
   expect(failed).toMatchObject({ status: 'failed', text: 'Hello from channel!', error: expect.any(Error) });
   expect(updates).toEqual(['Hello ', 'Hello from channel!']);
+});
+
+it('evicts least-recently-used idle sessions beyond maxIdle without touching busy sessions and serializes checkout during LRU disposal', async () => {
+  setExternalSessionPoolMaxIdleForTest(2);
+  let releaseEvictedDispose: (() => void) | undefined;
+  try {
+    let evictedDisposeDone = false;
+    const dispose1 = vi.fn(async () => {
+      await new Promise<void>((resolve) => {
+        releaseEvictedDispose = resolve;
+      });
+      evictedDisposeDone = true;
+    });
+    const dispose2 = vi.fn(async () => {});
+    const dispose3 = vi.fn(async () => {});
+    const disposeBusy = vi.fn(async () => {});
+
+    // Check in 2 idle sessions + 1 busy session (checked out).
+    checkinPooledExternalSession('conv-busy', {
+      fingerprint: 'fp-busy',
+      nativeSessionId: 'native-busy',
+      resource: { tag: 'busy' },
+      isAlive: () => true,
+      dispose: disposeBusy,
+    });
+    expect(await checkoutPooledExternalSession<{ tag: string }>('conv-busy', 'fp-busy')).toEqual({ tag: 'busy' });
+
+    checkinPooledExternalSession('conv-lru-1', {
+      fingerprint: 'fp-1',
+      nativeSessionId: 'native-1',
+      resource: { tag: 'r1' },
+      isAlive: () => true,
+      dispose: dispose1,
+    });
+    checkinPooledExternalSession('conv-lru-2', {
+      fingerprint: 'fp-2',
+      nativeSessionId: 'native-2',
+      resource: { tag: 'r2' },
+      isAlive: () => true,
+      dispose: dispose2,
+    });
+    expect(getPooledExternalSessionCount()).toBe(3); // 1 busy + 2 idle
+
+    // Checking in a 3rd idle session evicts conv-lru-1 (oldest idle) and leaves busy + conv-lru-2 + conv-lru-3.
+    checkinPooledExternalSession('conv-lru-3', {
+      fingerprint: 'fp-3',
+      nativeSessionId: 'native-3',
+      resource: { tag: 'r3' },
+      isAlive: () => true,
+      dispose: dispose3,
+    });
+    await Promise.resolve();
+    expect(dispose1).toHaveBeenCalledWith(false);
+    expect(disposeBusy).not.toHaveBeenCalled();
+    expect(dispose2).not.toHaveBeenCalled();
+    expect(getPooledExternalSessionCount()).toBe(3); // 1 busy + 2 idle
+
+    // Checking out conv-lru-1 (or same nativeSessionId) while its LRU disposal is in flight waits until it exits.
+    let checkoutDone = false;
+    const checkoutPromise = checkoutPooledExternalSession('conv-lru-1', 'fp-1', {
+      nativeSessionId: 'native-1',
+    }).then((val) => {
+      checkoutDone = true;
+      return val;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(checkoutDone).toBe(false);
+    releaseEvictedDispose?.();
+    expect(await checkoutPromise).toBeUndefined();
+    expect(evictedDisposeDone).toBe(true);
+
+    // Dead idle entries are pruned before enforcing the LRU cap.
+    let alive2 = true;
+    const disposeDead = vi.fn(async () => {});
+    const dispose4 = vi.fn(async () => {});
+    checkinPooledExternalSession('conv-lru-2', {
+      fingerprint: 'fp-2',
+      resource: { tag: 'r2-dead' },
+      isAlive: () => alive2,
+      dispose: disposeDead,
+    });
+    alive2 = false;
+    checkinPooledExternalSession('conv-lru-4', {
+      fingerprint: 'fp-4',
+      resource: { tag: 'r4' },
+      isAlive: () => true,
+      dispose: dispose4,
+    });
+    await Promise.resolve();
+    expect(disposeDead).toHaveBeenCalledWith(true);
+    expect(dispose3).not.toHaveBeenCalled();
+
+    // maxIdle = 0 disables idle retention and flushes any remaining idle entries without touching busy ones.
+    setExternalSessionPoolMaxIdleForTest(0);
+    const disposeZero = vi.fn(async () => {});
+    checkinPooledExternalSession('conv-zero', {
+      fingerprint: 'fp-z',
+      resource: { tag: 'z' },
+      isAlive: () => true,
+      dispose: disposeZero,
+    });
+    await Promise.resolve();
+    expect(disposeZero).toHaveBeenCalledWith(false);
+    expect(dispose3).toHaveBeenCalledWith(false);
+    expect(dispose4).toHaveBeenCalledWith(false);
+    expect(disposeBusy).not.toHaveBeenCalled();
+    expect(getPooledExternalSessionCount()).toBe(1); // only conv-busy remains
+  } finally {
+    releaseEvictedDispose?.();
+    setExternalSessionPoolMaxIdleForTest(undefined);
+  }
 });

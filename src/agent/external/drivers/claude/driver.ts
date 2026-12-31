@@ -692,6 +692,7 @@ export const claudeExternalDriver: ExternalAgentDriver = {
         ? await checkoutPooledExternalSession<PooledClaudeSession>(
             context.conversationId,
             buildFingerprint(existingBinding.nativeSessionId),
+            { nativeSessionId: existingBinding.nativeSessionId },
           )
         : undefined;
 
@@ -811,6 +812,7 @@ export const claudeExternalDriver: ExternalAgentDriver = {
         pooledClient.setHandlers({});
         checkinPooledExternalSession<PooledClaudeSession>(context.conversationId, {
           fingerprint: buildFingerprint(boundId),
+          nativeSessionId: boundId,
           executablePath: findClaudeExecutable(claudeConfig?.binaryPath),
           resource: {
             client: pooledClient,

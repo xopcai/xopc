@@ -553,3 +553,106 @@ describe('embedded browser network & performance fixes', () => {
     expect(children[3]!.childWin.close).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('embedded browser sleep, LRU cap, and managed closeSession cleanup', () => {
+  it('sleeps oldest non-protected tabs beyond maxLiveViews without emitting closed, wakes with original id/URL, and supports closing sleeping tabs', async () => {
+    const host = new EmbeddedBrowserHost(win, { maxLiveViews: 2, hardMaxLiveViews: 4 });
+    const a = host.ensure(owner('tab-a'));
+    host.navigate(a.id, 'https://a.example.com/path');
+    mocks.views[0].webContents.guard = true; // beforeunload must not block background sleep
+
+    const b = host.ensure(owner('tab-b'));
+    host.navigate(b.id, 'https://b.example.com/');
+    host.present(b.id, { x: 0, y: 0, width: 400, height: 300 }); // active tab is protected
+
+    win.webContents.send.mockClear();
+    const c = host.ensure(owner('tab-c'));
+    expect(c.id).toBeTruthy();
+
+    // tab-a was put to sleep; tab-b (active) stayed alive.
+    expect(mocks.views[0].webContents.dead).toBe(true);
+    expect(mocks.views[1].webContents.dead).toBe(false);
+    expect(win.webContents.send).toHaveBeenCalledWith('browser:event', expect.objectContaining({
+      kind: 'state',
+      state: expect.objectContaining({ id: a.id, workspaceTabId: 'tab-a', url: 'https://a.example.com/path', sleeping: true }),
+    }));
+    expect(win.webContents.send).not.toHaveBeenCalledWith('browser:event', expect.objectContaining({
+      kind: 'closed',
+      tabId: a.id,
+    }));
+
+    // Waking tab-a reuses its id, restores its URL, and sleeps tab-c (non-active).
+    const wokenA = host.ensure(owner('tab-a'));
+    expect(wokenA.id).toBe(a.id);
+    expect(wokenA.sleeping).toBe(false);
+    expect(wokenA.url).toBe('https://a.example.com/path');
+    const wokenView = mocks.views.at(-1);
+    expect(wokenView.webContents.loadURL).toHaveBeenCalledWith('https://a.example.com/path');
+    expect(mocks.views[2].webContents.dead).toBe(true); // tab-c slept
+
+    // Closing a sleeping tab succeeds cleanly without recreating a WebContentsView.
+    const viewsBeforeClose = mocks.views.length;
+    await expect(host.close(c.id)).resolves.toBe(true);
+    expect(mocks.views.length).toBe(viewsBeforeClose);
+    host.dispose();
+  });
+
+  it('sleeps idle background tabs on sweepIdleTabs while protecting active and granted tabs', () => {
+    const host = new EmbeddedBrowserHost(win, { maxLiveViews: 6, idleSleepMs: 60_000 });
+    const idleTab = host.ensure(owner('idle-tab'));
+    const activeTab = host.ensure(owner('active-tab'));
+    const grantedTab = host.ensure(owner('granted-tab'));
+    host.navigate(grantedTab.id, 'https://granted.example.com/');
+    host.present(activeTab.id, { x: 0, y: 0, width: 400, height: 300 });
+    host.registerLocalGrant({
+      grantId: 'g-1',
+      tabId: grantedTab.id,
+      conversationId: 'conv-1',
+      transcriptId: 'tr-1',
+      origin: 'https://granted.example.com',
+      mode: 'read',
+      documentGeneration: 1,
+    });
+
+    const slept = host.sweepIdleTabs(Date.now() + 120_000);
+    expect(slept).toEqual([idleTab.id]);
+    expect(mocks.views[0].webContents.dead).toBe(true);
+    expect(mocks.views[1].webContents.dead).toBe(false);
+    expect(mocks.views[2].webContents.dead).toBe(false);
+    host.dispose();
+  });
+
+  it('closes hidden managed tabs on closeSession while keeping a visible managed tab open', async () => {
+    const host = new EmbeddedBrowserHost(win);
+
+    // 1. Hidden managed session tab -> closed and removed on closeSession.
+    await host.executeManagedCommand({
+      version: 1,
+      op: 'createSession',
+      sessionId: 'sess-hidden',
+      conversationId: 'conv-hidden',
+    });
+    const hiddenWc = mocks.views[0].webContents;
+    win.webContents.send.mockClear();
+    await host.executeManagedCommand({ version: 1, op: 'closeSession', sessionId: 'sess-hidden' });
+    expect(hiddenWc.dead).toBe(true);
+    expect(win.webContents.send).toHaveBeenCalledWith('browser:event', expect.objectContaining({
+      kind: 'closed',
+      workspaceTabId: 'managed-browser:conv-hidden',
+    }));
+
+    // 2. Visible managed session tab -> stays alive as idle while user is watching it.
+    await host.executeManagedCommand({
+      version: 1,
+      op: 'createSession',
+      sessionId: 'sess-visible',
+      conversationId: 'conv-visible',
+    });
+    const visibleWc = mocks.views[1].webContents;
+    const visibleTabId = (host as unknown as { managedSessions: Map<string, { activeTabId: string }> }).managedSessions.get('sess-visible')!.activeTabId;
+    host.present(visibleTabId, { x: 0, y: 0, width: 600, height: 800 });
+    await host.executeManagedCommand({ version: 1, op: 'closeSession', sessionId: 'sess-visible' });
+    expect(visibleWc.dead).toBe(false);
+    host.dispose();
+  });
+});

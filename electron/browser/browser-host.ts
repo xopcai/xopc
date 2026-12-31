@@ -88,6 +88,14 @@ export interface EmbeddedBrowserHostOptions {
   openExternalUrl?: (url: string) => Promise<void>;
   onGrantRevoked?: (grant: EmbeddedTabGrantRecord, reason: string) => void;
   onGrantPaused?: (grant: EmbeddedTabGrantRecord, reason: string) => void;
+  /** Soft cap on simultaneously live Chromium WebContentsViews before LRU sleeping idle tabs. */
+  maxLiveViews?: number;
+  /** Hard cap on simultaneously live views even when all existing tabs are protected from sleep. */
+  hardMaxLiveViews?: number;
+  /** Idle duration (ms) before a background non-protected tab sleeps to release Chromium RAM. */
+  idleSleepMs?: number;
+  /** Sweep interval (ms) for checking idle tabs. */
+  idleSweepIntervalMs?: number;
 }
 
 export interface EmbeddedBrowserControlBridge {
@@ -103,6 +111,25 @@ const OAUTH_POPUP_HOST_PATTERN = /(?:^|\.)(?:accounts\.google\.com|accounts\.you
 const OAUTH_POPUP_PATH_PATTERN = /\/(?:oauth|oauth2|authorize|login|signin|sso|auth|saml|oidc|verifynopopupblocker[a-z0-9_-]*)(?:\/|$|\?)/i;
 
 const MAX_POPUP_WINDOWS = 4;
+const MAX_LOGICAL_TABS = 24;
+const DEFAULT_MAX_LIVE_VIEWS = 6;
+const DEFAULT_HARD_MAX_LIVE_VIEWS = 12;
+const DEFAULT_IDLE_SLEEP_MS = 10 * 60_000;
+const DEFAULT_IDLE_SWEEP_INTERVAL_MS = 60_000;
+
+function resolveConfiguredLiveViewLimit(override: number | undefined): number {
+  if (typeof override === 'number' && Number.isFinite(override) && override >= 1) {
+    return Math.min(MAX_LOGICAL_TABS, Math.trunc(override));
+  }
+  const raw = process.env.XOPC_EMBEDDED_BROWSER_MAX_LIVE_VIEWS?.trim();
+  if (raw) {
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      return Math.min(MAX_LOGICAL_TABS, parsed);
+    }
+  }
+  return DEFAULT_MAX_LIVE_VIEWS;
+}
 
 function isExplicitPopupRequest(details: Electron.HandlerDetails): boolean {
   const features = (details.features ?? '').toLowerCase();
@@ -205,6 +232,8 @@ type Entry = {
   closingPromise?: Promise<boolean>;
   rendererClosed?: boolean;
   disposed?: boolean;
+  sleepingTransition?: boolean;
+  lastActiveAt: number;
   documentGeneration: number;
   navigating: boolean;
   readOnly: boolean;
@@ -221,9 +250,26 @@ type Entry = {
   };
 };
 
+type SleepingTab = {
+  id: string;
+  workspaceTabId: string;
+  scope: string;
+  partition: string;
+  url: string;
+  title: string;
+  managed?: EmbeddedBrowserState['managed'];
+  sleptAt: number;
+};
+
 export class EmbeddedBrowserHost {
   private tabs = new Map<string, Entry>();
+  private sleepingTabs = new Map<string, SleepingTab>();
   private popupWindows = new Set<BrowserWindow>();
+  private idleSweepTimer?: ReturnType<typeof setInterval>;
+  private readonly maxLiveViews: number;
+  private readonly hardMaxLiveViews: number;
+  private readonly idleSleepMs: number;
+  private readonly idleSweepIntervalMs: number;
   private grantsByTab = new Map<string, EmbeddedTabGrantRecord>();
   private grantsById = new Map<string, EmbeddedTabGrantRecord>();
   private active: string | null = null;
@@ -254,6 +300,22 @@ export class EmbeddedBrowserHost {
   readonly handoff: SiteSessionHandoffManager;
 
   constructor(private win: BrowserWindow, private readonly options: EmbeddedBrowserHostOptions = {}) {
+    this.maxLiveViews = resolveConfiguredLiveViewLimit(options.maxLiveViews);
+    this.hardMaxLiveViews = Math.max(
+      this.maxLiveViews,
+      Math.min(
+        MAX_LOGICAL_TABS,
+        typeof options.hardMaxLiveViews === 'number' && Number.isFinite(options.hardMaxLiveViews)
+          ? Math.trunc(options.hardMaxLiveViews)
+          : DEFAULT_HARD_MAX_LIVE_VIEWS,
+      ),
+    );
+    this.idleSleepMs = typeof options.idleSleepMs === 'number' && Number.isFinite(options.idleSleepMs) && options.idleSleepMs > 0
+      ? Math.trunc(options.idleSleepMs)
+      : DEFAULT_IDLE_SLEEP_MS;
+    this.idleSweepIntervalMs = typeof options.idleSweepIntervalMs === 'number' && Number.isFinite(options.idleSweepIntervalMs) && options.idleSweepIntervalMs > 0
+      ? Math.trunc(options.idleSweepIntervalMs)
+      : DEFAULT_IDLE_SWEEP_INTERVAL_MS;
     if (options.userDataDir) {
       this.profileStore = new EmbeddedBrowserProfileStore(options.userDataDir);
     }
@@ -509,6 +571,118 @@ export class EmbeddedBrowserHost {
     return { ownerKey: rendererIdentity, partition };
   }
 
+  private isTabProtectedFromSleep(tab: Entry, ignoreManagedSessionId?: string): boolean {
+    if (this.active === tab.state.id) return true;
+    if (tab.closingPromise) return true;
+    if (this.grantsByTab.has(tab.state.id)) return true;
+    if (this.activePickers.has(tab.state.id)) return true;
+    if (tab.managedDownloads && tab.managedDownloads.pending.size > 0) return true;
+    for (const [sessionId, session] of this.managedSessions.entries()) {
+      if (sessionId === ignoreManagedSessionId) continue;
+      if (session.tabIds.includes(tab.state.id)) return true;
+    }
+    const handoffState = this.handoff.getState(tab.state.id);
+    if (handoffState && ['pending_external_confirm', 'verifying', 'conflict'].includes(handoffState.status)) {
+      return true;
+    }
+    return false;
+  }
+
+  private ensureIdleSweep(): void {
+    if (this.idleSweepTimer || this.tabs.size === 0) return;
+    this.idleSweepTimer = setInterval(() => {
+      this.sweepIdleTabs();
+    }, this.idleSweepIntervalMs);
+    this.idleSweepTimer.unref?.();
+  }
+
+  private stopIdleSweep(): void {
+    if (!this.idleSweepTimer) return;
+    clearInterval(this.idleSweepTimer);
+    this.idleSweepTimer = undefined;
+  }
+
+  private sleepTab(tab: Entry): boolean {
+    if (this.isTabProtectedFromSleep(tab) || tab.contents.isDestroyed()) return false;
+    const rawUrl = tab.contents.getURL();
+    const url = rawUrl === 'about:blank'
+      ? (tab.requested ?? '')
+      : (rawUrl || tab.requested || tab.state.url || '');
+    const title = tab.contents.getTitle() || tab.state.title || 'Browser';
+    const snapshot: SleepingTab = {
+      id: tab.state.id,
+      workspaceTabId: tab.state.workspaceTabId,
+      scope: tab.state.scope,
+      partition: tab.partition,
+      url,
+      title,
+      ...(tab.state.managed ? { managed: { ...tab.state.managed } } : {}),
+      sleptAt: Date.now(),
+    };
+    tab.sleepingTransition = true;
+    clearTimeout(tab.hideDebounceTimer);
+    this.unregisterManagedWebContentsPolicy(tab);
+    this.managedExecutor.clearTab(tab.state.id);
+    void this.managedExecutor.detachSession(tab.contents);
+    this.tabs.delete(tab.state.id);
+    this.sleepingTabs.set(snapshot.id, snapshot);
+    this.emit({
+      kind: 'state',
+      state: {
+        id: snapshot.id,
+        workspaceTabId: snapshot.workspaceTabId,
+        scope: snapshot.scope,
+        url: snapshot.url,
+        title: snapshot.title,
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        sleeping: true,
+        ...(snapshot.managed ? { managed: { ...snapshot.managed } } : {}),
+      },
+    });
+    tab.contents.close({ waitForBeforeUnload: false });
+    if (this.tabs.size === 0) this.stopIdleSweep();
+    return true;
+  }
+
+  /** Put idle background non-protected tabs to sleep to reclaim Chromium renderer RAM. */
+  sweepIdleTabs(now = Date.now()): string[] {
+    const slept: string[] = [];
+    for (const tab of [...this.tabs.values()]) {
+      if (this.isTabProtectedFromSleep(tab)) continue;
+      if (now - tab.lastActiveAt >= this.idleSleepMs) {
+        if (this.sleepTab(tab)) slept.push(tab.state.id);
+      }
+    }
+    if (this.tabs.size === 0) this.stopIdleSweep();
+    return slept;
+  }
+
+  private evictLiveTabsForCapacity(): void {
+    while (this.tabs.size >= this.maxLiveViews) {
+      let victim: Entry | undefined;
+      for (const candidate of this.tabs.values()) {
+        if (this.isTabProtectedFromSleep(candidate)) continue;
+        if (!victim) {
+          victim = candidate;
+          continue;
+        }
+        const candIdleManaged = candidate.state.managed?.status === 'idle';
+        const victimIdleManaged = victim.state.managed?.status === 'idle';
+        if (candIdleManaged !== victimIdleManaged) {
+          if (candIdleManaged) victim = candidate;
+          continue;
+        }
+        if (candidate.lastActiveAt < victim.lastActiveAt) {
+          victim = candidate;
+        }
+      }
+      if (!victim) break;
+      if (!this.sleepTab(victim)) break;
+    }
+  }
+
   ensure(input: { workspaceTabId: string; scope: string; identity: string }): EmbeddedBrowserState {
     for (const value of [input?.workspaceTabId, input?.scope, input?.identity]) {
       if (typeof value !== 'string' || !value || value.length > 1024) throw new Error('Invalid browser tab owner');
@@ -522,12 +696,25 @@ export class EmbeddedBrowserHost {
     if (existing) {
       if (!existing.contents.isDestroyed()) {
         existing.state.scope = input.scope;
+        existing.lastActiveAt = Date.now();
         return { ...existing.state };
       }
       if (this.active === existing.state.id) this.hideActive();
       this.tabs.delete(existing.state.id);
     }
-    if (this.tabs.size >= 24) throw new Error('Close a browser tab before opening another (limit: 24)');
+
+    const sleeping = [...this.sleepingTabs.values()].find((t) => t.workspaceTabId === input.workspaceTabId);
+    if (sleeping) {
+      this.sleepingTabs.delete(sleeping.id);
+    } else if (this.tabs.size + this.sleepingTabs.size >= MAX_LOGICAL_TABS) {
+      throw new Error(`Close a browser tab before opening another (limit: ${MAX_LOGICAL_TABS})`);
+    }
+
+    this.evictLiveTabsForCapacity();
+    if (this.tabs.size >= this.hardMaxLiveViews) {
+      if (sleeping) this.sleepingTabs.set(sleeping.id, sleeping);
+      throw new Error(`Close a browser tab before opening another (limit: ${this.hardMaxLiveViews})`);
+    }
 
     const profile = session.fromPartition(partition);
     this.applyProxyToSession(profile);
@@ -577,21 +764,26 @@ export class EmbeddedBrowserHost {
       profile,
       partition,
       state: {
-        id: randomUUID(),
+        id: sleeping?.id ?? randomUUID(),
         workspaceTabId: input.workspaceTabId,
         scope: input.scope,
-        url: '',
-        title: 'Browser',
-        loading: false,
+        url: sleeping?.url ?? '',
+        title: sleeping?.title ?? 'Browser',
+        loading: Boolean(sleeping?.url),
         canGoBack: false,
         canGoForward: false,
+        sleeping: false,
+        ...(sleeping?.managed ? { managed: { ...sleeping.managed } } : {}),
       },
+      ...(sleeping?.url ? { requested: sleeping.url } : {}),
+      lastActiveAt: Date.now(),
       documentGeneration: 1,
       navigating: false,
       readOnly: false,
       programmaticInputDepth: 0,
     };
     this.tabs.set(tab.state.id, tab);
+    this.ensureIdleSweep();
 
     const wc = view.webContents;
     wc.setAudioMuted(true);
@@ -855,8 +1047,8 @@ export class EmbeddedBrowserHost {
     });
     wc.on('will-prevent-unload', (event) => {
       // Never block Electron's main thread + CDP with a synchronous OS modal dialog
-      // on managed automation tabs (e.g. pages with `beforeunload` handlers).
-      if (tab.state.managed) {
+      // on managed automation tabs or background sleep transitions.
+      if (tab.state.managed || tab.sleepingTransition) {
         event.preventDefault();
         return;
       }
@@ -885,7 +1077,8 @@ export class EmbeddedBrowserHost {
       void this.managedExecutor.detachSession(tab.contents);
       if (this.active === tab.state.id) this.hideActive();
       this.tabs.delete(tab.state.id);
-      const notifyRenderer = !tab.disposed && !tab.rendererClosed;
+      if (this.tabs.size === 0) this.stopIdleSweep();
+      const notifyRenderer = !tab.disposed && !tab.rendererClosed && !tab.sleepingTransition;
       tab.closing?.(true);
       if (notifyRenderer) {
         this.emit({
@@ -933,6 +1126,18 @@ export class EmbeddedBrowserHost {
       };
       profile.on('will-download', download);
       this.downloadHandlers.set(profile, download);
+    }
+
+    if (sleeping?.url) {
+      try {
+        const wakeUrl = browserHttpUrl(sleeping.url);
+        tab.requested = wakeUrl;
+        void wc.loadURL(wakeUrl).catch(() => {});
+      } catch {
+        tab.requested = undefined;
+        tab.state.url = '';
+        tab.state.loading = false;
+      }
     }
 
     return { ...tab.state };
@@ -1123,6 +1328,8 @@ export class EmbeddedBrowserHost {
     const grant = this.grantsById.get(grantId);
     if (!grant || grant.status !== 'active') return undefined;
     grant.lastLeaseAt = Date.now();
+    const tab = this.tabs.get(grant.tabId);
+    if (tab) tab.lastActiveAt = grant.lastLeaseAt;
     return { ...grant };
   }
 
@@ -1191,6 +1398,7 @@ export class EmbeddedBrowserHost {
 
   navigate(id: string, url: string) {
     const tab = this.entry(id);
+    tab.lastActiveAt = Date.now();
     const target = browserHttpUrl(url);
     const grant = this.grantsByTab.get(id);
     if (grant && new URL(target).origin !== grant.origin) {
@@ -1203,6 +1411,7 @@ export class EmbeddedBrowserHost {
 
   command(id: string, command: string) {
     const tab = this.entry(id);
+    tab.lastActiveAt = Date.now();
     const wc = tab.contents;
     if (command === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
     else if (command === 'forward' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
@@ -1277,6 +1486,7 @@ export class EmbeddedBrowserHost {
       this.win.contentView.addChildView(tab.view);
       this.active = id;
     }
+    tab.lastActiveAt = Date.now();
     tab.lastPresentedBounds = clipped;
     tab.view.setBounds(clipped);
     tab.view.setVisible(true);
@@ -1289,6 +1499,7 @@ export class EmbeddedBrowserHost {
   private hideActive() {
     const old = this.active && this.tabs.get(this.active);
     if (old) {
+      old.lastActiveAt = Date.now();
       old.lastPresentedBounds = undefined;
       if (!old.contents.isDestroyed()) {
         old.view.setVisible(false);
@@ -1300,6 +1511,9 @@ export class EmbeddedBrowserHost {
   }
 
   close(id: string, options?: { fromRenderer?: boolean }): Promise<boolean> {
+    if (this.sleepingTabs.delete(id)) {
+      return Promise.resolve(true);
+    }
     const tab = this.tabs.get(id);
     if (!tab) return Promise.resolve(true);
     if (tab.contents.isDestroyed()) {
@@ -1521,24 +1735,43 @@ export class EmbeddedBrowserHost {
         if (session) {
           session.status = 'idle';
           session.actionLabel = undefined;
-          for (const tabId of session.tabIds) {
-            const tab = this.tabs.get(tabId);
-            if (tab) {
-              this.unregisterManagedWebContentsPolicy(tab);
+          try {
+            for (const tabId of [...session.tabIds]) {
+              const tab = this.tabs.get(tabId);
+              if (tab) {
+                this.unregisterManagedWebContentsPolicy(tab);
+              }
+              if (tab && !tab.contents.isDestroyed()) {
+                await this.managedExecutor.updateFloatingPill(tab.contents, null);
+                await this.managedExecutor.detachSession(tab.contents);
+                this.managedExecutor.clearTab(tabId);
+                if (this.active !== tabId && !this.isTabProtectedFromSleep(tab, request.sessionId)) {
+                  tab.contents.close({ waitForBeforeUnload: false });
+                } else {
+                  tab.lastActiveAt = Date.now();
+                  tab.state.managed = {
+                    sessionId: session.sessionId,
+                    conversationId: session.conversationId,
+                    status: 'idle',
+                  };
+                  this.update(tab);
+                }
+              } else {
+                const slept = this.sleepingTabs.get(tabId);
+                if (slept) {
+                  this.sleepingTabs.delete(tabId);
+                  this.emit({
+                    kind: 'closed',
+                    tabId: slept.id,
+                    workspaceTabId: slept.workspaceTabId,
+                    scope: slept.scope,
+                  });
+                }
+              }
             }
-            if (tab && !tab.contents.isDestroyed()) {
-              await this.managedExecutor.updateFloatingPill(tab.contents, null);
-              await this.managedExecutor.detachSession(tab.contents);
-              this.managedExecutor.clearTab(tabId);
-              tab.state.managed = {
-                sessionId: session.sessionId,
-                conversationId: session.conversationId,
-                status: 'idle',
-              };
-              this.update(tab);
-            }
+          } finally {
+            this.managedSessions.delete(request.sessionId);
           }
-          this.managedSessions.delete(request.sessionId);
         }
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
       }
@@ -1793,6 +2026,8 @@ export class EmbeddedBrowserHost {
   }
 
   dispose() {
+    this.stopIdleSweep();
+    this.sleepingTabs.clear();
     for (const cancel of [...this.activePickers.values()]) cancel();
     this.activePickers.clear();
     void this.managedCdpBridge.closeAll();

@@ -81,13 +81,26 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   const canShowNativePage = !managedActive || (!managedStatus?.privacyPaused && !managedStatus?.stopped);
   const canUseNativePage = !managedActive || managedStatus?.ownControl === true;
 
+  const isManagedTabEarly = Boolean(managedState || tab.id.startsWith('managed-browser:'));
+  const needsInitialAttach = !state && (active || isManagedTabEarly);
+  const needsWake = Boolean(active && state?.sleeping);
+  const needsScopeSync = Boolean(state && !state.sleeping && state.scope !== scope);
+  const shouldEnsure = needsInitialAttach || needsWake || needsScopeSync;
+  const [wakeAttempt, setWakeAttempt] = useState(0);
+
   useEffect(() => {
-    if (!api || !identity) return;
+    if (!api || !identity || !shouldEnsure) return;
     let cancelled = false;
+    setError('');
     void api.ensure({ workspaceTabId: tab.id, scope, identity }).then(async (result) => {
       if (cancelled) {
         const exists = Object.values(useRightWorkspaceStore.getState().panes).some((p) => p.tabs.some((t) => t.id === tab.id));
-        if (!exists) await api.close(result.id);
+        if (!exists) {
+          await api.close(result.id);
+        } else {
+          // Keep store in sync so closing the tab later can still close its native WebContentsView.
+          useEmbeddedBrowserStore.getState().update(result);
+        }
         return;
       }
       useEmbeddedBrowserStore.getState().update(result);
@@ -96,9 +109,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
       }
     }).catch((e) => { if (!cancelled) setError(String(e.message ?? e)); });
     return () => { cancelled = true; };
-  }, [api, identity, scope, tab.id, tab.initialUrl]);
-
-  const isManagedTabEarly = Boolean(managedState || tab.id.startsWith('managed-browser:'));
+  }, [api, identity, scope, shouldEnsure, tab.id, tab.initialUrl, wakeAttempt]);
 
   useEffect(() => {
     if (!active || isManagedTabEarly || !api?.availability) return;
@@ -133,7 +144,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   useBrowserLayout(
     content,
     state?.id,
-    active && canShowNativePage && Boolean(state?.url) && !state?.error && !state?.crashed && !chooseSearch,
+    active && canShowNativePage && Boolean(state?.url) && !state?.sleeping && !state?.error && !state?.crashed && !chooseSearch,
     nativeReadOnly,
   );
 
@@ -656,7 +667,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
           <div className="flex h-full min-h-0 flex-col">
             {active ? <ManagedBrowserSurface conversationId={scope} control={managed} embedded /> : null}
           </div>
-        ) : !state && error ? <div className="p-8 text-sm text-fg-muted">{zh ? '无法创建浏览器标签。关闭其他网页后重试。' : 'Browser tab could not be created. Close another page and try again.'}</div> : !state ? <div className="space-y-4 p-6"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : state.error ? <div role="alert" className="p-8"><p className="text-sm text-fg-muted">{state.error}</p><button type="button" className="mt-4 text-accent" onClick={() => command('reload')}>{zh ? '重试' : 'Retry'}</button></div> : !state.url ? (managedActive ? <div className="space-y-4 p-6"><p className="text-xs text-fg-muted">{zh ? '正在打开网页…' : 'Opening page…'}</p><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-fg-muted"><Globe className="size-9" /><h2 className="text-lg text-fg">{zh ? '浏览网页' : 'Browse the web'}</h2><p className="text-sm">{zh ? '输入网址开始。网页内容不会自动发送到聊天。' : 'Enter an address to begin. Pages are not automatically shared with chat.'}</p></div>) : null}
+        ) : (!state || state.sleeping) && error ? <div className="p-8 text-sm text-fg-muted"><p>{zh ? '无法创建或唤醒浏览器标签。关闭其他网页后重试。' : 'Browser tab could not be created or resumed. Close another page and try again.'}</p><button type="button" className="mt-4 text-accent" onClick={() => setWakeAttempt((n) => n + 1)}>{zh ? '重试' : 'Retry'}</button></div> : !state || state.sleeping ? <div className="space-y-4 p-6"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : state.error ? <div role="alert" className="p-8"><p className="text-sm text-fg-muted">{state.error}</p><button type="button" className="mt-4 text-accent" onClick={() => command('reload')}>{zh ? '重试' : 'Retry'}</button></div> : !state.url ? (managedActive ? <div className="space-y-4 p-6"><p className="text-xs text-fg-muted">{zh ? '正在打开网页…' : 'Opening page…'}</p><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-fg-muted"><Globe className="size-9" /><h2 className="text-lg text-fg">{zh ? '浏览网页' : 'Browse the web'}</h2><p className="text-sm">{zh ? '输入网址开始。网页内容不会自动发送到聊天。' : 'Enter an address to begin. Pages are not automatically shared with chat.'}</p></div>) : null}
       </div>
     </div>
   );

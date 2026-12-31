@@ -99,6 +99,7 @@ export type EmbeddedBrowserState = {
   error?: string;
   notice?: string;
   crashed?: boolean;
+  sleeping?: boolean;
   control?: EmbeddedBrowserControlState;
   managed?: EmbeddedBrowserManagedState;
   handoff?: EmbeddedBrowserHandoffView;
