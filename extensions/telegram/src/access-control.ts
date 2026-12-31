@@ -218,7 +218,7 @@ export function resolveGroupPolicy(params: {
     params.groupConfig?.groupPolicy ??
     params.accountGroupPolicy ??
     params.defaultGroupPolicy ??
-    'open'
+    'allowlist'
   );
 }
 

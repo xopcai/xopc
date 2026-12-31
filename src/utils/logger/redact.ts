@@ -77,7 +77,7 @@ const DEFAULT_REDACT_PATTERNS: RegExp[] = [
   /\b(ghp_[A-Za-z0-9]{20,})\b/gi,
   /\b(github_pat_[A-Za-z0-9_]{20,})\b/gi,
   /\b(xox[baprs]-[A-Za-z0-9-]+)\b/gi,
-  /\b(\d+:[A-Za-z0-9_-]{35,})\b/g,
+  /(?:\bbot|\b)(\d{6,}:[A-Za-z0-9_-]{35,})\b/g,
 ];
 
 const SENSITIVE_KEYS = new Set([

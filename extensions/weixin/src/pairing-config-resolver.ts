@@ -44,7 +44,7 @@ registerPairingChannelResolver('weixin', {
   resolveDmPolicy(config, _channel, accountId) {
     const block = weixinBlock(config);
     const accPolicy = account(block, accountId)?.dmPolicy as DmPolicy | undefined;
-    return resolveDmPolicy(accPolicy ?? (block?.dmPolicy as DmPolicy | undefined), 'open');
+    return resolveDmPolicy(accPolicy ?? (block?.dmPolicy as DmPolicy | undefined), 'pairing');
   },
   resolveAccountIds(config) {
     const accounts = weixinBlock(config)?.accounts;

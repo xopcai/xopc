@@ -214,11 +214,11 @@ async function processMediaItem(
     const downloadUrl = `${accountApiRoot}/file/bot${botToken}/${file.file_path}`;
     const response = await fetch(downloadUrl);
 
-    // Debug log for media download
+    // Debug log for media download (never log downloadUrl, which contains botToken)
     log.info({
       type: item.type,
       fileId: item.fileId,
-      downloadUrl,
+      filePath: file.file_path,
       responseStatus: response.status,
     }, 'Media download response');
 

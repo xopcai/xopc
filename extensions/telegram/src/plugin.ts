@@ -797,6 +797,28 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
     const data = ctx.callbackQuery?.data;
     if (!data) return;
 
+    const senderId = String(ctx.from?.id ?? '');
+    const chatId = String(ctx.chat?.id ?? '');
+    const isGroup = ctx.chat?.type !== 'private';
+    const isApprover = () => isTelegramExecApprovalApprover({
+      cfg: this.cfg,
+      accountId: _accountId,
+      senderId,
+    });
+
+    if (
+      data.startsWith('provider:')
+      || data.startsWith('model:')
+      || data === 'cancel'
+      || data === 'providers'
+      || data === 'cleanup:confirm'
+    ) {
+      if (isGroup && !isApprover()) {
+        await ctx.answerCallbackQuery('Not authorized');
+        return;
+      }
+    }
+
     if (data.startsWith('provider:')) {
       const providerId = data.substring('provider:'.length);
       await this.commandHandler.handleProviderSelect(ctx, providerId);
@@ -830,11 +852,17 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
       if (lastColon > 0) {
         const requestId = rest.slice(0, lastColon);
         const suffix = rest.slice(lastColon + 1);
+        const isDecision = suffix === 'approve' || suffix === 'deny';
+        if (isGroup && isDecision && !isApprover()) {
+          await ctx.answerCallbackQuery('Not authorized');
+          return;
+        }
         const idx = /^\d+$/.test(suffix) ? Number(suffix) : NaN;
         const idempotencyKey = `telegram:${_accountId}:callback:${ctx.callbackQuery.id}`;
-        const handled = suffix === 'approve' || suffix === 'deny'
-          ? answerClarificationDecisionFromChannel(requestId, suffix, idempotencyKey)
-          : Number.isFinite(idx) && answerClarificationChoiceFromChannel(requestId, idx, idempotencyKey);
+        const channelContext = { channel: 'telegram', chatId, accountId: _accountId };
+        const handled = isDecision
+          ? answerClarificationDecisionFromChannel(requestId, suffix, idempotencyKey, channelContext)
+          : Number.isFinite(idx) && answerClarificationChoiceFromChannel(requestId, idx, idempotencyKey, channelContext);
         if (requestId && handled) {
           await ctx.answerCallbackQuery();
           return;
@@ -847,14 +875,7 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
     if (data.startsWith('approval:approve:') || data.startsWith('approval:deny:')) {
       const approved = data.startsWith('approval:approve:');
       const approvalId = data.slice(approved ? 'approval:approve:'.length : 'approval:deny:'.length);
-      const senderId = String(ctx.from?.id ?? '');
-      if (
-        !isTelegramExecApprovalApprover({
-          cfg: this.cfg,
-          accountId: _accountId,
-          senderId,
-        })
-      ) {
+      if (!isApprover()) {
         await ctx.answerCallbackQuery('Not authorized');
         return;
       }

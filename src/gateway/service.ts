@@ -1324,10 +1324,12 @@ export class GatewayService {
     }
 
     registerClarificationChannelRuntime({
-      answerChoice: (requestId, choiceIndex, idempotencyKey) =>
-        this.agentRunner.answerClarificationChoice(requestId, choiceIndex, idempotencyKey),
-      answerDecision: (requestId, decision, idempotencyKey) =>
-        this.agentRunner.answerClarificationDecision(requestId, decision, idempotencyKey),
+      answerChoice: (requestId, choiceIndex, idempotencyKey, channelContext) =>
+        this.agentRunner.answerClarificationChoice(requestId, choiceIndex, idempotencyKey, channelContext),
+      answerDecision: (requestId, decision, idempotencyKey, channelContext) =>
+        this.agentRunner.answerClarificationDecision(requestId, decision, idempotencyKey, {
+          ...(channelContext ? { channelContext } : {}),
+        }),
       answerText: (conversationId, text, idempotencyKey) =>
         this.agentRunner.answerClarificationText(conversationId, text, idempotencyKey),
     });

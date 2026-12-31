@@ -18,6 +18,7 @@ import {
   reloadImageGenerationProviders,
 } from '../../../agent/image/generation/provider-registry.js';
 import { testApiKeyResolution } from '../../../config/resolve-config-value.js';
+import { PROVIDER_ENV_MAP } from '../../../providers/env-keys.js';
 import {
   EXTENSION_PROVIDER_BASE_URL,
   getAllModels,
@@ -313,13 +314,23 @@ export function registerModelsRoutes(authenticated: Hono, deps: AuthenticatedRou
     });
   });
 
-  // POST /api/models-json/test-api-key - Test API key resolution
+  const allowedApiKeyEnvVars = new Set<string>(
+    Object.entries(PROVIDER_ENV_MAP).flatMap(([provider, keys]) => [
+      `${provider.toUpperCase().replace(/-/g, '_')}_API_KEY`,
+      ...keys,
+    ]),
+  );
+
+  // POST /api/models-json/test-api-key - Test API key resolution (never returns plaintext secrets)
   authenticated.post('/api/models-json/test-api-key', async (c) => {
-    const body = await c.req.json();
-    const { value } = body;
-    
-    const result = testApiKeyResolution(value);
-    
+    const body = await c.req.json().catch(() => null);
+    const value = typeof body?.value === 'string' ? body.value : '';
+    if (!value.trim()) {
+      return c.json({ ok: false, error: { message: 'Missing apiKey value' } }, 400);
+    }
+
+    const result = testApiKeyResolution(value, { allowedEnvVars: allowedApiKeyEnvVars });
+
     return c.json({
       ok: true,
       payload: result,

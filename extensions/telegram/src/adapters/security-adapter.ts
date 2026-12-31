@@ -12,7 +12,7 @@ export function createTelegramSecurityAdapter(): ChannelSecurityAdapter<Telegram
   return {
     resolveDmPolicy: ({ account }) => resolveDmPolicy(account.dmPolicy as DmPolicy | undefined, 'pairing'),
     resolveGroupPolicy: ({ account }) =>
-      resolveGroupPolicy(account.groupPolicy as GroupPolicy | undefined, 'open'),
+      resolveGroupPolicy(account.groupPolicy as GroupPolicy | undefined, 'allowlist'),
     resolveAllowFrom: ({ account }) => account.allowFrom,
     checkAccess: (ctx: ChannelSecurityContext, account, _cfg: Config) => {
       const isGroup = ctx.isGroup;
@@ -32,8 +32,8 @@ export function createTelegramSecurityAdapter(): ChannelSecurityAdapter<Telegram
           isGroup,
           isDm: !isGroup,
         },
-        dmPolicy: account.dmPolicy as DmPolicy | undefined,
-        groupPolicy: account.groupPolicy as GroupPolicy | undefined,
+        dmPolicy: resolveDmPolicy(account.dmPolicy as DmPolicy | undefined, 'pairing'),
+        groupPolicy: resolveGroupPolicy(account.groupPolicy as GroupPolicy | undefined, 'allowlist'),
         allowFrom,
         groupAllowFrom: account.groupAllowFrom,
         allowNameMatching: true,

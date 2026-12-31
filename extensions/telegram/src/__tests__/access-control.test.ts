@@ -272,9 +272,9 @@ describe('resolveGroupPolicy', () => {
     expect(result).toBe('disabled');
   });
 
-  it('should default to open', () => {
+  it('should default to allowlist', () => {
     const result = resolveGroupPolicy({});
-    expect(result).toBe('open');
+    expect(result).toBe('allowlist');
   });
 });
 

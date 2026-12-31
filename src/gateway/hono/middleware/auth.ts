@@ -322,6 +322,16 @@ export function auth(config?: AuthConfig) {
         : resolveMiddlewareClientIp(c, proxyContext?.trustedProxies, proxyContext?.allowRealIpFallback);
     const origin = c.req.header('origin');
     const rl = buildRateLimitContext(getGatewayAuth, clientIp, origin, publicTunnel);
+    const requestPath = new URL(c.req.url).pathname;
+
+    const blocked = checkBlocked(rl);
+    if (blocked.blocked) {
+      log.warn(
+        { clientIp, origin: origin ?? undefined, path: requestPath, method: c.req.method, retryAfterSec: blocked.retryAfterSec, reason: 'auth_blocked' },
+        'Auth rate limit blocked',
+      );
+      return blockedResponse(c, blocked.retryAfterSec);
+    }
 
     const authHeader = extractTokenFromHeader(c.req.header('authorization'));
     if (!authHeader && c.req.query('playbackTicket')) {
@@ -351,7 +361,6 @@ export function auth(config?: AuthConfig) {
       return next();
     }
 
-    const requestPath = new URL(c.req.url).pathname;
     const providedCredential = authHeader;
 
     const browserExtensionOrigin = isChromeExtensionOrigin(origin) ? origin!.toLowerCase() : undefined;
@@ -488,15 +497,6 @@ export function auth(config?: AuthConfig) {
         await next();
         return;
       } finally { releaseBodyBudget(); }
-    }
-
-    const blocked = checkBlocked(rl);
-    if (blocked.blocked) {
-      log.warn(
-        { clientIp, origin: origin ?? undefined, path: requestPath, method: c.req.method, retryAfterSec: blocked.retryAfterSec, reason: 'auth_blocked' },
-        'Auth rate limit blocked',
-      );
-      return blockedResponse(c, blocked.retryAfterSec);
     }
 
     // Missing credentials are unauthenticated requests, not brute-force signals —

@@ -63,6 +63,8 @@ import type { ClarifyRequestPayload, ClarifyRequestResult } from '../../agent/to
 import type { RequestSecretPayload, RequestSecretResult } from '../../agent/tools/request-secret-tool.js';
 import type { GatewayPrincipal } from '../security/gateway-principal.js';
 import { hasGatewayScope } from '../security/gateway-scopes.js';
+import type { ClarificationChannelContext } from '../clarify-runtime.js';
+import { getConversationRouting } from '../../storage/sqlite/conversation-repository.js';
 import { currentDeviceExecutionActor, deviceExecutionPrincipalId } from '../../endpoint-tools/execution-actor.js';
 import { runGatewayAgent, type RunGatewayAgentOptions } from './run-gateway-agent.js';
 import { NextTurnSuggestionService } from '../next-turn-suggestions/service.js';
@@ -991,9 +993,30 @@ export class GatewayAgentRunner {
     return getClarification(id);
   }
 
-  answerClarificationChoice(requestId: string, choiceIndex: number, idempotencyKey: string): boolean {
+  private matchesClarificationChannelContext(
+    conversationId: string,
+    channelContext?: ClarificationChannelContext,
+  ): boolean {
+    if (!channelContext) return true;
+    const routing = getConversationRouting(conversationId);
+    if (!routing) return false;
+    if (routing.source !== channelContext.channel) return false;
+    if (channelContext.accountId && routing.accountId && routing.accountId !== channelContext.accountId) {
+      return false;
+    }
+    if (!routing.peerId) return false;
+    return routing.peerId === channelContext.chatId || routing.peerId.startsWith(`${channelContext.chatId}:`);
+  }
+
+  answerClarificationChoice(
+    requestId: string,
+    choiceIndex: number,
+    idempotencyKey: string,
+    channelContext?: ClarificationChannelContext,
+  ): boolean {
     const wait = getClarification(requestId);
     if (!wait || wait.status !== 'open') return false;
+    if (!this.matchesClarificationChannelContext(wait.conversationId, channelContext)) return false;
     if (wait.schemaVersion === 2 && wait.questions?.length === 1) {
       const q = wait.questions[0]!;
       if (q.type === 'text') return false;
@@ -1017,11 +1040,16 @@ export class GatewayAgentRunner {
     requestId: string,
     decision: 'approve' | 'deny',
     idempotencyKey: string,
-    options?: { conversationId?: string; responseActor?: GatewayPrincipal },
+    options?: {
+      conversationId?: string;
+      responseActor?: GatewayPrincipal;
+      channelContext?: ClarificationChannelContext;
+    },
   ): boolean {
     const wait = getClarification(requestId);
     if (!wait || wait.kind !== 'approval' || wait.status !== 'open') return false;
     if (options?.conversationId && wait.conversationId !== options.conversationId) return false;
+    if (!this.matchesClarificationChannelContext(wait.conversationId, options?.channelContext)) return false;
     return this.resolveClarificationResponse({
       id: wait.id,
       expectedVersion: wait.version,

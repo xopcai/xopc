@@ -62,7 +62,7 @@ export const TelegramThreadBindingsConfigSchema = z.object({
 
 export const TelegramAccountDefaultsConfigSchema = z.object({
   dmPolicy: z.enum(['pairing', 'allowlist', 'open', 'disabled']).default('pairing'),
-  groupPolicy: z.enum(['open', 'disabled', 'allowlist']).default('open'),
+  groupPolicy: z.enum(['open', 'disabled', 'allowlist']).default('allowlist'),
   replyToMode: z.enum(['off', 'first', 'all']).default('off'),
   historyLimit: z.number().default(50),
   textChunkLimit: z.number().default(4000),
@@ -105,7 +105,7 @@ export const TelegramConfigSchema = z.object({
   debug: z.boolean().default(false),
   defaults: TelegramAccountDefaultsConfigSchema.default({
     dmPolicy: 'pairing',
-    groupPolicy: 'open',
+    groupPolicy: 'allowlist',
     replyToMode: 'off',
     historyLimit: 50,
     textChunkLimit: 4000,

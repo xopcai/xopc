@@ -1,41 +1,70 @@
+import { fetchPublicResponse } from "@xopcai/xopc/agent/tools/fetch-text.js";
+
 import { decryptAesEcb } from "./aes-ecb.js";
 import { buildCdnDownloadUrl, ENABLE_CDN_URL_FALLBACK } from "./cdn-url.js";
 import { logger } from "../util/logger.js";
 
-const IDLE_TIMEOUT_MS = 15_000;
 const MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024 + 16;
 
-async function fetchCdnBytes(url: string, label: string, parent?: AbortSignal): Promise<Buffer> {
-  const timeout = new AbortController();
-  const signal = parent ? AbortSignal.any([parent, timeout.signal]) : timeout.signal;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const resetTimer = () => {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => timeout.abort(new Error('Weixin media download stalled')), IDLE_TIMEOUT_MS);
-  };
-  resetTimer();
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+const ALLOWED_WEIXIN_CDN_SUFFIXES = [
+  "cdn.weixin.qq.com",
+  "weixin.qq.com",
+  "qpic.cn",
+  "qlogo.cn",
+  "wechat.com",
+  "myqcloud.com",
+  "gtimg.cn",
+] as const;
+
+export function assertAllowedWeixinCdnUrl(rawUrl: string, cdnBaseUrl?: string): void {
+  let parsed: URL;
   try {
-    const response = await fetch(url, { signal });
-    if (!response.ok || !response.body) throw new Error(`${label}: CDN download returned HTTP ${response.status}`);
-    if (Number(response.headers.get('content-length')) > MAX_DOWNLOAD_BYTES) throw new Error('Weixin media exceeds the attachment limit');
-    reader = response.body.getReader();
-    const parts: Uint8Array[] = [];
-    let bytes = 0;
-    resetTimer();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) return Buffer.concat(parts, bytes);
-      if (!value.length) continue;
-      bytes += value.length;
-      if (bytes > MAX_DOWNLOAD_BYTES) throw new Error('Weixin media exceeds the attachment limit');
-      parts.push(value);
-      resetTimer();
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid Weixin CDN URL`);
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error(`Blocked Weixin CDN URL: only https is allowed (got ${parsed.protocol})`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error(`Blocked Weixin CDN URL: credentials in URL are not allowed`);
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host) {
+    throw new Error(`Blocked Weixin CDN URL: missing hostname`);
+  }
+  if (cdnBaseUrl) {
+    try {
+      const base = new URL(cdnBaseUrl);
+      if (base.protocol === "https:" && base.hostname.toLowerCase() === host) {
+        return;
+      }
+    } catch {
+      // Ignore invalid cdnBaseUrl; fall back to standard Tencent CDN allowlist.
     }
-  } finally {
-    if (timer) clearTimeout(timer);
-    timeout.abort();
-    if (reader) await reader.cancel().catch(() => {});
+  }
+  const allowed = ALLOWED_WEIXIN_CDN_SUFFIXES.some(
+    (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+  );
+  if (!allowed) {
+    throw new Error(`Blocked Weixin CDN URL: hostname "${host}" is not an allowed Tencent CDN domain`);
+  }
+}
+
+async function fetchCdnBytes(
+  url: string,
+  cdnBaseUrl: string,
+  label: string,
+  parent?: AbortSignal,
+): Promise<Buffer> {
+  assertAllowedWeixinCdnUrl(url, cdnBaseUrl);
+  try {
+    const fetched = await fetchPublicResponse(url, undefined, parent, MAX_DOWNLOAD_BYTES);
+    assertAllowedWeixinCdnUrl(fetched.url, cdnBaseUrl);
+    return fetched.buffer;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`${label}: CDN download failed (${detail})`, { cause: err });
   }
 }
 
@@ -83,7 +112,7 @@ export async function downloadAndDecryptBuffer(
   } else {
     throw new Error(`${label}: fullUrl is required (CDN URL fallback is disabled)`);
   }
-  const encrypted = await fetchCdnBytes(url, label, signal);
+  const encrypted = await fetchCdnBytes(url, cdnBaseUrl, label, signal);
   logger.debug(`${label}: downloaded ${encrypted.byteLength} bytes, decrypting`);
   const decrypted = decryptAesEcb(encrypted, key);
   logger.debug(`${label}: decrypted ${decrypted.length} bytes`);
@@ -108,5 +137,5 @@ export async function downloadPlainCdnBuffer(
   } else {
     throw new Error(`${label}: fullUrl is required (CDN URL fallback is disabled)`);
   }
-  return fetchCdnBytes(url, label, signal);
+  return fetchCdnBytes(url, cdnBaseUrl, label, signal);
 }

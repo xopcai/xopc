@@ -3,7 +3,9 @@
  * Used by model-registry.ts for apiKey and headers resolution.
  */
 
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
+
+import { isCloudCellMode } from '../infra/cloud-cell-mode.js';
 
 // Cache configuration
 const MAX_CACHE_SIZE = 100;
@@ -29,6 +31,7 @@ const ALLOWED_COMMANDS = [
 
 // Dangerous characters/patterns that should never be allowed
 const DANGEROUS_PATTERNS = [
+	/[\r\n\0]/, // Newlines / null bytes
 	/[;&|]/, // Command chaining
 	/>/, // Output redirection
 	/</, // Input redirection
@@ -38,6 +41,55 @@ const DANGEROUS_PATTERNS = [
 	/\*\*?/, // Glob expansion
 	/\.\./, // Path traversal
 ];
+
+/**
+ * Parse a simple command string into argv tokens without invoking a shell.
+ * Supports single and double quotes; rejects unterminated quotes.
+ */
+function parseCommandArgv(command: string): { argv?: string[]; error?: string } {
+	const argv: string[] = [];
+	let current = '';
+	let quote: '"' | "'" | null = null;
+	let inToken = false;
+
+	for (let i = 0; i < command.length; i++) {
+		const ch = command[i]!;
+		if (quote) {
+			if (ch === quote) {
+				quote = null;
+			} else {
+				current += ch;
+			}
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			quote = ch;
+			inToken = true;
+			continue;
+		}
+		if (/\s/.test(ch)) {
+			if (inToken) {
+				argv.push(current);
+				current = '';
+				inToken = false;
+			}
+			continue;
+		}
+		current += ch;
+		inToken = true;
+	}
+
+	if (quote) {
+		return { error: 'Command contains an unterminated quote' };
+	}
+	if (inToken) {
+		argv.push(current);
+	}
+	if (argv.length === 0) {
+		return { error: 'Command is empty' };
+	}
+	return { argv };
+}
 
 /**
  * Clean expired cache entries and enforce size limit (LRU eviction)
@@ -67,7 +119,11 @@ function maintainCache(): void {
 /**
  * Validate if a command is safe to execute
  */
-function isSafeCommand(command: string): { safe: boolean; error?: string } {
+function isSafeCommand(command: string): { safe: boolean; argv?: string[]; error?: string } {
+	if (isCloudCellMode()) {
+		return { safe: false, error: 'Shell command resolution is disabled in XOPC Cloud' };
+	}
+
 	// Check for dangerous patterns
 	for (const pattern of DANGEROUS_PATTERNS) {
 		if (pattern.test(command)) {
@@ -75,8 +131,12 @@ function isSafeCommand(command: string): { safe: boolean; error?: string } {
 		}
 	}
 
-	// Extract the base command (first word before any arguments)
-	const baseCommand = command.trim().split(/\s+/)[0];
+	const parsed = parseCommandArgv(command.trim());
+	if (!parsed.argv) {
+		return { safe: false, error: parsed.error ?? 'Invalid command' };
+	}
+
+	const baseCommand = parsed.argv[0]!;
 
 	// Check if base command is in allowed list
 	if (!ALLOWED_COMMANDS.includes(baseCommand)) {
@@ -86,7 +146,7 @@ function isSafeCommand(command: string): { safe: boolean; error?: string } {
 		};
 	}
 
-	return { safe: true };
+	return { safe: true, argv: parsed.argv };
 }
 
 /**
@@ -128,17 +188,19 @@ function executeCommand(commandConfig: string): string | undefined {
 
 	// Security check
 	const safety = isSafeCommand(command);
-	if (!safety.safe) {
+	if (!safety.safe || !safety.argv) {
 		console.error(`[Security] Blocked unsafe command: ${safety.error}`);
 		return undefined;
 	}
 
+	const [binary, ...args] = safety.argv;
 	let result: string | undefined;
 	try {
-		const output = execSync(command, {
+		const output = execFileSync(binary!, args, {
 			encoding: 'utf-8',
 			timeout: 10000,
 			stdio: ['ignore', 'pipe', 'ignore'],
+			shell: false,
 		});
 		result = output.trim() || undefined;
 	} catch (err) {
@@ -190,9 +252,12 @@ export function getCacheStats(): { size: number; maxSize: number; ttlMs: number 
  * Test API key resolution without caching (for UI testing)
  * SECURITY: This function validates commands against a whitelist
  */
-export function testApiKeyResolution(value: string): {
+export function testApiKeyResolution(
+	value: string,
+	options?: { allowedEnvVars?: ReadonlySet<string> },
+): {
 	type: 'literal' | 'env' | 'command';
-	resolved?: string;
+	configured: boolean;
 	error?: string;
 } {
 	if (value.startsWith('!')) {
@@ -200,48 +265,62 @@ export function testApiKeyResolution(value: string): {
 
 		// Security validation
 		const safety = isSafeCommand(command);
-		if (!safety.safe) {
+		if (!safety.safe || !safety.argv) {
 			return {
 				type: 'command',
+				configured: false,
 				error: `Security: ${safety.error}`,
 			};
 		}
 
+		const [binary, ...args] = safety.argv;
 		try {
-			const output = execSync(command, {
+			const output = execFileSync(binary!, args, {
 				encoding: 'utf-8',
 				timeout: 10000,
 				stdio: ['ignore', 'pipe', 'ignore'],
+				shell: false,
 			});
+			const resolved = output.trim();
 			return {
 				type: 'command',
-				resolved: output.trim() || undefined,
+				configured: resolved.length > 0,
+				...(resolved.length === 0 ? { error: 'Command produced empty output' } : {}),
 			};
 		} catch (err) {
 			return {
 				type: 'command',
+				configured: false,
 				error: err instanceof Error ? err.message : 'Command failed',
 			};
 		}
 	}
 
 	if (/^[A-Z][A-Z0-9_]*$/.test(value)) {
-		const envValue = process.env[value];
-		if (envValue !== undefined) {
+		if (options?.allowedEnvVars && !options.allowedEnvVars.has(value)) {
 			return {
 				type: 'env',
-				resolved: envValue,
+				configured: false,
+				error: `Environment variable ${value} is not an allowed provider API key variable`,
+			};
+		}
+		const envValue = process.env[value]?.trim();
+		if (envValue) {
+			return {
+				type: 'env',
+				configured: true,
 			};
 		}
 		return {
 			type: 'env',
+			configured: false,
 			error: `Environment variable ${value} is not set`,
 		};
 	}
 
 	return {
 		type: 'literal',
-		resolved: value,
+		configured: value.trim().length > 0,
 	};
 }
 

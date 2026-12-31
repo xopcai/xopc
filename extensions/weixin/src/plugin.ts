@@ -259,7 +259,7 @@ export class WeixinChannelPlugin implements ChannelPlugin<ResolvedWeixinAccount>
 
   security = {
     resolveDmPolicy: ({ account }: { account: ResolvedWeixinAccount }) =>
-      resolveDmPolicy(account.dmPolicy, 'open'),
+      resolveDmPolicy(account.dmPolicy, 'pairing'),
     checkAccess: (ctx: ChannelSecurityContext, account: ResolvedWeixinAccount, _cfg: Config) => {
       const allowFrom = [...(account.allowFrom ?? []), ...readFrameworkAllowFromList(account.accountId)];
       return evaluateAccess({
@@ -272,7 +272,7 @@ export class WeixinChannelPlugin implements ChannelPlugin<ResolvedWeixinAccount>
           isGroup: false,
           isDm: true,
         },
-        dmPolicy: account.dmPolicy,
+        dmPolicy: resolveDmPolicy(account.dmPolicy, 'pairing'),
         allowFrom,
       });
     },

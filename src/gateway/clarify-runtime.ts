@@ -1,6 +1,22 @@
+export interface ClarificationChannelContext {
+  channel: string;
+  chatId: string;
+  accountId?: string;
+}
+
 export type ClarificationChannelRuntime = {
-  answerChoice(requestId: string, choiceIndex: number, idempotencyKey: string): boolean;
-  answerDecision(requestId: string, decision: 'approve' | 'deny', idempotencyKey: string): boolean;
+  answerChoice(
+    requestId: string,
+    choiceIndex: number,
+    idempotencyKey: string,
+    channelContext?: ClarificationChannelContext,
+  ): boolean;
+  answerDecision(
+    requestId: string,
+    decision: 'approve' | 'deny',
+    idempotencyKey: string,
+    channelContext?: ClarificationChannelContext,
+  ): boolean;
   answerText(conversationId: string, text: string, idempotencyKey: string): boolean;
 };
 
@@ -28,8 +44,11 @@ export function answerClarificationChoiceFromChannel(
   requestId: string,
   choiceIndex: number,
   idempotencyKey: string,
+  channelContext?: ClarificationChannelContext,
 ): boolean {
-  return getState().runtime?.answerChoice(requestId, choiceIndex, idempotencyKey) ?? false;
+  return channelContext
+    ? (getState().runtime?.answerChoice(requestId, choiceIndex, idempotencyKey, channelContext) ?? false)
+    : (getState().runtime?.answerChoice(requestId, choiceIndex, idempotencyKey) ?? false);
 }
 
 export function answerClarificationTextFromChannel(
@@ -40,6 +59,13 @@ export function answerClarificationTextFromChannel(
   return getState().runtime?.answerText(conversationId, text, idempotencyKey) ?? false;
 }
 
-export function answerClarificationDecisionFromChannel(requestId: string, decision: 'approve' | 'deny', idempotencyKey: string): boolean {
-  return getState().runtime?.answerDecision(requestId, decision, idempotencyKey) ?? false;
+export function answerClarificationDecisionFromChannel(
+  requestId: string,
+  decision: 'approve' | 'deny',
+  idempotencyKey: string,
+  channelContext?: ClarificationChannelContext,
+): boolean {
+  return channelContext
+    ? (getState().runtime?.answerDecision(requestId, decision, idempotencyKey, channelContext) ?? false)
+    : (getState().runtime?.answerDecision(requestId, decision, idempotencyKey) ?? false);
 }

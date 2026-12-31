@@ -59,7 +59,7 @@ function buildTelegramConfig(config: Config, input: Record<string, unknown>, acc
   const defaults: Record<string, unknown> = {
     ...previousDefaults,
     dmPolicy: previousDefaults.dmPolicy ?? 'pairing',
-    groupPolicy: previousDefaults.groupPolicy ?? 'open',
+    groupPolicy: previousDefaults.groupPolicy ?? 'allowlist',
     replyToMode: previousDefaults.replyToMode ?? 'off',
     historyLimit: previousDefaults.historyLimit ?? 50,
     textChunkLimit: previousDefaults.textChunkLimit ?? 4000,

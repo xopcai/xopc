@@ -36,6 +36,15 @@ describe('redact', () => {
     expect(out).not.toContain('12345678901234567890123456789012');
   });
 
+  it('redacts Telegram bot tokens including /file/bot<token>/ URLs', () => {
+    const token = '123456789:AAH1234567890abcdefghijklmnopqrstuvwxyz';
+    const url = `https://api.telegram.org/file/bot${token}/photos/file_1.jpg`;
+    const out = redactSensitiveInfo(url);
+    expect(out).not.toContain(token);
+    expect(out).toContain('…');
+    expect(redactSensitiveOutput(url)).toBe('https://api.telegram.org/file/bot[REDACTED]/photos/file_1.jpg');
+  });
+
   it('redacts request proofs in header text and structured logs', () => {
     const proof = '1700000000000.' + 'a'.repeat(32) + '.' + 'b'.repeat(64) + '.' + 'c'.repeat(86);
     expect(redactSensitiveInfo('X-Xopc-Proof: ' + proof)).not.toContain(proof);

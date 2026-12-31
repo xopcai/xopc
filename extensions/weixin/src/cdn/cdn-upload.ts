@@ -1,10 +1,12 @@
 import { encryptAesEcb } from "./aes-ecb.js";
 import { buildCdnUploadUrl } from "./cdn-url.js";
+import { assertAllowedWeixinCdnUrl } from "./pic-decrypt.js";
 import { logger } from "../util/logger.js";
 import { redactUrl } from "../util/redact.js";
 
 /** Maximum retry attempts for CDN upload. */
 const UPLOAD_MAX_RETRIES = 3;
+const UPLOAD_TIMEOUT_MS = 30_000;
 
 /**
  * Upload one buffer to the Weixin CDN with AES-128-ECB encryption.
@@ -32,6 +34,7 @@ export async function uploadBufferToCdn(params: {
   } else {
     throw new Error(`${label}: CDN upload URL missing (need upload_full_url or upload_param)`);
   }
+  assertAllowedWeixinCdnUrl(cdnUrl, cdnBaseUrl);
   logger.debug(`${label}: CDN POST url=${redactUrl(cdnUrl)} ciphertextSize=${ciphertext.length}`);
 
   let downloadParam: string | undefined;
@@ -41,6 +44,8 @@ export async function uploadBufferToCdn(params: {
     try {
       const res = await fetch(cdnUrl, {
         method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
         headers: { "Content-Type": "application/octet-stream" },
         body: new Uint8Array(ciphertext),
       });

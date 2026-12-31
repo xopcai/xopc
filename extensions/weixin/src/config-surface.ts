@@ -6,7 +6,7 @@ export const weixinConfigSurface: ChannelConfigSurfaceAdapter = {
     const weixin = cfg.channels?.weixin as Record<string, unknown> | undefined;
     return {
       enabled: weixin?.enabled ?? false,
-      dmPolicy: weixin?.dmPolicy || 'open',
+      dmPolicy: weixin?.dmPolicy || 'pairing',
       allowFrom: weixin?.allowFrom || [],
       debug: weixin?.debug ?? false,
       streamMode: weixin?.streamMode ?? 'partial',
