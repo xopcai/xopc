@@ -42,6 +42,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -151,7 +152,8 @@ internal fun XopcFloatingMenuPopup(
               role = Role.Button,
               onClick = onDismiss,
             )
-            .semantics { contentDescription = dismissLabel },
+            .semantics { contentDescription = dismissLabel }
+            .testTag("xopc-floating-menu-scrim"),
         )
       }
 
@@ -195,12 +197,21 @@ internal fun XopcFloatingMenuPopup(
           }
         },
       ) { measurables, constraints ->
+        // AnimatedVisibility removes its LayoutNode once the exit transition finishes
+        // inside Popup's subcomposition before the outer popup unmounts.
+        val menuMeasurable = measurables.firstOrNull()
+          ?: return@Layout layout(constraints.maxWidth, constraints.maxHeight) {}
+
         val gapPx = 8.dp.roundToPx()
         val marginX = 12.dp.roundToPx()
         val topSafe = topInsetPx + 8.dp.roundToPx()
         val bottomLimit = (constraints.maxHeight - bottomInsetPx - bottomClearance.roundToPx())
           .coerceAtLeast(topSafe + 120.dp.roundToPx())
-        val resolvedWidth = minOf(menuWidth.roundToPx(), (constraints.maxWidth - marginX * 2).coerceAtLeast(180.dp.roundToPx()))
+        val minWidthCap = minOf(180.dp.roundToPx(), constraints.maxWidth)
+        val resolvedWidth = minOf(
+          menuWidth.roundToPx(),
+          (constraints.maxWidth - marginX * 2).coerceAtLeast(minWidthCap),
+        ).coerceIn(0, constraints.maxWidth)
         val fullVerticalBudget = (bottomLimit - topSafe).coerceAtLeast(120.dp.roundToPx())
 
         val anchorLeft = anchorBoundsInRoot.left - popupRootBounds.left
@@ -211,12 +222,12 @@ internal fun XopcFloatingMenuPopup(
 
         val spaceBelow = if (hasAnchor) (bottomLimit - (anchorBottom.roundToInt() + gapPx)).coerceAtLeast(0) else fullVerticalBudget
         val spaceAbove = if (hasAnchor) (anchorTop.roundToInt() - gapPx - topSafe).coerceAtLeast(0) else 0
-        val naturalHeight = measurables[0].maxIntrinsicHeight(resolvedWidth).takeIf { it > 0 } ?: 220.dp.roundToPx()
+        val naturalHeight = menuMeasurable.maxIntrinsicHeight(resolvedWidth).takeIf { it > 0 } ?: 220.dp.roundToPx()
         val placeBelow = !hasAnchor || spaceBelow >= naturalHeight || spaceBelow >= spaceAbove
         val sideSpace = if (placeBelow) spaceBelow else spaceAbove
         val maxMenuHeight = if (sideSpace >= 120.dp.roundToPx()) sideSpace else fullVerticalBudget
 
-        val placeable = measurables[0].measure(
+        val placeable = menuMeasurable.measure(
           Constraints(
             minWidth = resolvedWidth,
             maxWidth = resolvedWidth,

@@ -505,6 +505,16 @@ class UiArchitectureGuardTest {
     assertTrue(floatingMenu.contains("internal fun XopcDropdownMenu("))
     assertTrue(floatingMenu.contains("internal fun XopcFloatingMenuPopup("))
     assertTrue(floatingMenu.contains("internal fun XopcMenuDangerSeparator("))
+    assertTrue(
+      "XopcFloatingMenu.kt must not directly index measurables[...] because AnimatedVisibility removes children after exit",
+      !Regex("""measurables\[\d+]""").containsMatchIn(floatingMenu),
+    )
+
+    val chatSidebar = File(uiMainDir(), "ChatSidebar.kt").readText()
+    assertTrue(
+      "ChatSidebar.kt must not directly index measurables[...] because AnimatedVisibility removes children after exit",
+      !Regex("""measurables\[\d+]""").containsMatchIn(chatSidebar),
+    )
   }
 
   @Test

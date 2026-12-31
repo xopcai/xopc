@@ -61,6 +61,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -1682,7 +1683,8 @@ private fun SidebarConversationSpotlightOverlay(
             role = Role.Button,
             onClick = onDismiss,
           )
-          .semantics { contentDescription = dismissLabel },
+          .semantics { contentDescription = dismissLabel }
+          .testTag("chat-sidebar-conversation-menu-scrim"),
       )
     }
 
@@ -1697,6 +1699,7 @@ private fun SidebarConversationSpotlightOverlay(
         // Child 0: Spotlight lifted conversation row replica
         AnimatedVisibility(
           visibleState = visible,
+          modifier = Modifier.layoutId("spotlight"),
           enter = fadeIn(tween(enterMs, easing = XopcMotionTokens.StandardEasing)) +
             scaleIn(
               tween(enterMs, easing = XopcMotionTokens.StandardEasing),
@@ -1742,6 +1745,7 @@ private fun SidebarConversationSpotlightOverlay(
         // Child 1: Elevated grouped context menu card
         AnimatedVisibility(
           visibleState = visible,
+          modifier = Modifier.layoutId("menu"),
           enter = fadeIn(tween(enterMs, easing = XopcMotionTokens.StandardEasing)) +
             scaleIn(
               tween(enterMs, easing = XopcMotionTokens.StandardEasing),
@@ -1806,25 +1810,38 @@ private fun SidebarConversationSpotlightOverlay(
         }
       },
     ) { measurables, constraints ->
+      // AnimatedVisibility removes its LayoutNode once the exit transition finishes,
+      // before LaunchedEffect unmounts this overlay; avoid indexing into an empty list.
+      val spotlightMeasurable = measurables.firstOrNull { it.layoutId == "spotlight" }
+      val menuMeasurable = measurables.firstOrNull { it.layoutId == "menu" }
+      if (spotlightMeasurable == null && menuMeasurable == null) {
+        return@Layout layout(constraints.maxWidth, constraints.maxHeight) {}
+      }
+
       val gapPx = 8.dp.roundToPx()
       val marginX = 12.dp.roundToPx()
       val topSafe = topInsetPx + 8.dp.roundToPx()
       val bottomLimit = (constraints.maxHeight - bottomInsetPx - 64.dp.roundToPx()).coerceAtLeast(topSafe + 120.dp.roundToPx())
-      val hostWidth = drawerWidthPx.roundToInt().coerceIn(marginX * 2 + 180.dp.roundToPx(), constraints.maxWidth)
-      val menuWidthPx = minOf(240.dp.roundToPx(), (hostWidth - marginX * 2).coerceAtLeast(180.dp.roundToPx()))
+      val minHostWidth = minOf(marginX * 2 + 180.dp.roundToPx(), constraints.maxWidth)
+      val hostWidth = drawerWidthPx.roundToInt().coerceIn(minHostWidth, constraints.maxWidth)
+      val minMenuWidth = minOf(180.dp.roundToPx(), constraints.maxWidth)
+      val menuWidthPx = minOf(240.dp.roundToPx(), (hostWidth - marginX * 2).coerceAtLeast(minMenuWidth))
+        .coerceIn(0, constraints.maxWidth)
 
-      val spotlightPlaceable = measurables[0].measure(
+      val spotlightWidthConstraint = rowWidth.roundToInt().coerceIn(0, constraints.maxWidth)
+      val spotlightPlaceable = spotlightMeasurable?.measure(
         Constraints(
-          minWidth = rowWidth.roundToInt().coerceIn(0, constraints.maxWidth),
-          maxWidth = rowWidth.roundToInt().coerceIn(0, constraints.maxWidth),
+          minWidth = spotlightWidthConstraint,
+          maxWidth = spotlightWidthConstraint,
           minHeight = 0,
           maxHeight = constraints.maxHeight,
         ),
       )
 
-      val spotlightH = maxOf(spotlightPlaceable.height, rowHeight.roundToInt())
+      val spotlightW = spotlightPlaceable?.width ?: spotlightWidthConstraint
+      val spotlightH = maxOf(spotlightPlaceable?.height ?: 0, rowHeight.roundToInt())
       val clampedRowY = rowTop.roundToInt().coerceIn(topSafe, (bottomLimit - spotlightH).coerceAtLeast(topSafe))
-      val clampedRowX = rowLeft.roundToInt().coerceIn(0, (constraints.maxWidth - spotlightPlaceable.width).coerceAtLeast(0))
+      val clampedRowX = rowLeft.roundToInt().coerceIn(0, (constraints.maxWidth - spotlightW).coerceAtLeast(0))
 
       val spaceBelow = (bottomLimit - (clampedRowY + spotlightH + gapPx)).coerceAtLeast(0)
       val spaceAbove = ((clampedRowY - gapPx) - topSafe).coerceAtLeast(0)
@@ -1836,12 +1853,12 @@ private fun SidebarConversationSpotlightOverlay(
         canMarkRead -> 314.dp.roundToPx()
         else -> 266.dp.roundToPx()
       }
-      val naturalMenuHeight = measurables[1].maxIntrinsicHeight(menuWidthPx).takeIf { it > 0 } ?: estimatedMenuHeightPx
+      val naturalMenuHeight = menuMeasurable?.maxIntrinsicHeight(menuWidthPx)?.takeIf { it > 0 } ?: estimatedMenuHeightPx
       val placeBelow = spaceBelow >= naturalMenuHeight || spaceBelow >= spaceAbove
       val chosenSideSpace = if (placeBelow) spaceBelow else spaceAbove
       val maxMenuHeight = if (chosenSideSpace >= 120.dp.roundToPx()) chosenSideSpace else minOf(preferredSideSpace, fullVerticalBudget)
 
-      val menuPlaceable = measurables[1].measure(
+      val menuPlaceable = menuMeasurable?.measure(
         Constraints(
           minWidth = menuWidthPx,
           maxWidth = menuWidthPx,
@@ -1850,20 +1867,21 @@ private fun SidebarConversationSpotlightOverlay(
         ),
       )
 
-      val belowY = clampedRowY + spotlightH + gapPx
-      val aboveY = clampedRowY - gapPx - menuPlaceable.height
-      val maxMenuY = (bottomLimit - menuPlaceable.height).coerceAtLeast(topSafe)
-      val menuY = if (placeBelow) {
-        belowY.coerceIn(topSafe, maxMenuY)
-      } else {
-        aboveY.coerceIn(topSafe, maxMenuY)
-      }
-      val maxMenuX = (hostWidth - menuPlaceable.width - marginX).coerceAtLeast(marginX)
-      val menuX = clampedRowX.coerceIn(marginX, maxMenuX)
-
       layout(constraints.maxWidth, constraints.maxHeight) {
-        spotlightPlaceable.place(clampedRowX, clampedRowY)
-        menuPlaceable.place(menuX, menuY)
+        spotlightPlaceable?.place(clampedRowX, clampedRowY)
+        if (menuPlaceable != null) {
+          val belowY = clampedRowY + spotlightH + gapPx
+          val aboveY = clampedRowY - gapPx - menuPlaceable.height
+          val maxMenuY = (bottomLimit - menuPlaceable.height).coerceAtLeast(topSafe)
+          val menuY = if (placeBelow) {
+            belowY.coerceIn(topSafe, maxMenuY)
+          } else {
+            aboveY.coerceIn(topSafe, maxMenuY)
+          }
+          val maxMenuX = (hostWidth - menuPlaceable.width - marginX).coerceAtLeast(marginX)
+          val menuX = clampedRowX.coerceIn(marginX, maxMenuX)
+          menuPlaceable.place(menuX, menuY)
+        }
       }
     }
   }
