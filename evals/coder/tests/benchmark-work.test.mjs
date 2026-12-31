@@ -1,6 +1,8 @@
 import {execFileSync,execFile} from 'node:child_process';import {promisify} from 'node:util';import {cpSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {fileURLToPath} from 'node:url';
 import {expect,it} from 'vitest';import {EvalRunner,loadSuite} from '@agent-evals/runner';import {EvalStore,ArtifactStore} from '@agent-evals/storage';import {TraceEmitter} from '@agent-evals/protocol';import {createRecoveryService} from '../suites/xopc-work-v1/recovery-service.mjs';
 const exec=promisify(execFile),directory=fileURLToPath(new URL('../suites/xopc-work-v1/',import.meta.url));
+// Windows CI needs more time for Git and Node subprocesses across all 36 runs.
+const calibrationTimeoutMs = process.platform === 'win32' ? 300_000 : 120_000;
 it('calibrates six work tasks: reference passes; wrong outcome, missing evidence and extra file fail',async()=>{
  const root=mkdtempSync(join(tmpdir(),'work-calibration-')),saved={...process.env},fixture=JSON.parse(execFileSync(process.execPath,[join(directory,'create-fixture.mjs'),root],{encoding:'utf8'}));
  expect(JSON.parse(execFileSync(process.execPath,[join(directory,'create-fixture.mjs'),root],{encoding:'utf8'})).caseCommits).toEqual(fixture.caseCommits);
@@ -27,4 +29,4 @@ it('calibrates six work tasks: reference passes; wrong outcome, missing evidence
  }};
  const result=await new EvalRunner({store,artifactStore:new ArtifactStore(join(root,'artifacts')),adapters:[adapter]}).runExperiment(suite,{name:'Work v1 synthetic calibration',randomizeVariantOrder:false,variants:['reference','wrong','no-evidence','extra-file','helpful-test','equivalent-report'].map(id=>({id,adapter:adapter.id}))});expect(result.runs).toHaveLength(36);for(let i=0;i<36;i+=6){expect(result.runs[i].status,suite.cases[i/6].id+' '+JSON.stringify(result.runs[i].grades)).toBe('passed');for(const k of [4,5])expect(result.runs[i+k].status,`${suite.cases[i/6].id} valid variant ${k}`).toBe('passed');for(let k=1;k<4;k++)expect(result.runs[i+k].status,`${suite.cases[i/6].id} variant ${k}`).toBe('failed')}
  }finally{store.close();for(const k of Object.keys(process.env))if(!(k in saved))delete process.env[k];Object.assign(process.env,saved);rmSync(root,{recursive:true,force:true})}
-},120000);
+}, calibrationTimeoutMs);
