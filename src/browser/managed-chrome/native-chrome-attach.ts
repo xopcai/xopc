@@ -1,10 +1,10 @@
-import { execFile, spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 
+import { runProcess, spawnProcessWithoutStdio } from '../../process/run-process.js';
 import { createLogger } from '../../utils/logger.js';
 import { loadPlaywrightCoreModule } from '../providers/playwright-doctor.js';
 import {
@@ -339,7 +339,7 @@ const CHROME_ATTACH_TARGET_SPECS: Record<'chrome' | 'edge' | 'brave' | 'chromium
 };
 
 function spawnDetached(command: string, args: readonly string[]): void {
-  const child = spawn(command, [...args], { stdio: 'ignore', detached: true });
+  const child = spawnProcessWithoutStdio(command, args, { detached: true });
   child.on('error', (err) => {
     log.error(
       { err, command, phase: 'open_chrome_internal_page' },
@@ -350,15 +350,16 @@ function spawnDetached(command: string, args: readonly string[]): void {
 }
 
 async function runOsascript(script: string): Promise<{ ok: boolean; error?: string }> {
-  return await new Promise((resolve) => {
-    execFile('osascript', ['-e', script], { timeout: 5_000 }, (err) => {
-      if (err) {
-        resolve({ ok: false, error: err.message });
-        return;
-      }
-      resolve({ ok: true });
-    });
+  const result = await runProcess({
+    program: 'osascript',
+    args: ['-e', script],
+    timeoutMs: 5_000,
   });
+  if (result.exitCode === 0 && !result.timedOut && !result.aborted) {
+    return { ok: true };
+  }
+  const detail = result.stderr.trim() || (result.timedOut ? 'osascript timed out' : `osascript exited with code ${result.exitCode ?? 'null'}`);
+  return { ok: false, error: detail };
 }
 
 function buildMacOpenTabAppleScript(appName: string, url: string): string {

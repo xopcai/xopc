@@ -159,8 +159,17 @@ describe('Orca-inspired P0 enhancements: ref self-healing, blind-spot labeling, 
     await new Promise<void>((r) => server?.close(() => r()));
   });
 
-  async function createSession() {
+  async function createSession(options?: { stubPendingWebAuthn?: boolean }) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    if (options?.stubPendingWebAuthn) {
+      // Keep navigator.credentials.get() pending before BROWSER_RUNTIME_GUARD_INIT_SCRIPT wraps it
+      // so headless Chromium on 127.0.0.1 does not race-reject with SecurityError before delta inspection.
+      await context.addInitScript(() => {
+        if (navigator.credentials) {
+          navigator.credentials.get = () => new Promise(() => {});
+        }
+      });
+    }
     const page = await context.newPage();
       const config = BrowserConfigSchema.parse({
       enabled: true,
@@ -348,13 +357,14 @@ describe('Orca-inspired P0 enhancements: ref self-healing, blind-spot labeling, 
     const tmpDir = mkdtempSync(join(tmpdir(), 'xopc-p0-upload-'));
     const sampleFile = join(tmpDir, 'quarterly-report.txt');
     writeFileSync(sampleFile, 'hello-xopc-upload', 'utf8');
-    const sess = await createSession();
+    const sess = await createSession({ stubPendingWebAuthn: true });
     try {
       // 1. Stray click on upload trigger suppresses OS file picker & reports BlockedFileChooser in [Delta].
       const rBlockedChooser = await sess.engine.run(sess.controller, {
         code: `
           await page.goto(${JSON.stringify(`${baseUrl}/`)}, { waitUntil: 'load' });
           await page.locator('#upload-trigger-btn').click();
+          await page.waitForTimeout(150);
         `,
       });
       expect(rBlockedChooser.ok).toBe(true);

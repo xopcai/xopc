@@ -19,8 +19,16 @@ export function spawnStdioProcess(spec: Pick<ProcessSpec, 'program' | 'args' | '
 }
 
 /** Start a process with no stdio streams for its owner to keep open. */
-export function spawnProcessWithoutStdio(program: string, args: readonly string[]) {
-  return spawn(program, [...args], { stdio: 'ignore', windowsHide: true });
+export function spawnProcessWithoutStdio(
+  program: string,
+  args: readonly string[],
+  options?: { detached?: boolean },
+) {
+  return spawn(program, [...args], {
+    stdio: 'ignore',
+    windowsHide: true,
+    ...(options?.detached !== undefined ? { detached: options.detached } : {}),
+  });
 }
 
 /** Start a process whose owner monitors diagnostics and manages its lifetime. */

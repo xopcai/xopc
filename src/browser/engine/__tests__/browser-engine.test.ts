@@ -332,16 +332,21 @@ describe('BrowserCodeEngine (QuickJS-WASM + Guarded Playwright)', () => {
           await page.goto(${JSON.stringify(`${baseUrl}/login`)});
           const list = await vault.list();
           const filled = await vault.fill(list[0].id);
-          const pwdReadBack = await page.getByLabel('Password').inputValue();
-          return { list, filled, pwdReadBack };
+          let pwdReadBackError = '';
+          try {
+            await page.getByLabel('Password').inputValue();
+          } catch (err) {
+            pwdReadBackError = String(err && err.message ? err.message : err);
+          }
+          return { list, filled, pwdReadBackError };
         `,
       });
       if (!r.ok) throw new Error(r.text);
       expect(r.ok).toBe(true);
       expect(r.value).toMatchObject({
         filled: { filledUsername: true, filledPassword: true },
-        pwdReadBack: '[REDACTED]',
       });
+      expect((r.value as { pwdReadBackError: string }).pwdReadBackError).toContain('FORM_PROTECTED');
       expect(JSON.stringify(r.value)).not.toContain('VaultOnlyPassword#99');
       expect(await sess.page.locator('#user').inputValue()).toBe('vault-alice@example.com');
       expect(await sess.page.locator('#pass').inputValue()).toBe('VaultOnlyPassword#99');

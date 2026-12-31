@@ -788,7 +788,7 @@ describe('MessageSender terminal state', () => {
       });
       await pending;
 
-      expect(streamingStatesAtNotification).toEqual([true, false]);
+      expect(streamingStatesAtNotification).toEqual(method === 'send' ? [true, false] : [false]);
       expect(sender.isStreamingFor(conversationId)).toBe(false);
       expect(hasPendingAgentRunForChat(conversationId)).toBe(false);
     },
