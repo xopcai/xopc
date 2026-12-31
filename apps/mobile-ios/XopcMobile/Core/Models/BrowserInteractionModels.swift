@@ -545,10 +545,7 @@ enum BrowserInputFieldValidator {
             : rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if effective.isEmpty {
-            if !field.required {
-                return .valid
-            }
-            return .invalid(.required, message: "This field is required.")
+            return field.required ? .invalid(.required, message: "This field is required.") : .valid
         }
 
         if rawValue.count > 4096 {
@@ -652,7 +649,7 @@ enum BrowserInteractionClientError: LocalizedError, Equatable, Sendable {
     }
 }
 
-private extension Optional where Wrapped == String {
+private extension String? {
     var isNilOrEmpty: Bool {
         self?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
     }

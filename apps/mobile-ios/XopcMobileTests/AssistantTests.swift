@@ -291,7 +291,14 @@ extension AssistantTests {
             )
         }
         let host = UIHostingController(rootView: view)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = try #require(scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)
+        let previousWindow = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        defer {
+            window.isHidden = true
+            previousWindow?.makeKey()
+        }
         window.rootViewController = host
         window.makeKeyAndVisible()
         host.view.layoutIfNeeded()
@@ -315,7 +322,6 @@ extension AssistantTests {
             let minY = input.convert(input.bounds, to: window).minY
             #expect(minY < 160, "Title input should sit cleanly near the top below the nav bar, got minY=\(minY)")
         }
-        window.isHidden = true
     }
 
     @MainActor

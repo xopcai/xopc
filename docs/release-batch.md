@@ -85,11 +85,11 @@ For the optional Huawei tools cache, set a separate `HARMONY_TOOLS_CACHE_KEY` se
 ## When macOS capacity is constrained
 
 1. Retry a run cancelled before a runner acquired it. Use its existing candidate lane and SHA so successful artifacts remain reusable.
-2. If GitHub has provisioned the organization with `macos-26-xlarge` capacity, set `IOS_RELEASE_MACOS_RUNNER` or `ELECTRON_RELEASE_MACOS_RUNNER` to that label and verify a single candidate lane before using it for a batch. Clear the variable to return to the standard runner. [GitHub larger runners](https://docs.github.com/en/actions/reference/runners/larger-runners)
-3. If the pinned iOS runner repeatedly times out in the queue, check whether `macos-latest` currently provides the workflow's pinned Xcode and iOS SDK on Apple Silicon. Set `IOS_RELEASE_MACOS_RUNNER` to `macos-latest` and run the iOS candidate. Clear the variable to return to `macos-26`.
+2. If the organization has [larger runner capacity](https://docs.github.com/en/actions/reference/runners/larger-runners), set `IOS_RELEASE_MACOS_RUNNER` to `xcode-27-xlarge` for iOS or `ELECTRON_RELEASE_MACOS_RUNNER` to `macos-26-xlarge` for Electron. Verify a single candidate lane before using it for a batch. Clear the variable to return to the standard runner.
+3. Both iOS workflows use the [Xcode 27 image](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md). The default runner is `xcode-27`. Check the pinned Xcode and simulator versions against the image before changing runners.
 4. For HarmonyOS, verify the official Linux SDK and signing flow before moving candidate jobs to Ubuntu. [HarmonyOS CI setup](https://github.com/xopcai/xopc/blob/main/apps/mobile-harmony/docs/ci.md)
 
-Use a local Apple Silicon Mac for independent builds and diagnostics. A local Mac with 15 logical cores and Xcode 26.4.1 completed an unsigned Release archive in 3 minutes 57 seconds using prebuilt native dependencies and fresh Xcode DerivedData. The GitHub build uses Xcode 26.5, and its signed archive and export include work beyond this local measurement.
+Use a local Apple Silicon Mac for independent builds and diagnostics. A local Mac with 15 logical cores and Xcode 26.4.1 completed an unsigned Release archive in 3 minutes 57 seconds using prebuilt native dependencies and fresh Xcode DerivedData. The GitHub build uses Xcode 27.2, and its signed archive and export include work beyond this local measurement.
 
 In an isolated checkout with dependencies installed, `XOPC_IOS_XCFRAMEWORK=device pnpm run mobile:ios:generate` prepares device-only dependencies for an unsigned Release archive. The default local generation still supports Intel and Apple Silicon simulators. A local unsigned archive is a build check and does not qualify as a signed release candidate.
 

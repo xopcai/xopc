@@ -72,25 +72,10 @@ extension AssistantState {
                 await refreshBrowserInteractions(for: conversation, using: gateway)
                 for try await event in gateway.streamBrowserInteractions(conversationID: conversation.id) {
                     delay = 1
-                    switch event.name {
-                    case "realtime.subscribed":
+                    if event.name == "realtime.subscribed" {
                         await refreshBrowserInteractions(for: conversation, using: gateway)
-                    case "browser_input_form":
-                        if let form = event.browserInputForm {
-                            upsertBrowserInputForm(form)
-                            syncBrowserInteractionPolling(for: conversation, using: gateway)
-                        } else {
-                            await refreshBrowserInteractions(for: conversation, using: gateway)
-                        }
-                    case "browser_takeover":
-                        if let takeover = event.browserTakeover {
-                            upsertBrowserTakeover(takeover)
-                            syncBrowserInteractionPolling(for: conversation, using: gateway)
-                        } else {
-                            await refreshBrowserInteractions(for: conversation, using: gateway)
-                        }
-                    default:
-                        break
+                    } else {
+                        await applyBrowserInteraction(event, for: conversation, using: gateway)
                     }
                 }
             } catch is CancellationError { return }
@@ -98,6 +83,27 @@ extension AssistantState {
             do { try await Task.sleep(for: .seconds(delay)) }
             catch { return }
             delay = min(delay * 2, 30)
+        }
+    }
+
+    func applyBrowserInteraction(_ event: RunStreamEvent, for conversation: ConversationSelection, using gateway: any GatewayServing) async {
+        switch event.name {
+        case "browser_input_form":
+            if let form = event.browserInputForm {
+                upsertBrowserInputForm(form)
+                syncBrowserInteractionPolling(for: conversation, using: gateway)
+            } else {
+                await refreshBrowserInteractions(for: conversation, using: gateway)
+            }
+        case "browser_takeover":
+            if let takeover = event.browserTakeover {
+                upsertBrowserTakeover(takeover)
+                syncBrowserInteractionPolling(for: conversation, using: gateway)
+            } else {
+                await refreshBrowserInteractions(for: conversation, using: gateway)
+            }
+        default:
+            break
         }
     }
 }

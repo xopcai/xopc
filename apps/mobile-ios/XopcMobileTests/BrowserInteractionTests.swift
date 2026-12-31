@@ -4,8 +4,8 @@ import Testing
 @testable import XopcMobile
 
 struct BrowserInteractionModelsTests {
-    @Test func decodesConversationInteractionsPayloadAndStartData() throws {
-        let json = """
+    private static var interactionsJSON: String {
+        """
         {
           "inputForms": [
             {
@@ -53,6 +53,10 @@ struct BrowserInteractionModelsTests {
           ]
         }
         """
+    }
+
+    @Test func decodesConversationInteractionsPayloadAndStartData() throws {
+        let json = Self.interactionsJSON
 
         let payload = try JSONDecoder().decode(ConversationBrowserInteractionsPayload.self, from: Data(json.utf8))
         #expect(payload.inputForms.count == 1)
@@ -149,9 +153,11 @@ struct BrowserInteractionModelsTests {
         #expect(BrowserInputFieldValidator.validate(field: choiceField, value: "Window").ok)
         #expect(BrowserInputFieldValidator.validate(field: choiceField, value: "Middle").code == .invalidChoice)
     }
+}
 
-    @Test func decodesRealtimeBrowserInteractionFramesOnSessionTopic() throws {
-        let formFrameJSON = """
+extension BrowserInteractionModelsTests {
+    private static var formFrameJSON: String {
+        """
         {
           "protocolVersion": 2,
           "kind": "realtime.event",
@@ -179,6 +185,10 @@ struct BrowserInteractionModelsTests {
           }
         }
         """
+    }
+
+    @Test func decodesRealtimeBrowserInteractionFramesOnSessionTopic() throws {
+        let formFrameJSON = Self.formFrameJSON
         let formFrame = try JSONDecoder().decode(RealtimeServerFrame.self, from: Data(formFrameJSON.utf8))
         let formEvent = try #require(formFrame.runEvent)
         #expect(formEvent.name == "browser_input_form")
@@ -218,8 +228,8 @@ struct BrowserInteractionModelsTests {
         #expect(tkEvent.browserTakeover?.phase == .controlling)
     }
 
-    @Test func decodesUnifiedThreeTypeVaultItemsPayload() throws {
-        let json = """
+    private static var vaultJSON: String {
+        """
         {
           "logins": [
             {
@@ -273,6 +283,10 @@ struct BrowserInteractionModelsTests {
           }
         }
         """
+    }
+
+    @Test func decodesUnifiedThreeTypeVaultItemsPayload() throws {
+        let json = Self.vaultJSON
 
         let payload = try JSONDecoder().decode(BrowserVaultItemsPayload.self, from: Data(json.utf8))
         #expect(payload.logins.count == 1)

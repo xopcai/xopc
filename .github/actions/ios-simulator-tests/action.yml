@@ -8,11 +8,11 @@ runs:
       run: |
         # Wait for CoreSimulator to register devices before asking Xcode to run tests.
         devices="$(xcrun simctl list devices available --json)"
-        simulator_id="$(jq -r '[.devices["com.apple.CoreSimulator.SimRuntime.iOS-26-5"][]? | select(.name == "iPhone 17 Pro")][0].udid // empty' <<< "$devices")"
+        simulator_id="$(jq -r '[.devices["com.apple.CoreSimulator.SimRuntime.iOS-27-2"][]? | select(.name == "iPhone 17")][0].udid // empty' <<< "$devices")"
         if [[ -z "$simulator_id" ]]; then
           xcrun simctl list runtimes
           xcrun simctl list devices available
-          echo "::error::No available iPhone 17 Pro simulator for iOS 26.5."
+          echo "::error::No available iPhone 17 simulator for iOS 27.2."
           exit 1
         fi
         xcrun simctl bootstatus "$simulator_id" -b

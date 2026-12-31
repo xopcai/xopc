@@ -379,25 +379,24 @@ final class BrowserLiveStore {
         }
     }
 
-    func closeViewer(releaseRemoteControl: Bool = true, markDismissed: Bool = true) {
-        let closingConversation = activeConversationID
-        let closingAssistanceID = closingConversation.flatMap {
-            activeTakeoverAssistanceIDs[$0] ?? statusesByConversation[$0]?.assistanceId
+    private func closePreview(_ closingRequestID: String?) {
+        if let closingRequestID, let configuration, configuration.isUsableForNetwork {
+            Task {
+                try? await GatewayClient(configuration: configuration).sendBrowserPreview([
+                    "type": "close",
+                    "requestId": closingRequestID
+                ])
+            }
         }
-        if markDismissed {
-            markViewerDismissed(conversationID: closingConversation)
-        }
-        let closingRequestID = activeRequestID
-        let shouldRelease = releaseRemoteControl && ownsControlLease
-        let shouldNotifyDismiss = releaseRemoteControl
-            && (ownsControlLease || presentation == .takeover || closingAssistanceID?.isEmpty == false)
+    }
+
+    private func resetViewerState() {
         looksResolved = false
 
         leaseRenewTask?.cancel()
         leaseRenewTask = nil
         controlHeartbeatTask?.cancel()
         controlHeartbeatTask = nil
-        looksResolved = false
         snapshotPollTask?.cancel()
         snapshotPollTask = nil
 
@@ -417,19 +416,27 @@ final class BrowserLiveStore {
         streamPhase = .idle
         presentation = .hidden
         activeConversationID = nil
-        let previousEpoch = controlEpoch
         ownsControlLease = false
         controlEpoch = 0
         inputSequence = 0
+    }
 
-        if let closingRequestID, let configuration, configuration.isUsableForNetwork {
-            Task {
-                try? await GatewayClient(configuration: configuration).sendBrowserPreview([
-                    "type": "close",
-                    "requestId": closingRequestID
-                ])
-            }
+    func closeViewer(releaseRemoteControl: Bool = true, markDismissed: Bool = true) {
+        let closingConversation = activeConversationID
+        let closingAssistanceID = closingConversation.flatMap {
+            activeTakeoverAssistanceIDs[$0] ?? statusesByConversation[$0]?.assistanceId
         }
+        if markDismissed {
+            markViewerDismissed(conversationID: closingConversation)
+        }
+        let closingRequestID = activeRequestID
+        let shouldRelease = releaseRemoteControl && ownsControlLease
+        let shouldNotifyDismiss = releaseRemoteControl
+            && (ownsControlLease || presentation == .takeover || closingAssistanceID?.isEmpty == false)
+        let previousEpoch = controlEpoch
+        resetViewerState()
+
+        closePreview(closingRequestID)
         if shouldRelease, let closingConversation, let configuration, configuration.isUsableForNetwork {
             let client = GatewayClient(configuration: configuration)
             Task {
@@ -614,6 +621,23 @@ final class BrowserLiveStore {
         }
     }
 
+    private func stopHandbackInput() {
+        controlHeartbeatTask?.cancel()
+        controlHeartbeatTask = nil
+        isKeyboardForcedOpen = false
+        isSliderDragMode = false
+        remoteFocus = nil
+    }
+
+    private func completeTakeover(_ assistanceID: String?, conversationId: String, client: GatewayClient) async {
+        guard let assistanceID, !assistanceID.isEmpty else { return }
+        _ = try? await client.completeBrowserTakeover(
+            assistanceID: assistanceID,
+            conversationID: conversationId,
+            clientID: clientID
+        )
+    }
+
     func handbackFromNeedsUser(for conversationId: String) async {
         guard !conversationId.isEmpty,
               let configuration, configuration.isUsableForNetwork,
@@ -630,11 +654,7 @@ final class BrowserLiveStore {
         errorMessage = nil
         let isActiveConversation = activeConversationID == conversationId
         if isActiveConversation {
-            controlHeartbeatTask?.cancel()
-            controlHeartbeatTask = nil
-            isKeyboardForcedOpen = false
-            isSliderDragMode = false
-            remoteFocus = nil
+            stopHandbackInput()
         }
         defer { isBusy = false }
 
@@ -644,13 +664,7 @@ final class BrowserLiveStore {
             if target.mode == .extension {
                 try await client.handbackExtension(conversationId: conversationId)
                 activeTakeoverAssistanceIDs.removeValue(forKey: conversationId)
-                if let assistanceID, !assistanceID.isEmpty {
-                    _ = try? await client.completeBrowserTakeover(
-                        assistanceID: assistanceID,
-                        conversationID: conversationId,
-                        clientID: clientID
-                    )
-                }
+                await completeTakeover(assistanceID, conversationId: conversationId, client: client)
                 await refreshStatus(for: conversationId)
             } else {
                 let snapshot = try await client.handbackManagedBrowser(
@@ -665,13 +679,7 @@ final class BrowserLiveStore {
                 }
                 activeTakeoverAssistanceIDs.removeValue(forKey: conversationId)
                 applyAuthoritativeStatus(snapshot, for: conversationId)
-                if let assistanceID, !assistanceID.isEmpty {
-                    _ = try? await client.completeBrowserTakeover(
-                        assistanceID: assistanceID,
-                        conversationID: conversationId,
-                        clientID: clientID
-                    )
-                }
+                await completeTakeover(assistanceID, conversationId: conversationId, client: client)
                 if isActiveConversation {
                     if snapshot.available {
                         presentation = .miniPiP
@@ -1369,7 +1377,7 @@ final class BrowserLiveStore {
 
         if let assistanceID = status.assistanceId, !assistanceID.isEmpty {
             activeTakeoverAssistanceIDs[conversationID] = assistanceID
-        } else if status.assistanceId == nil && status.resolvedStatus != .needsUser {
+        } else if status.assistanceId == nil, status.resolvedStatus != .needsUser {
             activeTakeoverAssistanceIDs.removeValue(forKey: conversationID)
         }
         if activeConversationID == conversationID {
@@ -1420,7 +1428,7 @@ final class BrowserLiveStore {
 
         if let assistanceID = status.assistanceId, !assistanceID.isEmpty {
             activeTakeoverAssistanceIDs[conversationID] = assistanceID
-        } else if status.assistanceId == nil && status.resolvedStatus != .needsUser {
+        } else if status.assistanceId == nil, status.resolvedStatus != .needsUser {
             activeTakeoverAssistanceIDs.removeValue(forKey: conversationID)
         }
         // Gateway broadcasts `browser.live.updated` neutrally (without actorKey), so preserve our

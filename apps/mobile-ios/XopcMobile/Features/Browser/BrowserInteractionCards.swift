@@ -18,8 +18,8 @@ private enum BrowserInputCardSheet: Identifiable {
     }
 }
 
-/// Interactive chat card for `browser_request_input` supporting terminal pills,
-/// compact direct-form pills, and inline Vault selection / multi-page personal info cards.
+// Interactive chat card for `browser_request_input` supporting terminal pills,
+// compact direct-form pills, and inline Vault selection / multi-page personal info cards.
 // swiftlint:disable:next type_body_length
 struct BrowserInputCard: View {
     @Environment(\.mobileTheme) private var mobileTheme
@@ -728,32 +728,36 @@ struct BrowserInputCard: View {
                 .buttonStyle(.plain)
                 .disabled(!canAdvance)
             } else {
-                Button {
-                    Task { await submitSelections() }
-                } label: {
-                    HStack(spacing: 5) {
-                        if submittingID == "selections" {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .tint(mobileTheme.onAction)
-                        }
-                        Text(AppLocalization.string("提交并填入", locale: locale))
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(mobileTheme.onAction)
-                    .padding(.horizontal, 14)
-                    .frame(height: 30)
-                    .background(
-                        mobileTheme.action.opacity(!canSubmitSelections || submittingID != nil ? 0.45 : 1),
-                        in: Capsule()
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSubmitSelections || submittingID != nil || !form.isInit)
-                .accessibilityIdentifier("browser-input-submit-selections-\(form.formId)")
+                submitSelectionsButton
             }
         }
         .padding(.top, 2)
+    }
+
+    private var submitSelectionsButton: some View {
+        Button {
+            Task { await submitSelections() }
+        } label: {
+            HStack(spacing: 5) {
+                if submittingID == "selections" {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(mobileTheme.onAction)
+                }
+                Text(AppLocalization.string("提交并填入", locale: locale))
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(mobileTheme.onAction)
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .background(
+                mobileTheme.action.opacity(!canSubmitSelections || submittingID != nil ? 0.45 : 1),
+                in: Capsule()
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!canSubmitSelections || submittingID != nil || !form.isInit)
+        .accessibilityIdentifier("browser-input-submit-selections-\(form.formId)")
     }
 
     // MARK: - Actions
@@ -777,7 +781,7 @@ struct BrowserInputCard: View {
             }
         } catch let error as BrowserInteractionClientError
             where error.statusCode == 409 || error.statusCode == 410
-                || error.code == "FORM_EXPIRED" || error.code == "FORM_CLOSED" || error.code == "FORM_STALE"
+            || error.code == "FORM_EXPIRED" || error.code == "FORM_CLOSED" || error.code == "FORM_STALE"
         {
             await state.refreshBrowserInteractions(for: conversation, using: client)
         } catch is CancellationError {
@@ -1216,10 +1220,7 @@ private extension BrowserInputFormSheet {
         }
     }
 
-    func submit() async {
-        guard !submitting else { return }
-        formError = nil
-
+    private func validatedValues() -> [String: String]? {
         var nextErrors: [String: String] = [:]
         var submittedValues: [String: String] = [:]
         for field in visibleFields {
@@ -1234,9 +1235,16 @@ private extension BrowserInputFormSheet {
         }
         if !nextErrors.isEmpty {
             fieldErrors = nextErrors
-            return
+            return nil
         }
+        return submittedValues
+    }
 
+    func submit() async {
+        guard !submitting else { return }
+        formError = nil
+
+        guard let submittedValues = validatedValues() else { return }
         submitting = true
         defer { submitting = false }
 

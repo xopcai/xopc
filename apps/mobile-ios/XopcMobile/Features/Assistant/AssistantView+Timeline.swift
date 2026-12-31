@@ -436,8 +436,7 @@ extension AssistantView {
             timelineMessageRow(
                 message,
                 media: cards[message.id] ?? [],
-                browserForms: anchoredInteractions.formsByMessage[message.scrollID] ?? [],
-                browserTakeovers: anchoredInteractions.takeoversByMessage[message.scrollID] ?? [],
+                interactions: anchoredInteractions,
                 separator: separator,
                 layout: layout
             )
@@ -597,20 +596,23 @@ extension AssistantView {
         let scroller: ScrollViewProxy
     }
 
-    func timelineMessageRow(_ message: TimelineMessage, media: [GeneratedMediaCard],
-                            browserForms: [BrowserInputFormView],
-                            browserTakeovers: [BrowserTakeoverView],
-                            separator: (label: String, topPadding: CGFloat)?,
-                            layout: TimelineLayout) -> some View
+    private func timelineMessageRow(_ message: TimelineMessage, media: [GeneratedMediaCard],
+                                    interactions: AnchoredBrowserInteractions,
+                                    separator: (label: String, topPadding: CGFloat)?,
+                                    layout: TimelineLayout) -> some View
     {
         let readingScope = layout.readingScope
+        let headerClearance = layout.headerClearance
         return VStack(spacing: 0) {
             if let separator {
                 ChatTimeSeparatorView(label: separator.label, messageID: message.id, topPadding: separator.topPadding)
             }
             VStack(spacing: ChatAppearance.messageSpacing) {
                 timelineMessageBubble(message, maximumWidth: layout.messageWidth, scroller: layout.scroller)
-                timelineBrowserInteractions(forms: browserForms, takeovers: browserTakeovers)
+                timelineBrowserInteractions(
+                    forms: interactions.formsByMessage[message.scrollID] ?? [],
+                    takeovers: interactions.takeoversByMessage[message.scrollID] ?? []
+                )
                 generatedMediaRows(media, maximumWidth: layout.messageWidth,
                                    viewportHeight: layout.viewportHeight)
             }
@@ -619,11 +621,11 @@ extension AssistantView {
         .onGeometryChange(for: CGRect?.self) { geometry in
             guard readingScope != nil else { return nil }
             let frame = geometry.frame(in: .named("chat-scroll"))
-            return frame.minY <= layout.headerClearance + 20 && frame.maxY > layout.headerClearance ? frame : nil
+            return frame.minY <= headerClearance + 20 && frame.maxY > headerClearance ? frame : nil
         } action: { frame in
             if let frame, userScrollingMessages, let readingScope {
                 readingHistory.saveAnchor(
-                    ChatReadingAnchor(id: message.scrollID, offset: frame.minY - layout.headerClearance, rowHeight: frame.height),
+                    ChatReadingAnchor(id: message.scrollID, offset: frame.minY - headerClearance, rowHeight: frame.height),
                     for: readingScope
                 )
             }

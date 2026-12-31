@@ -270,7 +270,9 @@ struct BrowserVaultSettingsView: View {
             }
         }
     }
+}
 
+private extension BrowserVaultSettingsView {
     @ViewBuilder
     private var credentialsSections: some View {
         if loading {
@@ -676,11 +678,17 @@ private struct BrowserVaultAuditRow: View {
         case "auto_fill_password": String(localized: "自动填入账号密码")
         case "auto_fill_totp": String(localized: "自动填入 2FA 动态码")
         case "bind_credential": String(localized: "绑定并填入通用账密")
+        case "takeover_save": String(localized: "接管期保存账号")
+        default: auditChangeLabel(action)
+        }
+    }
+
+    private func auditChangeLabel(_ action: String) -> String {
+        switch action {
         case "fill_personal_info": String(localized: "填入个人资料")
         case "create_personal_info": String(localized: "保存个人资料")
         case "update_personal_info": String(localized: "更新个人资料")
         case "delete_personal_info": String(localized: "删除个人资料")
-        case "takeover_save": String(localized: "接管期保存账号")
         case "create": String(localized: "保存新账号")
         case "update": String(localized: "更新账号策略")
         case "delete": String(localized: "删除账号")

@@ -2,6 +2,11 @@ name: Mobile iOS CI
 
 on:
   workflow_dispatch:
+    inputs:
+      verify_archive:
+        description: Also build an unsigned Release archive and check its SDK and minimum iOS version
+        type: boolean
+        default: false
   push:
     branches: [main, master]
     paths:
@@ -73,14 +78,18 @@ jobs:
     concurrency:
       group: mobile-ios-ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
       cancel-in-progress: true
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
       - uses: actions/checkout@v6
+      - name: Verify Xcode and iOS SDK
+        run: |
+          xcodebuild -version
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = "27.2"
       - name: Cache native iOS CLI tools
         uses: actions/cache@v5
         continue-on-error: true
@@ -89,9 +98,9 @@ jobs:
             /opt/homebrew/Cellar/xcodegen
             /opt/homebrew/Cellar/swiftformat
             /opt/homebrew/Cellar/swiftlint
-          key: ios-cli-tools-v1-${{ runner.os }}-${{ runner.arch }}-xcode26.5-all
+          key: ios-cli-tools-v1-${{ runner.os }}-${{ runner.arch }}-xcode27.2-all
           restore-keys: |
-            ios-cli-tools-v1-${{ runner.os }}-${{ runner.arch }}-xcode26.5-
+            ios-cli-tools-v1-${{ runner.os }}-${{ runner.arch }}-xcode27.2-
       - name: Install native iOS tools
         run: |
           missing=()
@@ -127,7 +136,7 @@ jobs:
           workspaces: native/xopc-link
       - name: Generate local math resources and Xcode project
         env:
-          XOPC_IOS_XCFRAMEWORK: simulator
+          XOPC_IOS_XCFRAMEWORK: ${{ inputs.verify_archive && 'arm64' || 'simulator' }}
         run: pnpm install --frozen-lockfile && pnpm run mobile:ios:generate
       - name: Verify generated project is committed
         run: git diff --exit-code -- apps/mobile-ios/XopcMobile.xcodeproj/project.pbxproj
@@ -144,8 +153,24 @@ jobs:
         continue-on-error: true
         with:
           path: ${{ runner.temp }}/xopc-derived-data-sim
-          key: ios-sim-dd-v2-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved') }}-${{ hashFiles('apps/mobile-ios/project.yml', 'apps/mobile-ios/**/*.swift') }}
+          key: ios-sim-dd-v2-xcode27.2-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved') }}-${{ hashFiles('apps/mobile-ios/project.yml', 'apps/mobile-ios/**/*.swift') }}
           restore-keys: |
-            ios-sim-dd-v2-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved') }}-
+            ios-sim-dd-v2-xcode27.2-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved') }}-
       - name: Run simulator tests for release reuse
         uses: ./.github/actions/ios-simulator-tests
+      - name: Verify unsigned Release archive
+        if: inputs.verify_archive
+        working-directory: apps/mobile-ios
+        run: |
+          archive="$RUNNER_TEMP/XopcMobile.xcarchive"
+          xcodebuild \
+            -skipPackagePluginValidation \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/xopc-swift-packages" \
+            -derivedDataPath "$RUNNER_TEMP/xopc-derived-data-release" \
+            -project XopcMobile.xcodeproj -scheme XopcMobile \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$archive" CODE_SIGNING_ALLOWED=NO archive
+          info_path="$archive/Products/Applications/XopcMobile.app/Info.plist"
+          test "$(plutil -extract DTSDKName raw "$info_path")" = iphoneos27.2
+          test "$(plutil -extract MinimumOSVersion raw "$info_path")" = 17.0

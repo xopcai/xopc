@@ -234,6 +234,7 @@ struct GatewayStub: GatewayServing {
     func fetchBrowserInteractions(conversationID _: String) async throws -> ConversationBrowserInteractionsPayload {
         browserInteractionsPayload
     }
+
     // swiftlint:disable:next function_parameter_count
     func sendMessage(
         _: String,

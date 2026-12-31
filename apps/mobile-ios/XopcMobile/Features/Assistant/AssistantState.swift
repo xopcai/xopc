@@ -726,22 +726,7 @@ final class AssistantState {
             if event.name == "secret_request" {
                 await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
             }
-            if event.name == "browser_input_form" {
-                if let form = event.browserInputForm {
-                    upsertBrowserInputForm(form)
-                    syncBrowserInteractionPolling(for: conversation, using: gateway)
-                } else {
-                    await refreshBrowserInteractions(for: conversation, using: gateway)
-                }
-            }
-            if event.name == "browser_takeover" {
-                if let takeover = event.browserTakeover {
-                    upsertBrowserTakeover(takeover)
-                    syncBrowserInteractionPolling(for: conversation, using: gateway)
-                } else {
-                    await refreshBrowserInteractions(for: conversation, using: gateway)
-                }
-            }
+            await applyBrowserInteraction(event, for: conversation, using: gateway)
             if event.name == "tool_end",
                let toolName = event.toolName?.lowercased(),
                toolName.contains("browser_request_input") || toolName.contains("browser_takeover")
@@ -1598,7 +1583,7 @@ extension AssistantState {
             if prev.revision > incoming.revision {
                 return
             }
-            if prev.phase == .completed && !incoming.isTerminal {
+            if prev.phase == .completed, !incoming.isTerminal {
                 return
             }
             browserTakeovers[index] = incoming
@@ -1645,7 +1630,7 @@ extension AssistantState {
             let serverTakeoverIDs = Set(payload.takeovers.map(\.assistanceId))
             for index in browserTakeovers.indices {
                 let existing = browserTakeovers[index]
-                if existing.isOpen && !serverTakeoverIDs.contains(existing.assistanceId) {
+                if existing.isOpen, !serverTakeoverIDs.contains(existing.assistanceId) {
                     browserTakeovers[index] = existing.withPhase(.expired, revision: existing.revision + 1)
                 }
             }
@@ -1707,14 +1692,14 @@ extension AssistantState {
         if response.state == "submitted", runID == nil, isForeground {
             Task { [weak self] in
                 guard let self else { return }
-                let activeRunID = await self.findActiveRun(in: conversation, using: gateway)
-                guard self.loadedConversationID == conversation.id,
-                      self.browserInteractionGeneration == generation,
-                      self.runID == nil,
-                      self.isForeground,
+                let activeRunID = await findActiveRun(in: conversation, using: gateway)
+                guard loadedConversationID == conversation.id,
+                      browserInteractionGeneration == generation,
+                      runID == nil,
+                      isForeground,
                       let activeRunID else { return }
-                self.runID = activeRunID
-                self.startFollowing(conversation, using: gateway)
+                runID = activeRunID
+                startFollowing(conversation, using: gateway)
             }
         }
         return response

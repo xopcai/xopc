@@ -703,8 +703,8 @@ struct AppRootView: View {
                     assistantName: assistantAgent.record(using: appState.gatewayConfiguration)?.displayName,
                     bottomInset: showBottomTabBar
                         ? FloatingTabBar.pillHeight
-                            + (showsRootChatComplianceNotice ? ChatComplianceNotice.dockFooterHeight : 0)
-                            + activeTabBarBottomPadding + 14
+                        + (showsRootChatComplianceNotice ? ChatComplianceNotice.dockFooterHeight : 0)
+                        + activeTabBarBottomPadding + 14
                         : 24
                 )
             }
