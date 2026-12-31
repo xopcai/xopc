@@ -625,4 +625,77 @@ describe('ManagedBrowserLiveRuntime', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('clears dead live source and returns unavailable / 404 BROWSER_SESSION_CLOSED instead of 500 when underlying Playwright page is destroyed', async () => {
+    const f = createFixture();
+    const actor = { actorKey: 'android:c1', principalId: 'android', deviceName: 'Android' };
+    try {
+      vi.mocked(f.handle.startScreencast).mockRejectedValueOnce(
+        new Error('browserContext.newCDPSession: page: no object with guid page@144616135ccc94895efb115cc656a953'),
+      );
+      const frame = await f.runtime.waitForFrame(f.conversationId, actor.actorKey, 0, 500);
+      expect(frame).toEqual({ kind: 'unavailable' });
+      expect(f.runtime.available(f.conversationId)).toBe(false);
+
+      // Re-register a source and verify input & viewport also clean up dead pages with 404 BROWSER_SESSION_CLOSED.
+      f.runtime.setSource(f.conversationId, {
+        browserSessionId: 'browser-sess-2',
+        handle: f.handle,
+        url: 'https://kyfw.12306.cn/otn/resources/login.html',
+        title: '12306',
+      });
+      const taken = await f.runtime.takeover(f.conversationId, actor);
+      f.dispatchInput.mockRejectedValueOnce(
+        new Error('page.mouse.click: Target page, context or browser has been closed'),
+      );
+      await expect(
+        f.runtime.input(f.conversationId, actor.actorKey, taken.controlEpoch, 1, {
+          kind: 'pointer',
+          phase: 'click',
+          x: 0.5,
+          y: 0.5,
+        }),
+      ).rejects.toMatchObject({ code: 'BROWSER_SESSION_CLOSED', status: 404 });
+      expect(f.runtime.available(f.conversationId)).toBe(false);
+    } finally {
+      f.runtime.close();
+    }
+  });
+
+  it('does not clear a newer live source when an older replaced source fails asynchronously with a dead-page error', async () => {
+    const f = createFixture();
+    const actor = { actorKey: 'android:c1', principalId: 'android', deviceName: 'Android' };
+    const oldScreencast = Promise.withResolvers<() => Promise<void>>();
+    vi.mocked(f.handle.startScreencast).mockReturnValueOnce(oldScreencast.promise);
+    try {
+      const stalePoll = f.runtime.waitForFrame(f.conversationId, actor.actorKey, 0, 1_000);
+      await Promise.resolve();
+
+      // Replace with a fresh live source while old startScreencast is still in flight.
+      const freshHandle: ManagedBrowserLiveHandle = {
+        sessionId: 'browser-sess-fresh',
+        getViewport: () => ({ width: 1280, height: 720, version: 1 }),
+        getUrl: () => 'https://kyfw.12306.cn/otn/resources/login.html',
+        getTitle: async () => '12306',
+        startScreencast: vi.fn(async () => async () => {}),
+        dispatchInput: vi.fn(async () => {}),
+        invalidateRefs: vi.fn(),
+      };
+      f.runtime.setSource(f.conversationId, {
+        browserSessionId: 'browser-sess-fresh',
+        handle: freshHandle,
+        url: 'https://kyfw.12306.cn/otn/resources/login.html',
+        title: '12306',
+      });
+
+      oldScreencast.reject(new Error('browserContext.newCDPSession: page: no object with guid page@stale'));
+      await expect(stalePoll).resolves.toEqual({ kind: 'unavailable' });
+
+      // The fresh session must still be alive and untouched.
+      expect(f.runtime.available(f.conversationId)).toBe(true);
+      expect(f.runtime.status(f.conversationId, actor.actorKey)?.browserSessionId).toBe('browser-sess-fresh');
+    } finally {
+      f.runtime.close();
+    }
+  });
 });

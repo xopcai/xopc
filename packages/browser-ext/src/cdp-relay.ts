@@ -9,9 +9,11 @@ import type {
 
 import {
   assertTabControl,
+  clearFocusEmulation,
   clearPreEnabledRuntime,
   detach,
   ensureAttached,
+  ensureFocusEmulation,
   isDebuggableUrl,
   onTabCdpEvent,
   refreshPreEnabledRuntime,
@@ -282,7 +284,8 @@ async function handleCdpRelay(
     case 'list_tabs': {
       const tabs = await chrome.tabs.query({});
       const debuggable = tabs
-        .filter((tab): tab is chrome.tabs.Tab & { id: number } => typeof tab.id === 'number' && isDebuggableUrl(tab.url))
+        .filter((tab): tab is chrome.tabs.Tab & { id: number } =>
+          typeof tab.id === 'number' && tab.discarded !== true && isDebuggableUrl(tab.url))
         .map((tab) => ({
           tabId: String(tab.id),
           title: tab.title ?? '',
@@ -340,6 +343,9 @@ async function handleCdpRelay(
       if (!Number.isInteger(tabId)) throw new Error('Invalid tabId.');
       if (!input.method) throw new Error('CDP method is required.');
       ensureTabEventSubscription(tabId);
+      if (input.method === 'DOM.focus' || input.method.startsWith('Input.')) {
+        await ensureFocusEmulation(tabId);
+      }
       let rawResult: unknown;
       if (input.method === 'Runtime.enable' && await refreshPreEnabledRuntime(tabId)) {
         rawResult = {};
@@ -380,6 +386,7 @@ async function handleFocusTab(input: BrowserLiveFocusTabInput): Promise<Record<s
     tabId = active?.id;
   }
   if (typeof tabId !== 'number') throw new Error('No Chrome tab available to focus.');
+  await clearFocusEmulation(tabId).catch(() => {});
   const tab = await chrome.tabs.update(tabId, { active: true });
   if (typeof tab?.windowId === 'number') {
     await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});

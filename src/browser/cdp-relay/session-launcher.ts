@@ -238,7 +238,9 @@ export async function launchUnifiedPlaywrightSession(
         conversationId,
         resolvedChrome.toolName,
       );
-      const relay = new VirtualCdpServer(backend, constraint);
+      const relay = new VirtualCdpServer(backend, constraint, {
+        attachOnlyActiveTab: !constraint,
+      });
       const wsUrl = await relay.start();
       let browser: Browser | undefined;
       try {

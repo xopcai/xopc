@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { BrowserConfigSchema } from '../../../config/schema/browser.js';
 import { BrowserSessionManager } from '../browser-session-manager.js';
@@ -152,4 +152,187 @@ describe('BrowserSessionManager lifecycle & profile persistence', () => {
       await manager.shutdown();
     }
   }, 30_000);
+
+  it('bounds hung session launches with launchTimeoutMs, cleans up resources, and avoids wedging pendingLaunches', async () => {
+    const config = BrowserConfigSchema.parse({
+      enabled: true,
+      driver: { kind: 'playwright', headless: true },
+      profile: { storage: 'temporary' },
+      security: { allowedPrivateHosts: ['127.0.0.1'] },
+    });
+
+    const closeMock = vi.fn(async () => {});
+    const neverRoute = new Promise<void>(() => {});
+    let attempt = 0;
+
+    const manager = new BrowserSessionManager({
+      getConfig: () => config,
+      idleSweepIntervalMs: 60_000,
+      launchTimeoutMs: 1_000,
+      launchSession: async (opts) => {
+        attempt += 1;
+        if (attempt === 1) {
+          const fakePage = {
+            url: () => 'https://kyfw.12306.cn/otn/resources/login.html',
+            title: async () => '12306',
+            isClosed: () => false,
+            viewportSize: () => ({ width: 1280, height: 800 }),
+            on: () => {},
+            off: () => {},
+            evaluate: async () => {},
+          };
+          const fakeContext = {
+            on: () => {},
+            off: () => {},
+            addInitScript: async () => {},
+            route: () => neverRoute,
+          };
+          const fakeBrowser = {
+            isConnected: () => true,
+            on: () => {},
+          };
+          return {
+            sessionId: opts.sessionId,
+            backendKind: 'chrome_extension',
+            driverKind: 'extension',
+            browser: fakeBrowser as never,
+            context: fakeContext as never,
+            initialPage: fakePage as never,
+            close: closeMock,
+          };
+        }
+        throw new Error('SECOND_ATTEMPT_REACHED');
+      },
+    });
+
+    try {
+      await expect(
+        manager.executeScript('conv-hung-launch', { code: 'return 1;' }),
+      ).rejects.toThrow(/timed out/i);
+      expect(closeMock).toHaveBeenCalledTimes(1);
+      expect(manager.getSessionId('conv-hung-launch')).toBeUndefined();
+
+      // Next call must NOT hang on a wedged pendingLaunches entry.
+      await expect(
+        manager.executeScript('conv-hung-launch', { code: 'return 1;' }),
+      ).rejects.toThrow('SECOND_ATTEMPT_REACHED');
+      expect(attempt).toBe(2);
+    } finally {
+      await manager.shutdown();
+    }
+  }, 15_000);
+
+  it('cleans up the session and clears liveSink immediately when the last page closes out-of-band', async () => {
+    const config = BrowserConfigSchema.parse({
+      enabled: true,
+      driver: { kind: 'playwright', headless: true },
+      profile: { storage: 'temporary' },
+      security: { allowedPrivateHosts: ['127.0.0.1'] },
+    });
+
+    const closeHandlers: Array<() => void> = [];
+    let closed = false;
+    const closeUnified = vi.fn(async () => {});
+    const setSource = vi.fn();
+    const clearSource = vi.fn();
+
+    const manager = new BrowserSessionManager({
+      getConfig: () => config,
+      idleSweepIntervalMs: 60_000,
+      liveSink: { setSource, clearSource },
+      launchSession: async (opts) => {
+        const fakePage = {
+          url: () => 'https://kyfw.12306.cn/otn/resources/login.html',
+          title: async () => '12306',
+          isClosed: () => closed,
+          viewportSize: () => ({ width: 1280, height: 800 }),
+          on: (event: string, fn: () => void) => {
+            if (event === 'close') closeHandlers.push(fn);
+          },
+          off: () => {},
+          evaluate: async () => {},
+        };
+        const fakeContext = {
+          on: () => {},
+          off: () => {},
+          addInitScript: async () => {},
+          route: async () => {},
+        };
+        const fakeBrowser = {
+          isConnected: () => !closed,
+          on: () => {},
+        };
+        return {
+          sessionId: opts.sessionId,
+          backendKind: 'chrome_extension',
+          driverKind: 'extension',
+          browser: fakeBrowser as never,
+          context: fakeContext as never,
+          initialPage: fakePage as never,
+          close: closeUnified,
+        };
+      },
+    });
+
+    try {
+      await manager.executeScript('conv-dead-page', { code: 'return 1;' });
+      expect(manager.getSessionId('conv-dead-page')).toBeDefined();
+      expect(setSource).toHaveBeenCalled();
+
+      // Simulate Chrome debugger detach / tab close destroying the Playwright page.
+      closed = true;
+      for (const fn of closeHandlers) fn();
+      await vi.waitFor(() => expect(clearSource).toHaveBeenCalledWith('conv-dead-page'));
+      expect(manager.getSessionId('conv-dead-page')).toBeUndefined();
+      expect(await manager.getActiveSessionSnapshot('conv-dead-page')).toBeUndefined();
+      expect(closeUnified).toHaveBeenCalledTimes(1);
+    } finally {
+      await manager.shutdown();
+    }
+  }, 15_000);
+
+  it('closes a late-resolving launcher after launchTimeoutMs without unhandled rejections and honors caller AbortSignal', async () => {
+    const config = BrowserConfigSchema.parse({
+      enabled: true,
+      driver: { kind: 'playwright', headless: true },
+      profile: { storage: 'temporary' },
+      security: { allowedPrivateHosts: ['127.0.0.1'] },
+    });
+
+    const lateClose = vi.fn(async () => {});
+    const deferred = Promise.withResolvers<Awaited<ReturnType<NonNullable<ConstructorParameters<typeof BrowserSessionManager>[0]['launchSession']>>>>();
+
+    const manager = new BrowserSessionManager({
+      getConfig: () => config,
+      idleSweepIntervalMs: 60_000,
+      launchTimeoutMs: 1_000,
+      launchSession: () => deferred.promise,
+    });
+
+    try {
+      const abortController = new AbortController();
+      const callerPromise = manager.executeScript('conv-abort-launch', {
+        code: 'return 1;',
+        signal: abortController.signal,
+      });
+      setTimeout(() => abortController.abort(), 50);
+      await expect(callerPromise).rejects.toThrow(/aborted/i);
+
+      // Wait for the underlying launchTimeoutMs to fire, then resolve the late launcher.
+      await new Promise((resolve) => setTimeout(resolve, 1_150));
+      deferred.resolve({
+        sessionId: 'bs_late',
+        backendKind: 'chrome_extension',
+        driverKind: 'extension',
+        browser: { isConnected: () => true, on: () => {} } as never,
+        context: { on: () => {}, off: () => {}, addInitScript: async () => {}, route: async () => {} } as never,
+        initialPage: { url: () => 'https://kyfw.12306.cn', title: async () => '12306', isClosed: () => false, viewportSize: () => ({ width: 1280, height: 800 }), on: () => {}, off: () => {}, evaluate: async () => {} } as never,
+        close: lateClose,
+      });
+      await vi.waitFor(() => expect(lateClose).toHaveBeenCalledTimes(1));
+      expect(manager.getSessionId('conv-abort-launch')).toBeUndefined();
+    } finally {
+      await manager.shutdown();
+    }
+  }, 15_000);
 });

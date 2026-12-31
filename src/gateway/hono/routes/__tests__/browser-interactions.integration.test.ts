@@ -597,4 +597,47 @@ describe('M2: browser_request_input, browser_takeover, Vault Items, and Gateway 
       nowSpy.mockRestore();
     }
   });
+
+  it('maps FORM_OUTCOME_UNKNOWN from fillSecureForm to not_filled instead of stale', async () => {
+    const f = setupFixture();
+    const tool = createBrowserRequestInputTool({
+      sessionManager: f.sessionManager,
+      getTaskId: () => f.conv.key,
+      getVault: () => f.vault,
+    });
+    const created = await runWithEmbeddedExecutionSession(
+      f.conv.key,
+      () => tool.execute('tc-unknown', {
+        title: '登录 12306',
+        fields: [
+          { ref: '@s1:e1', purpose: 'account' },
+          { ref: '@s1:e2', purpose: 'password' },
+        ],
+      }),
+      'run-unknown',
+    );
+    const formId = (created.details as { formId: string }).formId;
+    vi.mocked(f.sessionManager.fillSecureForm).mockResolvedValueOnce({
+      ok: false,
+      code: 'FORM_OUTCOME_UNKNOWN',
+      message: 'Secure form fill did not finish cleanly.',
+    });
+
+    const res = await f.app.request(`/api/browser/input-forms/${formId}/submit`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': randomUUID(),
+      },
+      body: JSON.stringify({
+        mode: 'direct',
+        values: { f0: '18200000000', f1: 'Secret123!' },
+      }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { payload: { state: string; view: { status: string; outcome: string } } };
+    expect(body.payload.state).toBe('not_filled');
+    expect(body.payload.view.status).toBe('invalid');
+    expect(body.payload.view.outcome).toBe('not_filled');
+  });
 });

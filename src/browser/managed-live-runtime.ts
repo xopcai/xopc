@@ -50,6 +50,11 @@ import type {
 
 const log = createLogger('ManagedBrowserLive');
 
+function isDeadBrowserPageError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /no object with guid|target (?:page, context or browser )?has been closed|target closed|page has been closed|session closed|browser has been closed|cdp session superseded/i.test(message);
+}
+
 export const MANAGED_BROWSER_CONTROL_LEASE_MS = 10_000;
 export const MANAGED_BROWSER_BACKGROUND_GRACE_MS = 60_000;
 const SCREENCAST_IDLE_STOP_MS = 15_000;
@@ -735,6 +740,9 @@ export class ManagedBrowserLiveRuntime {
         void this.ensureScreencast(entry).catch((err) => {
           if (viewer.closed || entry.screencastGeneration !== generation) return;
           this.closeWebRtcSessionInternal(entry, viewer, 'unavailable');
+          if (this.clearDeadEntry(entry, err, 'Managed browser page closed while starting WebRTC screencast; clearing dead source')) {
+            return;
+          }
           log.warn({ err, conversationId }, 'Failed to start managed screencast for WebRTC viewer');
         });
       }
@@ -917,6 +925,9 @@ export class ManagedBrowserLiveRuntime {
     }
     if (!options?.nativeView || entry.webrtcViewers.size > 0 || entry.frameWaiters.size > 0) {
       void this.ensureScreencast(entry).catch((err) => {
+        if (this.clearDeadEntry(entry, err, 'Managed browser page closed during takeover screencast; clearing dead source')) {
+          return;
+        }
         log.warn({ err, conversationId }, 'Failed to start managed browser screencast during takeover');
       });
     }
@@ -1154,7 +1165,14 @@ export class ManagedBrowserLiveRuntime {
     if (!entry.handle.setViewportPreset) {
       throw new ManagedBrowserLiveError('VIEWPORT_UNSUPPORTED', 'Dynamic viewport switching is not supported by this browser driver.', 409);
     }
-    await entry.handle.setViewportPreset(preset);
+    try {
+      await entry.handle.setViewportPreset(preset);
+    } catch (err) {
+      if (this.clearDeadEntry(entry, err, 'Managed browser page closed during viewport update; clearing dead source')) {
+        throw new ManagedBrowserLiveError('BROWSER_SESSION_CLOSED', 'The browser session has closed.', 404);
+      }
+      throw err;
+    }
     const snapshot = this.status(conversationId, actorKey);
     if (!snapshot) {
       throw new ManagedBrowserLiveError('BROWSER_SESSION_CLOSED', 'Browser session closed.', 404);
@@ -1237,7 +1255,14 @@ export class ManagedBrowserLiveRuntime {
         if (!entry.controlOwner || entry.controlOwner.actorKey !== slot.actorKey || entry.controlOwner.epoch !== slot.epoch) {
           return;
         }
-        await entry.handle.dispatchInput(slot.event);
+        try {
+          await entry.handle.dispatchInput(slot.event);
+        } catch (err) {
+          if (this.clearDeadEntry(entry, err, 'Managed browser page closed during pointer move; clearing dead source')) {
+            throw new ManagedBrowserLiveError('BROWSER_SESSION_CLOSED', 'The browser session has closed.', 404);
+          }
+          throw err;
+        }
       }).finally(() => {
         entry.pendingInputs = Math.max(0, entry.pendingInputs - 1);
       });
@@ -1249,7 +1274,14 @@ export class ManagedBrowserLiveRuntime {
     // Seal any pending move slot so subsequent moves queue AFTER this non-move event.
     entry.pendingMoveEvent = undefined;
     return this.queueInput(entry, actorKey, epoch, async () => {
-      await entry.handle.dispatchInput(event);
+      try {
+        await entry.handle.dispatchInput(event);
+      } catch (err) {
+        if (this.clearDeadEntry(entry, err, 'Managed browser page closed during interactive input; clearing dead source')) {
+          throw new ManagedBrowserLiveError('BROWSER_SESSION_CLOSED', 'The browser session has closed.', 404);
+        }
+        throw err;
+      }
       if (event.kind === 'navigate' || event.kind === 'tab') {
         this.emitStatusChanged(conversationId);
       }
@@ -1292,7 +1324,14 @@ export class ManagedBrowserLiveRuntime {
       return { kind: 'privacy_paused' };
     }
     entry.lastFramePollAt = Date.now();
-    await this.ensureScreencast(entry);
+    try {
+      await this.ensureScreencast(entry);
+    } catch (err) {
+      if (this.clearDeadEntry(entry, err, 'Managed browser page closed while starting screencast; clearing dead source')) {
+        return { kind: 'unavailable' };
+      }
+      throw err;
+    }
     if (entry.closed || entry.stopped || !this.available(conversationId)) return { kind: 'unavailable' };
     if (privacyPausedFor(entry, actorKey, deviceId)) {
       return { kind: 'privacy_paused' };
@@ -1597,6 +1636,15 @@ export class ManagedBrowserLiveRuntime {
     }
   }
 
+  private clearDeadEntry(entry: ManagedLiveEntry, err: unknown, message: string): boolean {
+    if (!isDeadBrowserPageError(err)) return false;
+    log.warn({ err, conversationId: entry.conversationId }, message);
+    if (this.entries.get(entry.conversationId) === entry) {
+      this.clearSource(entry.conversationId);
+    }
+    return true;
+  }
+
   private refreshViewerPrivacy(entry: ManagedLiveEntry): void {
     // Retire the producer as well as its cache so in-flight private frames cannot be published.
     this.stopScreencast(entry);
@@ -1609,6 +1657,9 @@ export class ManagedBrowserLiveRuntime {
     }
     if (entry.webrtcViewers.size || entry.frameWaiters.size) {
       void this.ensureScreencast(entry).catch(err => {
+        if (this.clearDeadEntry(entry, err, 'Managed browser page closed while restarting screencast; clearing dead source')) {
+          return;
+        }
         log.warn({ err, conversationId: entry.conversationId }, 'Failed to restart managed browser screencast');
       });
     }

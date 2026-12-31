@@ -236,3 +236,70 @@ describe('launchUnifiedPlaywrightSession Electron cleanup on startup failure', (
     expect(ops).toEqual(['createSession', 'getCdpEndpoint', 'closeSession']);
   });
 });
+
+describe('VirtualCdpServer attachOnlyActiveTab scoping', () => {
+  it('auto-attaches only the active tab on connect instead of every open Chrome tab, while still attaching newly created tabs', async () => {
+    const attachedCommands: Array<{ tabId: string; method: string }> = [];
+    const backend: CdpTabBackend = {
+      listTabs: async () => [
+        { tabId: 't1', title: 'Background 1', url: 'https://bg1.example.com', active: false },
+        { tabId: 't2', title: 'Active 12306', url: 'https://kyfw.12306.cn', active: true },
+        { tabId: 't3', title: 'Background 2', url: 'https://bg2.example.com', active: false },
+      ],
+      createTab: async (url) => ({ tabId: 't4', title: 'Created', url: url ?? 'about:blank', active: false }),
+      activateTab: async () => {},
+      closeTab: async () => {},
+      sendCommand: async (tabId, method) => {
+        attachedCommands.push({ tabId, method });
+        if (method === 'Page.getFrameTree') {
+          return { frameTree: { frame: { id: `frame-${tabId}` } } };
+        }
+        return {};
+      },
+      onEvent: () => () => {},
+    };
+
+    const server = new VirtualCdpServer(backend, undefined, { attachOnlyActiveTab: true });
+    const wsUrl = await server.start();
+    const ws = new WebSocket(wsUrl);
+    const received: Array<Record<string, unknown>> = [];
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', () => resolve());
+        ws.once('error', reject);
+      });
+      ws.on('message', (raw) => {
+        received.push(JSON.parse(String(raw)) as Record<string, unknown>);
+      });
+      const rpc = (id: number, method: string, params: Record<string, unknown> = {}) =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          const onMsg = (raw: unknown) => {
+            const parsed = JSON.parse(String(raw)) as Record<string, unknown>;
+            if (parsed.id === id) {
+              ws.off('message', onMsg);
+              resolve(parsed);
+            }
+          };
+          ws.on('message', onMsg);
+          ws.send(JSON.stringify({ id, method, params }));
+        });
+
+      await rpc(1, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+      const attachedEvents = received.filter((m) => m.method === 'Target.attachedToTarget');
+      expect(attachedEvents).toHaveLength(1);
+      expect((attachedEvents[0]?.params as { targetInfo?: { targetId?: string; url?: string } })?.targetInfo).toMatchObject({
+        targetId: 'frame-t2',
+        url: 'https://kyfw.12306.cn',
+      });
+      expect(attachedCommands.map((c) => c.tabId)).toEqual(['t2']);
+
+      const created = await rpc(2, 'Target.createTarget', { url: 'https://new.example.com' });
+      expect((created.result as { targetId?: string })?.targetId).toBe('frame-t4');
+      expect(received.filter((m) => m.method === 'Target.attachedToTarget')).toHaveLength(2);
+    } finally {
+      ws.close();
+      await server.close();
+    }
+  });
+});

@@ -162,6 +162,8 @@ export interface GuardedPageOptions {
   nativeSubresourceGuard?: boolean;
   /** Optional Site Playbook store for procedural site memory and self-healing recipes. */
   playbooks?: SitePlaybookStore;
+  /** Invoked once when the last tracked page in this controller closes out-of-band. */
+  onAllPagesClosed?: () => void;
 }
 
 export class GuardedBrowserInterrupt extends Error {
@@ -248,6 +250,25 @@ function isHostPrivateAllowed(rawUrl: string, allowedPrivateHosts: string[]): bo
   } catch {
     return false;
   }
+}
+
+function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${timeoutMs}ms.`));
+    }, timeoutMs);
+    timer.unref?.();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }
 
 function isNonNetworkUrl(rawUrl: string): boolean {
@@ -399,10 +420,20 @@ export class GuardedPageController {
     this.routeInstalled = true;
 
     // Suppress native print dialogs & track WebAuthn/Passkey prompts across all frames/navigations.
-    await this.options.context.addInitScript(BROWSER_RUNTIME_GUARD_INIT_SCRIPT).catch(() => {});
+    await raceWithTimeout(
+      this.options.context.addInitScript(BROWSER_RUNTIME_GUARD_INIT_SCRIPT),
+      5_000,
+      'context.addInitScript',
+    ).catch(() => {});
     await Promise.all(
       [...this.pages.values()].map((page) =>
-        page.isClosed() ? Promise.resolve() : page.evaluate(BROWSER_RUNTIME_GUARD_INIT_SCRIPT).catch(() => {}),
+        page.isClosed()
+          ? Promise.resolve()
+          : raceWithTimeout(
+              page.evaluate(BROWSER_RUNTIME_GUARD_INIT_SCRIPT),
+              5_000,
+              'page.evaluate(runtimeGuard)',
+            ).catch(() => {}),
       ),
     );
 
@@ -416,7 +447,11 @@ export class GuardedPageController {
     if (useDocumentCdpGuard) {
       try {
         this.usingDocumentCdpGuard = true;
-        await Promise.all([...this.pages.values()].map((page) => this.attachDocumentCdpGuard(page)));
+        await Promise.all(
+          [...this.pages.values()].map((page) =>
+            raceWithTimeout(this.attachDocumentCdpGuard(page), 5_000, 'attachDocumentCdpGuard'),
+          ),
+        );
         return;
       } catch {
         this.usingDocumentCdpGuard = false;
@@ -431,25 +466,29 @@ export class GuardedPageController {
       }
     }
 
-    await this.options.context.route('**/*', async (route: Route) => {
-      const req = route.request();
-      const rawUrl = req.url();
-      let isTopLevelNavigation = false;
-      if (req.isNavigationRequest()) {
-        try {
-          isTopLevelNavigation = req.frame().parentFrame() === null;
-        } catch {
-          // Popup/new-tab navigation requests can fire before Playwright binds the new Frame.
-          isTopLevelNavigation = true;
+    await raceWithTimeout(
+      this.options.context.route('**/*', async (route: Route) => {
+        const req = route.request();
+        const rawUrl = req.url();
+        let isTopLevelNavigation = false;
+        if (req.isNavigationRequest()) {
+          try {
+            isTopLevelNavigation = req.frame().parentFrame() === null;
+          } catch {
+            // Popup/new-tab navigation requests can fire before Playwright binds the new Frame.
+            isTopLevelNavigation = true;
+          }
         }
-      }
-      const allowed = await this.evaluateInterceptedRequest(rawUrl, isTopLevelNavigation);
-      if (!allowed) {
-        await route.abort('blockedbyclient').catch(() => {});
-        return;
-      }
-      await route.continue().catch(() => {});
-    });
+        const allowed = await this.evaluateInterceptedRequest(rawUrl, isTopLevelNavigation);
+        if (!allowed) {
+          await route.abort('blockedbyclient').catch(() => {});
+          return;
+        }
+        await route.continue().catch(() => {});
+      }),
+      10_000,
+      'context.route',
+    );
   }
 
   private async evaluateInterceptedRequest(rawUrl: string, isTopLevelNavigation: boolean): Promise<boolean> {
@@ -2547,6 +2586,9 @@ export class GuardedPageController {
           this.activePage = next;
           this.activeOrigin = safeOrigin(this.safePageUrl(next));
           void this.options.liveHandle.syncActivePage?.();
+        } else if (!this.closed) {
+          this.markClosed();
+          this.options.onAllPagesClosed?.();
         }
       }
     });
@@ -2644,7 +2686,8 @@ export class GuardedPageController {
 
   async safePageTitle(page: Page = this.activePage): Promise<string> {
     try {
-      return page.isClosed() ? '' : await page.title();
+      if (page.isClosed()) return '';
+      return await raceWithTimeout(page.title(), 3_000, 'page.title');
     } catch {
       return '';
     }

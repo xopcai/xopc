@@ -105,6 +105,16 @@ function tokensEqual(a: string, b: string): boolean {
   return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
+export interface VirtualCdpServerOptions {
+  /**
+   * When true (unconstrained Chrome Extension sessions), only auto-attach the
+   * single active debuggable tab (or first tab) instead of every open tab in
+   * the user's Chrome window. Tabs created later via `Target.createTarget` are
+   * still attached automatically.
+   */
+  attachOnlyActiveTab?: boolean;
+}
+
 /**
  * Authenticated loopback-only Virtual CDP Server that presents any tab-scoped
  * debugger backend (`webContents.debugger` or `chrome.debugger`) as a standard
@@ -132,6 +142,7 @@ export class VirtualCdpServer {
   constructor(
     private readonly backend: CdpTabBackend,
     private readonly constraint?: CdpAttachedTabConstraint,
+    private readonly options?: VirtualCdpServerOptions,
   ) {}
 
   get wsEndpoint(): string {
@@ -309,7 +320,7 @@ export class VirtualCdpServer {
         return {};
 
       case 'Target.setAutoAttach': {
-        const tabs = await this.listAllowedTabs();
+        const tabs = await this.listAutoAttachTabs();
         for (const tab of tabs) {
           await this.ensureSessionAndAttach(ws, tab);
         }
@@ -317,7 +328,7 @@ export class VirtualCdpServer {
       }
 
       case 'Target.getTargets': {
-        const tabs = await this.listAllowedTabs();
+        const tabs = await this.listAutoAttachTabs();
         const infos = await Promise.all(tabs.map((tab) => this.buildTargetInfo(tab)));
         return { targetInfos: infos };
       }
@@ -577,6 +588,19 @@ export class VirtualCdpServer {
       this.tabInfoCache.set(tab.tabId, tab);
     }
     return filtered;
+  }
+
+  private async listAutoAttachTabs(): Promise<CdpRelayTabInfo[]> {
+    const tabs = await this.listAllowedTabs();
+    if (!this.options?.attachOnlyActiveTab || this.constraint || tabs.length <= 1) {
+      return tabs;
+    }
+    const alreadyAttached = tabs.filter((tab) => this.tabToSessions.has(tab.tabId));
+    if (alreadyAttached.length > 0) {
+      return alreadyAttached;
+    }
+    const preferred = tabs.find((tab) => tab.active) ?? tabs[0];
+    return preferred ? [preferred] : [];
   }
 
   private async resolveTargetId(tabId: string): Promise<string> {

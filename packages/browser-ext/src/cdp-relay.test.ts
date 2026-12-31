@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const cdpMocks = vi.hoisted(() => ({
   ensureAttached: vi.fn(async () => {}),
+  ensureFocusEmulation: vi.fn(async () => {}),
+  clearFocusEmulation: vi.fn(async () => {}),
   detach: vi.fn(async () => {}),
   assertTabControl: vi.fn(async () => {}),
   sendCommand: vi.fn(async (): Promise<unknown> => ({ frameTree: { frame: { id: 'F1' } } })),
@@ -242,5 +244,53 @@ describe('Chrome Extension CDP Relay', () => {
     expect(allMethods).not.toContain('Network.dataReceived');
     expect(allMethods.filter((m) => m === 'Runtime.consoleAPICalled')).toHaveLength(2);
     expect(allMethods).toContain('Page.screencastFrame');
+  });
+
+  it('enables focus emulation for Input.* and DOM.focus, clears it on live_focus_tab, and skips discarded tabs', async () => {
+    (globalThis as unknown as { chrome: { tabs: { query: ReturnType<typeof vi.fn> } } }).chrome.tabs.query = vi.fn(async () => [
+      { id: 10, url: 'https://kyfw.12306.cn', title: '12306', active: true, discarded: false, windowId: 1 },
+      { id: 12, url: 'https://discarded.example', title: 'Sleeping', active: false, discarded: true, windowId: 1 },
+    ]);
+
+    const listed = await executeExtensionRelayInput({ action: 'cdp_relay', op: 'list_tabs' });
+    expect(listed.ok).toBe(true);
+    if (listed.ok) {
+      expect(listed.data.tabs).toEqual([
+        { tabId: '10', url: 'https://kyfw.12306.cn', title: '12306', active: true },
+      ]);
+    }
+
+    await executeExtensionRelayInput({
+      action: 'cdp_relay',
+      op: 'send_command',
+      tabId: '10',
+      method: 'Page.getFrameTree',
+      params: {},
+    });
+    expect(cdpMocks.ensureFocusEmulation).not.toHaveBeenCalled();
+
+    await executeExtensionRelayInput({
+      action: 'cdp_relay',
+      op: 'send_command',
+      tabId: '10',
+      method: 'DOM.focus',
+      params: { backendNodeId: 7 },
+    });
+    await executeExtensionRelayInput({
+      action: 'cdp_relay',
+      op: 'send_command',
+      tabId: '10',
+      method: 'Input.insertText',
+      params: { text: 'hello' },
+    });
+    expect(cdpMocks.ensureFocusEmulation).toHaveBeenCalledTimes(2);
+    expect(cdpMocks.ensureFocusEmulation).toHaveBeenCalledWith(10);
+
+    await executeExtensionRelayInput({
+      action: 'live_focus_tab',
+      sessionId: 'bs_1',
+      tabId: 10,
+    });
+    expect(cdpMocks.clearFocusEmulation).toHaveBeenCalledWith(10);
   });
 });

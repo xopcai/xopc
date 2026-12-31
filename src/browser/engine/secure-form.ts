@@ -2,7 +2,10 @@ import { randomBytes } from 'node:crypto';
 import type { ElementHandle, Page } from 'playwright-core';
 import { browserVaultOrigin } from '@xopcai/gateway-contract';
 
+import { createLogger } from '../../utils/logger.js';
 import { parseElementRef, resolveElementRefHandle } from './page-observer.js';
+
+const log = createLogger('SecureForm');
 
 export interface SecureFormFieldFact {
   ref: string;
@@ -523,7 +526,13 @@ export class PageSecureFormManager {
         }).catch(() => {});
         await page.keyboard.press('Backspace').catch(() => {});
         await binding.element.evaluate((node: unknown) => {
-          const el = node as { tagName?: string; value?: string; dispatchEvent?: (e: Event) => boolean };
+          const el = node as {
+            tagName?: string;
+            value?: string;
+            focus?: () => void;
+            ownerDocument?: { activeElement?: unknown };
+            dispatchEvent?: (e: Event) => boolean;
+          };
           const tag = (el.tagName || '').toUpperCase();
           if ((tag === 'INPUT' || tag === 'TEXTAREA') && el.value) {
             const g = globalThis as unknown as {
@@ -535,6 +544,9 @@ export class PageSecureFormManager {
             if (setter) setter.call(el, '');
             else el.value = '';
             el.dispatchEvent?.(new Event('input', { bubbles: true }));
+          }
+          if (el.ownerDocument?.activeElement !== el) {
+            el.focus?.();
           }
         }).catch(() => {});
 
@@ -569,7 +581,19 @@ export class PageSecureFormManager {
       const result: SecureFormFillResult = { ok: true, stage, fields: fieldResults };
       form.operations.set(req.operationId, result);
       return result;
-    } catch {
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      log.warn(
+        {
+          err,
+          origin: form.origin,
+          fieldCount: resolvedOps.length,
+          filledCount: filledElements.length,
+          hasSubmit: Boolean(req.submitHandle && form.submit),
+          errorMessage,
+        },
+        `Secure form fill failed: ${errorMessage}`,
+      );
       // Best-effort clear partially filled controls.
       for (const el of filledElements) {
         await el.evaluate((node: unknown) => {

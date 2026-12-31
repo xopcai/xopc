@@ -39,7 +39,10 @@ import {
 import { stagedVaultSaves } from '../../../browser/vault/staged-save.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { hasGatewayScope } from '../../security/gateway-scopes.js';
+import { createLogger } from '../../../utils/logger.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
+
+const log = createLogger('Hono:BrowserInteractions');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -481,12 +484,25 @@ export function registerBrowserInteractionRoutes(authenticated: Hono, deps: Auth
         });
 
         if (!fillResult.ok) {
+          log.warn(
+            {
+              formId,
+              conversationId: record.conversationId,
+              siteOrigin: record.siteOrigin,
+              code: fillResult.code,
+              errorMessage: fillResult.message,
+            },
+            `Browser input form fill failed (${fillResult.code}): ${fillResult.message}`,
+          );
           if (fillResult.code === 'FORM_VALUE_TOO_LONG') {
             return c.json({ ok: false, code: 'VALUE_TOO_LONG', error: fillResult.message }, 400);
           }
-          const outcome = fillResult.code === 'HUMAN_CONTROL_ACTIVE' || fillResult.code === 'SESSION_BUSY'
-            ? 'not_filled'
-            : 'stale';
+          const outcome =
+            fillResult.code === 'HUMAN_CONTROL_ACTIVE'
+            || fillResult.code === 'SESSION_BUSY'
+            || fillResult.code === 'FORM_OUTCOME_UNKNOWN'
+              ? 'not_filled'
+              : 'stale';
           finalized = true;
           const view = markBrowserInputFormTerminal(formId, { status: 'invalid', outcome, idempotencyKey });
           publishForm(record.conversationId, view);

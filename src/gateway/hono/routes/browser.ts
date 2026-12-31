@@ -557,15 +557,21 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
         && !status.takeoverPending && !status.privacyPaused;
     };
     if (thumbnail && !canShowThumbnail()) return c.body(null, 423);
-    const result = await service.managedBrowserLive.waitForFrame(
-      conversationId,
-      actorKey,
-      after,
-      1200,
-      c.req.raw.signal,
-      c.req.query('browserSessionId'),
-      getGatewayPrincipal(c).deviceId,
-    );
+    let result: Awaited<ReturnType<typeof service.managedBrowserLive.waitForFrame>>;
+    try {
+      result = await service.managedBrowserLive.waitForFrame(
+        conversationId,
+        actorKey,
+        after,
+        1200,
+        c.req.raw.signal,
+        c.req.query('browserSessionId'),
+        getGatewayPrincipal(c).deviceId,
+      );
+    } catch (error) {
+      log.warn({ err: error, conversationId }, 'Managed browser frame poll failed');
+      return managedErrorResponse(c, error);
+    }
     if (result.kind === 'unavailable') return c.body(null, 404);
     if (result.kind === 'privacy_paused' || (thumbnail && !canShowThumbnail())) return c.body(null, 423);
     if (result.kind === 'empty') return c.body(null, 204);
