@@ -149,19 +149,19 @@ class XopcMoreCard {
   readonly tone: string;
   readonly page: string;
   readonly id: string;
-  readonly profile: boolean;
+  readonly group: 'workspace' | 'capabilities' | 'me';
   readonly itemId: string;
 
   constructor(
     label: Resource, icon: Resource, tone: string, page: string, id: string,
-    profile: boolean = false, itemId: string = '',
+    group: 'workspace' | 'capabilities' | 'me' = 'workspace', itemId: string = '',
   ) {
     this.label = label;
     this.icon = icon;
     this.tone = tone;
     this.page = page;
     this.id = id;
-    this.profile = profile;
+    this.group = group;
     this.itemId = itemId;
   }
 }
@@ -174,21 +174,19 @@ interface XopcMoreCardFrame {
 }
 
 const MORE_CARDS: XopcMoreCard[] = [
-  new XopcMoreCard($r('app.string.more_app_workshop'), $r('app.media.more_workshop'), 'blue', 'spaces-hub', 'more-spaces'),
-  new XopcMoreCard($r('app.string.projects'), $r('app.media.more_projects'), 'amber', 'projects', 'more-projects'),
-  new XopcMoreCard($r('app.string.tasks'), $r('app.media.chat_dock_progress'), 'blue', 'tasks', 'more-tasks'),
-  new XopcMoreCard($r('app.string.automations'), $r('app.media.more_automations'), 'purple', 'automations', 'more-automations'),
-  new XopcMoreCard($r('app.string.notes'), $r('app.media.more_notes'), 'mint', 'notes-list', 'more-notes'),
-  new XopcMoreCard($r('app.string.library_title'), $r('app.media.more_library'), 'neutral', 'library', 'more-library'),
-  new XopcMoreCard($r('app.string.capability_skills'), $r('app.media.more_skills'), 'amber', 'capabilities', 'more-capability-skills', false, 'skills'),
-  new XopcMoreCard($r('app.string.capability_connections'), $r('app.media.more_connections'), 'mint', 'capabilities', 'more-capability-connections', false, 'connections'),
-  new XopcMoreCard($r('app.string.device_connection_devices'), $r('app.media.more_devices'), 'neutral', 'capabilities', 'more-capability-devices', false, 'devices'),
-  new XopcMoreCard($r('app.string.capability_agents'), $r('app.media.more_agents'), 'purple', 'capabilities', 'more-capability-agents', false, 'agents'),
-  new XopcMoreCard($r('app.string.capability_channels'), $r('app.media.more_channels'), 'mint', 'capabilities', 'more-capability-channels', false, 'channels'),
-  new XopcMoreCard($r('app.string.about_you'), $r('app.media.more_profile'), 'blue', 'about-you', 'more-about-you', true),
-  new XopcMoreCard($r('app.string.sidebar_goals'), $r('app.media.more_goals'), 'amber', 'user-goals', 'more-goals', true),
-  new XopcMoreCard($r('app.string.sidebar_share_center'), $r('app.media.more_share'), 'mint', 'sharing', 'more-share-center', true),
-  new XopcMoreCard($r('app.string.more_edit_tabs'), $r('app.media.more_tablayout'), 'purple', 'edit-tabs', 'more-edit-tabs', true),
+  new XopcMoreCard($r('app.string.more_app_workshop'), $r('app.media.more_workshop'), 'blue', 'spaces-hub', 'more-spaces', 'workspace'),
+  new XopcMoreCard($r('app.string.projects'), $r('app.media.more_projects'), 'amber', 'projects', 'more-projects', 'workspace'),
+  new XopcMoreCard($r('app.string.tasks'), $r('app.media.chat_dock_progress'), 'blue', 'tasks', 'more-tasks', 'workspace'),
+  new XopcMoreCard($r('app.string.automations'), $r('app.media.more_automations'), 'purple', 'automations', 'more-automations', 'workspace'),
+  new XopcMoreCard($r('app.string.notes'), $r('app.media.more_notes'), 'mint', 'notes-list', 'more-notes', 'workspace'),
+  new XopcMoreCard($r('app.string.library_title'), $r('app.media.more_library'), 'neutral', 'library', 'more-library', 'workspace'),
+  new XopcMoreCard($r('app.string.capability_skills'), $r('app.media.more_skills'), 'amber', 'capabilities', 'more-capability-skills', 'capabilities', 'skills'),
+  new XopcMoreCard($r('app.string.capability_connections'), $r('app.media.more_connections'), 'mint', 'capabilities', 'more-capability-connections', 'capabilities', 'connections'),
+  new XopcMoreCard($r('app.string.device_connection_devices'), $r('app.media.more_devices'), 'neutral', 'capabilities', 'more-capability-devices', 'capabilities', 'devices'),
+  new XopcMoreCard($r('app.string.capability_agents'), $r('app.media.more_agents'), 'purple', 'capabilities', 'more-capability-agents', 'capabilities', 'agents'),
+  new XopcMoreCard($r('app.string.capability_channels'), $r('app.media.more_channels'), 'mint', 'capabilities', 'more-capability-channels', 'capabilities', 'channels'),
+  new XopcMoreCard($r('app.string.about_you'), $r('app.media.more_profile'), 'blue', 'about-you', 'more-about-you', 'me'),
+  new XopcMoreCard($r('app.string.sidebar_share_center'), $r('app.media.more_share'), 'mint', 'sharing', 'more-share-center', 'me'),
 ];
 
 @ComponentV2
@@ -2075,12 +2073,18 @@ export struct XopcHomeView {
     } else if (page === 'model-settings') {
       XopcModelSettingsView({ onExit: (): void => { this.popActiveStack(); } })
     } else if (page === 'about-you') {
-      XopcAboutYouView({ initialId: (param as XopcMobileRoute).itemId, onExit: (): void => { this.popActiveStack(); },
-        onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); } })
+      XopcAboutYouView({
+        initialId: (param as XopcMobileRoute).itemId.startsWith('section:') ? '' : (param as XopcMobileRoute).itemId,
+        initialSection: (param as XopcMobileRoute).itemId.startsWith('section:') ? (param as XopcMobileRoute).itemId.slice(8) : 'about',
+        onExit: (): void => { this.popActiveStack(); },
+        onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); },
+      })
     } else {
       NavDestination() {
         if (page === 'settings') {
           XopcSettingsView({ assistant: this.assistant.record, section: (param as XopcMobileRoute).itemId, useNavigation: true,
+            showBottomBar: true,
+            onOpenBottomBar: (): void => { this.openBottomTabEditor(); },
             onExit: (): void => { this.popActiveStack(); },
             onOpenSection: (section: string): void => { this.navigate({ page: 'settings', itemId: section }); },
             onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); } })
@@ -2278,12 +2282,12 @@ export struct XopcHomeView {
     return result;
   }
 
-  private moreEntries(profile: boolean): XopcMoreCard[] {
+  private moreEntries(group: 'workspace' | 'capabilities' | 'me'): XopcMoreCard[] {
     const order = this.moreEditing ? this.moreDraftOrder : this.moreSavedOrder;
     const result: XopcMoreCard[] = [];
     for (const id of order) {
       const card = MORE_CARDS.find((candidate: XopcMoreCard): boolean => candidate.id === id);
-      if (card && card.profile === profile) {
+      if (card && card.group === group) {
         result.push(card);
       }
     }
@@ -2314,8 +2318,8 @@ export struct XopcHomeView {
     return text.toLowerCase().includes(keyword);
   }
 
-  private moreRows(profile: boolean, pushed: boolean): XopcMoreCard[][] {
-    const cards = this.moreEntries(profile).filter((card: XopcMoreCard): boolean => this.matchesMoreSearch(card.label, pushed));
+  private moreRows(group: 'workspace' | 'capabilities' | 'me', pushed: boolean): XopcMoreCard[][] {
+    const cards = this.moreEntries(group).filter((card: XopcMoreCard): boolean => this.matchesMoreSearch(card.label, pushed));
     const rows: XopcMoreCard[][] = [];
     for (let index = 0; index < cards.length; index += 2) rows.push(cards.slice(index, index + 2));
     return rows;
@@ -2367,7 +2371,7 @@ export struct XopcHomeView {
     if (!finger) return;
     this.moreDragX = event.offsetX;
     this.moreDragY = event.offsetY;
-    const target = this.moreEntries(card.profile).find((candidate: XopcMoreCard): boolean => {
+    const target = this.moreEntries(card.group).find((candidate: XopcMoreCard): boolean => {
       const frame = this.moreCardFrames.get(candidate.id);
       return candidate.id !== card.id && frame !== undefined &&
         finger.globalX >= frame.x && finger.globalX <= frame.x + frame.width &&
@@ -2395,8 +2399,8 @@ export struct XopcHomeView {
   }
 
   @Builder
-  moreGrid(profile: boolean, pushed: boolean) {
-    ForEach(this.moreRows(profile, pushed), (cards: XopcMoreCard[]): void => {
+  moreGrid(group: 'workspace' | 'capabilities' | 'me', pushed: boolean) {
+    ForEach(this.moreRows(group, pushed), (cards: XopcMoreCard[]): void => {
       Row({ space: 12 }) {
         ForEach(cards, (card: XopcMoreCard): void => {
           this.moreCard(card, pushed)
@@ -2436,18 +2440,31 @@ export struct XopcHomeView {
           } })
         Scroll() {
           Column({ space: 12 }) {
-            this.moreGrid(false, pushed)
-            if (this.moreSearchKeyword(pushed) && this.moreRows(false, pushed).length === 0
-              && this.moreRows(true, pushed).length === 0) {
-              Text($r('app.string.dock_search_no_results')).fontSize(15).fontColor(this.colors.secondary)
-                .width('100%').padding({ top: 24 }).textAlign(TextAlign.Center)
-            }
-            if (this.moreRows(true, pushed).length > 0) Column({ space: 12 }) {
+            if (this.moreRows('workspace', pushed).length > 0) Column({ space: 12 }) {
+              Text($r('app.string.more_section_workspace'))
+                .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+                .width('100%').padding({ top: 2, left: 4 })
+              this.moreGrid('workspace', pushed)
+            }.width('100%').zIndex(this.moreEntries('workspace').some((card: XopcMoreCard): boolean => card.id === this.moreDragId) ? 2 : 0)
+            if (this.moreRows('capabilities', pushed).length > 0) Column({ space: 12 }) {
+              Text($r('app.string.more_section_capabilities'))
+                .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+                .width('100%').padding({ top: 4, left: 4 })
+              this.moreGrid('capabilities', pushed)
+            }.width('100%').zIndex(this.moreEntries('capabilities').some((card: XopcMoreCard): boolean => card.id === this.moreDragId) ? 2 : 0)
+            if (this.moreRows('me', pushed).length > 0) Column({ space: 12 }) {
               Text($r('app.string.sidebar_section_mine'))
                 .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
                 .width('100%').padding({ top: 4, left: 4 })
-              this.moreGrid(true, pushed)
-            }.width('100%').zIndex(this.moreEntries(true).some((card: XopcMoreCard): boolean => card.id === this.moreDragId) ? 2 : 0)
+              this.moreGrid('me', pushed)
+            }.width('100%').zIndex(this.moreEntries('me').some((card: XopcMoreCard): boolean => card.id === this.moreDragId) ? 2 : 0)
+            if (this.moreSearchKeyword(pushed)
+              && this.moreRows('workspace', pushed).length === 0
+              && this.moreRows('capabilities', pushed).length === 0
+              && this.moreRows('me', pushed).length === 0) {
+              Text($r('app.string.dock_search_no_results')).fontSize(15).fontColor(this.colors.secondary)
+                .width('100%').padding({ top: 24 }).textAlign(TextAlign.Center)
+            }
             if (!this.moreEditing && !this.moreSearchKeyword(pushed)) {
               Text($r('app.string.more_pin_hint')).id('more-pin-hint')
                 .width('100%').textAlign(TextAlign.Center).fontSize(14).fontColor(this.colors.secondary)
@@ -2605,8 +2622,7 @@ export struct XopcHomeView {
             this.pushedMoreSearchOpen = false;
             this.getUIContext().getFocusController().clearFocus();
           }
-          if (card.page === 'edit-tabs') this.openBottomTabEditor();
-          else this.openSidebarRoute({ page: card.page, itemId: card.itemId });
+          this.openSidebarRoute({ page: card.page, itemId: card.itemId });
         }, CHAT_MESSAGE_TAP_SLOP_VP)
         .gesture(LongPressGesture({ duration: 300, repeat: false }).onAction((): void => {
           if (this.isRootTabClickSuppressed()) return;

@@ -14,12 +14,18 @@ describe('me page card layout', () => {
     expect(aboutYou).toContain('.bindSheet($$this.entrySheetOpen, this.entryEditorSheet');
   });
 
-  it('groups low-frequency controls under settings', () => {
-    expect(settings).toContain("XopcSectionLabel({ heading: $r('app.string.settings_connection_notifications') })");
-    expect(settings).toContain("XopcSectionLabel({ heading: $r('app.string.settings_data_sharing') })");
+  it('groups settings into deduplicated sections without duplicate share or more-tab cards', () => {
+    expect(settings).toContain("XopcSectionLabel({ heading: $r('app.string.settings_section_runtime') })");
+    expect(settings).toContain("XopcSectionLabel({ heading: $r('app.string.settings_section_privacy_security') })");
+    expect(settings).toContain("XopcSectionLabel({ heading: $r('app.string.preferences') })");
+    expect(settings).toContain("XopcSectionLabel({ heading: $r('app.string.settings_section_local_storage') })");
     expect(settings).toContain("heading: $r('app.string.notifications')");
-    expect(settings).toContain("heading: $r('app.string.share_center')");
-    expect(settings).toContain("this.onNavigate({ page: 'sharing', itemId: '' })");
+    expect(settings).toContain("heading: $r('app.string.settings_bottom_bar')");
+    expect(settings).toContain("itemId: 'section:settings'");
+    expect(settings).not.toContain('settings-share-history');
+    expect(home).toContain("id: 'more-share-center'".replace("id: ", ""));
+    expect(home).not.toContain("'more-goals'");
+    expect(home).not.toContain("'more-edit-tabs'");
   });
 
   it('keeps shared row icons comfortably inset from both card edges', () => {

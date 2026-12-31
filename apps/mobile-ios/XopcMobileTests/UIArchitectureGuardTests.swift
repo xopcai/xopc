@@ -458,6 +458,17 @@ extension UIArchitectureGuardTests {
             let glyphURL = assetsDir.appendingPathComponent("\(iconName).imageset/glyph.svg")
             #expect(FileManager.default.fileExists(atPath: glyphURL.path), "\(iconName) asset must exist")
         }
+        #expect(!rootSource.contains("more-goals"), "More page must merge goals into about-you")
+        #expect(!rootSource.contains("more-edit-tabs"), "More page must move bottom bar customization to Settings")
+
+        let settingsSource = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Settings/AppPreferencesView.swift"),
+            encoding: .utf8
+        )
+        #expect(!settingsSource.contains("settings-share-history"), "Settings must not duplicate ShareCenter from More")
+        #expect(!settingsSource.contains("FilesView(configuration: configuration)"), "Settings must not duplicate Files from Library")
+        #expect(settingsSource.contains("settings-bottom-bar"), "Settings must host Bottom Navigation Bar customization")
+        #expect(settingsSource.contains("initialSection: 2"), "Settings memory entry must open Memory settings tab directly")
     }
 
     @Test func markdownPartViewStaysBorderless() throws {

@@ -3409,15 +3409,17 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(pinnedLibrary.waitForExistence(timeout: 8))
         more.tap()
-        let edit = app.buttons["more-edit-tabs"]
-        for _ in 0 ..< 4 where !edit.isHittable {
+        let about = app.buttons["more-about-you"]
+        for _ in 0 ..< 4 where !about.isHittable {
             app.swipeUp()
         }
         let share = app.buttons["more-share-center"]
-        XCTAssertTrue(share.isHittable && edit.isHittable)
-        XCTAssertEqual(share.frame.minY, edit.frame.minY, accuracy: 1)
-        XCTAssertEqual(share.frame.width, edit.frame.width, accuracy: 1)
-        XCTAssertLessThan(share.frame.maxX, edit.frame.minX)
+        XCTAssertTrue(about.isHittable && share.isHittable)
+        XCTAssertEqual(about.frame.minY, share.frame.minY, accuracy: 1)
+        XCTAssertEqual(about.frame.width, share.frame.width, accuracy: 1)
+        XCTAssertLessThan(about.frame.maxX, share.frame.minX)
+        XCTAssertFalse(app.buttons["more-edit-tabs"].exists)
+        XCTAssertFalse(app.buttons["more-goals"].exists)
     }
 
     func testSidebarKeepsSearchVisibleAndAutomaticallyAppendsOlderConversations() {
@@ -4514,11 +4516,8 @@ final class MobileLayoutParityUITests: XCTestCase {
         capture("work-memory")
 
         app.navigationBars.buttons["BackButton"].firstMatch.tap()
-        let history = app.buttons["settings-share-history"]
-        if !history.isHittable {
-            app.swipeUp()
-        }
-        history.tap()
+        XCTAssertFalse(app.buttons["settings-share-history"].exists)
+        tab("shareCenter")
         XCTAssertTrue(app.staticTexts["已过期的对话链接"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["已撤销的笔记链接"].exists)
         capture("share-history")
@@ -4776,7 +4775,7 @@ extension XCUIApplication {
         let entry = [
             "shareCenter": "share-center",
             "aboutYou": "about-you",
-            "userGoals": "goals"
+            "userGoals": "about-you"
         ][destination] ?? destination
         XCTAssertTrue(tapMoreEntry("more-\(entry)"))
     }

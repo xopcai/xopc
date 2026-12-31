@@ -81,22 +81,22 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 
-internal enum class MoreEntry(val id: String, val label: Int, val profile: Boolean = false) {
-  Workshop("more-spaces", R.string.more_app_workshop),
-  Projects("more-projects", R.string.progress_projects),
-  Tasks("more-tasks", R.string.progress_tasks),
-  Automations("more-automations", R.string.progress_automations),
-  Notes("more-notes", R.string.tab_notes),
-  Library("more-library", R.string.library_title),
-  Skills("more-capability-skills", R.string.capability_skills),
-  Connections("more-capability-connections", R.string.capability_connections),
-  Devices("more-capability-devices", R.string.capability_devices),
-  Agents("more-capability-agents", R.string.capability_agents),
-  Channels("more-capability-channels", R.string.capability_channels),
-  About("more-about-you", R.string.about_you_title, true),
-  Goals("more-goals", R.string.me_goals, true),
-  Share("more-share-center", R.string.sidebar_share_center, true),
-  EditTabs("more-edit-tabs", R.string.more_edit_tabs, true);
+internal enum class MoreGroup { Workspace, Capabilities, Me }
+
+internal enum class MoreEntry(val id: String, val label: Int, val group: MoreGroup) {
+  Workshop("more-spaces", R.string.more_app_workshop, MoreGroup.Workspace),
+  Projects("more-projects", R.string.progress_projects, MoreGroup.Workspace),
+  Tasks("more-tasks", R.string.progress_tasks, MoreGroup.Workspace),
+  Automations("more-automations", R.string.progress_automations, MoreGroup.Workspace),
+  Notes("more-notes", R.string.tab_notes, MoreGroup.Workspace),
+  Library("more-library", R.string.library_title, MoreGroup.Workspace),
+  Skills("more-capability-skills", R.string.capability_skills, MoreGroup.Capabilities),
+  Connections("more-capability-connections", R.string.capability_connections, MoreGroup.Capabilities),
+  Devices("more-capability-devices", R.string.capability_devices, MoreGroup.Capabilities),
+  Agents("more-capability-agents", R.string.capability_agents, MoreGroup.Capabilities),
+  Channels("more-capability-channels", R.string.capability_channels, MoreGroup.Capabilities),
+  About("more-about-you", R.string.about_you_title, MoreGroup.Me),
+  Share("more-share-center", R.string.sidebar_share_center, MoreGroup.Me);
 
   val pinTab: ReplaceableMobileTab?
     get() = when (this) {
@@ -126,7 +126,6 @@ internal fun MobileMoreScreen(
   sidebarGesture: Modifier = Modifier,
   dockSearchQuery: String = "",
   onReorderingChange: (Boolean) -> Unit = {},
-  onEditTabs: () -> Unit,
   visibleTabs: List<MobileTab>,
   onReplaceShortcut: (ReplaceableMobileTab, ReplaceableMobileTab) -> Unit,
   onOpen: (MobileRoute) -> Unit,
@@ -142,8 +141,9 @@ internal fun MobileMoreScreen(
   val activeQuery = if (asDestination) localQuery else dockSearchQuery
   val keyword = activeQuery.trim()
   val matchingEntries = order.filter { stringResource(it.label).contains(keyword, ignoreCase = true) }
-  val functionEntries = matchingEntries.filter { !it.profile }
-  val profileEntries = matchingEntries.filter { it.profile }
+  val workspaceEntries = matchingEntries.filter { it.group == MoreGroup.Workspace }
+  val capabilityEntries = matchingEntries.filter { it.group == MoreGroup.Capabilities }
+  val meEntries = matchingEntries.filter { it.group == MoreGroup.Me }
   LaunchedEffect(editing) { onReorderingChange(editing) }
   val frames = remember { mutableMapOf<MoreEntry, Rect>() }
   var drag by remember { mutableStateOf<MoreCardDrag?>(null) }
@@ -161,7 +161,7 @@ internal fun MobileMoreScreen(
 
   fun moveCard(source: MoreEntry, target: MoreEntry) {
     val current = draftOrder ?: return
-    if (source == target || source.profile != target.profile) return
+    if (source == target || source.group != target.group) return
     draftOrder = current.toMutableList().apply {
       val destination = indexOf(target)
       remove(source)
@@ -203,20 +203,22 @@ internal fun MobileMoreScreen(
       MoreEntry.Agents -> R.drawable.more_agents to MobileRoute.Capabilities("agents")
       MoreEntry.Channels -> R.drawable.more_channels to MobileRoute.Capabilities("channels")
       MoreEntry.About -> R.drawable.more_profile to MobileRoute.AboutYou()
-      MoreEntry.Goals -> R.drawable.more_goals to MobileRoute.UserGoals
       MoreEntry.Share -> R.drawable.more_share to MobileRoute.ShareCenter
-      MoreEntry.EditTabs -> R.drawable.more_tablayout to null
     }
     val (fill, tint) = when (entry) {
-      MoreEntry.Projects, MoreEntry.Skills, MoreEntry.Goals -> palette.amberBg to palette.amberFg
-      MoreEntry.Automations, MoreEntry.Agents, MoreEntry.EditTabs -> palette.purpleBg to palette.purpleFg
+      MoreEntry.Projects, MoreEntry.Skills -> palette.amberBg to palette.amberFg
+      MoreEntry.Automations, MoreEntry.Agents -> palette.purpleBg to palette.purpleFg
       MoreEntry.Notes, MoreEntry.Connections, MoreEntry.Channels, MoreEntry.Share -> palette.mintBg to palette.mintFg
       MoreEntry.Library, MoreEntry.Devices -> scheme.surfaceContainer to scheme.onSurfaceVariant
       else -> palette.blueBg to palette.blueFg
     }
     val pinTab = entry.pinTab
     val activeDrag = drag?.takeIf { it.entry == entry }
-    val group = if (entry.profile) profileEntries else functionEntries
+    val group = when (entry.group) {
+      MoreGroup.Workspace -> workspaceEntries
+      MoreGroup.Capabilities -> capabilityEntries
+      MoreGroup.Me -> meEntries
+    }
     val position = group.indexOf(entry)
     val earlier = stringResource(R.string.more_move_earlier)
     val later = stringResource(R.string.more_move_later)
@@ -234,7 +236,7 @@ internal fun MobileMoreScreen(
               val next = current.copy(travel = current.travel + amount)
               drag = next
               dropTarget = frames.entries.firstOrNull { (candidate, frame) ->
-                candidate != entry && candidate.profile == entry.profile && next.location in frame
+                candidate != entry && candidate.group == entry.group && next.location in frame
               }?.key
             }
           },
@@ -280,12 +282,7 @@ internal fun MobileMoreScreen(
           rotationZ = if (activeDrag == null) (wiggle?.value ?: 0f) * if (position % 2 == 0) 1f else -1f else 0f
         },
         onReorder = { draftOrder = savedOrder },
-        onClick = {
-          when (entry) {
-            MoreEntry.EditTabs -> onEditTabs()
-            else -> if (route != null) onOpen(route)
-          }
-        },
+        onClick = { onOpen(route) },
       )
     }
   }
@@ -336,20 +333,37 @@ internal fun MobileMoreScreen(
       verticalArrangement = Arrangement.spacedBy(12.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      items(functionEntries, key = { it.id }) { entry ->
-        renderCard(entry, if (keyword.isEmpty()) Modifier.animateItem() else Modifier)
+      if (workspaceEntries.isNotEmpty()) {
+        item("workspace-heading", span = { GridItemSpan(maxLineSpan) }) {
+          Text(stringResource(R.string.more_section_workspace), Modifier.padding(start = 4.dp, top = 2.dp),
+            style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+        }
+        items(workspaceEntries, key = { it.id }) { entry ->
+          renderCard(entry, if (keyword.isEmpty()) Modifier.animateItem() else Modifier)
+        }
       }
-      if (profileEntries.isNotEmpty()) item("profile-heading", span = { GridItemSpan(maxLineSpan) }) {
-        Text(stringResource(R.string.tab_me), Modifier.padding(start = 4.dp, top = 4.dp),
-          style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+      if (capabilityEntries.isNotEmpty()) {
+        item("capabilities-heading", span = { GridItemSpan(maxLineSpan) }) {
+          Text(stringResource(R.string.more_section_capabilities), Modifier.padding(start = 4.dp, top = 4.dp),
+            style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+        }
+        items(capabilityEntries, key = { it.id }) { entry ->
+          renderCard(entry, if (keyword.isEmpty()) Modifier.animateItem() else Modifier)
+        }
       }
-      if (keyword.isNotEmpty() && functionEntries.isEmpty() && profileEntries.isEmpty()) {
+      if (meEntries.isNotEmpty()) {
+        item("profile-heading", span = { GridItemSpan(maxLineSpan) }) {
+          Text(stringResource(R.string.tab_me), Modifier.padding(start = 4.dp, top = 4.dp),
+            style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+        }
+        items(meEntries, key = { it.id }) { entry ->
+          renderCard(entry, if (keyword.isEmpty()) Modifier.animateItem() else Modifier)
+        }
+      }
+      if (keyword.isNotEmpty() && workspaceEntries.isEmpty() && capabilityEntries.isEmpty() && meEntries.isEmpty()) {
         item("no-results", span = { GridItemSpan(maxLineSpan) }) {
           XopcEmptyState(message = stringResource(R.string.dock_search_no_results))
         }
-      }
-      items(profileEntries, key = { it.id }) { entry ->
-        renderCard(entry, if (keyword.isEmpty()) Modifier.animateItem() else Modifier)
       }
       if (!editing && keyword.isEmpty()) item("more-pin-hint", span = { GridItemSpan(maxLineSpan) }) {
         Text(stringResource(R.string.more_pin_hint),

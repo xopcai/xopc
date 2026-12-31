@@ -3,7 +3,9 @@ package ai.xopc.mobile.ui.main
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ProactivitySettings
 import ai.xopc.mobile.theme.themedCorners
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,23 +43,20 @@ internal fun AssistantSettings(
   onLoadApprovalPolicy: LoadAssistantApprovalPolicy? = null,
   onSaveApprovalPolicy: SaveAssistantApprovalPolicy? = null,
   onResetConversation: (suspend () -> Boolean)? = null,
+  grouped: Boolean = false,
 ) {
   var agentEditorOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   val ready = state.agent?.state == "ready"
-  Card(
-    onClick = { if (ready) agentEditorOpen = true else onOpenAgent() },
-    enabled = !state.agentCreating && !state.agentLoading,
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    shape = themedCorners(16),
-    modifier = Modifier.fillMaxWidth().testTag(if (ready) "assistant-configure" else "assistant-open"),
-  ) {
+  val enabled = !state.agentCreating && !state.agentLoading
+  val rowContent: @Composable () -> Unit = {
     Row(
-      Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 14.dp),
+      Modifier.fillMaxWidth().heightIn(min = if (grouped) 56.dp else 64.dp)
+        .padding(horizontal = 14.dp, vertical = if (grouped) 10.dp else 0.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      AssistantAvatar(state.agentAvatar, state.agent?.appearance ?: "loopi", 40.dp, active = false, loading = state.agentAvatarLoading)
-      Column(Modifier.weight(1f)) {
+      AssistantAvatar(state.agentAvatar, state.agent?.appearance ?: "loopi", if (grouped) 32.dp else 40.dp, active = false, loading = state.agentAvatarLoading)
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
           state.agent?.displayName ?: stringResource(R.string.assistant_title),
           style = MaterialTheme.typography.bodyLarge,
@@ -74,9 +73,31 @@ internal fun AssistantSettings(
           ),
           style = MaterialTheme.typography.bodySmall,
           color = if (state.agentError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
       ActionIcon(R.drawable.action_chevron_right, size = 16.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+  }
+  if (grouped) {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag(if (ready) "assistant-configure" else "assistant-open")
+        .clickable(enabled = enabled) { if (ready) agentEditorOpen = true else onOpenAgent() },
+    ) {
+      rowContent()
+    }
+  } else {
+    Card(
+      onClick = { if (ready) agentEditorOpen = true else onOpenAgent() },
+      enabled = enabled,
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+      shape = themedCorners(16),
+      modifier = Modifier.fillMaxWidth().testTag(if (ready) "assistant-configure" else "assistant-open"),
+    ) {
+      rowContent()
     }
   }
   if (agentEditorOpen) {

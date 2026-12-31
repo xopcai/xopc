@@ -515,9 +515,9 @@ describe('HarmonyOS cache UI wiring, startup hook, and i18n parity', () => {
   const etsRoot = new URL('../entry/src/main/ets/', import.meta.url).pathname;
   const resRoot = new URL('../entry/src/main/resources/', import.meta.url).pathname;
 
-  it('wires SettingsView storage entry unconditionally under settings_data_sharing and routes storage section', () => {
+  it('wires SettingsView storage entry unconditionally under settings_section_local_storage and routes storage section', () => {
     const settingsSrc = readFileSync(etsRoot + 'view/SettingsView.ets', 'utf8');
-    expect(settingsSrc).toContain("XopcSectionLabel({ heading: $r('app.string.settings_data_sharing') })");
+    expect(settingsSrc).toContain("XopcSectionLabel({ heading: $r('app.string.settings_section_local_storage') })");
     expect(settingsSrc).toContain("heading: $r('app.string.settings_storage_cache')");
     expect(settingsSrc).toContain(".id('settings-storage')");
     expect(settingsSrc).toContain("this.onOpenSection('storage')");
@@ -525,13 +525,11 @@ describe('HarmonyOS cache UI wiring, startup hook, and i18n parity', () => {
     expect(settingsSrc).toContain("else if (this.section === 'storage')");
     expect(settingsSrc).toContain('XopcStorageSettingsView()');
 
-    // Verify settings_data_sharing label is not gated inside if (this.useNavigation)
-    const sectionIdx = settingsSrc.indexOf("XopcSectionLabel({ heading: $r('app.string.settings_data_sharing') })");
-    const shareGateIdx = settingsSrc.indexOf('if (this.useNavigation)', sectionIdx);
+    // Verify settings_section_local_storage and storage entry are not gated on useNavigation
+    const sectionIdx = settingsSrc.indexOf("XopcSectionLabel({ heading: $r('app.string.settings_section_local_storage') })");
     const storageIdx = settingsSrc.indexOf(".id('settings-storage')", sectionIdx);
     expect(sectionIdx).toBeGreaterThan(-1);
-    expect(shareGateIdx).toBeGreaterThan(sectionIdx);
-    expect(storageIdx).toBeGreaterThan(shareGateIdx);
+    expect(storageIdx).toBeGreaterThan(sectionIdx);
   });
 
   it('implements StorageSettingsView using unified tokens, destructive confirm dialog, toast, skeleton, and stable IDs', () => {

@@ -838,11 +838,13 @@ export struct XopcHubRow {
   @Param heading: ResourceStr = '';
   @Param summary: ResourceStr = '';
   @Param trailingValue: ResourceStr = '';
+  @Param trailingDotColor: ResourceColor = '';
   @Param trailingSkeleton: boolean = false;
   @Param symbol: Resource = $r('sys.symbol.doc');
   @Param navigable: boolean = true;
   @Param showChevron: boolean = true;
   @Param compact: boolean = false;
+  @Param grouped: boolean = false;
   @Event onOpen: () => void = (): void => {};
   @Param attention: boolean = false;
 
@@ -852,10 +854,10 @@ export struct XopcHubRow {
         Stack() {
           SymbolGlyph(this.symbol).fontSize(this.compact ? 17 : 19)
             .fontColor([this.attention ? this.colors.attentionForeground : this.colors.secondary])
-        }.width(this.compact ? 30 : 36).height(this.compact ? 30 : 36).borderRadius(this.colors.corner(9))
+        }.width(this.compact ? 30 : 34).height(this.compact ? 30 : 34).borderRadius(this.colors.corner(9))
           .backgroundColor(this.colors.light && !this.attention ? this.colors.grouped : Color.Transparent)
-        Column({ space: this.compact ? 2 : 4 }) {
-          Text(this.heading).fontSize(this.compact ? 15 : 16).lineHeight(this.compact ? 21 : 23).fontWeight(FontWeight.Medium)
+        Column({ space: this.compact ? 2 : 3 }) {
+          Text(this.heading).fontSize(this.compact ? 15 : 16).lineHeight(this.compact ? 21 : 22).fontWeight(FontWeight.Medium)
             .fontColor(this.colors.foreground).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           if (this.summary !== '') {
             Text(this.summary).fontSize(13).lineHeight(18).fontColor(this.colors.tertiary)
@@ -865,17 +867,23 @@ export struct XopcHubRow {
         if (this.trailingSkeleton) {
           XopcSkeletonBar({ barWidth: 54, barHeight: 14, radius: 7 })
         } else if (this.trailingValue !== '') {
-          Text(this.trailingValue).fontSize(13).fontColor(this.colors.secondary).textAlign(TextAlign.End)
-            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '38%' })
+          Row({ space: 6 }) {
+            if (this.trailingDotColor !== '') {
+              Circle().width(7).height(7).fill(this.trailingDotColor)
+            }
+            Text(this.trailingValue).fontSize(13).fontColor(this.colors.secondary).textAlign(TextAlign.End)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }.constraintSize({ maxWidth: '42%' }).alignItems(VerticalAlign.Center)
         }
         if (this.navigable && this.showChevron) { SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([this.colors.tertiary]) }
-      }.width('100%').constraintSize({ minHeight: this.compact ? 52 : 64 })
+      }.width('100%').constraintSize({ minHeight: this.compact ? 52 : (this.grouped ? 56 : 64) })
         .padding({ left: this.compact ? 12 : 16, right: this.compact ? 12 : 16,
-          top: this.compact ? 6 : 12, bottom: this.compact ? 6 : 12 })
+          top: this.compact ? 6 : 11, bottom: this.compact ? 6 : 11 })
     }.width('100%').padding(0)
       .backgroundColor(this.attention ? this.colors.attentionFill : this.colors.panel)
-      .borderRadius(this.colors.corner(this.compact ? 12 : 16)).clipShape(this.colors.cornerClip(this.compact ? 12 : 16))
-      .margin({ bottom: 8 })
+      .borderRadius(this.grouped ? 0 : this.colors.corner(this.compact ? 12 : 16))
+      .clipShape(this.colors.cornerClip(this.grouped ? 0 : (this.compact ? 12 : 16)))
+      .margin({ bottom: this.grouped ? 0 : 8 })
       .hoverEffect(this.navigable ? HoverEffect.Auto : HoverEffect.None)
       .clickEffect(this.navigable ? xopcClickEffect() : null)
       .onClick((): void => { if (this.navigable) this.onOpen(); }, CHAT_MESSAGE_TAP_SLOP_VP)

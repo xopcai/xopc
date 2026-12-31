@@ -57,7 +57,9 @@ export struct XopcSettingsView {
   @Param section: string = '';
   @Param assistant: XopcAssistantRecord | null = null;
   @Param useNavigation: boolean = false;
+  @Param showBottomBar: boolean = false;
   @Event onOpenSection: (section: string) => void = (_section: string): void => {};
+  @Event onOpenBottomBar: () => void = (): void => {};
   @Event onExit: () => void = (): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
   @Local preferences: XopcSettings = appSettings;
@@ -471,88 +473,181 @@ export struct XopcSettingsView {
     }
   }
 
+  private complianceProfileShortLabel(profile: string): string {
+    const zh = appSettings.effectiveLanguage().toLowerCase().startsWith('zh');
+    if (profile === 'auto') return zh ? '自动匹配' : 'Auto';
+    if (profile === 'cn-gb45438') return zh ? '国标合规' : 'GB 45438';
+    if (profile === 'minimal') return zh ? '基础透明' : 'Minimal';
+    if (profile === 'off') return zh ? '已关闭' : 'Off';
+    return profile;
+  }
+
+  @Builder
+  private groupDivider() {
+    Row() {
+      Row().width('100%').height(0.5).backgroundColor(this.colors.surface)
+    }.width('100%').padding({ left: 62, right: 16 })
+  }
+
   @Builder
   rootSettings() {
     this.accountHeaderCard()
-    if (gatewaySession.currentProfile()) {
-      XopcSectionLabel({ heading: $r('app.string.personalization') })
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: 12 }) {
-          XopcAssistantAvatar({ agentId: this.assistant?.agentId ?? '', extent: 40, compact: true,
-            appearance: this.assistant?.appearance ?? 'loopi', revision: this.assistant?.revision ?? 0 })
-          Text(this.assistant?.displayName || $r('app.string.chat_assistant')).fontSize(16)
-            .fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(15).fontColor([this.colors.secondary])
-        }.width('100%').constraintSize({ minHeight: 64 }).padding({ left: 14, right: 14 })
-      }.id('settings-assistant').width('100%').padding(0).borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
-        .backgroundColor(this.colors.panel).margin({ bottom: 8 }).enabled(!!this.assistant)
-        .clickEffect(xopcClickEffect())
-        .onClick((): void => { this.onNavigate({ page: 'assistant-profile', itemId: '' }); })
-      XopcHubRow({ heading: $r('app.string.settings_privacy_memory'), symbol: $r('sys.symbol.lock'),
-        onOpen: (): void => { this.onNavigate({ page: 'about-you', itemId: '' }); } }).id('settings-privacy-memory')
-    }
-    XopcSectionLabel({ heading: $r('app.string.settings_connection_notifications') })
-    XopcHubRow({ heading: $r('app.string.connections_title'), trailingValue: this.connection.gatewayName || gatewaySession.currentProfile()?.name || '',
-      symbol: $r('sys.symbol.link'), onOpen: (): void => { connectionModel.openGateways(); } }).id('settings-gateways')
-    if (gatewaySession.currentProfile()) {
-      if (this.useNavigation) {
-        XopcHubRow({ heading: $r('app.string.ms_title'), symbol: $r('sys.symbol.rectangle_stack'),
-          onOpen: (): void => { this.onNavigate({ page: 'model-settings', itemId: '' }); } }).id('settings-models')
-      }
-      XopcHubRow({ heading: $r('app.string.browser_vault_title'), symbol: $r('sys.symbol.lock'),
-        onOpen: (): void => { this.onOpenSection('browser-vault'); } }).id('settings-browser-vault')
-      XopcHubRow({ heading: $r('app.string.notifications'), trailingValue: this.notificationStatus(),
-        symbol: $r('sys.symbol.bell'), onOpen: (): void => { this.onOpenSection('notifications'); } }).id('settings-notifications')
+    // Group 1: Runtime & assistant
+    XopcSectionLabel({ heading: $r('app.string.settings_section_runtime') })
+    Column() {
       XopcHubRow({
-        heading: appSettings.effectiveLanguage().toLowerCase().startsWith('zh') ? '内容标识与合规' : 'Content Compliance',
-        trailingValue: this.compliance.policy.profile,
-        symbol: $r('sys.symbol.checkmark_shield_fill'),
-        onOpen: (): void => { this.onOpenSection('compliance'); },
-      }).id('settings-compliance')
+        heading: $r('app.string.connections_title'),
+        trailingValue: this.connection.gatewayName || gatewaySession.currentProfile()?.name || '',
+        trailingDotColor: gatewaySession.currentProfile() ? this.colors.success : '',
+        symbol: $r('sys.symbol.link'),
+        grouped: true,
+        onOpen: (): void => { connectionModel.openGateways(); },
+      }).id('settings-gateways')
+      if (gatewaySession.currentProfile()) {
+        this.groupDivider()
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 12 }) {
+            XopcAssistantAvatar({ agentId: this.assistant?.agentId ?? '', extent: 34, compact: true,
+              appearance: this.assistant?.appearance ?? 'loopi', revision: this.assistant?.revision ?? 0 })
+            Text(this.assistant?.displayName || $r('app.string.chat_assistant')).fontSize(16)
+              .fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([this.colors.tertiary])
+          }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: 16, right: 16, top: 10, bottom: 10 })
+        }.id('settings-assistant').width('100%').padding(0).backgroundColor(Color.Transparent)
+          .enabled(!!this.assistant).clickEffect(xopcClickEffect())
+          .onClick((): void => { this.onNavigate({ page: 'assistant-profile', itemId: '' }); })
+        if (this.useNavigation) {
+          this.groupDivider()
+          XopcHubRow({
+            heading: $r('app.string.ms_title'),
+            symbol: $r('sys.symbol.rectangle_stack'),
+            grouped: true,
+            onOpen: (): void => { this.onNavigate({ page: 'model-settings', itemId: '' }); },
+          }).id('settings-models')
+        }
+      }
+    }.width('100%').borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
+      .backgroundColor(this.colors.panel)
+
+    // Group 2: Privacy & security
+    if (gatewaySession.currentProfile()) {
+      XopcSectionLabel({ heading: $r('app.string.settings_section_privacy_security') })
+      Column() {
+        XopcHubRow({
+          heading: $r('app.string.settings_privacy_memory'),
+          summary: $r('app.string.settings_privacy_memory_summary'),
+          symbol: $r('sys.symbol.lock'),
+          grouped: true,
+          onOpen: (): void => { this.onNavigate({ page: 'about-you', itemId: 'section:settings' }); },
+        }).id('settings-privacy-memory')
+        this.groupDivider()
+        XopcHubRow({
+          heading: $r('app.string.browser_vault_title'),
+          symbol: $r('sys.symbol.key'),
+          grouped: true,
+          onOpen: (): void => { this.onOpenSection('browser-vault'); },
+        }).id('settings-browser-vault')
+        this.groupDivider()
+        XopcHubRow({
+          heading: appSettings.effectiveLanguage().toLowerCase().startsWith('zh') ? '内容标识与合规' : 'Content Compliance',
+          trailingValue: this.complianceProfileShortLabel(this.compliance.policy.profile),
+          symbol: $r('sys.symbol.checkmark_shield_fill'),
+          grouped: true,
+          onOpen: (): void => { this.onOpenSection('compliance'); },
+        }).id('settings-compliance')
+      }.width('100%').borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
+        .backgroundColor(this.colors.panel)
     }
-    XopcSectionLabel({ heading: $r('app.string.settings_data_sharing') })
-    if (this.useNavigation) {
-      XopcHubRow({ heading: $r('app.string.share_center'),
-        symbol: $r('sys.symbol.share'), onOpen: (): void => { this.onNavigate({ page: 'sharing', itemId: '' }); } }).id('settings-share-history')
-    }
-    XopcHubRow({
-      heading: $r('app.string.settings_storage_cache'),
-      trailingValue: this.cache.usage ? formatCacheBytes(this.cache.usage.totalBytes) : '',
-      trailingSkeleton: this.cache.scanning && !this.cache.usage,
-      symbol: $r('sys.symbol.archivebox'),
-      onOpen: (): void => { this.onOpenSection('storage'); },
-    }).id('settings-storage')
+
+    // Group 3: Preferences
     XopcSectionLabel({ heading: $r('app.string.preferences') })
-    XopcHubRow({ heading: $r('app.string.language'), trailingValue: this.languageLabel(),
-      symbol: $r('sys.symbol.doc_text'), onOpen: (): void => { this.onOpenSection('language'); } }).id('open-language')
-    XopcHubRow({ heading: $r('app.string.appearance'), trailingValue: this.themeLabel(),
-      symbol: $r('sys.symbol.sun_max'), onOpen: (): void => { this.onOpenSection('appearance'); } }).id('open-appearance')
-    Row({ space: 12 }) {
-      Stack() {
-        SymbolGlyph($r('sys.symbol.doc_plaintext')).fontSize(19).fontColor([this.colors.secondary])
-      }.width(36).height(36).borderRadius(this.colors.corner(9))
-        .backgroundColor(this.colors.light ? this.colors.grouped : Color.Transparent)
-      Column({ space: 4 }) {
-        Text($r('app.string.collapse_long_messages')).fontSize(16).lineHeight(23).fontWeight(FontWeight.Medium)
-          .fontColor(this.colors.foreground).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text($r('app.string.collapse_long_messages_summary')).fontSize(13).lineHeight(18)
-          .fontColor(this.colors.tertiary).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      Toggle({ type: ToggleType.Switch, isOn: this.preferences.collapseLongMessages })
-        .selectedColor(this.colors.accent).id('settings-collapse-long-messages')
-        .accessibilityText($r('app.string.collapse_long_messages'))
-        .onChange((value: boolean): void => {
-          if (value !== this.preferences.collapseLongMessages) {
-            void this.choose(this.selectedLanguage, this.selectedTheme, this.selectedScheme, value);
-          }
-        })
-    }.width('100%').constraintSize({ minHeight: 64 }).padding({ left: 16, right: 16, top: 12, bottom: 12 })
-      .borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
-      .backgroundColor(this.colors.panel).margin({ bottom: 8 })
+    Column() {
+      if (gatewaySession.currentProfile()) {
+        XopcHubRow({
+          heading: $r('app.string.notifications'),
+          trailingValue: this.notificationStatus(),
+          symbol: $r('sys.symbol.bell'),
+          grouped: true,
+          onOpen: (): void => { this.onOpenSection('notifications'); },
+        }).id('settings-notifications')
+        this.groupDivider()
+      }
+      XopcHubRow({
+        heading: $r('app.string.appearance'),
+        trailingValue: this.themeLabel(),
+        symbol: $r('sys.symbol.sun_max'),
+        grouped: true,
+        onOpen: (): void => { this.onOpenSection('appearance'); },
+      }).id('open-appearance')
+      this.groupDivider()
+      XopcHubRow({
+        heading: $r('app.string.language'),
+        trailingValue: this.languageLabel(),
+        symbol: $r('sys.symbol.doc_text'),
+        grouped: true,
+        onOpen: (): void => { this.onOpenSection('language'); },
+      }).id('open-language')
+      if (this.showBottomBar && gatewaySession.currentProfile()) {
+        this.groupDivider()
+        XopcHubRow({
+          heading: $r('app.string.settings_bottom_bar'),
+          summary: $r('app.string.settings_bottom_bar_summary'),
+          symbol: $r('sys.symbol.square_grid_2x2'),
+          grouped: true,
+          onOpen: (): void => { this.onOpenBottomBar(); },
+        }).id('settings-bottom-bar')
+      }
+      this.groupDivider()
+      Row({ space: 12 }) {
+        Stack() {
+          SymbolGlyph($r('sys.symbol.doc_plaintext')).fontSize(19).fontColor([this.colors.secondary])
+        }.width(34).height(34).borderRadius(this.colors.corner(9))
+          .backgroundColor(this.colors.light ? this.colors.grouped : Color.Transparent)
+        Column({ space: 3 }) {
+          Text($r('app.string.collapse_long_messages')).fontSize(16).lineHeight(22).fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text($r('app.string.collapse_long_messages_summary')).fontSize(13).lineHeight(18)
+            .fontColor(this.colors.tertiary).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        Toggle({ type: ToggleType.Switch, isOn: this.preferences.collapseLongMessages })
+          .selectedColor(this.colors.accent).id('settings-collapse-long-messages')
+          .accessibilityText($r('app.string.collapse_long_messages'))
+          .onChange((value: boolean): void => {
+            if (value !== this.preferences.collapseLongMessages) {
+              void this.choose(this.selectedLanguage, this.selectedTheme, this.selectedScheme, value);
+            }
+          })
+      }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: 16, right: 16, top: 11, bottom: 11 })
+    }.width('100%').borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
+      .backgroundColor(this.colors.panel)
+
+    // Group 4: Local storage
+    XopcSectionLabel({ heading: $r('app.string.settings_section_local_storage') })
+    Column() {
+      XopcHubRow({
+        heading: $r('app.string.settings_storage_cache'),
+        trailingValue: this.cache.usage ? formatCacheBytes(this.cache.usage.totalBytes) : '',
+        trailingSkeleton: this.cache.scanning && !this.cache.usage,
+        symbol: $r('sys.symbol.archivebox'),
+        grouped: true,
+        onOpen: (): void => { this.onOpenSection('storage'); },
+      }).id('settings-storage')
+    }.width('100%').borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
+      .backgroundColor(this.colors.panel)
+
+    // Group 5: About
     XopcSectionLabel({ heading: $r('app.string.settings_about_section') })
-    XopcHubRow({ heading: $r('app.string.settings_about_xopc'), trailingValue: xopcAppVersion(),
-      symbol: $r('sys.symbol.info_circle'), onOpen: (): void => { this.onOpenSection('about'); } }).id('settings-about')
+    Column() {
+      XopcHubRow({
+        heading: $r('app.string.settings_about_xopc'),
+        trailingValue: xopcAppVersion(),
+        symbol: $r('sys.symbol.info_circle'),
+        grouped: true,
+        onOpen: (): void => { this.onOpenSection('about'); },
+      }).id('settings-about')
+    }.width('100%').borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
+      .backgroundColor(this.colors.panel)
   }
 
   build() {

@@ -107,7 +107,7 @@ extension MobileTabNavigationTests {
         #expect(sidebar.contains(".onAppear {\n                    if isPresented {\n                        onLoadMore()"))
         #expect(!sidebar.contains("CapabilityCategory.allCases"))
         #expect(appRoot.contains("moreCard(\"分享中心\", icon: \"MoreShare\""))
-        #expect(appRoot.contains("moreCard(\"目标\", icon: \"MoreGoals\""))
+        #expect(!appRoot.contains("moreCard(\"目标\", icon: \"MoreGoals\""))
         #expect(appRoot.contains("moreCard(\"关于我\", icon: \"MoreProfile\""))
     }
 

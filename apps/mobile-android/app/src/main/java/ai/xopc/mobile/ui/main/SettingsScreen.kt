@@ -10,7 +10,10 @@ import ai.xopc.mobile.gateway.MobileCacheUsageSnapshot
 import ai.xopc.mobile.gateway.formatCacheBytes
 import ai.xopc.mobile.theme.AppearancePreference
 import ai.xopc.mobile.theme.LocalChatDisplayPreferences
+import ai.xopc.mobile.theme.LocalNoteSemanticColors
+import ai.xopc.mobile.theme.LocalStatusColors
 import ai.xopc.mobile.theme.xopcPalette
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,6 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,10 +35,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,6 +56,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalUriHandler
@@ -70,7 +78,7 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
   onOpenCloudAccount: () -> Unit = {},
   onOpenCloudSignIn: () -> Unit = {},
   onOpenGateways: () -> Unit = {},
-  onOpenSharing: () -> Unit = {},
+  onOpenBottomBar: (() -> Unit)? = null,
   onOpenStorage: () -> Unit = {},
   cacheManager: MobileCacheManager? = null,
   onOpenModelSettings: (() -> Unit)? = null,
@@ -128,7 +136,7 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
       transitionSpec = { xopcScreenTransition(motionAllowed) },
       label = "settings-section") { currentSection ->
       Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-        .padding(start = 20.dp, end = 20.dp, top = headerTopPadding + 8.dp, bottom = 16.dp),
+        .padding(start = 16.dp, end = 16.dp, top = headerTopPadding + 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (currentSection == "appearance") {
           SettingsSectionLabel(R.string.settings_display_mode)
@@ -253,117 +261,303 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
         } else if (currentSection == "about") {
           AboutAppContent(version, appUpdateState, appUpdateActions)
         } else {
+          val notePalette = LocalNoteSemanticColors.current
+          val statusColors = LocalStatusColors.current
+          val scheme = MaterialTheme.colorScheme
           if (LocalCloudAuthActions.current.enabled || cloudProfile != null) {
             SettingsAccountHeaderCard(
               cloudProfile = cloudProfile,
               onClick = { if (cloudProfile != null) onOpenCloudAccount() else onOpenCloudSignIn() },
             )
           }
-          if (profile != null) {
-            SettingsSectionLabel(R.string.settings_personalization)
-            assistantSettings()
-            SettingsRow(stringResource(R.string.settings_privacy_memory), "", true, onOpenAbout,
-              "settings-privacy-memory")
-          }
-          SettingsSectionLabel(R.string.settings_connection_notifications)
-          SettingsRow(
-            stringResource(R.string.connections_title),
-            profile?.name ?: "",
-            true,
-            onOpenGateways,
-            "settings-gateways",
-          )
-          if (profile != null && onOpenModelSettings != null) {
-            SettingsRow(stringResource(R.string.ms_title), "", true, onOpenModelSettings, "settings-models")
-          }
-          if (profile != null && onOpenBrowserVault != null) {
-            SettingsRow("密码本", "", true, onOpenBrowserVault, "settings-browser-vault")
-          }
-          onOpenNotifications?.let {
-            SettingsRow(stringResource(R.string.push_title), "", true, it, "settings-notifications")
-          }
-          onOpenCompliance?.let {
-            val complianceState by ai.xopc.mobile.gateway.ComplianceStore.state.collectAsState()
+          // Group 1: Runtime & assistant
+          SettingsSectionLabel(R.string.settings_section_runtime)
+          SettingsGroupCard {
             SettingsRow(
-              if (isZh) "内容标识与合规" else "Content Compliance",
-              complianceState.effective.profile,
-              true,
-              it,
-              "settings-compliance",
+              title = stringResource(R.string.connections_title),
+              summary = "",
+              navigable = true,
+              onClick = onOpenGateways,
+              tag = "settings-gateways",
+              icon = if (profile?.isCloud == true) R.drawable.ic_cloud_outline else R.drawable.material_laptop_mac,
+              iconFill = notePalette.blueBg,
+              iconTint = notePalette.blueFg,
+              grouped = true,
+              trailing = profile?.name?.takeIf { it.isNotBlank() }?.let { hostName ->
+                {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Box(
+                      modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(statusColors.success),
+                    )
+                    Text(
+                      text = hostName,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = scheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.widthIn(max = 156.dp),
+                    )
+                  }
+                }
+              },
+            )
+            if (profile != null) {
+              SettingsGroupDivider()
+              assistantSettings()
+              if (onOpenModelSettings != null) {
+                SettingsGroupDivider()
+                SettingsRow(
+                  title = stringResource(R.string.ms_title),
+                  summary = "",
+                  navigable = true,
+                  onClick = onOpenModelSettings,
+                  tag = "settings-models",
+                  icon = R.drawable.settings_layers,
+                  iconFill = notePalette.purpleBg,
+                  iconTint = notePalette.purpleFg,
+                  grouped = true,
+                )
+              }
+            }
+          }
+          // Group 2: Privacy & security
+          if (profile != null) {
+            SettingsSectionLabel(R.string.settings_section_privacy_security)
+            SettingsGroupCard {
+              SettingsRow(
+                title = stringResource(R.string.settings_privacy_memory),
+                summary = stringResource(R.string.settings_privacy_memory_summary),
+                navigable = true,
+                onClick = onOpenAbout,
+                tag = "settings-privacy-memory",
+                icon = R.drawable.settings_memory,
+                iconFill = notePalette.purpleBg,
+                iconTint = notePalette.purpleFg,
+                grouped = true,
+              )
+              if (onOpenBrowserVault != null) {
+                SettingsGroupDivider()
+                SettingsRow(
+                  title = stringResource(R.string.settings_browser_vault_title),
+                  summary = stringResource(R.string.settings_browser_vault_summary),
+                  navigable = true,
+                  onClick = onOpenBrowserVault,
+                  tag = "settings-browser-vault",
+                  icon = R.drawable.settings_key,
+                  iconFill = notePalette.amberBg,
+                  iconTint = notePalette.amberFg,
+                  grouped = true,
+                )
+              }
+              onOpenCompliance?.let { openCompliance ->
+                val complianceState by ai.xopc.mobile.gateway.ComplianceStore.state.collectAsState()
+                SettingsGroupDivider()
+                SettingsRow(
+                  title = if (isZh) "内容标识与合规" else "Content Compliance",
+                  summary = "",
+                  navigable = true,
+                  onClick = openCompliance,
+                  tag = "settings-compliance",
+                  icon = R.drawable.settings_shield,
+                  iconFill = notePalette.mintBg,
+                  iconTint = notePalette.mintFg,
+                  grouped = true,
+                  trailing = {
+                    Text(
+                      text = complianceProfileShortLabel(complianceState.effective.profile, isZh),
+                      style = MaterialTheme.typography.bodySmall,
+                      color = scheme.onSurfaceVariant,
+                      maxLines = 1,
+                    )
+                  },
+                )
+              }
+            }
+          }
+          // Group 3: Preferences
+          SettingsSectionLabel(R.string.settings_preferences)
+          SettingsGroupCard {
+            var hasPrecedingPref = false
+            onOpenNotifications?.let { openNotifications ->
+              SettingsRow(
+                title = stringResource(R.string.push_title),
+                summary = "",
+                navigable = true,
+                onClick = openNotifications,
+                tag = "settings-notifications",
+                icon = R.drawable.settings_bell,
+                iconFill = scheme.surfaceContainer,
+                iconTint = scheme.onSurfaceVariant,
+                grouped = true,
+              )
+              hasPrecedingPref = true
+            }
+            if (hasPrecedingPref) SettingsGroupDivider()
+            SettingsRow(
+              title = stringResource(R.string.settings_appearance),
+              summary = "",
+              navigable = true,
+              onClick = onOpenAppearance,
+              tag = "settings-appearance",
+              icon = R.drawable.settings_sun,
+              iconFill = scheme.surfaceContainer,
+              iconTint = scheme.onSurfaceVariant,
+              grouped = true,
+              trailing = {
+                Text(
+                  text = stringResource(
+                    when (appearanceMode) {
+                      "dark" -> R.string.settings_dark
+                      "light" -> R.string.settings_light
+                      else -> R.string.settings_system
+                    },
+                  ),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = scheme.onSurfaceVariant,
+                  maxLines = 1,
+                )
+              },
+            )
+            SettingsGroupDivider()
+            SettingsRow(
+              title = stringResource(R.string.settings_language),
+              summary = "",
+              navigable = true,
+              onClick = onOpenLanguage,
+              tag = "settings-language",
+              icon = R.drawable.settings_globe,
+              iconFill = scheme.surfaceContainer,
+              iconTint = scheme.onSurfaceVariant,
+              grouped = true,
+              trailing = {
+                Text(
+                  text = stringResource(
+                    when (language) {
+                      "zh-CN" -> R.string.settings_language_zh
+                      "en-US" -> R.string.settings_language_en
+                      else -> R.string.settings_system
+                    },
+                  ),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = scheme.onSurfaceVariant,
+                  maxLines = 1,
+                )
+              },
+            )
+            if (profile != null && onOpenBottomBar != null) {
+              SettingsGroupDivider()
+              SettingsRow(
+                title = stringResource(R.string.settings_bottom_bar),
+                summary = stringResource(R.string.settings_bottom_bar_summary),
+                navigable = true,
+                onClick = onOpenBottomBar,
+                tag = "settings-bottom-bar",
+                icon = R.drawable.more_tablayout,
+                iconFill = notePalette.blueBg,
+                iconTint = notePalette.blueFg,
+                grouped = true,
+              )
+            }
+            SettingsGroupDivider()
+            SettingsToggleRow(
+              title = stringResource(R.string.settings_collapse_long_messages),
+              summary = stringResource(R.string.settings_collapse_long_messages_summary),
+              checked = chatDisplay.collapseLongMessages,
+              onCheckedChange = chatDisplay.onCollapseLongMessagesChange,
+              tag = "settings-collapse-long-messages",
+              icon = R.drawable.action_filter_lines,
+              iconFill = scheme.surfaceContainer,
+              iconTint = scheme.onSurfaceVariant,
+              grouped = true,
             )
           }
-          SettingsSectionLabel(R.string.settings_data_sharing)
-          SettingsRow(stringResource(R.string.share_center),
-            stringResource(R.string.share_center_help), true, onOpenSharing)
-          val loadingLabel = stringResource(R.string.brand_loading)
-          SettingsRow(
-            title = stringResource(R.string.settings_storage_cache),
-            summary = "",
-            navigable = true,
-            onClick = onOpenStorage,
-            tag = "settings-storage",
-            trailing = {
-              if (storageScanning && storageSnapshot == null) {
-                val storageSkeletonAlpha = rememberSkeletonAlpha()
-                Box(
-                  modifier = Modifier
-                    .width(52.dp)
-                    .height(14.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .alpha(storageSkeletonAlpha)
-                    .semantics { contentDescription = loadingLabel },
-                )
-              } else {
-                Text(
-                  text = formatCacheBytes(storageSnapshot?.totalBytes ?: 0L),
-                  style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                )
-              }
-            },
-          )
-          SettingsSectionLabel(R.string.settings_preferences)
-          SettingsRow(stringResource(R.string.settings_language),
-            stringResource(when (language) {
-              "zh-CN" -> R.string.settings_language_zh
-              "en-US" -> R.string.settings_language_en
-              else -> R.string.settings_system
-            }), true, onOpenLanguage)
-          SettingsRow(stringResource(R.string.settings_appearance),
-            stringResource(when (appearanceMode) {
-              "dark" -> R.string.settings_dark
-              "light" -> R.string.settings_light
-              else -> R.string.settings_system
-            }), true, onOpenAppearance)
-          SettingsToggleRow(
-            title = stringResource(R.string.settings_collapse_long_messages),
-            summary = stringResource(R.string.settings_collapse_long_messages_summary),
-            checked = chatDisplay.collapseLongMessages,
-            onCheckedChange = chatDisplay.onCollapseLongMessagesChange,
-            tag = "settings-collapse-long-messages",
-          )
+          // Group 4: Local storage
+          SettingsSectionLabel(R.string.settings_section_local_storage)
+          SettingsGroupCard {
+            val loadingLabel = stringResource(R.string.brand_loading)
+            SettingsRow(
+              title = stringResource(R.string.settings_storage_cache),
+              summary = "",
+              navigable = true,
+              onClick = onOpenStorage,
+              tag = "settings-storage",
+              icon = R.drawable.action_archive,
+              iconFill = scheme.surfaceContainer,
+              iconTint = scheme.onSurfaceVariant,
+              grouped = true,
+              trailing = {
+                if (storageScanning && storageSnapshot == null) {
+                  val storageSkeletonAlpha = rememberSkeletonAlpha()
+                  Box(
+                    modifier = Modifier
+                      .width(52.dp)
+                      .height(14.dp)
+                      .clip(CircleShape)
+                      .background(scheme.surfaceContainerHigh)
+                      .alpha(storageSkeletonAlpha)
+                      .semantics { contentDescription = loadingLabel },
+                  )
+                } else {
+                  Text(
+                    text = formatCacheBytes(storageSnapshot?.totalBytes ?: 0L),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                  )
+                }
+              },
+            )
+          }
+          // Group 5: About
           SettingsSectionLabel(R.string.settings_about)
-          val hasUpdateBadge = appUpdateState.enabled &&
-            (appUpdateState.status is AppUpdateStatus.Available || appUpdateState.status is AppUpdateStatus.ReadyToInstall)
-          SettingsRow(
-            title = stringResource(R.string.settings_about_xopc),
-            summary = version,
-            navigable = true,
-            onClick = onOpenAppAbout,
-            tag = "settings-about",
-            trailing = if (hasUpdateBadge) {
-              {
-                Text(
-                  text = stringResource(R.string.update_badge_available),
-                  style = MaterialTheme.typography.labelMedium,
-                  color = MaterialTheme.colorScheme.primary,
-                  maxLines = 1,
-                )
-              }
-            } else null,
-          )
+          SettingsGroupCard {
+            val hasUpdateBadge = appUpdateState.enabled &&
+              (appUpdateState.status is AppUpdateStatus.Available || appUpdateState.status is AppUpdateStatus.ReadyToInstall)
+            SettingsRow(
+              title = stringResource(R.string.settings_about_xopc),
+              summary = "",
+              navigable = true,
+              onClick = onOpenAppAbout,
+              tag = "settings-about",
+              icon = R.drawable.ic_info_circle,
+              iconFill = scheme.surfaceContainer,
+              iconTint = scheme.onSurfaceVariant,
+              grouped = true,
+              trailing = {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  if (hasUpdateBadge) {
+                    Text(
+                      text = stringResource(R.string.update_badge_available),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = scheme.primary,
+                      maxLines = 1,
+                      modifier = Modifier
+                        .clip(CircleShape)
+                        .background(scheme.primaryContainer)
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                  }
+                  if (version.isNotBlank()) {
+                    Text(
+                      text = version,
+                      style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                      color = scheme.onSurfaceVariant,
+                      maxLines = 1,
+                    )
+                  }
+                }
+              },
+            )
+          }
         }
       }
     }
@@ -387,18 +581,35 @@ private fun AboutAppContent(
       modifier = Modifier.testTag("settings-about-version"))
   }
   AppUpdateAboutSection(appUpdateState, appUpdateActions)
-  listOf(
+  val aboutLinks = listOf(
     Triple(R.string.settings_website, "", "website"),
     Triple(R.string.settings_support, "/support", "support"),
     Triple(R.string.settings_privacy_policy, "/privacy", "privacy"),
     Triple(R.string.settings_terms, "/terms", "terms"),
-  ).forEach { (label, path, id) ->
-    SettingsRow(stringResource(label), "", true, {
-      try { uriHandler.openUri("https://xopc.ai/$language$path") }
-      catch (_: Exception) {
-        xopcShowToast(context, R.string.settings_link_error)
+  )
+  SettingsGroupCard {
+    aboutLinks.forEachIndexed { idx, (label, path, id) ->
+      if (idx > 0) {
+        HorizontalDivider(
+          modifier = Modifier.padding(horizontal = 14.dp),
+          thickness = 0.5.dp,
+          color = MaterialTheme.colorScheme.outlineVariant,
+        )
       }
-    }, "settings-about-$id")
+      SettingsRow(
+        title = stringResource(label),
+        summary = "",
+        navigable = true,
+        onClick = {
+          try { uriHandler.openUri("https://xopc.ai/$language$path") }
+          catch (_: Exception) {
+            xopcShowToast(context, R.string.settings_link_error)
+          }
+        },
+        tag = "settings-about-$id",
+        grouped = true,
+      )
+    }
   }
 }
 
@@ -427,11 +638,61 @@ private fun SchemePreview(scheme: String, dark: Boolean, modifier: Modifier = Mo
   }
 }
 
+private fun complianceProfileShortLabel(profile: String, isZh: Boolean): String = when (profile) {
+  "auto" -> if (isZh) "自动匹配" else "Auto"
+  "cn-gb45438" -> if (isZh) "国标合规" else "GB 45438"
+  "minimal" -> if (isZh) "基础透明" else "Minimal"
+  "off" -> if (isZh) "已关闭" else "Off"
+  else -> profile
+}
+
 @Composable
 internal fun SettingsSectionLabel(label: Int) {
   Text(stringResource(label), style = MaterialTheme.typography.labelMedium,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+    modifier = Modifier.padding(start = 6.dp, top = 12.dp, bottom = 2.dp))
+}
+
+@Composable
+private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(themedCorners(16))
+      .background(MaterialTheme.colorScheme.surfaceContainerLow),
+    content = content,
+  )
+}
+
+@Composable
+private fun SettingsGroupDivider() {
+  HorizontalDivider(
+    modifier = Modifier.padding(start = 58.dp, end = 14.dp),
+    thickness = 0.5.dp,
+    color = MaterialTheme.colorScheme.outlineVariant,
+  )
+}
+
+@Composable
+private fun SettingsRowIcon(
+  @DrawableRes icon: Int,
+  fill: Color,
+  tint: Color,
+) {
+  Box(
+    modifier = Modifier
+      .size(32.dp)
+      .clip(themedCorners(9))
+      .background(fill),
+    contentAlignment = Alignment.Center,
+  ) {
+    Icon(
+      painter = painterResource(icon),
+      contentDescription = null,
+      modifier = Modifier.size(18.dp),
+      tint = tint,
+    )
+  }
 }
 
 @Composable
@@ -441,15 +702,22 @@ private fun SettingsRow(
   navigable: Boolean,
   onClick: () -> Unit,
   tag: String = "",
+  @DrawableRes icon: Int? = null,
+  iconFill: Color = MaterialTheme.colorScheme.surfaceContainer,
+  iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+  grouped: Boolean = false,
   trailing: (@Composable () -> Unit)? = null,
 ) {
-  Row(Modifier.fillMaxWidth().heightIn(min = 58.dp)
+  Row(Modifier.fillMaxWidth().heightIn(min = if (grouped) 54.dp else 58.dp)
     .then(if (tag.isEmpty()) Modifier else Modifier.testTag(tag))
-    .clip(themedCorners(16)).background(MaterialTheme.colorScheme.surfaceContainerLow)
+    .then(if (grouped) Modifier else Modifier.clip(themedCorners(16)).background(MaterialTheme.colorScheme.surfaceContainerLow))
     .then(if (navigable) Modifier.clickable(onClick = onClick) else Modifier)
-    .padding(horizontal = 16.dp, vertical = 10.dp),
+    .padding(horizontal = 14.dp, vertical = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (icon != null) {
+      SettingsRowIcon(icon = icon, fill = iconFill, tint = iconTint)
+    }
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
         overflow = TextOverflow.Ellipsis)
@@ -469,15 +737,22 @@ private fun SettingsToggleRow(
   checked: Boolean,
   onCheckedChange: (Boolean) -> Unit,
   tag: String = "",
+  @DrawableRes icon: Int? = null,
+  iconFill: Color = MaterialTheme.colorScheme.surfaceContainer,
+  iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+  grouped: Boolean = false,
 ) {
   Row(
-    Modifier.fillMaxWidth().heightIn(min = 58.dp)
-      .clip(themedCorners(16)).background(MaterialTheme.colorScheme.surfaceContainerLow)
+    Modifier.fillMaxWidth().heightIn(min = if (grouped) 54.dp else 58.dp)
+      .then(if (grouped) Modifier else Modifier.clip(themedCorners(16)).background(MaterialTheme.colorScheme.surfaceContainerLow))
       .clickable { onCheckedChange(!checked) }
-      .padding(horizontal = 16.dp, vertical = 10.dp),
+      .padding(horizontal = 14.dp, vertical = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    if (icon != null) {
+      SettingsRowIcon(icon = icon, fill = iconFill, tint = iconTint)
+    }
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
         overflow = TextOverflow.Ellipsis)

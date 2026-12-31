@@ -1212,7 +1212,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("scheme-porcelain").performScrollTo().performClick()
     assert(chosenScheme == "porcelain")
     composeTestRule.onNodeWithTag("settings-back").performClick()
-    composeTestRule.onNodeWithText("Current Gateway").assertExists()
+    composeTestRule.onNodeWithTag("settings-gateways").assertExists()
     composeTestRule.onNodeWithTag("settings-screen").assertExists()
     composeTestRule.onNodeWithTag("settings-privacy-memory").assertExists()
   }
@@ -2835,14 +2835,17 @@ class MainScreenTest {
     assertTrue(header.bottom <= workshop.top)
     settings.performClick()
     composeTestRule.onNodeWithTag("settings-screen").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings-bottom-bar").performScrollTo().assertExists()
     Espresso.pressBack()
     val more = composeTestRule.onNodeWithTag("more-list")
-    more.performScrollToNode(hasTestTag("more-edit-tabs"))
+    more.performScrollToNode(hasTestTag("more-share-center"))
+    val about = composeTestRule.onNodeWithTag("more-about-you").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
     val share = composeTestRule.onNodeWithTag("more-share-center").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-    val edit = composeTestRule.onNodeWithTag("more-edit-tabs").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-    assertEquals(share.top, edit.top, 1f)
-    assertEquals(share.width, edit.width, 1f)
-    assertTrue(share.right < edit.left)
+    assertEquals(about.top, share.top, 1f)
+    assertEquals(about.width, share.width, 1f)
+    assertTrue(about.right < share.left)
+    composeTestRule.onNodeWithTag("more-edit-tabs").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("more-goals").assertDoesNotExist()
     saveAcceptanceScreenshot("more-profile-cards.png")
     composeTestRule.onNodeWithTag("more-capabilities").assertDoesNotExist()
     more.performScrollToNode(hasTestTag("more-capability-skills"))

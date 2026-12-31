@@ -1047,6 +1047,12 @@ struct AppRootView: View {
         )
     }
 
+    private enum MoreGroup: Hashable {
+        case workspace
+        case capabilities
+        case me
+    }
+
     private enum MoreEntry: String, CaseIterable {
         case workshop = "more-spaces"
         case tasks = "more-tasks"
@@ -1060,9 +1066,7 @@ struct AppRootView: View {
         case agents = "more-capability-agents"
         case channels = "more-capability-channels"
         case about = "more-about-you"
-        case goals = "more-goals"
         case share = "more-share-center"
-        case editTabs = "more-edit-tabs"
 
         var capabilityCategory: CapabilityCategory? {
             switch self {
@@ -1087,17 +1091,16 @@ struct AppRootView: View {
             case .notes: return "笔记"
             case .library: return "资料库"
             case .about: return "关于我"
-            case .goals: return "目标"
             case .share: return "分享中心"
-            case .editTabs: return "编辑底栏"
             default: return ""
             }
         }
 
-        var isProfile: Bool {
+        var group: MoreGroup {
             switch self {
-            case .about, .goals, .share, .editTabs: true
-            default: false
+            case .workshop, .tasks, .projects, .automations, .notes, .library: .workspace
+            case .skills, .connections, .devices, .agents, .channels: .capabilities
+            case .about, .share: .me
             }
         }
     }
@@ -1119,9 +1122,9 @@ struct AppRootView: View {
         moreDraftOrder ?? savedMoreEntries
     }
 
-    private func moreVisibleEntries(profile: Bool, query: String = "") -> [MoreEntry] {
+    private func moreVisibleEntries(group: MoreGroup, query: String = "") -> [MoreEntry] {
         moreEntries.filter {
-            $0.isProfile == profile && moreMatches($0.searchTitle, query: query)
+            $0.group == group && moreMatches($0.searchTitle, query: query)
         }
     }
 
@@ -1133,7 +1136,7 @@ struct AppRootView: View {
     }
 
     private func moveMoreCard(_ source: MoreEntry, to target: MoreEntry) {
-        guard var draft = moreDraftOrder, source != target, source.isProfile == target.isProfile,
+        guard var draft = moreDraftOrder, source != target, source.group == target.group,
               let from = draft.firstIndex(of: source), let destination = draft.firstIndex(of: target) else { return }
         draft.remove(at: from)
         draft.insert(source, at: destination)
@@ -1159,7 +1162,7 @@ struct AppRootView: View {
     }
 
     private func moreTarget(at point: CGPoint, source: MoreEntry) -> MoreEntry? {
-        moreVisibleEntries(profile: source.isProfile).first { $0 != source && moreFrames[$0]?.contains(point) == true }
+        moreVisibleEntries(group: source.group).first { $0 != source && moreFrames[$0]?.contains(point) == true }
     }
 
     @ViewBuilder
@@ -1234,33 +1237,24 @@ struct AppRootView: View {
 
     private func moreSections(in tab: MobileTab, page: String, query: String) -> AnyView {
         let moreEditing = moreEditingPage == page
-        let features = moreVisibleEntries(profile: false, query: query)
-        let profile = moreVisibleEntries(profile: true, query: query)
+        let workspace = moreVisibleEntries(group: .workspace, query: query)
+        let capabilities = moreVisibleEntries(group: .capabilities, query: query)
+        let profile = moreVisibleEntries(group: .me, query: query)
         let columns = Array(repeating: GridItem(.flexible(), spacing: 12),
                             count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
         return AnyView(
             VStack(alignment: .leading, spacing: 16) {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(features, id: \.self) { entry in
-                        moreEntry(entry, in: tab, page: page)
-                    }
+                if !workspace.isEmpty {
+                    moreGroupSection(title: "工作区", entries: workspace, columns: columns, in: tab, page: page)
                 }
-                if !query.isEmpty, features.isEmpty, profile.isEmpty {
-                    ContentUnavailableView("没有匹配的结果", systemImage: "magnifyingglass")
+                if !capabilities.isEmpty {
+                    moreGroupSection(title: "能力与扩展", entries: capabilities, columns: columns, in: tab, page: page)
                 }
                 if !profile.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("我的")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(mobileTheme.secondary)
-                            .accessibilityAddTraits(.isHeader)
-                            .padding(.leading, 4)
-                        LazyVGrid(columns: columns, spacing: 12) {
-                            ForEach(profile, id: \.self) { entry in
-                                moreEntry(entry, in: tab, page: page)
-                            }
-                        }
-                    }
+                    moreGroupSection(title: "我的", entries: profile, columns: columns, in: tab, page: page)
+                }
+                if !query.isEmpty, workspace.isEmpty, capabilities.isEmpty, profile.isEmpty {
+                    ContentUnavailableView("没有匹配的结果", systemImage: "magnifyingglass")
                 }
                 if !moreEditing, query.isEmpty {
                     Text("长按可固定的卡片，将其置顶到标签栏")
@@ -1274,6 +1268,23 @@ struct AppRootView: View {
                 }
             }
         )
+    }
+
+    private func moreGroupSection(
+        title: LocalizedStringKey, entries: [MoreEntry], columns: [GridItem], in tab: MobileTab, page: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(mobileTheme.secondary)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.leading, 4)
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(entries, id: \.self) { entry in
+                    moreEntry(entry, in: tab, page: page)
+                }
+            }
+        }
     }
 
     private func moreMenuOverlay(anchor: Anchor<CGRect>?, page: String) -> AnyView {
@@ -1365,12 +1376,8 @@ struct AppRootView: View {
                 moreCard("资料库", icon: "MoreLibrary", placement: placement, colors: (mobileTheme.secondary, mobileTheme.input), pinTab: .library) {
                     appState.push(.library, in: tab)
                 }
-            case .about, .goals, .share:
+            case .about, .share:
                 moreProfileEntry(entry, in: tab, page: page)
-            case .editTabs:
-                moreCard("编辑底栏", icon: "MoreTabLayout", placement: placement, colors: (purple, purpleFill)) {
-                    tabEditorRequest = BottomTabEditorRequest()
-                }
             default:
                 EmptyView()
             }
@@ -1402,10 +1409,6 @@ struct AppRootView: View {
         case .about:
             moreCard("关于我", icon: "MoreProfile", placement: placement, colors: (mobileTheme.action, mobileTheme.accentSoft)) {
                 appState.push(.aboutYou, in: tab)
-            }
-        case .goals:
-            moreCard("目标", icon: "MoreGoals", placement: placement, colors: (mobileTheme.warningForeground, mobileTheme.warningFill)) {
-                appState.push(.userGoals, in: tab)
             }
         case .share:
             moreCard("分享中心", icon: "MoreShare", placement: placement, colors: (mobileTheme.success, mobileTheme.successSoft)) {
@@ -1534,7 +1537,7 @@ struct AppRootView: View {
         let dragging = moreDrag?.entry == entry
         let travel = dragging ? moreDrag?.translation ?? .zero : .zero
         let direction = (MoreEntry.allCases.firstIndex(of: entry) ?? 0).isMultiple(of: 2) ? 1.1 : -1.1
-        let group = moreVisibleEntries(profile: entry.isProfile)
+        let group = moreVisibleEntries(group: entry.group)
         return AnyView(
             Group {
                 if reduceMotion {
@@ -1864,7 +1867,7 @@ struct AppRootView: View {
             return AnyView(AutomationRunDetailView(configuration: configuration, runID: runID,
                                                    initialRun: nil, onOpenConversation: appState.openConversation))
         case .aboutYou:
-            return AnyView(UserUnderstandingView(configuration: configuration))
+            return AnyView(UserUnderstandingView(configuration: configuration, initialSection: 0))
         case .userGoals:
             return AnyView(UserUnderstandingView(configuration: configuration, focusGoals: true))
         case .shareCenter:
@@ -1922,6 +1925,7 @@ struct AppRootView: View {
                                                assistantAgent.applyProfile(updated, using: configuration)
                                                appState.syncAssistant(updated)
                                            },
+                                           onOpenBottomBar: { tabEditorRequest = BottomTabEditorRequest() },
                                            onCacheCleared: appState.notifyCacheCleared))
         }
     }

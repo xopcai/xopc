@@ -50,6 +50,7 @@ interface XopcNotebookDisplayRow {
 @ComponentV2
 export struct XopcAboutYouView {
   @Param initialId: string = '';
+  @Param initialSection: string = '';
   @Param focusGoals: boolean = false;
   @Local colors: XopcThemeColors = appThemeColors;
   @Local model: XopcUserUnderstandingViewModel = new XopcUserUnderstandingViewModel();
@@ -93,7 +94,9 @@ export struct XopcAboutYouView {
   aboutToDisappear(): void { this.model.dispose(); }
 
   private async loadInitial(): Promise<void> {
-    if (this.focusGoals) {
+    if (this.initialSection && this.sections.includes(this.initialSection)) {
+      this.section = this.sections.indexOf(this.initialSection);
+    } else if (this.focusGoals) {
       this.section = 0;
     } else {
       const key = appSettings.pageSelection('privacy-memory-v2', this.sections, 'about');

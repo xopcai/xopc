@@ -12,46 +12,70 @@ struct AppSettingsView: View {
     let assistantError: String?
     let onOpenAssistant: () -> Void
     let onAssistantSaved: (AssistantRecord) -> Void
+    var onOpenBottomBar: (() -> Void)? = nil
     var onCacheCleared: (MobileCacheClearResult) -> Void = { _ in }
     @Environment(\.locale) private var locale
+    @Environment(\.mobileTheme) private var mobileTheme
     @AppStorage(ChatAppearance.collapseLongMessagesKey) private var collapseLongMessages = ChatAppearance.defaultCollapseLongMessages
     @AppStorage(CallKitPreferences.enabledKey) private var callKitEnabled = CallKitPreferences.defaultEnabled()
     @State private var cacheTotalBytes: Int64?
     @State private var scanningCache = false
+
+    private var isChinese: Bool {
+        locale.language.languageCode?.identifier == "zh"
+    }
+
+    private func complianceShortLabel(_ profile: String) -> String {
+        switch profile {
+        case "auto": isChinese ? "自动匹配" : "Auto"
+        case "cn-gb45438": isChinese ? "国标合规" : "GB 45438"
+        case "minimal": isChinese ? "基础透明" : "Minimal"
+        case "off": isChinese ? "已关闭" : "Off"
+        default: profile
+        }
+    }
 
     var body: some View {
         List {
             if PlatformAccountLink.isAvailable {
                 Section { PlatformAccountLink() }
             }
-            Section("个性化") {
-                AssistantSettingsRow(configuration: configuration, assistant: assistant,
-                                     busy: assistantBusy, error: assistantError, onOpenAssistant: onOpenAssistant, onSaved: onAssistantSaved)
-                NavigationLink {
-                    UserUnderstandingView(configuration: configuration)
-                } label: {
-                    Label("记忆", systemImage: "brain")
-                }
-                .accessibilityIdentifier("settings-privacy-memory")
-            }
-            Section("连接与通知") {
+            Section("运行与助手") {
                 Button {
                     onOpenGatewaySettings()
                 } label: {
                     LabeledContent {
-                        Text(gatewayName)
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(mobileTheme.success)
+                                .frame(width: 7, height: 7)
+                            Text(gatewayName)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     } label: {
-                        Label(AppLocalization.string("connections_title", locale: locale), systemImage: "network")
+                        Label(AppLocalization.string("connections_title", locale: locale), systemImage: "desktopcomputer")
+                            .foregroundStyle(mobileTheme.foreground)
                     }
                 }
                 .accessibilityLabel(AppLocalization.string("connections_title", locale: locale))
+                .accessibilityIdentifier("settings-gateways")
+                AssistantSettingsRow(configuration: configuration, assistant: assistant,
+                                     busy: assistantBusy, error: assistantError, onOpenAssistant: onOpenAssistant, onSaved: onAssistantSaved)
                 NavigationLink {
                     ModelSettingsView(configuration: configuration)
                 } label: {
                     Label("模型设置", systemImage: "rectangle.stack")
                 }
                 .accessibilityIdentifier("settings-models")
+            }
+            Section("隐私与安全") {
+                NavigationLink {
+                    UserUnderstandingView(configuration: configuration, initialSection: 2)
+                } label: {
+                    Label("记忆与理解设置", systemImage: "brain")
+                }
+                .accessibilityIdentifier("settings-privacy-memory")
                 NavigationLink {
                     BrowserVaultSettingsView(configuration: configuration)
                 } label: {
@@ -59,68 +83,51 @@ struct AppSettingsView: View {
                 }
                 .accessibilityIdentifier("settings-browser-vault")
                 NavigationLink {
-                    SettingsSectionView(configuration: configuration, section: .notifications)
-                } label: {
-                    Label("通知", systemImage: "bell")
-                }
-                NavigationLink {
                     ComplianceSettingsView(configuration: configuration)
                 } label: {
                     LabeledContent {
-                        Text(verbatim: ComplianceStore.shared.policy.profile)
-                            .font(.caption.monospaced())
+                        Text(verbatim: complianceShortLabel(ComplianceStore.shared.policy.profile))
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                     } label: {
                         Label(
-                            locale.language.languageCode?.identifier == "zh" ? "内容标识与合规" : "Content Compliance",
+                            isChinese ? "内容标识与合规" : "Content Compliance",
                             systemImage: "checkmark.shield"
                         )
                     }
                 }
                 .accessibilityIdentifier("settings-compliance")
             }
-            Section("数据与分享") {
+            Section("应用偏好") {
                 NavigationLink {
-                    ShareCenterView(configuration: configuration)
+                    SettingsSectionView(configuration: configuration, section: .notifications)
                 } label: {
-                    Label("分享记录", systemImage: "square.and.arrow.up")
-                }
-                .accessibilityIdentifier("settings-share-history")
-                NavigationLink {
-                    FilesView(configuration: configuration)
-                } label: {
-                    Label("文件", systemImage: "folder")
-                }
-                NavigationLink {
-                    SettingsSectionView(configuration: configuration, section: .storage) { result in
-                        cacheTotalBytes = result.remainingBytes
-                        onCacheCleared(result)
-                    }
-                } label: {
-                    LabeledContent {
-                        if let cacheTotalBytes {
-                            Text(MobileCacheFormatter.formatBytes(cacheTotalBytes))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        } else {
-                            StorageSkeletonBar(width: 52, height: 14)
-                        }
-                    } label: {
-                        Label(AppLocalization.string("settings_storage_cache", locale: locale), systemImage: "internaldrive")
-                    }
-                }
-                .accessibilityIdentifier("settings-storage")
-            }
-            Section("偏好设置") {
-                NavigationLink {
-                    SettingsSectionView(configuration: configuration, section: .language)
-                } label: {
-                    Label("语言", systemImage: "globe")
+                    Label("通知", systemImage: "bell")
                 }
                 NavigationLink {
                     SettingsSectionView(configuration: configuration, section: .appearance)
                 } label: {
                     Label("外观", systemImage: "sun.max")
+                }
+                NavigationLink {
+                    SettingsSectionView(configuration: configuration, section: .language)
+                } label: {
+                    Label("语言", systemImage: "globe")
+                }
+                if let onOpenBottomBar {
+                    Button {
+                        onOpenBottomBar()
+                    } label: {
+                        LabeledContent {
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        } label: {
+                            Label("底部导航栏", systemImage: "dock.rectangle")
+                                .foregroundStyle(mobileTheme.foreground)
+                        }
+                    }
+                    .accessibilityIdentifier("settings-bottom-bar")
                 }
                 Toggle(isOn: $collapseLongMessages) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -142,6 +149,27 @@ struct AppSettingsView: View {
                     }
                     .accessibilityIdentifier("settings-voice-callkit")
                 }
+            }
+            Section("本机存储") {
+                NavigationLink {
+                    SettingsSectionView(configuration: configuration, section: .storage) { result in
+                        cacheTotalBytes = result.remainingBytes
+                        onCacheCleared(result)
+                    }
+                } label: {
+                    LabeledContent {
+                        if let cacheTotalBytes {
+                            Text(MobileCacheFormatter.formatBytes(cacheTotalBytes))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        } else {
+                            StorageSkeletonBar(width: 52, height: 14)
+                        }
+                    } label: {
+                        Label(AppLocalization.string("settings_storage_cache", locale: locale), systemImage: "internaldrive")
+                    }
+                }
+                .accessibilityIdentifier("settings-storage")
             }
             Section("关于") {
                 NavigationLink {
@@ -178,6 +206,7 @@ struct DisconnectedSettingsView: View {
     let onOpenGatewaySettings: () -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
+    @Environment(\.mobileTheme) private var mobileTheme
     @AppStorage(ChatAppearance.collapseLongMessagesKey) private var collapseLongMessages = ChatAppearance.defaultCollapseLongMessages
     @AppStorage(CallKitPreferences.enabledKey) private var callKitEnabled = CallKitPreferences.defaultEnabled()
     @State private var cacheTotalBytes: Int64?
@@ -189,16 +218,17 @@ struct DisconnectedSettingsView: View {
                 if PlatformAccountLink.isAvailable {
                     Section { PlatformAccountLink() }
                 }
-                Section("连接与通知") {
+                Section("运行与助手") {
                     Button {
                         onOpenGatewaySettings()
                     } label: {
-                        Label(AppLocalization.string("connections_title", locale: locale), systemImage: "network")
+                        Label(AppLocalization.string("connections_title", locale: locale), systemImage: "desktopcomputer")
+                            .foregroundStyle(mobileTheme.foreground)
                     }
                     .accessibilityLabel(AppLocalization.string("connections_title", locale: locale))
                     .accessibilityIdentifier("settings-gateways")
                 }
-                Section("数据与分享") {
+                Section("本机存储") {
                     NavigationLink {
                         SettingsSectionView(configuration: configuration, section: .storage) { result in
                             cacheTotalBytes = result.remainingBytes
@@ -218,7 +248,7 @@ struct DisconnectedSettingsView: View {
                     }
                     .accessibilityIdentifier("settings-storage")
                 }
-                Section("偏好设置") {
+                Section("应用偏好") {
                     NavigationLink {
                         SettingsSectionView(configuration: configuration, section: .language)
                     } label: {

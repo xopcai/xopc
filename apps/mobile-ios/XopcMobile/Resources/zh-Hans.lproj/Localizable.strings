@@ -203,7 +203,7 @@
 "capability_channel_config" = "通道还缺少必填配置。";
 "capability_title" = "能力";
 "capability_skills" = "技能";
-"capability_connections" = "连接";
+"capability_connections" = "应用集成";
 "capability_agents" = "智能体";
 "capability_channels" = "消息通道";
 "capability_my_assistants" = "我的助手";
@@ -263,7 +263,7 @@
 
 "发送建议：%@" = "发送建议：%@";
 
-"device_connection_devices" = "设备";
+"device_connection_devices" = "设备权限";
 "device_connection_contact_prompt" = "请打开本机通讯录，让我选择一个联系人。";
 "device_connection_calendar_prompt" = "查看今天手机日历的日程。";
 "device_connection_location_prompt" = "获取我当前的位置。";
@@ -850,7 +850,15 @@
 "onboarding_self_hosted_title" = "连接本地电脑";
 "onboarding_self_hosted_subtitle" = "数据留在本机 · 扫码或配对链接";
 "onboarding_legal_footer" = "继续即表示同意服务条款与隐私政策";
-"connections_title" = "连接管理";
+"connections_title" = "主机与云端";
+"运行与助手" = "运行与助手";
+"隐私与安全" = "隐私与安全";
+"记忆与理解设置" = "记忆与理解设置";
+"应用偏好" = "应用偏好";
+"底部导航栏" = "底部导航栏";
+"本机存储" = "本机存储";
+"工作区" = "工作区";
+"能力与扩展" = "能力与扩展";
 "connections_section_cloud" = "云端";
 "connections_section_self_hosted" = "本地电脑";
 "connections_section_computer" = "本地电脑";

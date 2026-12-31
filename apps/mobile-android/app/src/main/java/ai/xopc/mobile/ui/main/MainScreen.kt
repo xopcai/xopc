@@ -3527,7 +3527,6 @@ private class MainContentScope(
                 sidebarGesture = sidebarGesture,
                 dockSearchQuery = if (isTabActive) dockSearch.query else "",
                 onReorderingChange = { editing -> if (isTabActive) dockSearch.updateMoreEditing(editing) },
-                onEditTabs = { tabEditorRequest = BottomTabEditorRequest() },
                 visibleTabs = resolvedSpaceLayout.visibleBottomTabs,
                 onReplaceShortcut = ::replaceMoreShortcut,
                 onOpen = { navState.push(it) },
@@ -3573,7 +3572,6 @@ private class MainContentScope(
               MobileRoute.NotesBrowse -> Unit
               MobileRoute.MoreBrowse -> MobileMoreScreen(
                 rootInsets, 0.dp, ::popCurrentRoute, asDestination = true,
-                onEditTabs = { tabEditorRequest = BottomTabEditorRequest() },
                 visibleTabs = resolvedSpaceLayout.visibleBottomTabs,
                 onReplaceShortcut = ::replaceMoreShortcut,
                 onOpen = { navState.push(it) },
@@ -4118,7 +4116,7 @@ private class MainContentScope(
                         session = gatewaySession,
                       )
                     },
-                    onOpenAbout = { navState.push(MobileRoute.AboutYou(startSection = "overview")) },
+                    onOpenAbout = { navState.push(MobileRoute.AboutYou(startSection = "settings")) },
                     assistantSettings = {
                       AssistantSettings(
                         state = meState,
@@ -4135,9 +4133,10 @@ private class MainContentScope(
                         onLoadApprovalPolicy = onLoadAssistantApprovalPolicy,
                         onSaveApprovalPolicy = onSaveAssistantApprovalPolicy,
                         onResetConversation = onResetAssistantConversation,
+                        grouped = true,
                       )
                     },
-                    onOpenSharing = { navState.push(MobileRoute.ShareCenter) },
+                    onOpenBottomBar = { tabEditorRequest = BottomTabEditorRequest() },
                     onOpenStorage = { navState.push(MobileRoute.Settings("storage")) },
                     cacheManager = cacheManager,
                     onOpenAppearance = { navState.push(MobileRoute.Settings("appearance")) },

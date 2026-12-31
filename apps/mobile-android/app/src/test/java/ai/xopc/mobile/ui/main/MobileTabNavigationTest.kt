@@ -581,9 +581,17 @@ class MobileTabNavigationTest {
       assertTrue("Conversation sidebar must contain $keptTag", sidebarAll.contains("chat-sidebar-$keptTag"))
     }
     val moreScreen = File(uiMainDir, "MobileMoreScreen.kt").readText()
-    for (moreTag in listOf("spaces", "projects", "tasks", "automations", "about-you", "goals", "settings")) {
+    for (moreTag in listOf("spaces", "projects", "tasks", "automations", "about-you", "share-center", "settings")) {
       assertTrue("More must contain $moreTag", moreScreen.contains("more-$moreTag"))
     }
+    for (removedMoreTag in listOf("more-goals", "more-edit-tabs")) {
+      assertFalse("Duplicate/relocated More entry $removedMoreTag must not exist", moreScreen.contains(removedMoreTag))
+    }
+    val settingsScreen = File(uiMainDir, "SettingsScreen.kt").readText()
+    for (settingsTag in listOf("settings-gateways", "settings-privacy-memory", "settings-bottom-bar", "settings-storage", "settings-about")) {
+      assertTrue("Settings must contain $settingsTag", settingsScreen.contains(settingsTag))
+    }
+    assertFalse("Duplicate share entry must not exist in Settings", settingsScreen.contains("R.string.share_center"))
     for (capability in listOf("skills", "connections", "devices", "agents", "channels")) {
       assertTrue("More must expose $capability directly", moreScreen.contains("more-capability-$capability"))
     }

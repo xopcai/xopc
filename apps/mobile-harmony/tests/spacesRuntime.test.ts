@@ -294,8 +294,10 @@ describe('HarmonyOS Spaces runtime', () => {
     expect(tabBar).toContain('pinnedSpaceTab(');
     expect(tabBar).toContain('onLongPressTab');
     expect(sidebar).not.toContain('我的应用');
+    const settings = readFileSync(new URL('../entry/src/main/ets/view/SettingsView.ets', import.meta.url), 'utf8');
     expect(home).toContain('app.media.more_workshop');
-    expect(home).toContain("'edit-tabs', 'more-edit-tabs'");
+    expect(home).not.toContain("'edit-tabs', 'more-edit-tabs'");
+    expect(settings).toContain(".id('settings-bottom-bar')");
     expect(hub).toContain('XopcPageHeader');
     expect(hub).toContain('XopcSpaceDragDropDock');
     expect(hub).not.toContain('systemTopInsetPx');

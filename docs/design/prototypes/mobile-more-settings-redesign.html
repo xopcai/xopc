@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>xopc 移动端「设置 & 更多」重构高保真原型</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; min-height: 100vh; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", system-ui, sans-serif; }
+
+    .stage {
+      --canvas: #F2F4F7;
+      --panel: #FFFFFF;
+      --inset: #E8EBF0;
+      --divider: rgba(20, 21, 24, 0.08);
+      --fg: #141518;
+      --fg2: #52555E;
+      --fg3: #7A7F8A;
+      --accent: #2F5EF6;
+      --accent-soft: rgba(47, 94, 246, 0.11);
+      --success: #176141;
+      --success-dot: #22A06B;
+      --blue-bg: #EBF1FF; --blue-fg: #2654D8;
+      --indigo-bg: #EFEEFF; --indigo-fg: #524CE6;
+      --purple-bg: #F3ECFF; --purple-fg: #7546D4;
+      --amber-bg: #FFF3DA; --amber-fg: #9A5B00;
+      --mint-bg: #E6F6EE; --mint-fg: #146E4B;
+      --neutral-bg: #EEF0F4; --neutral-fg: #4B505B;
+      --radius-scale: 1;
+      --stage-bg: #E8ECF2;
+      --phone-frame: #16181D;
+
+      min-height: 100vh;
+      background: var(--stage-bg);
+      color: var(--fg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 16px 32px;
+      gap: 18px;
+    }
+
+    .stage[data-scheme="porcelain"] { --canvas: #F3F5F8; --accent: #2A6496; --accent-soft: rgba(42, 100, 150, 0.12); }
+    .stage[data-scheme="emerald"] { --canvas: #F2F5F3; --accent: #1F7A5C; --accent-soft: rgba(31, 122, 92, 0.12); --radius-scale: 0.8; }
+    .stage[data-scheme="clay"] { --canvas: #F6F3EF; --accent: #B85D3B; --accent-soft: rgba(184, 93, 59, 0.12); --radius-scale: 1.2; }
+
+    .stage[data-theme="dark"] {
+      --canvas: #14171C;
+      --panel: #1B1F26;
+      --inset: #242933;
+      --divider: rgba(255, 255, 255, 0.08);
+      --fg: #F3F4F6;
+      --fg2: #A6ACB8;
+      --fg3: #7D8494;
+      --accent: #6F91FF;
+      --accent-soft: rgba(111, 145, 255, 0.16);
+      --success: #66D89A;
+      --success-dot: #38C985;
+      --blue-bg: rgba(111, 145, 255, 0.16); --blue-fg: #8FADFF;
+      --indigo-bg: rgba(123, 120, 255, 0.16); --indigo-fg: #A19FFF;
+      --purple-bg: rgba(168, 125, 255, 0.16); --purple-fg: #C3A4FF;
+      --amber-bg: rgba(255, 188, 99, 0.15); --amber-fg: #FFBC63;
+      --mint-bg: rgba(102, 216, 154, 0.15); --mint-fg: #66D89A;
+      --neutral-bg: #252A34; --neutral-fg: #B2B8C5;
+      --stage-bg: #0D0F13;
+      --phone-frame: #2A2F3A;
+    }
+    .stage[data-theme="dark"][data-scheme="porcelain"] { --accent: #6BA3D6; }
+    .stage[data-theme="dark"][data-scheme="emerald"] { --accent: #4EC49A; }
+    .stage[data-theme="dark"][data-scheme="clay"] { --accent: #E28B6B; }
+
+    .toolbar {
+      width: 100%; max-width: 820px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .seg { display: inline-flex; background: var(--panel); padding: 4px; border-radius: 999px; gap: 2px; }
+    .seg-btn {
+      border: 0; background: transparent; color: var(--fg2); font-size: 13px; font-weight: 500;
+      padding: 6px 14px; border-radius: 999px; cursor: pointer;
+    }
+    .seg-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+    .toolbar-right { display: flex; align-items: center; gap: 10px; }
+    .chip-btn {
+      border: 0; background: var(--panel); color: var(--fg2); font-size: 12px; font-weight: 500;
+      padding: 6px 12px; border-radius: 999px; cursor: pointer;
+    }
+    .chip-btn.on { color: var(--accent); background: var(--accent-soft); }
+    .scheme-dots { display: inline-flex; align-items: center; gap: 6px; background: var(--panel); padding: 6px 10px; border-radius: 999px; }
+    .dot {
+      width: 13px; height: 13px; border-radius: 50%; border: 2px solid transparent; background: var(--d);
+      cursor: pointer; padding: 0; opacity: .55; transition: transform .15s, opacity .15s;
+    }
+    .dot.active { opacity: 1; transform: scale(1.18); box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--d); }
+    .icon-toggle {
+      width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--panel); color: var(--fg);
+      display: grid; place-items: center; cursor: pointer;
+    }
+
+    .phones-row {
+      display: flex; gap: 28px; align-items: flex-start; justify-content: center; flex-wrap: wrap;
+    }
+
+    .phone {
+      width: 375px; height: 760px; border-radius: 44px; background: var(--canvas);
+      box-shadow: 0 0 0 9px var(--phone-frame), 0 24px 56px rgba(0, 0, 0, 0.18);
+      position: relative; overflow: hidden; display: flex; flex-direction: column;
+    }
+    .phone[hidden] { display: none; }
+
+    .status-bar {
+      height: 38px; padding: 12px 24px 0; display: flex; justify-content: space-between; align-items: center;
+      font-size: 13px; font-weight: 600; color: var(--fg); z-index: 5; flex-shrink: 0;
+    }
+    .status-icons { display: flex; align-items: center; gap: 6px; }
+    .pill-5a { font-size: 10px; font-weight: 700; opacity: .8; }
+    .battery {
+      display: inline-flex; align-items: center; justify-content: center; height: 14px; padding: 0 5px;
+      border-radius: 4px; background: var(--inset); font-size: 10px; font-weight: 700;
+    }
+
+    .screen { position: relative; flex: 1; min-height: 0; display: none; flex-direction: column; }
+    .screen.active { display: flex; }
+
+    .floating-header {
+      position: absolute; top: 8px; left: 16px; right: 16px; height: 44px;
+      display: flex; align-items: center; justify-content: space-between; z-index: 10; pointer-events: none;
+    }
+    .floating-header > * { pointer-events: auto; }
+    .nav-circle {
+      width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--panel); color: var(--fg);
+      display: grid; place-items: center; cursor: pointer;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.05); transition: transform .14s;
+    }
+    .nav-circle:active { transform: scale(0.94); }
+    .nav-pill {
+      height: 38px; padding: 0 20px; border-radius: 999px; background: var(--panel); color: var(--fg);
+      display: inline-flex; align-items: center; font-size: 15px; font-weight: 600;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+    }
+    .nav-spacer { width: 40px; }
+
+    .scroll-body { flex: 1; overflow-y: auto; padding: 62px 16px 24px; scrollbar-width: none; }
+    .scroll-body::-webkit-scrollbar { display: none; }
+
+    .account-card {
+      background: var(--panel); border-radius: calc(16px * var(--radius-scale));
+      padding: 13px 15px; display: flex; align-items: center; gap: 12px; cursor: pointer; margin-bottom: 4px;
+    }
+    .acc-avatar {
+      width: 40px; height: 40px; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
+      font-weight: 700; font-size: 16px; display: grid; place-items: center; flex-shrink: 0;
+    }
+    .acc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .acc-title { font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .acc-tag { font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+    .acc-sub { font-size: 12.5px; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .section-label { font-size: 12.5px; font-weight: 500; color: var(--fg2); padding: 16px 6px 7px; }
+    .group-card { background: var(--panel); border-radius: calc(16px * var(--radius-scale)); overflow: hidden; }
+    .s-row {
+      width: 100%; border: 0; background: transparent; color: var(--fg); text-align: left;
+      min-height: 52px; padding: 10px 14px; display: flex; align-items: center; gap: 12px; cursor: pointer;
+    }
+    .s-row:active { background: var(--inset); }
+    .s-icon {
+      width: 32px; height: 32px; border-radius: calc(9px * var(--radius-scale));
+      display: grid; place-items: center; flex-shrink: 0;
+    }
+    .tone-blue { background: var(--blue-bg); color: var(--blue-fg); }
+    .tone-indigo { background: var(--indigo-bg); color: var(--indigo-fg); }
+    .tone-purple { background: var(--purple-bg); color: var(--purple-fg); }
+    .tone-amber { background: var(--amber-bg); color: var(--amber-fg); }
+    .tone-mint { background: var(--mint-bg); color: var(--mint-fg); }
+    .tone-neutral { background: var(--neutral-bg); color: var(--neutral-fg); }
+
+    .ada-avatar {
+      width: 32px; height: 32px; border-radius: 50%; flex-shrink: 0;
+      background: conic-gradient(from 210deg, #2F5EF6 0 115deg, #252A34 115deg 360deg);
+      display: grid; place-items: center;
+    }
+    .ada-face {
+      width: 23px; height: 23px; border-radius: 50%; background: #FFFFFF;
+      display: flex; align-items: center; justify-content: center; gap: 4px;
+    }
+    .ada-face i { width: 2.6px; height: 2.6px; border-radius: 50%; background: #262A33; display: block; }
+
+    .s-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .s-title { font-size: 14.5px; font-weight: 500; line-height: 1.3; }
+    .s-sub { font-size: 12px; color: var(--fg2); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .s-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; max-width: 48%; }
+    .s-val { font-size: 13px; color: var(--fg2); }
+    .s-val.trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 130px; }
+    .s-val.mono { font-variant-numeric: tabular-nums; }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success-dot); flex-shrink: 0; }
+    .badge-new { font-size: 11px; font-weight: 600; color: var(--accent); background: var(--accent-soft); padding: 2px 7px; border-radius: 999px; }
+    .chev { width: 7px; height: 7px; border-right: 1.8px solid var(--fg3); border-bottom: 1.8px solid var(--fg3); transform: rotate(-45deg); flex-shrink: 0; }
+    .row-divider { height: 0.5px; background: var(--divider); margin-left: 58px; }
+
+    .switch {
+      width: 44px; height: 25px; border-radius: 999px; background: var(--inset); position: relative; flex-shrink: 0; transition: background .18s;
+    }
+    .switch::after {
+      content: ""; position: absolute; top: 2.5px; left: 2.5px; width: 20px; height: 20px;
+      border-radius: 50%; background: #FFFFFF; box-shadow: 0 1px 3px rgba(0,0,0,0.2); transition: transform .18s;
+    }
+    .switch.on { background: var(--accent); }
+    .switch.on::after { transform: translateX(19px); }
+
+    .more-body { padding-bottom: 132px; }
+    .more-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
+    .m-card {
+      border: 0; background: var(--panel); border-radius: calc(16px * var(--radius-scale));
+      padding: 13px; display: flex; flex-direction: column; align-items: flex-start; gap: 11px;
+      cursor: pointer; text-align: left; color: var(--fg);
+    }
+    .m-card:active { transform: scale(0.97); }
+    .m-ico { width: 38px; height: 38px; border-radius: calc(11px * var(--radius-scale)); display: grid; place-items: center; }
+    .m-title-row { display: flex; align-items: center; gap: 6px; width: 100%; }
+    .m-title { font-size: 14.5px; font-weight: 600; }
+    .tag-renamed { font-size: 10px; font-weight: 600; color: var(--accent); background: var(--accent-soft); padding: 2px 6px; border-radius: 999px; }
+    .pin-hint { text-align: center; font-size: 12px; color: var(--fg3); padding: 18px 8px 6px; }
+
+    .more-dock-area {
+      position: absolute; left: 14px; right: 14px; bottom: 16px; display: flex; flex-direction: column; gap: 9px; pointer-events: none;
+    }
+    .more-dock-area > * { pointer-events: auto; }
+    .search-pill {
+      height: 44px; border-radius: 999px; background: var(--panel); padding: 0 16px;
+      display: flex; align-items: center; gap: 9px; color: var(--fg2); box-shadow: 0 4px 16px rgba(0,0,0,0.08);
+    }
+    .search-pill input { border: 0; background: transparent; color: var(--fg); font-size: 14px; width: 100%; outline: none; }
+    .clear-btn { border: 0; background: var(--inset); color: var(--fg2); width: 20px; height: 20px; border-radius: 50%; cursor: pointer; }
+    .tab-bar {
+      height: 52px; border-radius: 999px; background: var(--panel); padding: 0 14px;
+      display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 18px rgba(0,0,0,0.08);
+    }
+    .tab-ico { width: 48px; height: 38px; border-radius: 999px; display: grid; place-items: center; color: var(--fg2); }
+    .tab-ico.active { background: var(--accent-soft); color: var(--accent); }
+    .ada-mini {
+      width: 21px; height: 21px; border-radius: 50%;
+      background: conic-gradient(from 210deg, #2F5EF6 0 115deg, #252A34 115deg 360deg);
+      display: block; position: relative;
+    }
+    .ada-mini::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--panel); }
+
+    .detail-overlay {
+      position: absolute; inset: 38px 0 0; background: var(--canvas); z-index: 20; display: flex; flex-direction: column;
+      animation: slideIn .18s ease-out;
+    }
+    .detail-overlay[hidden] { display: none; }
+    @keyframes slideIn { from { transform: translateX(18px); opacity: 0; } to { transform: none; opacity: 1; } }
+    .detail-header { padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; }
+    .detail-body { padding: 10px 16px 24px; overflow-y: auto; flex: 1; }
+    .detail-tag { display: inline-block; font-size: 11.5px; font-weight: 600; color: var(--accent); background: var(--accent-soft); padding: 4px 10px; border-radius: 999px; margin-bottom: 10px; }
+    .detail-desc { font-size: 13.5px; line-height: 1.6; color: var(--fg2); margin: 0 0 14px; }
+    .detail-kv { padding: 13px 16px; display: flex; flex-direction: column; gap: 3px; }
+    .dk { font-size: 12px; color: var(--fg3); }
+    .dv { font-size: 14px; font-weight: 500; color: var(--fg); }
+
+    .home-indicator {
+      position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%);
+      width: 120px; height: 4px; border-radius: 999px; background: var(--fg3); opacity: .35; z-index: 25;
+    }
+
+    .diff-board { width: 100%; max-width: 820px; }
+    .diff-board[hidden] { display: none; }
+    .diff-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+    .diff-card {
+      background: var(--panel); border-radius: calc(16px * var(--radius-scale)); padding: 18px;
+      display: flex; flex-direction: column; gap: 9px;
+    }
+    .diff-badge { align-self: flex-start; font-size: 11.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; }
+    .diff-card h3 { margin: 2px 0 0; font-size: 15.5px; font-weight: 600; }
+    .diff-line { margin: 0; font-size: 13px; line-height: 1.6; color: var(--fg2); }
+    .diff-line code { font-size: 12px; background: var(--inset); padding: 1px 6px; border-radius: 5px; }
+    .diff-line .old, .diff-line .new { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; margin-right: 5px; }
+    .diff-line .old { background: var(--inset); color: var(--fg3); }
+    .diff-line .new { background: var(--accent-soft); color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="stage" data-theme="light" data-scheme="default">
+    <header class="toolbar">
+      <div class="seg" role="tablist">
+        <button class="seg-btn active" data-view="settings">设置（新版）</button>
+        <button class="seg-btn" data-view="more">更多（新版）</button>
+        <button class="seg-btn" data-view="diff">去重对照</button>
+      </div>
+      <div class="toolbar-right">
+        <button class="chip-btn on" id="toggleAccount">已登录云端</button>
+        <div class="scheme-dots">
+          <button class="dot active" data-scheme="default" style="--d:#2F5EF6" title="默认"></button>
+          <button class="dot" data-scheme="porcelain" style="--d:#2A6496" title="青瓷"></button>
+          <button class="dot" data-scheme="emerald" style="--d:#1F7A5C" title="松绿"></button>
+          <button class="dot" data-scheme="clay" style="--d:#B85D3B" title="陶土"></button>
+        </div>
+        <button class="icon-toggle" id="toggleTheme" title="切换浅色/深色">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="phone" id="phoneFrame">
+      <div class="status-bar">
+        <span>09:41</span>
+        <span class="status-icons">
+          <span class="pill-5a">5A</span>
+          <svg viewBox="0 0 18 12" width="16" height="10" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="5" y="5" width="3" height="7" rx="1"/><rect x="10" y="2.5" width="3" height="9.5" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>
+          <span class="battery">78</span>
+        </span>
+      </div>
+
+      <section class="screen active" id="screen-settings">
+        <div class="floating-header">
+          <button class="nav-circle" id="btnSettingsBack" title="返回更多页">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m6-7-7 7 7 7"/></svg>
+          </button>
+          <div class="nav-pill">设置</div>
+          <div class="nav-spacer"></div>
+        </div>
+
+        <div class="scroll-body">
+          <div class="account-card" id="accountCard" data-detail="account"></div>
+
+          <div class="section-label">运行与助手</div>
+          <div class="group-card">
+            <button class="s-row" data-detail="host">
+              <span class="s-icon tone-blue"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></svg></span>
+              <span class="s-main"><span class="s-title">主机与云端</span></span>
+              <span class="s-right"><span class="status-dot"></span><span class="s-val trunc">micjoycedeMacBook-Pro.local</span><span class="chev"></span></span>
+            </button>
+            <div class="row-divider"></div>
+            <button class="s-row" data-detail="ada">
+              <span class="ada-avatar"><span class="ada-face"><i></i><i></i></span></span>
+              <span class="s-main"><span class="s-title">Ada</span><span class="s-sub">主助手 · 语音、主动性与审批策略</span></span>
+              <span class="s-right"><span class="chev"></span></span>
+            </button>
+            <div class="row-divider"></div>
+            <button class="s-row" data-detail="models">
+              <span class="s-icon tone-indigo"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></span>
+              <span class="s-main"><span class="s-title">模型设置</span></span>
+              <span class="s-right"><span class="s-val">默认路由</span><span class="chev"></span></span>
+            </button>
+          </div>
+
+          <div class="section-label">隐私与安全</div>
+          <div class="group-card">
+            <button class="s-row" data-detail="memory-settings">
+              <span class="s-icon tone-purple"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/></svg></span>
+              <span class="s-main"><span class="s-title">记忆与理解设置</span><span class="s-sub">自动学习开关与隐私范围</span></span>
+              <span class="s-right"><span class="chev"></span></span>
+            </button>
+            <div class="row-divider"></div>
+            <button class="s-row" data-detail="vault">
+              <span class="s-icon tone-amber"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg></span>
+              <span class="s-main"><span class="s-title">密码本</span><span class="s-sub">浏览器登录凭证与个人信息</span></span>
+              <span class="s-right"><span class="chev"></span></span>
+            </button>
+            <div class="row-divider"></div>
+            <button class="s-row" data-detail="compliance">
+              <span class="s-icon tone-mint"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></span>
+              <span class="s-main"><span class="s-title">内容标识与合规</span></span>
+              <span class="s-right"><span class="s-val">轻度标识</span><span class="chev"></span></span>
+            </button>
+          </div>
+
+          <div class="section-label">应用偏好</div>
+          <div class="group-card">
+            <button class="s-row" data-detail="notifications">
+              <span class="s-icon tone-neutral"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span>
+              <span class="s-main"><span class="s-title">通知</span></span>
+              <span class="s-right"><span class="s-val">已开启</span><span class="chev"></span></span>
+            </button>
+            <div class="row-divider"></div>
+            <button class="s-row" data-detail="appearance">
+              <span class="s-icon tone-neutral"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2"/></svg></span>
+              <span class="s-main"><span class="s-title">外观</span></span>
+              <span class="s-right"><span class="s-val" id="appearanceSummary">浅色 · 默认</span><span class="chev"></span></span>
+            </button>
+            <div class="row-divider"></div>
+            <button class="s-row" data-detail="language">
+              <span class="s-icon tone-neutral"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>
+              <span class="s-main"><span class="s-title">语言</span></span>
+              <span class="s-right"><span class="s-val">简体中文</span><span class="chev"></span></span>
+            </button>
+            <div class="row-divider"></div>
+            <button class="s-row" data-detail="tabs">
+              <span class="s-icon tone-blue"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 15h18M9 15v5M15 15v5"/></svg></span>
+              <span class="s-main"><span class="s-title">底部导航栏</span><span class="s-sub">自定义快捷标签顺序</span></span>
+              <span class="s-right"><span class="chev"></span></span>
+            </button>
+            <div class="row-divider"></div>
+            <div class="s-row" id="collapseToggleRow" role="switch" aria-checked="true" tabindex="0">
+              <span class="s-icon tone-neutral"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 6h16M4 12h10M4 18h16"/></svg></span>
+              <span class="s-main"><span class="s-title">折叠长消息</span><span class="s-sub">历史消息超过一定行数时折叠显示</span></span>
+              <span class="switch on" id="collapseSwitch"></span>
+            </div>
+          </div>
+
+          <div class="section-label">本机存储</div>
+          <div class="group-card">
+            <button class="s-row" data-detail="storage">
+              <span class="s-icon tone-neutral"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v3m18 0v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8m18 0H3m5 5h8"/></svg></span>
+              <span class="s-main"><span class="s-title">存储与缓存</span></span>
+              <span class="s-right"><span class="s-val mono">3.1 MB</span><span class="chev"></span></span>
+            </button>
+          </div>
+
+          <div class="section-label">关于</div>
+          <div class="group-card">
+            <button class="s-row" data-detail="about">
+              <span class="s-icon tone-neutral"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg></span>
+              <span class="s-main"><span class="s-title">关于 xopc</span></span>
+              <span class="s-right"><span class="badge-new">有新版本</span><span class="s-val mono">1.4.0</span><span class="chev"></span></span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="screen" id="screen-more">
+        <div class="floating-header">
+          <button class="nav-circle" title="侧边栏"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+          <div class="nav-pill">更多</div>
+          <button class="nav-circle" id="btnOpenSettings" title="打开设置">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </div>
+
+        <div class="scroll-body more-body">
+          <div class="more-group">
+            <div class="section-label">工作区</div>
+            <div class="more-grid">
+              <button class="m-card" data-name="应用"><span class="m-ico tone-blue"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span><span class="m-title">应用</span></button>
+              <button class="m-card" data-name="项目"><span class="m-ico tone-amber"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg></span><span class="m-title">项目</span></button>
+              <button class="m-card" data-name="任务"><span class="m-ico tone-blue"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg></span><span class="m-title">任务</span></button>
+              <button class="m-card" data-name="自动化"><span class="m-ico tone-purple"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg></span><span class="m-title">自动化</span></button>
+              <button class="m-card" data-name="笔记"><span class="m-ico tone-mint"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg></span><span class="m-title">笔记</span></button>
+              <button class="m-card" data-name="资料库"><span class="m-ico tone-neutral"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg></span><span class="m-title">资料库</span></button>
+            </div>
+          </div>
+
+          <div class="more-group">
+            <div class="section-label">能力与扩展</div>
+            <div class="more-grid">
+              <button class="m-card" data-name="技能"><span class="m-ico tone-amber"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"/></svg></span><span class="m-title">技能</span></button>
+              <button class="m-card" data-name="应用集成 连接" data-detail="more-integrations"><span class="m-ico tone-mint"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22v-5m-3-9V2m6 6V2M7 8h10v4a5 5 0 0 1-10 0V8z"/></svg></span><span class="m-title-row"><span class="m-title">应用集成</span><span class="tag-renamed">原连接</span></span></button>
+              <button class="m-card" data-name="设备权限 设备" data-detail="more-devices"><span class="m-ico tone-neutral"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="4" width="14" height="10" rx="1.5"/><path d="M6 18h6"/><rect x="16" y="9" width="6" height="11" rx="1.5"/></svg></span><span class="m-title-row"><span class="m-title">设备权限</span><span class="tag-renamed">原设备</span></span></button>
+              <button class="m-card" data-name="智能体"><span class="m-ico tone-purple"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4m-3 9h.01M15 13h.01"/></svg></span><span class="m-title">智能体</span></button>
+              <button class="m-card" data-name="消息通道"><span class="m-ico tone-mint"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></span><span class="m-title">消息通道</span></button>
+            </div>
+          </div>
+
+          <div class="more-group">
+            <div class="section-label">我的</div>
+            <div class="more-grid">
+              <button class="m-card" data-name="关于你 目标 画像" data-detail="more-about-you"><span class="m-ico tone-blue"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.6-3.6 4.4-5 8-5s6.4 1.4 8 5"/></svg></span><span class="m-title-row"><span class="m-title">关于你</span><span class="tag-renamed">含目标</span></span></button>
+              <button class="m-card" data-name="分享中心 分享记录" data-detail="more-share"><span class="m-ico tone-mint"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></span><span class="m-title-row"><span class="m-title">分享中心</span><span class="tag-renamed">唯一入口</span></span></button>
+            </div>
+          </div>
+          <div class="pin-hint">长按可固定的卡片，将其置顶到标签栏</div>
+        </div>
+
+        <div class="more-dock-area">
+          <label class="search-pill">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="moreSearch" type="text" placeholder="搜索功能" autocomplete="off" />
+            <button id="clearSearch" class="clear-btn" hidden>×</button>
+          </label>
+          <nav class="tab-bar">
+            <span class="tab-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+            <span class="tab-ico"><span class="ada-mini"></span></span>
+            <span class="tab-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span>
+            <span class="tab-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M12 7v5l3 2"/></svg></span>
+            <span class="tab-ico active"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="8" cy="8" r="2.4"/><circle cx="16" cy="8" r="2.4"/><circle cx="8" cy="16" r="2.4"/><circle cx="16" cy="16" r="2.4"/></svg></span>
+          </nav>
+        </div>
+      </section>
+
+      <div class="detail-overlay" id="detailOverlay" hidden>
+        <div class="detail-header">
+          <button class="nav-circle" id="btnDetailBack">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m6-7-7 7 7 7"/></svg>
+          </button>
+          <div class="nav-pill" id="detailTitle">详情</div>
+          <div class="nav-spacer"></div>
+        </div>
+        <div class="detail-body" id="detailBody"></div>
+      </div>
+      <div class="home-indicator"></div>
+    </div>
+
+    <section class="diff-board" id="diffBoard" hidden>
+      <div class="diff-grid">
+        <article class="diff-card">
+          <div class="diff-badge tone-mint">已确认 #1 · 分享入口唯一化</div>
+          <h3>移除设置页「分享记录」与 iOS「文件」</h3>
+          <p class="diff-line"><span class="old">旧</span> 更多「分享中心」 + 设置「分享记录」（同一页面）</p>
+          <p class="diff-line"><span class="new">新</span> 仅保留 <strong>更多 → 我的 → 分享中心</strong>；设置聚焦本机「存储与缓存」。</p>
+        </article>
+        <article class="diff-card">
+          <div class="diff-badge tone-blue">已确认 #2 · 画像与目标合并</div>
+          <h3>「目标」并入「关于你」，设置直达隐私 Tab</h3>
+          <p class="diff-line"><span class="old">旧</span> 更多「关于你」+「目标」+ 设置「隐私与记忆」都跳同一页</p>
+          <p class="diff-line"><span class="new">新</span> 更多保留 <strong>关于你</strong>（含目标与画像）；设置改为 <strong>记忆与理解设置</strong>，直达 <code>settings</code> Tab。</p>
+        </article>
+        <article class="diff-card">
+          <div class="diff-badge tone-purple">已确认 #3 · 消除“连接”三连撞车</div>
+          <h3>三类能力清晰分名，职责互不重叠</h3>
+          <p class="diff-line"><span class="old">旧</span> 设置「连接管理」 / 更多「连接」 / 更多「设备」</p>
+          <p class="diff-line"><span class="new">新</span> 设置 <strong>主机与云端</strong> / 更多 <strong>应用集成</strong> / 更多 <strong>设备权限</strong>。</p>
+        </article>
+        <article class="diff-card">
+          <div class="diff-badge tone-amber">结构 & 视觉同步升级</div>
+          <h3>5 组清晰归位 + Grouped Inset 合卡</h3>
+          <p class="diff-line"><span class="old">旧</span> 「连接与通知」混塞模型/密码本/合规；逐行散卡无图标；暴露 <code>minimal</code></p>
+          <p class="diff-line"><span class="new">新</span> 拆为 <strong>运行与助手 / 隐私与安全 / 应用偏好 / 本机存储 / 关于</strong>；收回「底部导航栏」；合规状态中文化为「轻度标识」。</p>
+        </article>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (() => {
+      const stage = document.querySelector('.stage');
+      const phone = document.getElementById('phoneFrame');
+      const diffBoard = document.getElementById('diffBoard');
+      const screens = { settings: document.getElementById('screen-settings'), more: document.getElementById('screen-more') };
+      const segBtns = Array.from(document.querySelectorAll('.seg-btn'));
+      const schemeDots = Array.from(document.querySelectorAll('.dot'));
+      const toggleThemeBtn = document.getElementById('toggleTheme');
+      const toggleAccountBtn = document.getElementById('toggleAccount');
+      const accountCard = document.getElementById('accountCard');
+      const appearanceSummary = document.getElementById('appearanceSummary');
+      const detailOverlay = document.getElementById('detailOverlay');
+      const detailTitle = document.getElementById('detailTitle');
+      const detailBody = document.getElementById('detailBody');
+      const moreSearch = document.getElementById('moreSearch');
+      const clearSearch = document.getElementById('clearSearch');
+
+      let signedInCloud = true;
+      let theme = 'light';
+      let scheme = 'default';
+      let collapseLong = true;
+      const schemeNames = { default: '默认', porcelain: '青瓷', emerald: '松绿', clay: '陶土' };
+
+      const details = {
+        account: () => ({
+          title: 'XOPC 账号', tag: '身份层 · 顶部常驻',
+          desc: signedInCloud ? '无论当前激活云端还是本地主机，账号、Credits 额度与桌面伴侣入口均常驻设置顶部。' : '未登录态时引导登录 XOPC Cloud，自托管用户可按需开启。',
+          items: signedInCloud ? [['当前账号', 'micjoyce@xopc.ai'], ['剩余额度', '4,820 Credits'], ['桌面伴侣', 'MacBook Pro · 自动桥接在线']] : [['当前模式', '仅自托管运行']],
+        }),
+        host: () => ({
+          title: '主机与云端', tag: '原「连接管理」 · 运行环境层',
+          desc: '单选激活当前工作空间，分为「云端」与「自托管主机」两组；传输线路诊断收口在二级详情页。',
+          items: [['当前激活', 'micjoycedeMacBook-Pro.local · P2P 直连'], ['云端空间', 'XOPC Cloud · 待命']],
+        }),
+        ada: () => ({
+          title: 'Ada（主助手）', tag: '归入「运行与助手」',
+          desc: '配置主助手头像、名字、默认模型、语音、主动性与工具审批策略。',
+          items: [['外观与名称', 'Ada · Loopi 环形头像'], ['记忆入口', '直达记忆隐私设置']],
+        }),
+        models: () => ({
+          title: '模型设置', tag: '移入「运行与助手」',
+          desc: '管理对话、后台、识图、语音、生图与推理等全局模型路由。',
+          items: [['默认对话', '自动路由']],
+        }),
+        'memory-settings': () => ({
+          title: '记忆与理解设置', tag: '直达 AboutYou · settings Tab',
+          desc: '只管自动记忆开关与隐私范围；浏览/编辑画像内容统一在「更多 → 我的 → 关于你」。',
+          items: [['自动提炼记忆', '已开启'], ['隐私范围', '仅当前工作空间可见']],
+        }),
+        vault: () => ({
+          title: '密码本', tag: '移入「隐私与安全」',
+          desc: '管理浏览器登录凭证、个人填表信息与敏感访问审计记录。',
+          items: [['访问保护', '需生物识别解锁']],
+        }),
+        compliance: () => ({
+          title: '内容标识与合规', tag: '归入「隐私与安全」· 文案中文化',
+          desc: '将英文枚举 minimal 替换为可读中文标签「轻度标识」。',
+          items: [['当前档位', '轻度标识（minimal）']],
+        }),
+        tabs: () => ({
+          title: '底部导航栏', tag: '从「更多」收回「应用偏好」',
+          desc: '低频底栏自定义收回设置页，释放「更多」大卡片空间。',
+          items: [['固定槽位', '对话 · Ada · 笔记 · 自动化 · 更多']],
+        }),
+        notifications: () => ({ title: '通知', tag: '应用偏好', desc: '管理后台任务完成、自动化提醒与审批等待推送。', items: [['推送状态', '已开启并注册']] }),
+        appearance: () => ({ title: '外观', tag: '应用偏好', desc: '支持浅色/深色/跟随系统与 4 套主题配色。', items: [['当前配置', `${theme === 'dark' ? '深色' : '浅色'} · ${schemeNames[scheme]}`]] }),
+        language: () => ({ title: '语言', tag: '应用偏好', desc: '支持跟随系统、简体中文、English。', items: [['当前语言', '简体中文']] }),
+        storage: () => ({ title: '存储与缓存', tag: '本机存储', desc: '移除重复的「分享记录」与「文件」后，聚焦本机缓存清理。', items: [['当前占用', '3.1 MB']] }),
+        about: () => ({ title: '关于 xopc', tag: '版本与更新', desc: '版本信息、应用更新检查、隐私政策与服务条款。', items: [['当前版本', 'v1.4.0（可更新至 1.4.1）']] }),
+        'more-integrations': () => ({ title: '应用集成', tag: '原「更多 → 连接」', desc: '管理 MCP 与 OAuth 第三方外部应用，与设置里的「主机与云端」彻底区分。', items: [['路由目标', 'Capabilities("connections")']] }),
+        'more-devices': () => ({ title: '设备权限', tag: '原「更多 → 设备」', desc: '管理本机系统权限（相册/文件/日历/定位）及电脑本地文件夹授权。', items: [['路由目标', 'Capabilities("devices")']] }),
+        'more-about-you': () => ({ title: '关于你', tag: '合并「关于你」+「目标」', desc: '用户画像、长期目标与记忆时间线合一展示。', items: [['路由目标', 'AboutYou(startSection = "overview")']] }),
+        'more-share': () => ({ title: '分享中心', tag: '唯一分享管理入口', desc: '统一预览、延期或撤销已分享链接，设置页不再重复。', items: [['路由目标', 'MobileRoute.ShareCenter']] }),
+      };
+
+      function renderAccountCard() {
+        accountCard.innerHTML = signedInCloud
+          ? `<span class="acc-avatar">M</span><span class="acc-main"><span class="acc-title">micjoyce <span class="acc-tag">Cloud</span></span><span class="acc-sub">micjoyce@xopc.ai · 4,820 额度</span></span><span class="s-right"><span class="chev"></span></span>`
+          : `<span class="s-icon tone-blue" style="width:38px;height:38px;border-radius:11px;"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg></span><span class="acc-main"><span class="acc-title">登录 XOPC Cloud</span><span class="acc-sub">跨设备同步与桌面伴侣桥接（可选）</span></span><span class="s-right"><span class="chev"></span></span>`;
+        toggleAccountBtn.textContent = signedInCloud ? '已登录云端' : '仅自托管';
+        toggleAccountBtn.classList.toggle('on', signedInCloud);
+      }
+
+      function updateSummary() { appearanceSummary.textContent = `${theme === 'dark' ? '深色' : '浅色'} · ${schemeNames[scheme]}`; }
+      function closeDetail() { detailOverlay.hidden = true; }
+      function switchView(view) {
+        closeDetail();
+        segBtns.forEach(b => b.classList.toggle('active', b.dataset.view === view));
+        const isDiff = view === 'diff';
+        phone.hidden = isDiff;
+        diffBoard.hidden = !isDiff;
+        if (!isDiff) Object.entries(screens).forEach(([k, el]) => el.classList.toggle('active', k === view));
+      }
+
+      segBtns.forEach(b => b.addEventListener('click', () => switchView(b.dataset.view)));
+      document.getElementById('btnOpenSettings').addEventListener('click', () => switchView('settings'));
+      document.getElementById('btnSettingsBack').addEventListener('click', () => switchView('more'));
+      document.getElementById('btnDetailBack').addEventListener('click', closeDetail);
+
+      document.addEventListener('click', e => {
+        const t = e.target.closest('[data-detail]');
+        if (!t || !details[t.dataset.detail]) return;
+        const d = details[t.dataset.detail]();
+        detailTitle.textContent = d.title;
+        detailBody.innerHTML = `<div class="detail-tag">${d.tag}</div><p class="detail-desc">${d.desc}</p><div class="group-card">${d.items.map(([k, v], i) => `${i ? '<div class="row-divider" style="margin-left:16px"></div>' : ''}<div class="detail-kv"><span class="dk">${k}</span><span class="dv">${v}</span></div>`).join('')}</div>`;
+        detailOverlay.hidden = false;
+      });
+
+      const collapseRow = document.getElementById('collapseToggleRow');
+      const collapseSw = document.getElementById('collapseSwitch');
+      collapseRow.addEventListener('click', () => {
+        collapseLong = !collapseLong;
+        collapseSw.classList.toggle('on', collapseLong);
+        collapseRow.setAttribute('aria-checked', String(collapseLong));
+      });
+
+      toggleAccountBtn.addEventListener('click', () => { signedInCloud = !signedInCloud; renderAccountCard(); });
+      toggleThemeBtn.addEventListener('click', () => { theme = theme === 'light' ? 'dark' : 'light'; stage.dataset.theme = theme; updateSummary(); });
+      schemeDots.forEach(dot => dot.addEventListener('click', () => {
+        scheme = dot.dataset.scheme; stage.dataset.scheme = scheme;
+        schemeDots.forEach(d => d.classList.toggle('active', d === dot));
+        updateSummary();
+      }));
+
+      function filterMore() {
+        const q = moreSearch.value.trim().toLowerCase();
+        clearSearch.hidden = !q;
+        document.querySelectorAll('.more-group').forEach(g => {
+          let n = 0;
+          g.querySelectorAll('.m-card').forEach(c => {
+            const ok = !q || (c.dataset.name || '').toLowerCase().includes(q);
+            c.hidden = !ok;
+            if (ok) n++;
+          });
+          g.hidden = n === 0;
+        });
+      }
+      moreSearch.addEventListener('input', filterMore);
+      clearSearch.addEventListener('click', () => { moreSearch.value = ''; filterMore(); });
+
+      renderAccountCard();
+      updateSummary();
+    })();
+  </script>
+</body>
+</html>

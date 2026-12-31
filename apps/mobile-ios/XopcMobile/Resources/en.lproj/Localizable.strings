@@ -20,6 +20,14 @@
 "数据与分享" = "Data & Sharing";
 "连接与通知" = "Connection & Notifications";
 "偏好设置" = "Preferences";
+"运行与助手" = "Runtime & Assistant";
+"隐私与安全" = "Privacy & Security";
+"记忆与理解设置" = "Memory & Understanding";
+"应用偏好" = "Preferences";
+"底部导航栏" = "Bottom Navigation Bar";
+"本机存储" = "Local Storage";
+"工作区" = "Workspace";
+"能力与扩展" = "Capabilities";
 "外观" = "Appearance";
 "通知" = "Notifications";
 "关于" = "About";
@@ -769,7 +777,7 @@
 "capability_channel_config" = "Required channel settings are missing.";
 "capability_title" = "Capabilities";
 "capability_skills" = "Skills";
-"capability_connections" = "Connections";
+"capability_connections" = "App Integrations";
 "capability_agents" = "Agents";
 "capability_channels" = "Messaging Channels";
 "capability_my_assistants" = "My Assistants";
@@ -922,7 +930,7 @@
 
 "发送建议：%@" = "Send suggestion: %@";
 
-"device_connection_devices" = "Devices";
+"device_connection_devices" = "Device Permissions";
 "device_connection_contact_prompt" = "Let me select a contact from this phone.";
 "device_connection_calendar_prompt" = "Check today's events on this phone.";
 "device_connection_location_prompt" = "Get my current location.";
@@ -1671,7 +1679,7 @@
 "onboarding_self_hosted_title" = "Connect local computer";
 "onboarding_self_hosted_subtitle" = "Data stays on your computer · QR or pairing link";
 "onboarding_legal_footer" = "By continuing, you agree to the Terms of Service and Privacy Policy";
-"connections_title" = "Connections";
+"connections_title" = "Host & Cloud";
 "connections_section_cloud" = "Cloud";
 "connections_section_self_hosted" = "Local Computers";
 "connections_section_computer" = "Local Computer";

@@ -405,10 +405,12 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(sidebar).toContain("'chat-sidebar-connect-apps'");
     expect(sidebar).toContain('.onReachEnd(');
     const moreCardsBlock = home.slice(home.indexOf('const MORE_CARDS:'), home.indexOf('export struct XopcHomeView'));
-    for (const route of ['capabilities', 'automations', 'sharing', 'about-you', 'user-goals']) {
+    for (const route of ['capabilities', 'automations', 'sharing', 'about-you']) {
       expect(sidebar).not.toContain(`'${route}'`);
       expect(moreCardsBlock).toContain(`'${route}'`);
     }
+    expect(sidebar).not.toContain("'user-goals'");
+    expect(moreCardsBlock).not.toContain("'user-goals'");
     expect(moreCardsBlock).toContain("'tasks'");
     expect(moreCardsBlock).toContain("'projects'");
     expect(moreCardsBlock).toContain("'more-tasks'");
