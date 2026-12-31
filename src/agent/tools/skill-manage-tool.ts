@@ -145,6 +145,7 @@ export function createSkillManageTool(deps: SkillManageToolDeps): AgentTool {
       params: Static<typeof SkillManageSchema>,
     ): Promise<AgentToolResult<{}>> {
       if (params.action === 'install') {
+        const strictScan = params.strictScan !== false;
         const runInstall = async (): Promise<AgentToolResult<{}>> => {
           const name = cleanStr(params.name);
           const source = cleanStr(params.source);
@@ -193,7 +194,7 @@ export function createSkillManageTool(deps: SkillManageToolDeps): AgentTool {
           try {
             const result = await deps.installSkillFromSource({
               source, ref: cleanStr(params.ref), path: cleanStr(params.path), skillId: cleanStr(params.skillId),
-              target, conversationId, force: params.force === true, strictScan: params.strictScan !== false,
+              target, conversationId, force: params.force === true, strictScan,
             });
             return {
               content: [{ type: 'text', text: [
@@ -215,7 +216,7 @@ export function createSkillManageTool(deps: SkillManageToolDeps): AgentTool {
         const input = {
           source: cleanStr(params.source), name: cleanStr(params.name),
           version: cleanStr(params.version), ref: cleanStr(params.ref), path: cleanStr(params.path), skillId: cleanStr(params.skillId),
-          target: isSkillInstallTarget(params.target) ? params.target : 'global', force: params.force === true, strictScan: params.strictScan === true,
+          target: isSkillInstallTarget(params.target) ? params.target : 'global', force: params.force === true, strictScan,
         };
         const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
         const receipts = new DurableState<{ fingerprint: string; result?: AgentToolResult<any> }>('skills.install', deps.getConversationId()!);

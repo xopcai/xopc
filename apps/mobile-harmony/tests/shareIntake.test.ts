@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), records: new Map<string, string>(), readAttachment: vi.fn(), unlink: vi.fn(), listFile: vi.fn(), readText: vi.fn(), failDraft: false }));
+const files = vi.hoisted(() => ({ open: vi.fn(), stat: vi.fn(), close: vi.fn() }));
 vi.hoisted(() => {
   Object.assign(globalThis, { ObservedV2: (): void => {}, Trace: (): void => {} });
 });
@@ -11,15 +12,60 @@ vi.mock('../entry/src/main/ets/service/localSessionStore.ets', () => ({ localSes
   read: async () => ({ conversationId: 'conversation-1' }),
 } }));
 vi.mock('../entry/src/main/ets/service/chatAttachmentPicker.ets', () => ({ readChatAttachment: mocks.readAttachment }));
-vi.mock('@kit.CoreFileKit', () => ({ fileIo: { unlink: mocks.unlink, listFile: mocks.listFile, readText: mocks.readText } }));
+vi.mock('@kit.CoreFileKit', () => ({
+  fileIo: { ...files, unlink: mocks.unlink, listFile: mocks.listFile, readText: mocks.readText, OpenMode: { READ_ONLY: 0 } },
+  fileUri: {
+    getUriFromPath: (path: string) => `file://ai.xopc.xopc${path}`,
+    FileUri: class {
+      readonly encodedAuthority: string;
+      readonly authority: string;
+      readonly path: string;
+      readonly name: string;
+      constructor(uri: string) {
+        const parsed = new URL(uri);
+        this.encodedAuthority = parsed.host;
+        this.authority = parsed.host;
+        this.path = decodeURIComponent(parsed.pathname);
+        this.name = this.path.split('/').at(-1) ?? '';
+      }
+    },
+  },
+}));
 vi.mock('@kit.ArkTS', () => ({ util: { generateRandomUUID: (): string => 'mutation-1' } }));
 vi.mock('../entry/src/main/ets/service/noteMedia.ets', () => ({ XopcNoteMediaService: class {} }));
 vi.mock('../entry/src/main/ets/repository/noteRepository.ets', () => ({ XopcNoteRepository: class {} }));
 
-import { decodeShareHandoff, encodeShareHandoff, incomingShare, XopcShareIntake } from '../entry/src/main/ets/service/shareIntake.ets';
+import { decodeShareHandoff, encodeShareHandoff, incomingShare, openSafeSharedFile, XopcShareIntake } from '../entry/src/main/ets/service/shareIntake.ets';
 
 describe('Harmony inbound share intake', () => {
   beforeEach(() => { vi.resetAllMocks(); mocks.records.clear(); mocks.failDraft = false; mocks.unlink.mockResolvedValue(undefined); mocks.listFile.mockResolvedValue([]); });
+
+  it.each([
+    ['file://docs/storage/Users/currentUser/Documents/notes.pdf', 'notes.pdf'],
+    ['file://media/Photo/42/sample/photo.jpg', 'photo.jpg'],
+    ['file://com.example.writer/data/storage/el2/base/files/share%20notes.txt', 'share notes.txt'],
+  ])('opens %s using its original system grant', async (uri, name) => {
+    const file = { fd: 42 };
+    files.open.mockResolvedValue(file);
+    files.stat.mockResolvedValue({ isFile: () => true });
+    await expect(openSafeSharedFile(uri, '/data/storage/el2/base/files')).resolves.toEqual({ file, name });
+    expect(files.open).toHaveBeenCalledWith(uri, 0);
+    expect(files.stat).toHaveBeenCalledWith(file.fd);
+    expect(files.close).not.toHaveBeenCalled();
+  });
+
+  it('requires an external owner and closes non-file handles', async () => {
+    const directory = '/data/storage/el2/base/files';
+    await expect(openSafeSharedFile('file://ai.xopc.xopc/data/storage/el2/base/files/notes.txt', directory)).rejects.toThrow('app-private');
+    await expect(openSafeSharedFile('file:///storage/Users/currentUser/Documents/notes.txt', directory)).rejects.toThrow('system file URI');
+    expect(files.open).not.toHaveBeenCalled();
+
+    const file = { fd: 42 };
+    files.open.mockResolvedValue(file);
+    files.stat.mockResolvedValue({ isFile: () => false });
+    await expect(openSafeSharedFile('file://docs/storage/Users/currentUser/Documents', directory)).rejects.toThrow('regular file');
+    expect(files.close).toHaveBeenCalledWith(file);
+  });
 
   it('combines a title and shared link and prepares the same link-specific chat prompt', () => {
     const value = incomingShare('Article', ['https://xopc.ai/post']);
