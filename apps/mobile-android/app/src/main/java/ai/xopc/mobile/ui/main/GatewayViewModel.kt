@@ -77,6 +77,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
@@ -1549,17 +1550,26 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
   }
 
-  suspend fun completeCloudSocialSignIn(provider: String?, callbackUri: String): Result<Unit> = runCatching {
-    val deviceName = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
-    val tokens = withContext(Dispatchers.IO) {
-      session.completeCloudSocialSignIn(providerHint = provider, callbackUri = callbackUri, deviceName = deviceName)
+  suspend fun completeCloudSocialSignIn(provider: String?, callbackUri: String): Result<Unit> {
+    val job = viewModelScope.async {
+      val deviceName = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
+      val tokens = withContext(Dispatchers.IO) {
+        session.completeCloudSocialSignIn(providerHint = provider, callbackUri = callbackUri, deviceName = deviceName)
+      }
+      val hadActive = mutableState.value.profile != null
+      if (hadActive) quiesceGateway()
+      val activated = withContext(Dispatchers.IO) {
+        session.activateCloudSession(tokens = tokens, email = tokens.email.orEmpty())
+      }
+      adoptGateway(activated, if (hadActive) GatewayChange.Switch else null)
     }
-    val hadActive = mutableState.value.profile != null
-    if (hadActive) quiesceGateway()
-    val activated = withContext(Dispatchers.IO) {
-      session.activateCloudSession(tokens = tokens, email = tokens.email.orEmpty())
+    return try {
+      Result.success(job.await())
+    } catch (err: CancellationException) {
+      throw err
+    } catch (err: Throwable) {
+      Result.failure(err)
     }
-    adoptGateway(activated, if (hadActive) GatewayChange.Switch else null)
   }
 
   suspend fun sendCloudOtp(email: String): Result<Unit> = runCatching {
@@ -1568,17 +1578,26 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
   }
 
-  suspend fun signInCloudWithOtp(email: String, otp: String): Result<Unit> = runCatching {
-    val deviceName = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
-    val tokens = withContext(Dispatchers.IO) {
-      session.cloudAuth.signInWithEmailOtp(email = email, otp = otp, deviceName = deviceName)
+  suspend fun signInCloudWithOtp(email: String, otp: String): Result<Unit> {
+    val job = viewModelScope.async {
+      val deviceName = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
+      val tokens = withContext(Dispatchers.IO) {
+        session.cloudAuth.signInWithEmailOtp(email = email, otp = otp, deviceName = deviceName)
+      }
+      val hadActive = mutableState.value.profile != null
+      if (hadActive) quiesceGateway()
+      val activated = withContext(Dispatchers.IO) {
+        session.activateCloudSession(tokens = tokens, email = email)
+      }
+      adoptGateway(activated, if (hadActive) GatewayChange.Switch else null)
     }
-    val hadActive = mutableState.value.profile != null
-    if (hadActive) quiesceGateway()
-    val activated = withContext(Dispatchers.IO) {
-      session.activateCloudSession(tokens = tokens, email = email)
+    return try {
+      Result.success(job.await())
+    } catch (err: CancellationException) {
+      throw err
+    } catch (err: Throwable) {
+      Result.failure(err)
     }
-    adoptGateway(activated, if (hadActive) GatewayChange.Switch else null)
   }
 
   suspend fun refreshCloudBootstrap(): ai.xopc.mobile.gateway.CloudBootstrap? =

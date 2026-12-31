@@ -319,7 +319,7 @@ class CloudAuthTest {
             exchangedBody = JSONObject(body!!)
             CloudHttpResponse(
               200,
-              """{"accessToken":"acc-oauth","refreshToken":"ref-oauth","expiresIn":3600,"user":{"id":"u2","email":"dev@gmail.com"}}""",
+              """{"accessToken":"acc-oauth","refreshToken":"ref-oauth","expiresIn":3600,"refreshExpiresAt":1702592000000,"user":{"id":"u2","email":"dev@gmail.com"}}""",
             )
           }
           else -> CloudHttpResponse(404, "{}")
@@ -354,6 +354,7 @@ class CloudAuthTest {
     )
     assertEquals("acc-oauth", exchanged.accessToken)
     assertEquals("ref-oauth", exchanged.refreshToken)
+    assertEquals(1702592000000L, exchanged.refreshTokenExpiresAt)
     assertEquals("dev@gmail.com", exchanged.email)
     assertEquals("ver_456", exchangedBody?.optString("codeVerifier"))
     assertEquals("xopc://auth/callback", exchangedBody?.optString("redirectUri"))

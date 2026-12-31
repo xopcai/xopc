@@ -61,18 +61,21 @@ struct XopcIndex {
   private invitationEditor: TextAreaController = new TextAreaController();
 
   aboutToAppear(): void {
-    this.restoreConnection();
+    const restoreDone = this.restoreConnection();
     this.syncCloudWakeTimer();
     this.unsubscribeCloudOAuth = cloudSocialAuthInbox.subscribe((uri: string): void => {
       if (!uri) return;
       const provider = this.pendingSocialProvider;
       this.pendingSocialProvider = '';
       cloudSocialAuthInbox.consume();
-      void this.connection.completeCloudSocialSignIn(provider, uri).then((): void => {
-        this.cloudEntry = false;
-        this.cloudOtpSent = false;
-        this.cloudOtp = '';
-      }).catch((): void => {});
+      void restoreDone
+        .then((): Promise<void> => this.connection.completeCloudSocialSignIn(provider, uri))
+        .then((): void => {
+          this.cloudEntry = false;
+          this.cloudOtpSent = false;
+          this.cloudOtp = '';
+        })
+        .catch((): void => {});
     });
     this.unsubscribePairingLink = pairingLinkInbox.subscribe((uri: string): void => {
       if (!uri) return;

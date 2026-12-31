@@ -717,6 +717,8 @@ class CloudAuthClient(
     val refreshExp = when {
       json.has("refreshTokenExpiresAt") && !json.isNull("refreshTokenExpiresAt") ->
         normalizeEpochMs(json.optLong("refreshTokenExpiresAt"))
+      json.has("refreshExpiresAt") && !json.isNull("refreshExpiresAt") ->
+        normalizeEpochMs(json.optLong("refreshExpiresAt"))
       json.has("refreshExpiresIn") && !json.isNull("refreshExpiresIn") ->
         now + json.optLong("refreshExpiresIn", 2_592_000L) * 1_000L
       else -> now + 30L * 24L * 3_600_000L

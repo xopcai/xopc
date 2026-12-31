@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,7 +54,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -112,10 +113,12 @@ internal fun PairingScreen(
   val context = LocalContext.current
   val uriHandler = LocalUriHandler.current
   val scope = rememberCoroutineScope()
-  val oauthCallbackUri by CloudSocialAuthInbox.callbackUri.collectAsStateWithLifecycle()
   val cloudBusy = cloudBusyAction != null
   val busy = connection.pairing || connection.restoring || scanning || cloudBusy
   val socialUnavailableText = stringResource(R.string.cloud_auth_social_unavailable)
+  val currentCloudActions by rememberUpdatedState(cloudActions)
+  val currentOnBack by rememberUpdatedState(onBack)
+  val currentSocialUnavailableText by rememberUpdatedState(socialUnavailableText)
 
   LaunchedEffect(cloudResendSeconds) {
     if (cloudResendSeconds > 0) {
@@ -137,19 +140,26 @@ internal fun PairingScreen(
     }
   }
 
-  LaunchedEffect(oauthCallbackUri, pendingSocialProvider) {
-    val uri = oauthCallbackUri ?: return@LaunchedEffect
-    val provider = pendingSocialProvider
-    CloudSocialAuthInbox.consume()
-    pendingSocialProvider = null
-    cloudBusyAction = "social:${provider ?: "oauth"}"
-    cloudError = null
-    val res = cloudActions.completeSocialSignIn(provider, uri)
-    cloudBusyAction = null
-    res.onSuccess {
-      onBack?.invoke()
-    }.onFailure { err ->
-      cloudError = err.message ?: socialUnavailableText
+  LaunchedEffect(Unit) {
+    CloudSocialAuthInbox.callbackUri.collect { uri ->
+      if (uri.isNullOrBlank()) return@collect
+      val consumed = CloudSocialAuthInbox.consume() ?: return@collect
+      val provider = pendingSocialProvider
+      pendingSocialProvider = null
+      cloudBusyAction = "social:${provider ?: "oauth"}"
+      cloudError = null
+      val res = try {
+        currentCloudActions.completeSocialSignIn(provider, consumed)
+      } finally {
+        cloudBusyAction = null
+      }
+      res.onSuccess {
+        currentOnBack?.invoke()
+      }.onFailure { err ->
+        if (err !is CancellationException) {
+          cloudError = err.message ?: currentSocialUnavailableText
+        }
+      }
     }
   }
 

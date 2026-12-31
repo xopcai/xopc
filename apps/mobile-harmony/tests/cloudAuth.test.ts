@@ -303,6 +303,7 @@ describe('HarmonyOS Cloud Dual-Mode Auth & GatewaySession', () => {
               accessToken: 'acc-social',
               refreshToken: 'ref-social',
               expiresIn: 3600,
+              refreshExpiresAt: 1702592000000,
               user: { id: 'u9', email: 'dev@github.com', name: 'Dev' },
             }),
           };
@@ -335,6 +336,7 @@ describe('HarmonyOS Cloud Dual-Mode Auth & GatewaySession', () => {
     );
     expect(exchanged.accessToken).toBe('acc-social');
     expect(exchanged.refreshToken).toBe('ref-social');
+    expect(exchanged.refreshTokenExpiresAt).toBe(1702592000000);
     expect(exchanged.email).toBe('dev@github.com');
     expect(seenExchangeBody?.['codeVerifier']).toBe('ver_harmony_123');
     expect(seenExchangeBody?.['redirectUri']).toBe('xopc://auth/callback');

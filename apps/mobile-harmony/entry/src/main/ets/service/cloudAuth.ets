@@ -301,6 +301,7 @@ interface CloudTokenPayload {
   refreshToken?: string;
   accessTokenExpiresAt?: number;
   refreshTokenExpiresAt?: number;
+  refreshExpiresAt?: number;
   expiresIn?: number;
   refreshExpiresIn?: number;
   user?: CloudUserPayload;
@@ -732,7 +733,9 @@ export class XopcCloudAuthClient {
       : now + (typeof data.expiresIn === 'number' ? data.expiresIn : 3600) * 1000;
     const refreshTokenExpiresAt = typeof data.refreshTokenExpiresAt === 'number'
       ? normalizeEpochMs(data.refreshTokenExpiresAt)
-      : now + (typeof data.refreshExpiresIn === 'number' ? data.refreshExpiresIn : 2592000) * 1000;
+      : typeof data.refreshExpiresAt === 'number'
+        ? normalizeEpochMs(data.refreshExpiresAt)
+        : now + (typeof data.refreshExpiresIn === 'number' ? data.refreshExpiresIn : 2592000) * 1000;
     return {
       accessToken: data.accessToken,
       refreshToken,

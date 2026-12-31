@@ -236,7 +236,7 @@ export class XopcConnectionViewModel {
   }
 
   async completeCloudSocialSignIn(provider: string, callbackUri: string): Promise<void> {
-    if (this.busy) return;
+    if (this.busy) throw new Error('BUSY');
     this.busy = true; this.errorMessage = '';
     try {
       const tokens = await gatewaySession.completeCloudSocialSignIn(provider, callbackUri, 'HarmonyOS');

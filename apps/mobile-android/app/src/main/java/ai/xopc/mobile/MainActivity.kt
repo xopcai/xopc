@@ -196,7 +196,7 @@ class MainActivity : ComponentActivity() {
 
     ai.xopc.mobile.gateway.createPushChannel(this)
     publishLauncherShortcuts()
-    val handledOAuth = captureCloudOAuthCallback(intent)
+    val handledOAuth = savedInstanceState == null && captureCloudOAuthCallback(intent)
     val handledPairingLink = !handledOAuth && capturePairingDeepLink(intent)
     val handledSpaceRemix = !handledOAuth && !handledPairingLink && captureSpaceRemixDeepLink(intent)
     val handledShortcut = !handledOAuth && !handledPairingLink && !handledSpaceRemix && captureShortcut(intent)
