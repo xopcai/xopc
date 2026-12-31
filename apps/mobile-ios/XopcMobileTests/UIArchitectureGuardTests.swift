@@ -419,7 +419,7 @@ extension UIArchitectureGuardTests {
         #expect(appRoot.contains("appState.selectedTab != .library"), "AppRootView must exclude .library from dockSearchAvailable")
 
         let states = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent("Core/Views/MobileStates.swift"), encoding: .utf8)
-        let barSection = String(states[try #require(states.range(of: "struct BottomActionSearchBar")).lowerBound...])
+        let barSection = try String(states[#require(states.range(of: "struct BottomActionSearchBar")).lowerBound...])
         #expect(barSection.contains(".frame(maxWidth: .infinity, alignment: .center)"))
         #expect(!barSection.contains("Spacer("))
         #expect(barSection.contains("var clearID = \"bottom-search-clear\""))

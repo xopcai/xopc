@@ -1213,10 +1213,14 @@ struct AppRootView: View {
             }
             .onChange(of: appState.selectedTab) { _, _ in
                 cancelMoreEditing(on: page)
-                if moreMenu?.page == page { dismissMoreCardMenu() }
+                if moreMenu?.page == page {
+                    dismissMoreCardMenu()
+                }
             }
             .onChange(of: dockSearchOpen || moreBrowseSearchOpen) { _, open in
-                if open, moreMenu?.page == page { dismissMoreCardMenu() }
+                if open, moreMenu?.page == page {
+                    dismissMoreCardMenu()
+                }
             }
             .toolbar { moreToolbar(in: tab, editing: moreEditing, showsSidebar: showsSidebar) }
         )
