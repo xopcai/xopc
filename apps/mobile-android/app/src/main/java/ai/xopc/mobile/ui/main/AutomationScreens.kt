@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -169,6 +171,7 @@ internal fun AutomationsTabScreen(
   bottomChromeInset: Dp,
   isTabActive: Boolean = true,
   onSearchOpenChange: (Boolean) -> Unit = {},
+  searchDismissRevision: Int = 0,
   scrollToTopRevision: Int,
   sidebarGesture: Modifier,
   onOpenSidebar: () -> Unit,
@@ -183,19 +186,32 @@ internal fun AutomationsTabScreen(
   var filter by rememberSaveable(gatewayId) {
     mutableStateOf(navigation.selection("automation-filter", listOf("all", "enabled", "paused", "attention"), "all"))
   }
+  val focusManager = LocalFocusManager.current
+  val keyboard = LocalSoftwareKeyboardController.current
   var searchOpen by rememberSaveable(gatewayId) { mutableStateOf(false) }
   var searchActive by rememberSaveable(gatewayId) { mutableStateOf(false) }
   var searchResetRevision by rememberSaveable(gatewayId) { mutableStateOf(0) }
-  LaunchedEffect(isTabActive) {
-    if (!isTabActive && searchOpen) {
+  val latestOnSearchOpenChange by rememberUpdatedState(onSearchOpenChange)
+  LaunchedEffect(searchDismissRevision) {
+    if (searchDismissRevision > 0 && searchOpen) {
+      focusManager.clearFocus(force = true)
+      keyboard?.hide()
       searchOpen = false
     }
   }
+  LaunchedEffect(isTabActive) {
+    if (!isTabActive && searchOpen) {
+      focusManager.clearFocus(force = true)
+      keyboard?.hide()
+      searchOpen = false
+      latestOnSearchOpenChange(false)
+    }
+  }
   LaunchedEffect(searchOpen, isTabActive) {
-    if (isTabActive) onSearchOpenChange(searchOpen)
+    if (isTabActive) latestOnSearchOpenChange(searchOpen)
   }
   DisposableEffect(Unit) {
-    onDispose { onSearchOpenChange(false) }
+    onDispose { latestOnSearchOpenChange(false) }
   }
   BackHandler(enabled = isTabActive && (searchOpen || searchActive)) {
     if (searchOpen) {
@@ -208,7 +224,7 @@ internal fun AutomationsTabScreen(
     filter = next
     navigation.rememberSelection("automation-filter", next)
   }
-  val effectiveBottomInset = if (searchOpen) 0.dp else bottomChromeInset
+  val effectiveBottomInset = resolveBottomDockInset(true, searchOpen, bottomChromeInset)
   XopcFloatingHeaderScaffold(
     modifier = Modifier.fillMaxSize().padding(insets).then(sidebarGesture),
     header = {
@@ -218,7 +234,7 @@ internal fun AutomationsTabScreen(
         title = stringResource(R.string.progress_automations),
         plainTitle = true,
         leadingContent = {
-          MoreHeaderButton(R.drawable.action_menu, R.string.chat_open_drawer, "automations-header-sidebar", onOpenSidebar)
+          PageSidebarButton("automations-header-sidebar", onOpenSidebar)
         },
         modifier = Modifier.testTag("automations-header"),
       ) {

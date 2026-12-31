@@ -2,6 +2,7 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
 import ai.xopc.mobile.theme.themedCorners
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -41,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -75,6 +77,9 @@ internal val ROOT_DOCK_TOP_PADDING = 4.dp
 internal val ROOT_DOCK_TAB_SPACING = 8.dp - FLOATING_TAB_BAR_TOP_PADDING
 internal val ROOT_DOCK_KEYBOARD_SPACING = 6.dp
 internal val BOTTOM_SEARCH_CLEARANCE = 76.dp
+
+internal fun resolveBottomDockInset(isRootTab: Boolean, searchOpen: Boolean, bottomChromeInset: Dp): Dp =
+  if (searchOpen || !isRootTab) 0.dp else bottomChromeInset
 
 internal fun Modifier.dockBackdrop(canvas: Color): Modifier = drawBehind {
   val fadeAbove = 16.dp.toPx()
@@ -120,6 +125,8 @@ internal class TabDockSearch(private val tab: MobileTab) {
     private set
   var query by mutableStateOf("")
     private set
+  var dismissRevision by mutableIntStateOf(0)
+    private set
   private var moreEditing by mutableStateOf(false)
 
   val anyOpen: Boolean
@@ -136,12 +143,13 @@ internal class TabDockSearch(private val tab: MobileTab) {
 
   fun isVisible(atRoot: Boolean, keyboardVisible: Boolean, overlayVisible: Boolean): Boolean =
     atRoot && tab != MobileTab.Conversations && tab != MobileTab.Ada && tab != MobileTab.Notes &&
-      tab != MobileTab.Automations && !moreEditing && !overlayVisible && (open || !keyboardVisible)
+      tab != MobileTab.Automations && tab != MobileTab.Library && !moreEditing && !overlayVisible && (open || !keyboardVisible)
 
   fun close() {
     open = false
     externalOpen = false
     query = ""
+    dismissRevision++
   }
 
   @Composable
@@ -289,6 +297,8 @@ internal fun PageBottomSearchBar(
   maxLength: Int = 160,
   autoFocus: Boolean = true,
   bottomInset: Dp = 0.dp,
+  hasTabBarBelow: Boolean = false,
+  backdropColor: Color = MaterialTheme.colorScheme.background,
   openTag: String = "page-search-open",
   inputTag: String = "page-search-input",
   clearTag: String = "$inputTag-clear",
@@ -316,7 +326,11 @@ internal fun PageBottomSearchBar(
   val fill = floatingPillSurfaceColor(scheme)
   val trimmed = query.trim()
   val hasActiveQuery = trimmed.isNotEmpty()
-  val bottomSpacing = bottomInset + if (expanded) ROOT_DOCK_KEYBOARD_SPACING else 8.dp
+  val bottomSpacing = bottomInset + when {
+    expanded -> ROOT_DOCK_KEYBOARD_SPACING
+    hasTabBarBelow -> ROOT_DOCK_TAB_SPACING
+    else -> 8.dp
+  }
   val fieldSurface = Modifier
     .height(ROOT_DOCK_CONTROL_HEIGHT)
     .shadow(ROOT_DOCK_SHADOW_ELEVATION, themedCorners(XopcDesignTokens.RadiusComposer))
@@ -325,7 +339,7 @@ internal fun PageBottomSearchBar(
   Box(
     modifier = modifier
       .fillMaxWidth()
-      .dockBackdrop(scheme.background)
+      .dockBackdrop(backdropColor)
       .padding(
         start = ROOT_DOCK_HORIZONTAL_PADDING,
         end = ROOT_DOCK_HORIZONTAL_PADDING,
@@ -578,10 +592,13 @@ internal fun BottomActionSearchBar(
   onCollapse: () -> Unit,
   onClose: () -> Unit,
   onSubmit: () -> Unit = {},
+  maxLength: Int = 160,
   bottomInset: Dp = 0.dp,
   hasTabBarBelow: Boolean = false,
+  backdropColor: Color = MaterialTheme.colorScheme.background,
   searchButtonTag: String = "bottom-search-open",
   inputTag: String = "bottom-search-input",
+  clearTag: String = "bottom-search-clear",
   closeButtonTag: String = "bottom-search-close",
   modifier: Modifier = Modifier,
   actions: @Composable () -> Unit,
@@ -618,7 +635,7 @@ internal fun BottomActionSearchBar(
   Box(
     modifier = modifier
       .fillMaxWidth()
-      .dockBackdrop(scheme.background)
+      .dockBackdrop(backdropColor)
       .padding(
         start = ROOT_DOCK_HORIZONTAL_PADDING,
         end = ROOT_DOCK_HORIZONTAL_PADDING,
@@ -651,7 +668,7 @@ internal fun BottomActionSearchBar(
         if (isExpanded) {
           BasicTextField(
             value = query,
-            onValueChange = { onChange(it.take(160)) },
+            onValueChange = { onChange(it.take(maxLength)) },
             modifier = Modifier.weight(1f).then(fieldSurface)
               .then(searchInputFocus()).testTag(inputTag),
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
@@ -677,7 +694,11 @@ internal fun BottomActionSearchBar(
                 }
                 if (query.isNotEmpty()) {
                   Box(
-                    modifier = Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button) { onChange("") },
+                    modifier = Modifier
+                      .size(28.dp)
+                      .clip(CircleShape)
+                      .clickable(role = Role.Button) { onChange("") }
+                      .testTag(clearTag),
                     contentAlignment = Alignment.Center,
                   ) {
                     Icon(
@@ -737,9 +758,16 @@ internal fun BottomActionSearchBar(
 }
 
 @Composable
-internal fun DockCreateButton(label: String, tag: String, onClick: () -> Unit) {
+internal fun DockCreateButton(
+  label: String,
+  tag: String,
+  @DrawableRes iconRes: Int = R.drawable.action_add,
+  enabled: Boolean = true,
+  onClick: () -> Unit,
+) {
   Button(
     onClick = onClick,
+    enabled = enabled,
     modifier = Modifier
       .height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp)
       .testTag(tag),
@@ -754,7 +782,7 @@ internal fun DockCreateButton(label: String, tag: String, onClick: () -> Unit) {
       horizontalArrangement = Arrangement.spacedBy(6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      ActionIcon(R.drawable.action_add, size = 17.dp)
+      ActionIcon(iconRes, size = 17.dp)
       Text(
         label,
         maxLines = 1,

@@ -1973,3 +1973,8 @@
 "connect_apps_add_apps" = "Add apps";
 "connect_apps_create" = "New connector";
 "connect_apps_view_all" = "View all";
+"搜索应用" = "Search Apps";
+"导入" = "Import";
+"新建应用" = "New App";
+"链接 Remix" = "Import Remix Link";
+"没有匹配的应用" = "No matching apps";

@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import SwiftUI
 
 struct FilesView: View {
@@ -13,6 +14,7 @@ struct FilesView: View {
     @State private var isLoading = true
     @State private var loadRevision = 0
     @State private var error: String?
+    @State private var uploadController = FileUploadController()
 
     private var query: String {
         search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -20,79 +22,118 @@ struct FilesView: View {
 
     var body: some View {
         let matches = loadedQuery == query ? items : []
-        List {
-            if initialSpace == nil, query.isEmpty, !spaces.isEmpty {
-                Section("文件空间") {
-                    ForEach(spaces) { space in
-                        NavigationLink {
-                            FileFolderView(configuration: configuration, spaceID: space.id, path: "",
-                                           title: space.title, writable: space.writable)
-                        } label: {
-                            HStack(spacing: 12) {
-                                MobileListGlyph(systemImage: "folder")
-                                Text(space.title)
-                                    .font(.body.weight(.medium))
-                                    .foregroundStyle(mobileTheme.foreground)
-                                    .lineLimit(1)
+        VStack(spacing: 0) {
+            if initialSpace?.writable == true, !searchOpen, !query.isEmpty {
+                HStack {
+                    ActiveSearchChip(
+                        query: query,
+                        chipID: "files-active-search-chip",
+                        clearID: "files-active-search-clear",
+                        onEdit: { searchOpen = true },
+                        onClear: { search = "" }
+                    )
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                .padding(.bottom, 8)
+            }
+            List {
+                if initialSpace == nil, query.isEmpty, !spaces.isEmpty {
+                    Section("文件空间") {
+                        ForEach(spaces) { space in
+                            NavigationLink {
+                                FileFolderView(configuration: configuration, spaceID: space.id, path: "",
+                                               title: space.title, writable: space.writable)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    MobileListGlyph(systemImage: "folder")
+                                    Text(space.title)
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(mobileTheme.foreground)
+                                        .lineLimit(1)
+                                }
                             }
+                            .accessibilityIdentifier("file-space-\(space.id)")
                         }
-                        .accessibilityIdentifier("file-space-\(space.id)")
+                    }
+                }
+                Section(query.isEmpty && initialSpace == nil ? "最近文件" : "") {
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                        Button("重试") { Task { await load(query) } }
+                    }
+                    if matches.isEmpty, isLoading || loadedQuery != query, error == nil {
+                        ProgressListSkeleton()
+                    } else if matches.isEmpty, error == nil {
+                        ContentUnavailableView(query.isEmpty ? "暂无文件" : "没有匹配文件", systemImage: "folder")
+                            .listRowBackground(Color.clear)
+                    }
+                    ForEach(matches) { item in
+                        NavigationLink {
+                            if item.kind == "directory" {
+                                FileFolderView(configuration: configuration, spaceID: item.spaceId, path: item.relativePath,
+                                               title: item.name, writable: isWritable(item))
+                            } else {
+                                FilePreviewView(configuration: configuration, file: item)
+                            }
+                        } label: {
+                            FileRow(file: item)
+                        }
                     }
                 }
             }
-            Section(query.isEmpty && initialSpace == nil ? "最近文件" : "") {
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-                    Button("重试") { Task { await load(query) } }
-                }
-                if matches.isEmpty, isLoading || loadedQuery != query, error == nil {
-                    ProgressListSkeleton()
-                } else if matches.isEmpty, error == nil {
-                    ContentUnavailableView(query.isEmpty ? "暂无文件" : "没有匹配文件", systemImage: "folder")
-                        .listRowBackground(Color.clear)
-                }
-                ForEach(matches) { item in
-                    NavigationLink {
-                        if item.kind == "directory" {
-                            FileFolderView(configuration: configuration, spaceID: item.spaceId, path: item.relativePath,
-                                           title: item.name, writable: isWritable(item))
-                        } else {
-                            FilePreviewView(configuration: configuration, file: item)
-                        }
-                    } label: {
-                        FileRow(file: item)
-                    }
-                }
-            }
+            .scrollContentBackground(.hidden)
         }
-        .scrollContentBackground(.hidden)
         .background(mobileTheme.canvas.ignoresSafeArea())
         .mobilePageTitle(Text(verbatim: initialSpace?.title ?? AppLocalization.string("文件", locale: AppLocalization.selectedLocale)))
-        .toolbar {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if let initialSpace, initialSpace.writable {
-                ToolbarItem(placement: .topBarTrailing) {
-                    FileUploadButton(configuration: configuration, spaceID: initialSpace.id, directory: "") {
-                        await load(query)
+                BottomActionSearchBar(
+                    title: "搜索文件",
+                    expanded: $searchOpen,
+                    query: $search,
+                    searchButtonID: "files-open-search",
+                    inputID: "files-search",
+                    clearID: "files-search-clear",
+                    closeButtonID: "files-open-search-close",
+                    onSubmit: { searchOpen = false },
+                    onCollapse: {
+                        if query.isEmpty {
+                            search = ""
+                        }
+                        searchOpen = false
+                    },
+                    onClose: { searchOpen = false; search = "" }
+                ) {
+                    FileUploadButton(isUploading: uploadController.isUploading) {
+                        searchOpen = false
+                        uploadController.beginImport()
                     }
                 }
-                .mobileTransparentToolbarItem()
+            } else {
+                PageBottomSearchBar(
+                    "搜索文件",
+                    expanded: $searchOpen,
+                    query: $search,
+                    maxLength: 200,
+                    openID: "files-open-search",
+                    inputID: "files-search",
+                    clearID: "files-search-clear",
+                    closeID: "files-open-search-close"
+                )
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            PageBottomSearchBar(
-                "搜索文件",
-                expanded: $searchOpen,
-                query: $search,
-                maxLength: 200,
-                openID: "files-open-search",
-                inputID: "files-search",
-                clearID: "files-search-clear",
-                closeID: "files-open-search-close"
-            )
         }
         .mobileSearchBack(searchOpen || !query.isEmpty) {
             searchOpen = false
             search = ""
+        }
+        .fileUploadHost(
+            controller: uploadController,
+            configuration: configuration,
+            spaceID: initialSpace?.id ?? "",
+            directory: ""
+        ) {
+            await load(query)
         }
         .refreshable { await load(query) }
         .task(id: configuration) {
@@ -159,48 +200,127 @@ struct FileFolderView: View {
 
     @Environment(\.mobileTheme) private var mobileTheme
     @State private var items: [FileResource] = []
+    @State private var search = ""
+    @State private var searchOpen = false
     @State private var error: String?
     @State private var isLoading = true
+    @State private var uploadController = FileUploadController()
+
+    private var query: String {
+        search.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var filteredItems: [FileResource] {
+        guard !query.isEmpty else { return items }
+        return items.filter { item in
+            item.name.localizedCaseInsensitiveContains(query)
+                || item.relativePath.localizedCaseInsensitiveContains(query)
+        }
+    }
 
     var body: some View {
-        List {
-            if let error, items.isEmpty {
-                ContentUnavailableView("无法读取文件夹", systemImage: "exclamationmark.triangle", description: Text(error))
-                    .listRowBackground(Color.clear)
-                Button("重试") { Task { await load() } }
-            } else if !isLoading, items.isEmpty {
-                ContentUnavailableView("空文件夹", systemImage: "folder", description: Text("这个文件夹中没有内容。"))
-                    .listRowBackground(Color.clear)
-            } else {
-                ForEach(items) { item in
-                    NavigationLink {
-                        if item.kind == "directory" {
-                            FileFolderView(configuration: configuration, spaceID: spaceID, path: item.relativePath,
-                                           title: item.name, writable: writable)
-                        } else {
-                            FilePreviewView(configuration: configuration, file: item)
-                        }
-                    } label: { FileRow(file: item) }
+        let visible = filteredItems
+        VStack(spacing: 0) {
+            if writable, !searchOpen, !query.isEmpty {
+                HStack {
+                    ActiveSearchChip(
+                        query: query,
+                        chipID: "folder-active-search-chip",
+                        clearID: "folder-active-search-clear",
+                        onEdit: { searchOpen = true },
+                        onClear: { search = "" }
+                    )
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                .padding(.bottom, 8)
             }
-        }
-        .overlay {
-            if isLoading, items.isEmpty {
-                ProgressView()
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background(mobileTheme.canvas.ignoresSafeArea())
-        .mobilePageTitle(Text(verbatim: title))
-        .toolbar {
-            if writable {
-                ToolbarItem(placement: .topBarTrailing) {
-                    FileUploadButton(configuration: configuration, spaceID: spaceID, directory: path) {
-                        await load()
+            List {
+                if let error, items.isEmpty {
+                    ContentUnavailableView("无法读取文件夹", systemImage: "exclamationmark.triangle", description: Text(error))
+                        .listRowBackground(Color.clear)
+                    Button("重试") { Task { await load() } }
+                } else if !isLoading, visible.isEmpty {
+                    if !query.isEmpty {
+                        ContentUnavailableView {
+                            Label("没有匹配文件", systemImage: "magnifyingglass")
+                        } actions: {
+                            Button("清除搜索") { search = "" }
+                        }
+                        .listRowBackground(Color.clear)
+                    } else {
+                        ContentUnavailableView("空文件夹", systemImage: "folder", description: Text("这个文件夹中没有内容。"))
+                            .listRowBackground(Color.clear)
+                    }
+                } else {
+                    ForEach(visible) { item in
+                        NavigationLink {
+                            if item.kind == "directory" {
+                                FileFolderView(configuration: configuration, spaceID: spaceID, path: item.relativePath,
+                                               title: item.name, writable: writable)
+                            } else {
+                                FilePreviewView(configuration: configuration, file: item)
+                            }
+                        } label: { FileRow(file: item) }
                     }
                 }
-                .mobileTransparentToolbarItem()
             }
+            .overlay {
+                if isLoading, items.isEmpty {
+                    ProgressView()
+                }
+            }
+            .scrollContentBackground(.hidden)
+        }
+        .background(mobileTheme.canvas.ignoresSafeArea())
+        .mobilePageTitle(Text(verbatim: title))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if writable {
+                BottomActionSearchBar(
+                    title: "搜索文件",
+                    expanded: $searchOpen,
+                    query: $search,
+                    searchButtonID: "folder-open-search",
+                    inputID: "folder-search",
+                    clearID: "folder-search-clear",
+                    closeButtonID: "folder-open-search-close",
+                    onSubmit: { searchOpen = false },
+                    onCollapse: {
+                        if query.isEmpty {
+                            search = ""
+                        }
+                        searchOpen = false
+                    },
+                    onClose: { searchOpen = false; search = "" }
+                ) {
+                    FileUploadButton(isUploading: uploadController.isUploading) {
+                        searchOpen = false
+                        uploadController.beginImport()
+                    }
+                }
+            } else {
+                PageBottomSearchBar(
+                    "搜索文件",
+                    expanded: $searchOpen,
+                    query: $search,
+                    openID: "folder-open-search",
+                    inputID: "folder-search",
+                    clearID: "folder-search-clear",
+                    closeID: "folder-open-search-close"
+                )
+            }
+        }
+        .mobileSearchBack(searchOpen || !query.isEmpty) {
+            searchOpen = false
+            search = ""
+        }
+        .fileUploadHost(
+            controller: uploadController,
+            configuration: configuration,
+            spaceID: spaceID,
+            directory: path
+        ) {
+            await load()
         }
         .refreshable { await load() }
         .task(id: configuration) { await load() }

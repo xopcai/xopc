@@ -148,16 +148,16 @@ struct UIArchitectureGuardTests {
         #expect(offenders.isEmpty, "Use \"ellipsis.circle\" instead of bare \"ellipsis\" in: \(offenders)")
     }
 
-    @Test func capabilitiesPlacesSearchAtBottomWithDistinctSkillMarketIcon() throws {
+    @Test func capabilitiesPlacesSearchAndCreateAtBottom() throws {
         let url = Self.iosSourceRoot.appendingPathComponent("Features/Capabilities/CapabilitiesView.swift")
         let source = try String(contentsOf: url, encoding: .utf8)
-        let topSearchPattern = try Regex(#"\.safeAreaInset\(edge:\s*\.top,\s*spacing:\s*0\)\s*\{[\s\S]{0,120}(?:searchField|PageBottomSearchBar)"#)
-        let bottomSearchPattern = try Regex(#"\.safeAreaInset\(edge:\s*\.bottom,\s*spacing:\s*0\)\s*\{[\s\S]{0,160}PageBottomSearchBar"#)
+        let topSearchPattern = try Regex(#"\.safeAreaInset\(edge:\s*\.top,\s*spacing:\s*0\)\s*\{[\s\S]{0,120}(?:searchField|PageBottomSearchBar|BottomActionSearchBar)"#)
         #expect(!source.contains(topSearchPattern), "CapabilitiesView must not pin search at top")
-        #expect(source.contains(bottomSearchPattern), "CapabilitiesView search must be anchored at bottom via PageBottomSearchBar")
+        #expect(source.contains("BottomActionSearchBar("), "CapabilitiesView skills/connections/agents must dock search + create via BottomActionSearchBar")
+        #expect(source.contains("PageBottomSearchBar("), "CapabilitiesView channels must dock search via PageBottomSearchBar")
+        #expect(!source.contains(".toolbar {"), "CapabilitiesView must not place create actions in the top navigation bar")
         #expect(!source.contains("MobilePageTitleMenu("), "CapabilitiesView must use a static header title without category menu switching")
         #expect(!source.contains(".tabViewStyle(.page"), "CapabilitiesView must not use horizontal swipe paging across categories")
-        #expect(source.contains("systemImage: \"square.grid.2x2\""), "CapabilitiesView skill market must use grid icon")
     }
 
     @Test func sharedSkeletonHapticsAndSheetPresetAdoption() throws {
@@ -344,39 +344,87 @@ extension UIArchitectureGuardTests {
             "Features/Profile/FilesView.swift",
             "Features/Capabilities/CapabilitiesView.swift",
             "Features/Profile/SpaceLibraryView.swift",
-            "Features/Progress/ProgressView.swift"
+            "Features/Profile/ProfileView.swift",
+            "App/AppRootView.swift"
         ] {
             let text = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent(rel), encoding: .utf8)
             #expect(text.contains("PageBottomSearchBar("), "\(rel) must adopt bottom PageBottomSearchBar")
             #expect(!text.contains("PageSearchField("), "\(rel) must not render top PageSearchField")
             #expect(!text.contains("PageSearchButton("), "\(rel) must not render top PageSearchButton")
         }
+
+        let allFeatureAndApp = Self.swiftFiles(under: "Features") + Self.swiftFiles(under: "App")
+        for url in allFeatureAndApp {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            #expect(!text.contains("struct PageSearchField"), "Legacy PageSearchField must be removed from \(url.lastPathComponent)")
+            #expect(!text.contains("struct PageSearchButton"), "Legacy PageSearchButton must be removed from \(url.lastPathComponent)")
+        }
+
         let profile = try String(
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Profile/ProfileView.swift"),
             encoding: .utf8
         )
-        #expect(profile.contains("about-you-search-toggle"), "ProfileView must expose top search toggle")
-        #expect(!profile.contains("PageBottomSearchBar("), "ProfileView must not dock bottom search bar")
+        #expect(!profile.contains("topSearchBar"), "ProfileView must not render topSearchBar")
+        #expect(profile.contains("openID: \"about-you-search-toggle\""), "ProfileView must dock bottom PageBottomSearchBar")
+
+        let library = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Profile/SpaceLibraryView.swift"),
+            encoding: .utf8
+        )
+        #expect(!library.contains("if onOpenSidebar == nil {\n                        PageBottomSearchBar"),
+                "SpaceLibraryView must render PageBottomSearchBar in both root-tab and standalone modes")
+        #expect(library.contains("hasTabBarBelow: onOpenSidebar != nil"),
+                "SpaceLibraryView must pass hasTabBarBelow to PageBottomSearchBar")
+
+        let pageSearch = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Core/Views/PageBottomSearchBar.swift"),
+            encoding: .utf8
+        )
+        #expect(pageSearch.contains("var hasTabBarBelow = false"), "PageBottomSearchBar must support root-tab mode")
+        #expect(pageSearch.contains("var tabBarClearance: CGFloat = 0"), "PageBottomSearchBar must accept tabBarClearance")
     }
 
-    @Test func notesAndConversationsAdoptBottomActionSearchBar() throws {
-        for rel in [
+    @Test func collectionPagesAdoptUnifiedBottomActionSearchBar() throws {
+        let dockActionPages = [
             "Features/Conversations/ConversationsView.swift",
             "Features/Notes/NotesView.swift",
-            "Features/Progress/AutomationsView.swift"
-        ] {
+            "Features/Progress/AutomationsView.swift",
+            "Features/Progress/ProjectsView.swift",
+            "Features/Progress/ProgressView.swift",
+            "Features/Spaces/SpacesHubView.swift",
+            "Features/Capabilities/CapabilitiesView.swift",
+            "Features/Profile/FilesView.swift"
+        ]
+        for rel in dockActionPages {
             let text = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent(rel), encoding: .utf8)
             #expect(text.contains("BottomActionSearchBar("), "\(rel) must adopt BottomActionSearchBar")
             #expect(text.contains("ActiveSearchChip("), "\(rel) must adopt ActiveSearchChip")
         }
-        let states = try String(
-            contentsOf: Self.iosSourceRoot.appendingPathComponent("Core/Views/MobileStates.swift"),
-            encoding: .utf8
-        )
-        let barStart = try #require(states.range(of: "struct BottomActionSearchBar"))
-        let barSection = String(states[barStart.lowerBound...])
+
+        for rel in ["Features/Progress/ProjectsView.swift", "Features/Progress/ProgressView.swift",
+                    "Features/Spaces/SpacesHubView.swift", "Features/Capabilities/CapabilitiesView.swift"]
+        {
+            let text = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent(rel), encoding: .utf8)
+            #expect(!text.contains("ToolbarItem(placement: .topBarTrailing)"), "\(rel) must not place create actions in top-right toolbar")
+            #expect(!text.contains("ToolbarItemGroup(placement: .topBarTrailing)"), "\(rel) must not place create actions in top-right toolbar")
+        }
+
+        let filesSource = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Profile/FilesView.swift"), encoding: .utf8)
+        let filesListSection = filesSource.components(separatedBy: "struct FilePreviewView").first ?? filesSource
+        #expect(!filesListSection.contains("ToolbarItem(placement: .topBarTrailing)"), "FilesView/FileFolderView must dock upload at bottom")
+
+        let appRoot = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent("App/AppRootView.swift"), encoding: .utf8)
+        #expect(appRoot.contains("tabSearchDismissToken"), "AppRootView must sync tab search dismissal via tabSearchDismissToken")
+        #expect(appRoot.contains("librarySearchOpen"), "AppRootView must track librarySearchOpen for root Library tab")
+        #expect(appRoot.contains("appState.selectedTab != .library"), "AppRootView must exclude .library from dockSearchAvailable")
+
+        let states = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent("Core/Views/MobileStates.swift"), encoding: .utf8)
+        let barSection = String(states[try #require(states.range(of: "struct BottomActionSearchBar")).lowerBound...])
         #expect(barSection.contains(".frame(maxWidth: .infinity, alignment: .center)"))
         #expect(!barSection.contains("Spacer("))
+        #expect(barSection.contains("var clearID = \"bottom-search-clear\""))
+        #expect(barSection.contains("var tabBarClearance: CGFloat = 0"))
+        #expect(barSection.contains("var systemImage = \"plus\""))
     }
 
     @Test func morePageFlattensCapabilitiesWithDedicatedIcons() throws {

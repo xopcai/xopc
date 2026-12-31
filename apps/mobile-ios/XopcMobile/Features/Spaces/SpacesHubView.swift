@@ -16,7 +16,13 @@ struct SpacesHubView: View {
     let onCreateViaChat: (String) -> Void
     let onApplyLayout: (SpacesLayout) async throws -> Void
     let onOpenTabEditor: (BottomTabEditorRequest) -> Void
+    var onOpenSidebar: (() -> Void)?
+    var tabBarClearance: CGFloat = 0
+    var searchDismissToken = 0
+    var onSearchOpenChange: ((Bool) -> Void)?
 
+    @State private var searchText = ""
+    @State private var searchOpen = false
     @State private var creatorMode: SpaceCreatorInitialMode?
     @State private var showRemixImport = false
     @State private var remixInitialURL = ""
@@ -69,9 +75,35 @@ struct SpacesHubView: View {
         return result
     }
 
+    private var searchQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasActiveSearch: Bool {
+        !searchQuery.isEmpty
+    }
+
+    private var filteredSpaces: [SpaceSummary] {
+        guard hasActiveSearch else { return spaces }
+        return spaces.filter { space in
+            space.name.localizedCaseInsensitiveContains(searchQuery)
+                || (space.description?.localizedCaseInsensitiveContains(searchQuery) == true)
+                || space.idea.localizedCaseInsensitiveContains(searchQuery)
+                || space.extensionId.localizedCaseInsensitiveContains(searchQuery)
+        }
+    }
+
     private var filteredStoreApps: [StoreAppItem] {
-        guard selectedCategory != "all" else { return storeApps }
-        return storeApps.filter { $0.category == selectedCategory || $0.categories?.contains(selectedCategory) == true }
+        if hasActiveSearch {
+            return storeApps.filter { item in
+                item.displayName.localizedCaseInsensitiveContains(searchQuery)
+                    || item.name.localizedCaseInsensitiveContains(searchQuery)
+                    || item.description.localizedCaseInsensitiveContains(searchQuery)
+            }
+        }
+        return selectedCategory == "all"
+            ? storeApps
+            : storeApps.filter { $0.category == selectedCategory || $0.categories?.contains(selectedCategory) == true }
     }
 
     private var featuredStoreApps: [StoreAppItem] {
@@ -96,83 +128,33 @@ struct SpacesHubView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    if let errorMessage {
-                        errorBanner(errorMessage)
-                    }
-
-                    creatorStudioCard
-
-                    if !buildTracker.activeCreationJobs.isEmpty {
-                        activeBuildsSection
-                    }
-
-                    if !spaces.isEmpty {
-                        mySpacesSection
-                    }
-
-                    if !storeApps.isEmpty {
-                        if !featuredStoreApps.isEmpty {
-                            spotlightSection
-                        }
-                        exploreStoreSection
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, draggedSpace != nil ? 140 : 28)
-            }
-            .scrollDisabled(draggedSpace != nil)
-            .background(mobileTheme.canvas)
-
-            if let draggedSpace {
-                SpaceDragDropDock(
-                    draggedSpace: draggedSpace,
-                    visibleTabs: resolvedTabLayout.visibleBottomTabs,
-                    spaces: spaces,
-                    spaceLabels: spaceLabels,
-                    layout: layout,
-                    installedExtensionIDs: installedExtensionIDs,
-                    hoveredTab: hoveredTab,
-                    hoveringUnpinZone: hoveringUnpinZone,
-                    isDraggedPinned: layout.mobilePins.contains { $0.extensionId == draggedSpace.extensionId }
-                )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .zIndex(5)
-
-                SpaceDragPreviewPill(space: draggedSpace)
-                    .position(x: dragLocation.x, y: max(56, dragLocation.y - 34))
-                    .allowsHitTesting(false)
-                    .zIndex(6)
-            } else if let undoToastMessage, let undoPreviousLayout {
-                undoToastBanner(message: undoToastMessage, previousLayout: undoPreviousLayout)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .zIndex(4)
-            }
+            spacesHubScrollContent
+            spacesHubDragOverlay
         }
         .coordinateSpace(name: "spaces-hub-root")
         .onPreferenceChange(SpaceDragSlotFrameKey.self) { slotFrames = $0 }
         .onPreferenceChange(SpaceUnpinZoneFrameKey.self) { unpinZoneFrame = $0 }
         .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: dragStartFeedback)
-        .navigationTitle("我的应用")
+        .mobilePageTitle(Text("我的应用"))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            spacesHubBottomDock
+        }
+        .mobileSearchBack(onOpenSidebar == nil && (searchOpen || hasActiveSearch)) {
+            if searchOpen {
+                closeSearchAndClear()
+            } else {
+                searchText = ""
+            }
+        }
+        .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
+        .onChange(of: searchDismissToken) { _, _ in searchOpen = false }
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    showRemixImport = true
-                } label: {
-                    Image(systemName: "link.badge.plus")
+            if let onOpenSidebar {
+                ToolbarItem(placement: .topBarLeading) {
+                    MobileHeaderIconButton("打开导航", systemImage: "line.3.horizontal", action: onOpenSidebar)
+                        .accessibilityIdentifier("chat-header-sidebar")
                 }
-                .accessibilityLabel("链接 Remix")
-
-                Button {
-                    creatorMode = .freeCompose()
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .accessibilityLabel("新建应用")
+                .mobileTransparentToolbarItem()
             }
         }
         .onChange(of: XopcSpaceRemixInbox.shared.pendingURL, initial: true) { _, _ in
@@ -212,6 +194,8 @@ struct SpacesHubView: View {
             )
         }
         .onDisappear {
+            searchOpen = false
+            onSearchOpenChange?(false)
             inlineVoiceTask?.cancel()
             inlineVoiceRecorder.cancel()
         }
@@ -249,6 +233,158 @@ struct SpacesHubView: View {
 }
 
 private extension SpacesHubView {
+    var spacesHubScrollContent: some View {
+        VStack(spacing: 0) {
+            if !searchOpen, hasActiveSearch {
+                HStack {
+                    ActiveSearchChip(
+                        query: searchQuery,
+                        chipID: "spaces-hub-active-search-chip",
+                        clearID: "spaces-hub-active-search-clear",
+                        onEdit: {
+                            MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                                searchOpen = true
+                            }
+                        },
+                        onClear: { searchText = "" }
+                    )
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                .padding(.bottom, 8)
+            }
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    if let errorMessage {
+                        errorBanner(errorMessage)
+                    }
+
+                    if hasActiveSearch {
+                        if filteredSpaces.isEmpty, filteredStoreApps.isEmpty {
+                            MobileEmptyState(
+                                message: AppLocalization.string("没有匹配的应用", locale: locale),
+                                systemImage: "magnifyingglass",
+                                actionLabel: AppLocalization.string("清除搜索", locale: locale)
+                            ) {
+                                searchText = ""
+                            }
+                        } else {
+                            if !filteredSpaces.isEmpty {
+                                mySpacesSection
+                            }
+                            if !filteredStoreApps.isEmpty {
+                                exploreStoreSection
+                            }
+                        }
+                    } else {
+                        creatorStudioCard
+
+                        if !buildTracker.activeCreationJobs.isEmpty {
+                            activeBuildsSection
+                        }
+
+                        if !spaces.isEmpty {
+                            mySpacesSection
+                        }
+
+                        if !storeApps.isEmpty {
+                            if !featuredStoreApps.isEmpty {
+                                spotlightSection
+                            }
+                            exploreStoreSection
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, draggedSpace != nil ? 140 : 24)
+            }
+            .scrollDisabled(draggedSpace != nil)
+        }
+        .background(mobileTheme.canvas)
+    }
+
+    @ViewBuilder
+    var spacesHubDragOverlay: some View {
+        if let draggedSpace {
+            SpaceDragDropDock(
+                draggedSpace: draggedSpace,
+                visibleTabs: resolvedTabLayout.visibleBottomTabs,
+                spaces: spaces,
+                spaceLabels: spaceLabels,
+                layout: layout,
+                installedExtensionIDs: installedExtensionIDs,
+                hoveredTab: hoveredTab,
+                hoveringUnpinZone: hoveringUnpinZone,
+                isDraggedPinned: layout.mobilePins.contains { $0.extensionId == draggedSpace.extensionId }
+            )
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .zIndex(5)
+
+            SpaceDragPreviewPill(space: draggedSpace)
+                .position(x: dragLocation.x, y: max(56, dragLocation.y - 34))
+                .allowsHitTesting(false)
+                .zIndex(6)
+        }
+    }
+
+    var spacesHubBottomDock: some View {
+        VStack(spacing: 0) {
+            if let undoToastMessage, let undoPreviousLayout {
+                undoToastBanner(message: undoToastMessage, previousLayout: undoPreviousLayout)
+                    .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                    .padding(.bottom, 8)
+                    .zIndex(1)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            BottomActionSearchBar(
+                title: "搜索应用",
+                expanded: $searchOpen,
+                query: $searchText,
+                hasTabBarBelow: onOpenSidebar != nil,
+                tabBarClearance: tabBarClearance,
+                searchButtonID: "spaces-hub-open-search",
+                inputID: "spaces-hub-search",
+                clearID: "spaces-hub-search-clear",
+                closeButtonID: "spaces-hub-open-search-close",
+                onSubmit: collapseSearchKeepingFilter,
+                onCollapse: collapseSearchKeepingFilter,
+                onClose: closeSearchAndClear
+            ) {
+                HStack(spacing: 4) {
+                    Button {
+                        collapseSearchKeepingFilter()
+                        showRemixImport = true
+                    } label: {
+                        Label("导入", systemImage: "link")
+                            .lineLimit(1)
+                            .padding(.horizontal, 12)
+                            .frame(height: MobileDockLayout.controlHeight - 8)
+                            .contentShape(.capsule)
+                    }
+                    .accessibilityLabel("链接 Remix")
+                    .accessibilityIdentifier("spaces-hub-remix-import")
+
+                    DockCreateButton(title: "新建") {
+                        collapseSearchKeepingFilter()
+                        creatorMode = .freeCompose()
+                    }
+                    .accessibilityLabel("新建应用")
+                    .accessibilityIdentifier("spaces-hub-create")
+                }
+                .buttonStyle(.plain)
+                .font(.subheadline.weight(.semibold))
+                .padding(4)
+                .frame(height: MobileDockLayout.controlHeight)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("spaces-hub-actions")
+            }
+        }
+        .opacity(draggedSpace == nil ? 1 : 0)
+        .allowsHitTesting(draggedSpace == nil)
+    }
+
     func errorBanner(_ message: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.circle")
@@ -475,13 +611,14 @@ private extension SpacesHubView {
 
     var mySpacesSection: some View {
         let activePinnedCount = layout.mobilePins.filter { installedExtensionIDs.contains($0.extensionId) }.count
+        let displayedSpaces = filteredSpaces
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 HStack(spacing: 6) {
                     Text("我的应用")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(mobileTheme.foreground)
-                    Text("\(spaces.count)")
+                    Text("\(displayedSpaces.count)")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(mobileTheme.secondary)
                         .padding(.horizontal, 7)
@@ -514,7 +651,7 @@ private extension SpacesHubView {
             }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(spaces) { space in
+                ForEach(displayedSpaces) { space in
                     mySpaceCard(space)
                 }
             }
@@ -636,6 +773,7 @@ private extension SpacesHubView {
             .onChanged { phase in
                 guard case let .second(true, drag) = phase else { return }
                 if draggedSpace?.extensionId != space.extensionId {
+                    collapseSearchKeepingFilter()
                     dragStartFeedback += 1
                     withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.85)) {
                         draggedSpace = space
@@ -746,7 +884,7 @@ private extension SpacesHubView {
                     .foregroundStyle(mobileTheme.tertiary)
             }
 
-            if availableCategories.count > 1 {
+            if !hasActiveSearch, availableCategories.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(availableCategories, id: \.self) { cat in
@@ -936,6 +1074,18 @@ private extension SpacesHubView {
         default:
             return SpaceStatusPresentation(label: "本地可用", dot: mobileTheme.tertiary, text: mobileTheme.secondary)
         }
+    }
+
+    func collapseSearchKeepingFilter() {
+        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            searchText = ""
+        }
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = false }
+    }
+
+    func closeSearchAndClear() {
+        searchText = ""
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = false }
     }
 
     func loadStoreApps() async {

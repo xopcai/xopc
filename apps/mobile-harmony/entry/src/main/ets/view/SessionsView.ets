@@ -21,6 +21,8 @@ import {
   XopcActiveSearchChip,
   XopcBatchActionBar,
   XopcBottomActionSearchBar,
+  xopcBottomDockInset,
+  XopcDockCreateButton,
   XopcEmptyHint,
   XopcErrorState,
   XopcHubRow,
@@ -592,10 +594,7 @@ export struct XopcSessionsView {
   }
 
   private bottomActionBarInset(): number {
-    if (this.searchOpen) {
-      return this.layout.keyboardVisible ? 0 : this.getUIContext().px2vp(this.layout.systemBottomInsetPx);
-    }
-    return this.rootTab ? this.bottomChromeInset : this.getUIContext().px2vp(this.layout.systemBottomInsetPx);
+    return xopcBottomDockInset(this.rootTab, this.searchOpen, this.bottomChromeInset);
   }
 
   private setSearchOpen(open: boolean): void {
@@ -764,20 +763,15 @@ export struct XopcSessionsView {
           this.expertPickerOpen = true;
           if (!this.agentsCatalog.length && !this.agentsLoading) void this.loadAgentsCatalog();
         }, SEGMENTED_PAGE_TAP_SLOP_VP)
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.square_and_pencil')).fontSize(17).fontColor([this.colors.accent])
-          Text($r('app.string.new_chat')).fontSize(14).fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.accent).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        }.justifyContent(FlexAlign.Center)
-      }.id('sessions-new').height(ROOT_DOCK_CONTROL_HEIGHT_VP - 8).padding({ left: 12, right: 12 })
-        .borderRadius(20).backgroundColor(this.colors.accentSoft)
-        .enabled(!this.sessions.busy)
-        .accessibilityText($r('app.string.new_chat'))
-        .onClick((): void => {
-          this.getUIContext().getFocusController().clearFocus();
+      XopcDockCreateButton({
+        label: $r('app.string.new_chat'),
+        accessibleLabel: $r('app.string.new_chat'),
+        icon: $r('sys.symbol.square_and_pencil'),
+        available: !this.sessions.busy,
+        onCreate: (): void => {
           void this.createConversation();
-        }, SEGMENTED_PAGE_TAP_SLOP_VP)
+        },
+      }).id('sessions-new')
     }.id('sessions-capture-actions').height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(4)
       .borderRadius(ROOT_DOCK_CONTROL_HEIGHT_VP / 2).backgroundColor(this.colors.panel)
   }

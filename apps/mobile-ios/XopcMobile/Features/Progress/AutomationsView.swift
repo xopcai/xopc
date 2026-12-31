@@ -12,8 +12,7 @@ struct AutomationsView: View {
     var onOpenDetail: ((String) -> Void)?
     var retapToken = 0
     var tabBarClearance: CGFloat = 0
-    var dockSearchQuery: String?
-    var dockSearchClearance: CGFloat = 0
+    var searchDismissToken = 0
     var onSearchOpenChange: ((Bool) -> Void)?
 
     @State private var items: [AutomationRecord] = []
@@ -35,12 +34,12 @@ struct AutomationsView: View {
     }
 
     private var activeSearchQuery: String {
-        (dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines)
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if !searchOpen, dockSearchQuery == nil, !activeSearchQuery.isEmpty {
+            if !searchOpen, !activeSearchQuery.isEmpty {
                 HStack {
                     ActiveSearchChip(
                         query: activeSearchQuery,
@@ -71,41 +70,46 @@ struct AutomationsView: View {
         }
         .background(mobileTheme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if dockSearchQuery == nil {
-                BottomActionSearchBar(
-                    title: "搜索自动化",
-                    expanded: $searchOpen,
-                    query: $searchText,
-                    hasTabBarBelow: onOpenSidebar != nil,
-                    searchButtonID: "automation-open-search",
-                    inputID: "automation-search",
-                    closeButtonID: "automation-open-search-close",
-                    onSubmit: collapseSearchKeepingFilter,
-                    onCollapse: collapseSearchKeepingFilter,
-                    onClose: closeSearchAndClear
-                ) {
-                    AutomationsDockActions(
-                        disabled: setupPrompt != nil,
-                        onOpenExamples: {
-                            collapseSearchKeepingFilter()
-                            examplesOpen = true
-                        },
-                        onCreate: {
-                            collapseSearchKeepingFilter()
-                            setupPrompt = ""
-                        }
-                    )
-                }
-                .padding(.bottom, tabBarClearance)
-            } else {
-                Color.clear.frame(height: dockSearchClearance)
+            BottomActionSearchBar(
+                title: "搜索自动化",
+                expanded: $searchOpen,
+                query: $searchText,
+                hasTabBarBelow: onOpenSidebar != nil,
+                tabBarClearance: tabBarClearance,
+                searchButtonID: "automation-open-search",
+                inputID: "automation-search",
+                clearID: "automation-search-clear",
+                closeButtonID: "automation-open-search-close",
+                onSubmit: collapseSearchKeepingFilter,
+                onCollapse: collapseSearchKeepingFilter,
+                onClose: closeSearchAndClear
+            ) {
+                AutomationsDockActions(
+                    disabled: setupPrompt != nil,
+                    onOpenExamples: {
+                        collapseSearchKeepingFilter()
+                        examplesOpen = true
+                    },
+                    onCreate: {
+                        collapseSearchKeepingFilter()
+                        setupPrompt = ""
+                    }
+                )
             }
         }
         .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
-        .onDisappear { onSearchOpenChange?(false) }
+        .onChange(of: searchDismissToken) { _, _ in searchOpen = false }
+        .onChange(of: ComposerDraftStore.accountScope(configuration)) { _, _ in
+            searchText = ""
+            searchOpen = false
+        }
+        .onDisappear {
+            searchOpen = false
+            onSearchOpenChange?(false)
+        }
         .task { await load() }
         .mobilePlainPageTitle(Text("自动化"))
-        .mobileSearchBack(onOpenSidebar == nil && dockSearchQuery == nil && (searchOpen || !activeSearchQuery.isEmpty)) {
+        .mobileSearchBack(onOpenSidebar == nil && (searchOpen || !activeSearchQuery.isEmpty)) {
             if searchOpen {
                 closeSearchAndClear()
             } else {
@@ -115,7 +119,7 @@ struct AutomationsView: View {
         .toolbar {
             if let onOpenSidebar {
                 ToolbarItem(placement: .topBarLeading) {
-                    MobileHeaderIconButton("侧栏", systemImage: "line.3.horizontal", size: 44, action: onOpenSidebar)
+                    MobileHeaderIconButton("侧栏", systemImage: "line.3.horizontal", action: onOpenSidebar)
                         .accessibilityIdentifier("automations-header-sidebar")
                 }
                 .mobileTransparentToolbarItem()

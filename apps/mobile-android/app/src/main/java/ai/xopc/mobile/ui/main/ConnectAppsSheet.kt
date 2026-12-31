@@ -492,14 +492,18 @@ internal fun ConnectAppsSheet(
         }
       }
 
-      // Main scrollable list
+      // Main scrollable list + overlaid bottom search/create dock
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth(),
+      ) {
       LazyColumn(
         state = listState,
         modifier = Modifier
-          .weight(1f)
-          .fillMaxWidth()
+          .fillMaxSize()
           .testTag("connect-apps-list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         if (!searchOpen && activeQuery.isNotBlank()) {
@@ -735,12 +739,18 @@ internal fun ConnectAppsSheet(
         onSubmit = ::collapseSearch,
         onCollapse = ::collapseSearch,
         onClose = { collapseSearch(); updateQuery("") },
+        backdropColor = scheme.surface,
         searchButtonTag = "connect-apps-open-search",
         inputTag = "connect-apps-search-input",
         closeButtonTag = "connect-apps-search-clear",
+        modifier = Modifier.align(Alignment.BottomCenter),
       ) {
-        Surface(shape = CircleShape, color = floatingPillSurfaceColor(scheme)) {
-          Box(Modifier.padding(4.dp)) {
+        Surface(
+          modifier = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT),
+          shape = CircleShape,
+          color = floatingPillSurfaceColor(scheme),
+        ) {
+          Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
             DockCreateButton(stringResource(R.string.connect_apps_create), "connect-apps-add-mcp") {
               openDetail(
                 CapabilityCategory.Connections,
@@ -750,6 +760,7 @@ internal fun ConnectAppsSheet(
             }
           }
         }
+      }
       }
     }
   }

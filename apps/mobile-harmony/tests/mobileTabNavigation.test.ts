@@ -338,7 +338,9 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(home).toContain('Stack({ alignContent: Alignment.Bottom })');
     expect(home).not.toContain('.clip(this.showBottomTabBar || this.showGlobalMusicMiniPlayer)');
     expect(home).toContain('bottomChromeInset: this.rootChatBottomInset');
-    expect(home).toContain('bottomChromeInset: this.tabContentBottomInset');
+    expect(home).toContain('bottomChromeInset: this.libraryTabBottomInset');
+    expect(home).toContain('this.tabContentBottomInset + 16');
+    expect(home).toContain('XOPC_BOTTOM_SEARCH_CLEARANCE_VP + 16');
     expect(home).not.toContain('XopcBottomEdgeFade');
     expect(sessions).not.toContain('XopcBottomEdgeFade');
     expect(notes).not.toContain('XopcBottomEdgeFade');

@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
@@ -59,6 +60,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
@@ -87,11 +90,16 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   scrollToTopRevision: Int = 0,
   sidebarGesture: Modifier = Modifier,
   dockSearchQuery: String? = null,
+  isTabActive: Boolean = true,
+  onSearchOpenChange: (Boolean) -> Unit = {},
+  searchDismissRevision: Int = 0,
 ) {
   val zh = LocalConfiguration.current.locales[0].language == "zh"
   fun t(zhText: String, enText: String) = if (zh) zhText else enText
   val kinds = if (zh) chineseKinds else englishKinds
   val coroutine = rememberCoroutineScope()
+  val focusManager = LocalFocusManager.current
+  val keyboard = LocalSoftwareKeyboardController.current
   var selected by rememberSaveable(profile.gatewayId, profile.deviceId) { mutableStateOf<String?>(null) }
   val navigation = rememberNavigationPreferences()
   var view by rememberSaveable(profile.gatewayId, profile.deviceId) {
@@ -100,15 +108,42 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   var localQuery by rememberSaveable(profile.gatewayId, profile.deviceId) { mutableStateOf("") }
   val isLibraryRoot = onOpenSidebar != null
   var searchOpen by rememberSaveable(profile.gatewayId, profile.deviceId) { mutableStateOf(false) }
+  val latestOnSearchOpenChange by rememberUpdatedState(onSearchOpenChange)
+  LaunchedEffect(searchDismissRevision) {
+    if (searchDismissRevision > 0 && searchOpen) {
+      focusManager.clearFocus(force = true)
+      keyboard?.hide()
+      searchOpen = false
+    }
+  }
+  LaunchedEffect(isTabActive) {
+    if (!isTabActive && searchOpen) {
+      focusManager.clearFocus(force = true)
+      keyboard?.hide()
+      searchOpen = false
+      latestOnSearchOpenChange(false)
+    }
+  }
+  LaunchedEffect(searchOpen, isTabActive) {
+    if (isTabActive) latestOnSearchOpenChange(searchOpen)
+  }
+  DisposableEffect(Unit) {
+    onDispose { latestOnSearchOpenChange(false) }
+  }
   fun collapseSearch() {
+    focusManager.clearFocus(force = true)
+    keyboard?.hide()
     if (localQuery.isBlank()) localQuery = ""
     searchOpen = false
   }
   fun closeSearch() {
+    focusManager.clearFocus(force = true)
+    keyboard?.hide()
     localQuery = ""
     searchOpen = false
   }
-  BackHandler(enabled = !isLibraryRoot && (searchOpen || localQuery.isNotBlank()) && selected == null, onBack = ::closeSearch)
+  BackHandler(enabled = isTabActive && (searchOpen || localQuery.isNotBlank()) && selected == null, onBack = ::closeSearch)
+  val effectiveBottomInset = resolveBottomDockInset(isLibraryRoot, searchOpen, bottomChromeInset)
   val query = dockSearchQuery ?: localQuery
   var kind by rememberSaveable(profile.gatewayId, profile.deviceId) {
     mutableStateOf(navigation.selection("library-kind", fileKinds, ""))
@@ -148,7 +183,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   )
   fun selectScope(value: String) {
     if (view == value) return
-    if (isLibraryRoot) localQuery = ""
+    if (isLibraryRoot) closeSearch()
     view = value
     navigation.rememberSelection("library-scope", value)
   }
@@ -231,7 +266,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
             start = XopcDesignTokens.PagePaddingX,
             end = XopcDesignTokens.PagePaddingX,
             top = headerTopPadding,
-            bottom = if (isLibraryRoot) bottomChromeInset + 24.dp else BOTTOM_SEARCH_CLEARANCE,
+            bottom = BOTTOM_SEARCH_CLEARANCE + effectiveBottomInset,
           ),
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -298,11 +333,11 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
             start = XopcDesignTokens.PagePaddingX,
             end = XopcDesignTokens.PagePaddingX,
             top = 8.dp,
-            bottom = if (isLibraryRoot) bottomChromeInset + 8.dp else BOTTOM_SEARCH_CLEARANCE,
+            bottom = BOTTOM_SEARCH_CLEARANCE + effectiveBottomInset,
           ),
       )
     }
-    if (!isLibraryRoot) {
+    if (dockSearchQuery == null) {
       PageBottomSearchBar(
         label = t("搜索资料", "Search files"),
         expanded = searchOpen,
@@ -311,6 +346,8 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
         onChange = { localQuery = it },
         onCollapse = ::collapseSearch,
         onClose = ::closeSearch,
+        bottomInset = effectiveBottomInset,
+        hasTabBarBelow = isLibraryRoot,
         openTag = "space-open-search",
         inputTag = "space-search",
         clearTag = "space-search-clear",

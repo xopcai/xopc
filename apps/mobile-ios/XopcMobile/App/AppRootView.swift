@@ -59,9 +59,13 @@ struct AppRootView: View {
     @State private var sidebarActionError: String?
     @State private var dockSearchOpen = false
     @State private var dockSearchQuery = ""
+    @State private var moreBrowseSearchOpen = false
+    @State private var moreBrowseSearchQuery = ""
     @State private var notesSearchOpen = false
     @State private var notesDetailOpen = false
     @State private var automationsSearchOpen = false
+    @State private var librarySearchOpen = false
+    @State private var tabSearchDismissToken = 0
     @State private var mountedTabs: Set<MobileTab> = []
     @AppStorage("more.cardOrder") private var storedMoreOrder = ""
     @State private var moreMenu: MoreCardMenuSelection?
@@ -429,7 +433,7 @@ struct AppRootView: View {
 
     private var dockSearchAvailable: Bool {
         appState.activeStack.isEmpty && appState.selectedTab != .conversations && appState.selectedTab != .ada
-            && appState.selectedTab != .notes && appState.selectedTab != .automations
+            && appState.selectedTab != .notes && appState.selectedTab != .automations && appState.selectedTab != .library
             && !fullScreenOverlayActive && !sidebarOpen && projectChat.conversationID == nil
             && (appState.selectedTab != .more || moreEditingPage == nil)
     }
@@ -440,9 +444,6 @@ struct AppRootView: View {
 
     private var dockSearchTitle: LocalizedStringKey {
         switch appState.selectedTab {
-        case .notes: "搜索笔记"
-        case .automations: "搜索自动化"
-        case .library: "搜索资料"
         case .pinnedSpace: "在此页查找"
         default: "搜索功能"
         }
@@ -451,8 +452,12 @@ struct AppRootView: View {
     private func closeDockSearch() {
         dockSearchOpen = false
         dockSearchQuery = ""
+        moreBrowseSearchOpen = false
+        moreBrowseSearchQuery = ""
         notesSearchOpen = false
         automationsSearchOpen = false
+        librarySearchOpen = false
+        tabSearchDismissToken += 1
     }
 
     private var showBottomTabBar: Bool {
@@ -460,6 +465,7 @@ struct AppRootView: View {
             && !dockSearchOpen
             && !(appState.selectedTab == .notes && (notesSearchOpen || notesDetailOpen))
             && !(appState.selectedTab == .automations && automationsSearchOpen)
+            && !(appState.selectedTab == .library && librarySearchOpen)
             && !composerFocused
             && !keyboardVisible
             && !actionPanelVisible
@@ -690,6 +696,7 @@ struct AppRootView: View {
             .onChange(of: sidebarOpen) { _, open in
                 if open {
                     unreadSwipeController.cancel()
+                    closeDockSearch()
                 }
             }
             .modifier(ChatSidebarPresentation(isOpen: sidebarPresented && !linkedProjectChat, canOpenBySwipe: canDragSidebar,
@@ -889,6 +896,7 @@ struct AppRootView: View {
                     scheduleSidebarRefresh(immediate: true)
                 }
                 .onChange(of: ComposerDraftStore.accountScope(appState.gatewayConfiguration)) {
+                    closeDockSearch()
                     sidebarRefreshTask?.cancel()
                     sidebarRefreshTask = nil
                     sidebarMenuConversationID = nil
@@ -1154,53 +1162,63 @@ struct AppRootView: View {
         moreVisibleEntries(profile: source.isProfile).first { $0 != source && moreFrames[$0]?.contains(point) == true }
     }
 
+    @ViewBuilder
+    private func moreBrowseSearchDock(showsSidebar: Bool, editing: Bool) -> some View {
+        if !showsSidebar, !editing {
+            PageBottomSearchBar(
+                "搜索功能",
+                expanded: $moreBrowseSearchOpen,
+                query: $moreBrowseSearchQuery,
+                openID: "more-browse-search-open",
+                inputID: "more-browse-search-input",
+                clearID: "more-browse-search-clear",
+                closeID: "more-browse-search-close"
+            )
+        }
+    }
+
     private func morePage(in tab: MobileTab, showsSidebar: Bool = false) -> AnyView {
         let page = showsSidebar ? "root" : tab.accessibilityID
         let moreEditing = moreEditingPage == page
-        let query = showsSidebar ? dockSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-        let dockClearance = showsSidebar && !moreEditing
-            ? MobileDockLayout.searchHeight + MobileDockLayout.tabTopPadding + FloatingTabBar.pillHeight + tabBarBottomPadding
-            : 0
+        let query = (showsSidebar ? dockSearchQuery : moreBrowseSearchQuery).trimmingCharacters(in: .whitespacesAndNewlines)
+        let dockClearance = showsSidebar && !moreEditing ? MobileDockLayout.searchHeight + rootTabBarClearance : 0
+        let browseSearchActive = !showsSidebar && !moreEditing && (moreBrowseSearchOpen || !query.isEmpty)
         return AnyView(
             ScrollView {
                 moreSections(in: tab, page: page, query: query)
                     .frame(maxWidth: 560)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .padding(.bottom, dockClearance)
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 16).padding(.vertical, 12).padding(.bottom, dockClearance)
+                    .frame(maxWidth: .infinity).contentShape(Rectangle())
             }
             .coordinateSpace(name: moreSortCoordinateSpace)
             .blur(radius: moreMenu?.page == page ? 2.5 : 0)
             .accessibilityIdentifier("more-list")
             .accessibilityHidden(moreMenu?.page == page)
-            .overlayPreferenceValue(MoreCardMenuAnchor.self) { anchor in
-                moreMenuOverlay(anchor: anchor, page: page)
-            }
-            .alert("无法更新底栏", isPresented: $morePinFailed) {
-                Button("好", role: .cancel) {}
-            }
+            .overlayPreferenceValue(MoreCardMenuAnchor.self) { moreMenuOverlay(anchor: $0, page: page) }
+            .alert("无法更新底栏", isPresented: $morePinFailed) { Button("好", role: .cancel) {} }
             .background(mobileTheme.canvas)
+            .safeAreaInset(edge: .bottom, spacing: 0) { moreBrowseSearchDock(showsSidebar: showsSidebar, editing: moreEditing) }
             .mobilePageTitle(moreEditing ? Text("重新排序") : Text("更多"))
-            .navigationBarBackButtonHidden(moreEditing)
+            .mobileSearchBack(browseSearchActive) {
+                moreBrowseSearchOpen = false
+                moreBrowseSearchQuery = ""
+            }
+            .navigationBarBackButtonHidden(moreEditing || browseSearchActive)
             .onDisappear {
                 cancelMoreEditing(on: page)
+                if !showsSidebar {
+                    moreBrowseSearchOpen = false
+                    moreBrowseSearchQuery = ""
+                }
             }
             .onChange(of: appState.selectedTab) { _, _ in
                 cancelMoreEditing(on: page)
-                if moreMenu?.page == page {
-                    dismissMoreCardMenu()
-                }
+                if moreMenu?.page == page { dismissMoreCardMenu() }
             }
-            .onChange(of: dockSearchOpen) { _, open in
-                if open, moreMenu?.page == page {
-                    dismissMoreCardMenu()
-                }
+            .onChange(of: dockSearchOpen || moreBrowseSearchOpen) { _, open in
+                if open, moreMenu?.page == page { dismissMoreCardMenu() }
             }
-            .toolbar {
-                moreToolbar(in: tab, editing: moreEditing, showsSidebar: showsSidebar)
-            }
+            .toolbar { moreToolbar(in: tab, editing: moreEditing, showsSidebar: showsSidebar) }
         )
     }
 
@@ -1586,18 +1604,22 @@ struct AppRootView: View {
         }
     }
 
-    private var notesRoot: some View {
-        let notesHasTabBar = appState.path(for: .notes).isEmpty && !notesSearchOpen && !notesDetailOpen
-        let notesTabBarClearance = max(
+    private var rootTabBarClearance: CGFloat {
+        max(
             0,
             FloatingTabBar.pillHeight + tabBarBottomPadding + MobileDockLayout.tabSpacing - bottomSafeAreaInset - MobileDockLayout.searchTabPadding
         )
+    }
+
+    private var notesRoot: some View {
+        let notesHasTabBar = appState.path(for: .notes).isEmpty && !notesSearchOpen && !notesDetailOpen
         return NotesView(
             configuration: appState.gatewayConfiguration,
             onOpenConversation: appState.openConversation,
             onOpenSidebar: { setSidebar(true) },
             retapToken: appState.retapRevision(for: .notes),
-            tabBarClearance: notesHasTabBar ? notesTabBarClearance : 0,
+            tabBarClearance: notesHasTabBar ? rootTabBarClearance : 0,
+            searchDismissToken: tabSearchDismissToken,
             onSearchOpenChange: { notesSearchOpen = $0 },
             onDetailPresentedChange: { notesDetailOpen = $0 }
         )
@@ -1605,23 +1627,21 @@ struct AppRootView: View {
 
     private var automationsRoot: some View {
         let automationsHasTabBar = appState.path(for: .automations).isEmpty && !automationsSearchOpen
-        let automationsTabBarClearance = max(
-            0,
-            FloatingTabBar.pillHeight + tabBarBottomPadding + MobileDockLayout.tabSpacing - bottomSafeAreaInset - MobileDockLayout.searchTabPadding
-        )
         return AutomationsView(
             configuration: appState.gatewayConfiguration,
             onOpenConversation: appState.openConversation,
             onOpenSidebar: { setSidebar(true) },
             onOpenDetail: { id in appState.push(.automationDetail(id), in: .automations) },
             retapToken: appState.retapRevision(for: .automations),
-            tabBarClearance: automationsHasTabBar ? automationsTabBarClearance : 0,
+            tabBarClearance: automationsHasTabBar ? rootTabBarClearance : 0,
+            searchDismissToken: tabSearchDismissToken,
             onSearchOpenChange: { automationsSearchOpen = $0 }
         )
     }
 
     private var libraryRoot: some View {
         let configuration = appState.gatewayConfiguration
+        let libraryHasTabBar = appState.path(for: .library).isEmpty && !librarySearchOpen
         return SpaceLibraryView(
             configuration: configuration,
             onOpenSource: { source in
@@ -1643,8 +1663,9 @@ struct AppRootView: View {
             },
             onOpenSidebar: { setSidebar(true) },
             retapToken: appState.retapRevision(for: .library),
-            dockSearchQuery: appState.selectedTab == .library ? dockSearchQuery : "",
-            dockSearchClearance: MobileDockLayout.searchHeight
+            tabBarClearance: libraryHasTabBar ? rootTabBarClearance : 0,
+            searchDismissToken: tabSearchDismissToken,
+            onSearchOpenChange: { librarySearchOpen = $0 }
         )
     }
 
@@ -2645,8 +2666,6 @@ struct AppRootView: View {
         sidebarDisplayOptionsOpen = false
         setSidebar(false)
         closeDockSearch()
-        notesSearchOpen = false
-        automationsSearchOpen = false
         settingsPresented = false
         connectAppsPresented = false
         pendingConnectAppsAfterLinkDismiss = false

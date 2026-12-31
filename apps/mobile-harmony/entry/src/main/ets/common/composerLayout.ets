@@ -16,3 +16,7 @@ export function composerExpanded(text: string, files: number, refs: number, pale
 export function composerHasPayload(text: string, files: number, refs: number): boolean {
   return text.trim().length > 0 || files > 0 || refs > 0;
 }
+
+export function xopcBottomDockInset(rootTab: boolean, searchOpen: boolean, bottomChromeInset: number): number {
+  return searchOpen || !rootTab ? 0 : bottomChromeInset;
+}

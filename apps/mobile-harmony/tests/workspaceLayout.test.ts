@@ -8,7 +8,7 @@ const notes = readFileSync(new URL('../entry/src/main/ets/view/NotesView.ets', i
 
 describe('workspace list loading layout', () => {
   it('keeps bottom-docked collapsible search controls alongside the initial loading skeleton', () => {
-    const searchIndex = workspace.indexOf('XopcPageBottomSearchBar({');
+    const searchIndex = workspace.indexOf('XopcBottomActionSearchBar({');
     expect(searchIndex).toBeGreaterThan(-1);
     expect(workspace).not.toContain('XopcPageSearchField({');
     expect(workspace).not.toContain("if (this.section === 'tasks') {\n        Row({ space: 8 })");
@@ -18,8 +18,10 @@ describe('workspace list loading layout', () => {
   it('docks file search at the bottom below navigable rows without adding a loading row', () => {
     const listStart = files.indexOf('List({ space: 0 })');
     const bottomSearch = files.indexOf('XopcPageBottomSearchBar({');
+    const bottomActionSearch = files.indexOf('XopcBottomActionSearchBar({');
     expect(listStart).toBeGreaterThan(-1);
     expect(bottomSearch).toBeGreaterThan(listStart);
+    expect(bottomActionSearch).toBeGreaterThan(listStart);
     expect(files).toContain("searchLabel: $r('app.string.search')");
     expect(files.slice(listStart)).not.toContain('XopcListSkeleton');
   });

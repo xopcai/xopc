@@ -162,24 +162,39 @@ class UiArchitectureGuardTest {
   fun unifiedSearchFieldAndHorizontalPagerAdoptedAcrossCoreScreens() {
     for (file in listOf(
       "NotesScreen.kt", "CapabilitiesScreen.kt", "SpaceLibraryScreen.kt",
-      "ProgressScreen.kt", "MobileMoreScreen.kt",
+      "AboutYouScreen.kt", "MobileMoreScreen.kt",
     )) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt PageBottomSearchBar for bottom-docked search", text.contains("PageBottomSearchBar("))
       assertTrue("$file must not render top-expanded XopcPageSearchField", !text.contains("XopcPageSearchField("))
     }
     val aboutYou = File(uiMainDir(), "AboutYouScreen.kt").readText()
-    assertTrue("AboutYouScreen must use top search trigger without bottom-docked search bar",
-      aboutYou.contains("about-you-search-toggle") && !aboutYou.contains("PageBottomSearchBar("))
+    assertTrue("AboutYouScreen must dock search in PageBottomSearchBar without legacy AboutYouTopSearchHeader",
+      aboutYou.contains("PageBottomSearchBar(") &&
+        aboutYou.contains("openTag = \"about-you-search-toggle\"") &&
+        aboutYou.contains("closeTag = \"about-you-search-close\"") &&
+        !aboutYou.contains("AboutYouTopSearchHeader"))
     assertTrue("AboutYouScreen must use XopcBottomSheet and XopcSheetHeader for entry/notebook/raw editors",
       aboutYou.contains("XopcBottomSheet(") && aboutYou.contains("XopcSheetHeader("))
-    for (file in listOf("NotesScreen.kt", "ConversationsScreen.kt", "AutomationScreens.kt")) {
+    for (file in listOf(
+      "NotesScreen.kt", "ConversationsScreen.kt", "AutomationScreens.kt",
+      "ProgressScreen.kt", "SpacesScreens.kt", "CapabilitiesScreen.kt", "ConnectAppsSheet.kt",
+    )) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt BottomActionSearchBar", text.contains("BottomActionSearchBar("))
+      assertTrue("$file must adopt DockCreateButton", text.contains("DockCreateButton("))
       assertTrue("$file must adopt ActiveSearchChip", text.contains("ActiveSearchChip("))
       assertTrue("$file must not render top-expanded XopcPageSearchField", !text.contains("XopcPageSearchField("))
     }
+    for (file in listOf("AutomationScreens.kt", "NotesScreen.kt", "ConversationsScreen.kt", "SpaceLibraryScreen.kt")) {
+      val text = File(uiMainDir(), file).readText()
+      assertTrue("$file must compute root-tab dock inset via resolveBottomDockInset", text.contains("resolveBottomDockInset("))
+    }
     val dockSearchBar = File(uiMainDir(), "DockSearchBar.kt").readText()
+    assertTrue(
+      "TabDockSearch must exclude MobileTab.Library so SpaceLibraryScreen owns its PageBottomSearchBar",
+      dockSearchBar.contains("tab != MobileTab.Library"),
+    )
     val bottomActionSearchBar = dockSearchBar.substringAfter("internal fun BottomActionSearchBar(")
     assertTrue(
       "BottomActionSearchBar must center collapsed controls",
@@ -212,9 +227,11 @@ class UiArchitectureGuardTest {
     val schedule = File(uiMainDir(), "ChatScheduleSheet.kt").readText()
     assertTrue("ChatScheduleSheet must support horizontal swipe tab switching", schedule.contains("chat-schedule-pager"))
     assertTrue("ProgressScreen tasks must use bottom search open tag",
-      progress.contains("openTag = \"progress-open-search\""))
-    assertTrue("ProgressScreen tasks must use unified PageBottomSearchBar input tag",
+      progress.contains("searchButtonTag = \"progress-open-search\""))
+    assertTrue("ProgressScreen tasks must use unified BottomActionSearchBar input tag",
       progress.contains("inputTag = \"progress-task-search\""))
+    assertTrue("ProgressScreen projects must use unified BottomActionSearchBar input tag",
+      progress.contains("inputTag = \"progress-project-search\""))
     val notes = File(uiMainDir(), "NotesScreen.kt").readText()
     assertTrue("NotesScreen must switch filters via PageTitleMenu without HorizontalPager",
       notes.contains("PageTitleMenu(") && !notes.contains("HorizontalPager("))
@@ -294,7 +311,7 @@ class UiArchitectureGuardTest {
 
     for (file in listOf(
       "ConversationsScreen.kt", "NotesScreen.kt", "ProgressScreen.kt", "SpaceLibraryScreen.kt",
-      "CapabilitiesScreen.kt", "AboutYouScreen.kt", "SettingsScreen.kt",
+      "SpacesScreens.kt", "CapabilitiesScreen.kt", "AboutYouScreen.kt", "SettingsScreen.kt",
       "ShareCenterScreen.kt", "GatewayProfilesScreen.kt", "ModelSettingsScreen.kt", "VoiceNoteScreen.kt",
     )) {
       val text = File(uiMainDir(), file).readText()

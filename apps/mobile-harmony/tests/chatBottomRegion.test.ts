@@ -251,7 +251,10 @@ describe('chat bottom region composition', () => {
     expect(sessions).toContain(".id('sessions-capture-actions')");
     expect(sessions).toContain(".id('sessions-choose-expert')");
     expect(sessions).toContain(".id('sessions-new')");
-    expect(sessions).toContain("SymbolGlyph($r('sys.symbol.square_and_pencil'))");
+    expect(sessions).toContain("icon: $r('sys.symbol.square_and_pencil')");
+    expect(sessions).toContain('XopcDockCreateButton({');
+    expect(notesTab).toContain('XopcDockCreateButton({');
+    expect(notesTab).toContain("icon: $r('sys.symbol.square_and_pencil')");
     expect(sessions).toContain('XopcAssistantAvatar({');
     expect(sessions).not.toContain("actionId: 'sessions-new'");
     expect(sessions).not.toContain("Button('+').id('sessions-new')");

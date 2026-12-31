@@ -96,13 +96,12 @@ struct UserUnderstandingView: View {
     @State private var toastRevertId: String?
     @State private var didScrollToGoals = false
 
-    // Top-expanded global search
+    // Bottom global search
     @State private var searchOpen = false
     @State private var searchQuery = ""
     @State private var searchHits: [MemorySearchHit] = []
     @State private var searching = false
     @State private var searchError = false
-    @FocusState private var searchFocused: Bool
 
     // Sheets
     @State private var createSheetOpen = false
@@ -117,35 +116,41 @@ struct UserUnderstandingView: View {
     @State private var appliedInitialParams = false
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            TabView(selection: Binding(get: { section }, set: { selectSection($0) })) {
-                ForEach(0 ... 2, id: \.self) { page in
-                    memoryPage(page).tag(page)
-                }
+        TabView(selection: Binding(get: { section }, set: { selectSection($0) })) {
+            ForEach(0 ... 2, id: \.self) { page in
+                memoryPage(page).tag(page)
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .background(theme.canvas.ignoresSafeArea())
-            .accessibilityIdentifier("about-you-pager")
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if searchOpen {
-                    topSearchBar
-                }
-            }
-
-            if let toastText {
-                MobileUndoBar(
-                    message: toastText,
-                    undoLabel: toastRevertId != nil ? "撤销" : "关闭"
-                ) {
-                    if let revId = toastRevertId {
-                        Task { await revert(revId) }
-                    } else {
-                        self.toastText = nil
-                        toastRevertId = nil
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .background(theme.canvas.ignoresSafeArea())
+        .accessibilityIdentifier("about-you-pager")
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if let toastText {
+                    MobileUndoBar(
+                        message: toastText,
+                        undoLabel: toastRevertId != nil ? "撤销" : "关闭"
+                    ) {
+                        if let revId = toastRevertId {
+                            Task { await revert(revId) }
+                        } else {
+                            self.toastText = nil
+                            toastRevertId = nil
+                        }
                     }
+                    .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                    .padding(.vertical, 8)
+                    .zIndex(1)
                 }
-                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-                .padding(.bottom, 14)
+                PageBottomSearchBar(
+                    "搜索全部记忆本",
+                    expanded: $searchOpen,
+                    query: $searchQuery,
+                    openID: "about-you-search-toggle",
+                    inputID: "about-you-search",
+                    clearID: "about-you-search-clear",
+                    closeID: "about-you-search-toggle-close"
+                )
             }
         }
         .mobilePageTitle(Text("记忆")) {
@@ -156,19 +161,7 @@ struct UserUnderstandingView: View {
             ], selected: section, identifier: "about-you-menu", onSelect: selectSection)
         }
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if searchOpen {
-                    MobileHeaderIconButton("关闭搜索", systemImage: "xmark") {
-                        closeSearch()
-                    }
-                    .accessibilityIdentifier("about-you-search-toggle-close")
-                } else {
-                    MobileHeaderIconButton("搜索全部记忆本", systemImage: "magnifyingglass") {
-                        searchOpen = true
-                        searchFocused = true
-                    }
-                    .accessibilityIdentifier("about-you-search-toggle")
-                }
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     if profileDoc != nil {
                         Button {
@@ -193,6 +186,7 @@ struct UserUnderstandingView: View {
                 }
                 .accessibilityIdentifier("about-you-more")
             }
+            .mobileTransparentToolbarItem()
         }
         .mobileSearchBack(searchOpen || !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
             closeSearch()
@@ -291,46 +285,8 @@ struct UserUnderstandingView: View {
 
 private extension UserUnderstandingView {
     private func closeSearch() {
-        searchFocused = false
         searchOpen = false
         searchQuery = ""
-    }
-
-    private var topSearchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.subheadline)
-                .foregroundStyle(theme.secondary)
-            TextField("搜索全部记忆本…", text: $searchQuery)
-                .textFieldStyle(.plain)
-                .font(.subheadline)
-                .focused($searchFocused)
-                .submitLabel(.search)
-                .accessibilityIdentifier("about-you-search")
-            if !searchQuery.isEmpty {
-                Button {
-                    searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(theme.tertiary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("about-you-search-clear")
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(theme.panel, in: Capsule())
-        .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-        .padding(.vertical, 6)
-        .background(
-            LinearGradient(
-                colors: [theme.canvas, theme.canvas.opacity(0.92), theme.canvas.opacity(0)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
     }
 
     private func memoryPage(_ page: Int) -> some View {

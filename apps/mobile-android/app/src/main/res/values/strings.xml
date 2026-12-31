@@ -1862,4 +1862,6 @@
   <string name="connect_apps_add_apps">Add apps</string>
   <string name="connect_apps_create">New connector</string>
   <string name="connect_apps_view_all">View all</string>
+  <string name="spaces_search">Search apps</string>
+  <string name="spaces_import_short">Import</string>
 </resources>

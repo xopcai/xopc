@@ -8,7 +8,10 @@ struct ProjectsView: View {
 
     var isActive = true
     var onNavigate: ((HomeDestination) -> Void)?
-    var dockSearchQuery: String?
+    var onOpenSidebar: (() -> Void)?
+    var tabBarClearance: CGFloat = 0
+    var searchDismissToken = 0
+    var onSearchOpenChange: ((Bool) -> Void)?
 
     @State private var items: [ProjectRecord] = []
     @State private var filter = "active"
@@ -21,7 +24,7 @@ struct ProjectsView: View {
     @State private var selectedProject: String?
 
     private var query: String {
-        (dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines)
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var searchedItems: [ProjectRecord] {
@@ -44,78 +47,118 @@ struct ProjectsView: View {
     }
 
     var body: some View {
-        projectsList
-            .background(mobileTheme.canvas)
-            .mobilePageTitle(Text("projects_tab")) {
-                MobilePageTitleMenu(
-                    options: filterOptions,
-                    selected: filter,
-                    identifier: "projects-filter-menu"
-                ) { next in
-                    MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { filter = next }
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if dockSearchQuery == nil {
-                    PageBottomSearchBar(
-                        "搜索项目",
-                        expanded: $searchOpen,
-                        query: $searchText,
-                        openID: "projects-open-search",
-                        inputID: "projects-search",
-                        clearID: "projects-search-clear",
-                        closeID: "projects-open-search-close"
+        VStack(spacing: 0) {
+            if !searchOpen, !query.isEmpty {
+                HStack {
+                    ActiveSearchChip(
+                        query: query,
+                        chipID: "projects-active-search-chip",
+                        clearID: "projects-active-search-clear",
+                        onEdit: {
+                            MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                                searchOpen = true
+                            }
+                        },
+                        onClear: { searchText = "" }
                     )
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                .padding(.bottom, 8)
             }
-            .mobileSearchBack(isActive && dockSearchQuery == nil && (searchOpen || !query.isEmpty)) {
-                searchOpen = false
+            projectsList
+        }
+        .background(mobileTheme.canvas)
+        .mobilePageTitle(Text("projects_tab")) {
+            MobilePageTitleMenu(
+                options: filterOptions,
+                selected: filter,
+                identifier: "projects-filter-menu"
+            ) { next in
+                MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { filter = next }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            BottomActionSearchBar(
+                title: "搜索项目",
+                expanded: $searchOpen,
+                query: $searchText,
+                hasTabBarBelow: onOpenSidebar != nil,
+                tabBarClearance: tabBarClearance,
+                searchButtonID: "projects-open-search",
+                inputID: "projects-search",
+                clearID: "projects-search-clear",
+                closeButtonID: "projects-open-search-close",
+                onSubmit: collapseSearchKeepingFilter,
+                onCollapse: collapseSearchKeepingFilter,
+                onClose: closeSearchAndClear
+            ) {
+                DockCreateButton(title: "新建") {
+                    collapseSearchKeepingFilter()
+                    creating = true
+                }
+                .padding(4)
+                .accessibilityLabel("新建项目")
+                .accessibilityIdentifier("project-create")
+            }
+        }
+        .mobileSearchBack(onOpenSidebar == nil && isActive && (searchOpen || !query.isEmpty)) {
+            if searchOpen {
+                closeSearchAndClear()
+            } else {
                 searchText = ""
             }
-            .task { await load() }
-            .toolbar {
-                if isActive {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        MobileHeaderIconButton("新建项目", systemImage: "plus", tone: .accent) { creating = true }
-                            .accessibilityIdentifier("project-create")
-                    }
-                    .mobileTransparentToolbarItem()
+        }
+        .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
+        .onChange(of: searchDismissToken) { _, _ in searchOpen = false }
+        .onDisappear {
+            searchOpen = false
+            onSearchOpenChange?(false)
+        }
+        .task { await load() }
+        .toolbar {
+            if let onOpenSidebar {
+                ToolbarItem(placement: .topBarLeading) {
+                    MobileHeaderIconButton("打开导航", systemImage: "line.3.horizontal", action: onOpenSidebar)
+                        .accessibilityIdentifier("chat-header-sidebar")
                 }
+                .mobileTransparentToolbarItem()
             }
-            .onChange(of: isActive) { _, active in
-                if active {
-                    Task { await load() }
-                } else {
-                    searchOpen = false
+        }
+        .onChange(of: isActive) { _, active in
+            if active {
+                Task { await load() }
+            } else {
+                searchOpen = false
+            }
+        }
+        .navigationDestination(item: $selectedProject) { id in
+            ProjectDetailView(
+                configuration: configuration,
+                projectID: id,
+                onOpenConversation: onOpenConversation,
+                onProjectUpdated: { applyUpdated($0) },
+                onProjectDeleted: {
+                    selectedProject = nil
+                    items.removeAll { $0.id == id }
                 }
+            )
+        }
+        .sheet(isPresented: $creating) {
+            ProjectManageView(configuration: configuration) { project in
+                filter = "active"
+                items.insert(project, at: 0)
             }
-            .navigationDestination(item: $selectedProject) { id in
-                ProjectDetailView(
-                    configuration: configuration,
-                    projectID: id,
-                    onOpenConversation: onOpenConversation,
-                    onProjectUpdated: { applyUpdated($0) },
-                    onProjectDeleted: {
-                        selectedProject = nil
-                        items.removeAll { $0.id == id }
-                    }
-                )
-            }
-            .sheet(isPresented: $creating) {
-                ProjectManageView(configuration: configuration) { project in
-                    filter = "active"
-                    items.insert(project, at: 0)
-                }
-            }
-            .sheet(item: $editingProject) { project in
-                ProjectManageView(
-                    configuration: configuration,
-                    project: project,
-                    onSaved: { applyUpdated($0) },
-                    onDeleted: { items.removeAll { $0.id == project.id } }
-                )
-            }
-            .alert("无法读取项目", isPresented: errorBinding) { Button("好", role: .cancel) {} } message: { Text(error ?? "未知错误") }
+        }
+        .sheet(item: $editingProject) { project in
+            ProjectManageView(
+                configuration: configuration,
+                project: project,
+                onSaved: { applyUpdated($0) },
+                onDeleted: { items.removeAll { $0.id == project.id } }
+            )
+        }
+        .alert("无法读取项目", isPresented: errorBinding) { Button("好", role: .cancel) {} } message: { Text(error ?? "未知错误") }
     }
 }
 
@@ -319,6 +362,18 @@ private extension ProjectsView {
             let updated = try await GatewayClient(configuration: configuration).changeProjectStatus(project, archived: project.status != "archived")
             applyUpdated(updated)
         } catch { self.error = error.localizedDescription }
+    }
+
+    private func collapseSearchKeepingFilter() {
+        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            searchText = ""
+        }
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = false }
+    }
+
+    private func closeSearchAndClear() {
+        searchText = ""
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = false }
     }
 
     @MainActor private func load() async {

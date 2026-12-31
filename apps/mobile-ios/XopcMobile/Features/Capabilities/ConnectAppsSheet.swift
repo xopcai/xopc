@@ -69,10 +69,14 @@ struct ConnectAppsSheet: View {
             stickyBottomSearchBar
         }
         .onChange(of: store.visibleConnections.filter { $0.group != "available" }.map(\.id)) { old, new in
-            if !old.isEmpty, let added = new.first(where: { !old.contains($0) }) { recentAppID = added }
+            if !old.isEmpty, let added = new.first(where: { !old.contains($0) }) {
+                recentAppID = added
+            }
         }
         .onChange(of: categories) { _, values in
-            if !values.contains(selectedCategory) { selectedCategory = .all }
+            if !values.contains(selectedCategory) {
+                selectedCategory = .all
+            }
         }
         .task(id: "\(ComposerDraftStore.accountScope(configuration))|\(locale.identifier)") {
             await store.refresh(using: configuration, locale: locale)
@@ -116,7 +120,9 @@ struct ConnectAppsSheet: View {
 extension ConnectAppsSheet {
     func switchPage(to target: ConnectAppsPage, category: ConnectAppsCategory? = nil, scoped: Bool = false) {
         searchOpen = false
-        if category != nil { query = "" }
+        if category != nil {
+            query = ""
+        }
         scopedList = scoped
         installedQuery = scoped ? query : ""
         MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
@@ -155,7 +161,7 @@ extension ConnectAppsSheet {
                 Button {
                     switchPage(to: .installed)
                 } label: {
-                    Image(systemName: "ellipsis")
+                    Image(systemName: "ellipsis.circle")
                         .foregroundStyle(mobileTheme.foreground)
                         .frame(width: 36, height: 36)
                         .background(mobileTheme.grouped, in: Circle())

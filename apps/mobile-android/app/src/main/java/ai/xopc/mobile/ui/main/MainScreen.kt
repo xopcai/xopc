@@ -3489,7 +3489,9 @@ private class MainContentScope(
                 noteRecordings = noteRecordings,
                 onExit = if (route == MobileRoute.NotesBrowse) ::popCurrentRoute else null,
                 onOpenSidebar = if (route == MobileRoute.NotesBrowse) null else openSidebar,
-                onSearchOpenChange = { open -> if (isTabActive) dockSearch.updateExternalOpen(open) },
+                isTabActive = if (route == MobileRoute.NotesBrowse) isTabActive else (navState.selectedTab == MobileTab.Notes && navState.activeStack.isEmpty()),
+                onSearchOpenChange = { open -> if (route != MobileRoute.NotesBrowse && isTabActive) dockSearch.updateExternalOpen(open) },
+                searchDismissRevision = if (isTabActive) dockSearch.dismissRevision else 0,
                 bottomChromeInset = tabBottomChromeInset,
                 scrollToTopRevision = navState.scrollToTopRevision(MobileTab.Notes),
                 onNavigateRoute = { nextRoute -> navState.push(nextRoute) },
@@ -3501,8 +3503,9 @@ private class MainContentScope(
                 gatewayId = gatewayId,
                 insets = tabRootInsets,
                 bottomChromeInset = tabBottomChromeInset,
-                isTabActive = isTabActive,
+                isTabActive = isTabActive && navState.activeStack.isEmpty(),
                 onSearchOpenChange = { open -> if (isTabActive) dockSearch.updateExternalOpen(open) },
+                searchDismissRevision = if (isTabActive) dockSearch.dismissRevision else 0,
                 scrollToTopRevision = navState.scrollToTopRevision(MobileTab.Automations),
                 sidebarGesture = sidebarGesture,
                 onOpenSidebar = openSidebar,
@@ -3533,8 +3536,10 @@ private class MainContentScope(
                 profile = connection.profile,
                 spaceLibraryAccess = spaceLibraryAccess,
                 insets = tabRootInsets,
-                dockSearchQuery = if (isTabActive) dockSearch.query else "",
                 bottomChromeInset = tabBottomChromeInset,
+                isTabActive = navState.selectedTab == MobileTab.Library && navState.activeStack.isEmpty(),
+                onSearchOpenChange = { open -> if (isTabActive) dockSearch.updateExternalOpen(open) },
+                searchDismissRevision = if (isTabActive) dockSearch.dismissRevision else 0,
                 scrollToTopRevision = navState.scrollToTopRevision(target.tab),
                 sidebarGesture = sidebarGesture,
                 onOpenSidebar = openSidebar,
@@ -3551,6 +3556,7 @@ private class MainContentScope(
                 spaces = spaces,
                 profile = connection.profile,
                 spacesAccess = spacesAccess,
+                insets = tabRootInsets,
                 dockSearchQuery = if (isTabActive) dockSearch.query else "",
                 bottomChromeInset = tabBottomChromeInset,
                 sidebarGesture = sidebarGesture,
@@ -3730,6 +3736,8 @@ private class MainContentScope(
                 startSearching = route.autoFocusSearch,
                 onScope = onConversationScope,
                 onLoadProjects = onLoadProgressProjects,
+                isTabActive = isTabActive,
+                searchDismissRevision = if (isTabActive) dockSearch.dismissRevision else 0,
               )
               is MobileRoute.TaskDetail, is MobileRoute.TaskEditor, is MobileRoute.ProjectDetail,
               MobileRoute.TasksBrowse, MobileRoute.ProjectsBrowse, MobileRoute.Automations,
@@ -3865,6 +3873,8 @@ private class MainContentScope(
                 initialVoiceCapture = route is MobileRoute.VoiceNoteCapture,
                 initialFileBrowser = route is MobileRoute.NoteFiles,
                 onExit = ::popCurrentRoute,
+                isTabActive = isTabActive,
+                searchDismissRevision = if (isTabActive) dockSearch.dismissRevision else 0,
               )
               is MobileRoute.SpaceDetail -> {
                 val profile = connection.profile
@@ -3877,6 +3887,7 @@ private class MainContentScope(
                     space = detailSpace,
                     profile = profile,
                     spacesAccess = spacesAccess,
+                    insets = rootInsets,
                     isPinnedTabRoot = false,
                     bottomChromeInset = 0.dp,
                     onOpenSidebar = null,
@@ -3903,6 +3914,7 @@ private class MainContentScope(
                     spacesAccess = spacesAccess,
                     spaces = spaces,
                     layout = spacesLayout,
+                    insets = rootInsets,
                     onBack = ::popCurrentRoute,
                     onRefresh = refreshSpaces,
                     onOpenSpace = { selected -> navState.openSpace(selected.extensionId) },
@@ -3932,6 +3944,8 @@ private class MainContentScope(
                       }
                     },
                     onUse = onUseLibraryFile,
+                    isTabActive = isTabActive,
+                    searchDismissRevision = if (isTabActive) dockSearch.dismissRevision else 0,
                   )
                 }
               }

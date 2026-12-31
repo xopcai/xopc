@@ -22,6 +22,8 @@ import {
   XopcActiveSearchChip,
   XopcBatchActionBar,
   XopcBottomActionSearchBar,
+  xopcBottomDockInset,
+  XopcDockCreateButton,
   XopcEmptyHint,
   XopcErrorState,
   XopcInlineBanner,
@@ -49,6 +51,7 @@ export struct XopcNotesTabView {
   @Param bottomChromeInset: number = 0;
   @Param dockSearchQuery: string | undefined = undefined;
   @Param scrollTopRevision: number = 0;
+  @Param searchDismissToken: number = 0;
   @Param recordingAvailable: boolean = false;
   @Param initialStatus: XopcNoteStatus | '' = '';
   @Local searchText: string = '';
@@ -140,10 +143,7 @@ export struct XopcNotesTabView {
   }
 
   private bottomActionBarInset(): number {
-    if (this.searchOpen) {
-      return this.layout.keyboardVisible ? 0 : this.getUIContext().px2vp(this.layout.systemBottomInsetPx);
-    }
-    return this.rootTab ? this.stackBottomInset() : this.getUIContext().px2vp(this.layout.systemBottomInsetPx);
+    return xopcBottomDockInset(this.rootTab, this.searchOpen, this.stackBottomInset());
   }
 
   private allSelectedPinned(): boolean {
@@ -193,10 +193,20 @@ export struct XopcNotesTabView {
     else this.onNavigate({ page: 'notes', itemId: id });
   }
 
+  @Monitor('searchDismissToken')
+  onSearchDismissTokenChange(): void {
+    if (this.searchDismissToken > 0 && this.searchOpen) {
+      this.getUIContext().getFocusController().clearFocus();
+      this.searchOpen = false;
+      this.onSearchOpenChange(false);
+    }
+  }
+
   @Monitor('activePage')
   updateActivity(): void {
     if (!this.activePage) {
       if (this.searchOpen) {
+        this.getUIContext().getFocusController().clearFocus();
         this.searchOpen = false;
         this.onSearchOpenChange(false);
       }
@@ -258,18 +268,14 @@ export struct XopcNotesTabView {
           this.onStartVoice();
         }, SEGMENTED_PAGE_TAP_SLOP_VP)
       if (!this.model.selecting) {
-        Button({ type: ButtonType.Normal }) {
-          Row({ space: 6 }) {
-            SymbolGlyph($r('sys.symbol.square_and_pencil')).fontSize(17).fontColor([this.colors.accent])
-            Text($r('app.string.new_note')).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          }.justifyContent(FlexAlign.Center)
-        }.id('notes-create-text').height(ROOT_DOCK_CONTROL_HEIGHT_VP - 8).padding({ left: 12, right: 12 })
-          .borderRadius(20).backgroundColor(this.colors.accentSoft).accessibilityText($r('app.string.new_note'))
-          .onClick((): void => {
-            this.getUIContext().getFocusController().clearFocus();
+        XopcDockCreateButton({
+          label: $r('app.string.new_note'),
+          accessibleLabel: $r('app.string.new_note'),
+          icon: $r('sys.symbol.square_and_pencil'),
+          onCreate: (): void => {
             this.onNavigate({ page: 'note-create', itemId: '' });
-          }, SEGMENTED_PAGE_TAP_SLOP_VP)
+          },
+        }).id('notes-create-text')
       }
     }.id('notes-capture-actions').height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(4)
       .borderRadius(ROOT_DOCK_CONTROL_HEIGHT_VP / 2).backgroundColor(this.colors.panel)

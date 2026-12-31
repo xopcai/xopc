@@ -28,6 +28,9 @@ struct ConversationsView: View {
     var onOpenSidebar: (() -> Void)?
     var onOpenTaskChat: ((String) -> Void)?
     var retapToken = 0
+    var tabBarClearance: CGFloat = 0
+    var searchDismissToken = 0
+    var onSearchOpenChange: ((Bool) -> Void)?
     var refreshToken = 0
     var unreadByConversation: [String: ConversationUnreadItem] = [:]
     var hasUnreadSummary = false
@@ -125,8 +128,10 @@ struct ConversationsView: View {
                 expanded: $searchOpen,
                 query: $state.searchText,
                 hasTabBarBelow: onOpenSidebar != nil,
+                tabBarClearance: tabBarClearance,
                 searchButtonID: "conversations-open-search",
                 inputID: "conversations-search-field",
+                clearID: "conversations-search-clear",
                 closeButtonID: "conversations-open-search-close",
                 onCollapse: collapseSearchKeepingFilter,
                 onClose: closeSearchAndClear
@@ -142,6 +147,12 @@ struct ConversationsView: View {
                     }
                 )
             }
+        }
+        .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
+        .onChange(of: searchDismissToken) { _, _ in searchOpen = false }
+        .onDisappear {
+            searchOpen = false
+            onSearchOpenChange?(false)
         }
         .mobileSearchBack(onOpenSidebar == nil && (searchOpen || !activeSearchFilter.isEmpty)) {
             if searchOpen {
@@ -903,7 +914,6 @@ enum ConversationRowPresentation {
 }
 
 private struct ConversationsCreateActions: View {
-    @Environment(\.mobileTheme) private var mobileTheme
     let onChooseExpert: () -> Void
     let onCreate: () -> Void
 
@@ -917,15 +927,8 @@ private struct ConversationsCreateActions: View {
                     .contentShape(.capsule)
             }
             .accessibilityIdentifier("conversations-choose-expert")
-            Button(action: onCreate) {
-                Label("新建对话", systemImage: "square.and.pencil")
-                    .lineLimit(1)
-                    .padding(.horizontal, 12)
-                    .frame(height: MobileDockLayout.controlHeight - 8)
-                    .foregroundStyle(mobileTheme.action)
-                    .background(mobileTheme.action.opacity(0.12), in: .capsule)
-            }
-            .accessibilityIdentifier("conversations-new")
+            DockCreateButton(title: "新建对话", systemImage: "square.and.pencil", action: onCreate)
+                .accessibilityIdentifier("conversations-new")
         }
         .buttonStyle(.plain)
         .font(.subheadline.weight(.semibold))
@@ -1082,81 +1085,5 @@ private struct ConversationLoadingSkeleton: View {
         }
         .padding(.horizontal, MobileDesignTokens.pagePaddingX)
         .accessibilityLabel("正在读取对话")
-    }
-}
-
-struct PageSearchButton: View {
-    let title: LocalizedStringKey
-    @Binding var isOpen: Bool
-    @Binding var query: String
-    let accessibilityID: String
-
-    init(_ title: LocalizedStringKey, isOpen: Binding<Bool>, query: Binding<String>, accessibilityID: String) {
-        self.title = title
-        _isOpen = isOpen
-        _query = query
-        self.accessibilityID = accessibilityID
-    }
-
-    var body: some View {
-        MobileHeaderIconButton(isOpen ? "关闭" : title, systemImage: isOpen ? "xmark" : "magnifyingglass") {
-            isOpen.toggle()
-            if !isOpen {
-                query = ""
-            }
-        }
-        .accessibilityIdentifier(isOpen ? accessibilityID + "-close" : accessibilityID)
-    }
-}
-
-struct PageSearchField: View {
-    @Environment(\.mobileTheme) private var mobileTheme
-    let prompt: LocalizedStringKey
-    @Binding var text: String
-    @FocusState.Binding var focused: Bool
-    let accessibilityID: String
-    var autoFocus: Bool
-    var onSubmit: () -> Void
-
-    init(_ prompt: LocalizedStringKey, text: Binding<String>, focused: FocusState<Bool>.Binding,
-         accessibilityID: String, autoFocus: Bool = true, onSubmit: @escaping () -> Void = {})
-    {
-        self.prompt = prompt
-        _text = text
-        _focused = focused
-        self.accessibilityID = accessibilityID
-        self.autoFocus = autoFocus
-        self.onSubmit = onSubmit
-    }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField(prompt, text: $text)
-                .textFieldStyle(.plain)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .focused($focused)
-                .onSubmit { focused = false; onSubmit() }
-                .accessibilityIdentifier(accessibilityID)
-            if !text.isEmpty {
-                Button("清除搜索", systemImage: "xmark.circle.fill") { text = "" }
-                    .buttonStyle(.borderless)
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 46)
-        .background(mobileTheme.panel, in: Capsule())
-        .task {
-            if autoFocus {
-                focused = true
-            }
-        }
-        .onDisappear { focused = false }
     }
 }

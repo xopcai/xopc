@@ -8,6 +8,8 @@ struct PageBottomSearchBar: View {
     @Binding var expanded: Bool
     @Binding var query: String
     var maxLength = 160
+    var hasTabBarBelow = false
+    var tabBarClearance: CGFloat = 0
     var openID = "page-search-open"
     var inputID = "page-search-input"
     var clearID = "page-search-clear"
@@ -24,6 +26,8 @@ struct PageBottomSearchBar: View {
         expanded: Binding<Bool>,
         query: Binding<String>,
         maxLength: Int = 160,
+        hasTabBarBelow: Bool = false,
+        tabBarClearance: CGFloat = 0,
         openID: String = "page-search-open",
         inputID: String = "page-search-input",
         clearID: String? = nil,
@@ -36,6 +40,8 @@ struct PageBottomSearchBar: View {
         _expanded = expanded
         _query = query
         self.maxLength = maxLength
+        self.hasTabBarBelow = hasTabBarBelow
+        self.tabBarClearance = tabBarClearance
         self.openID = openID
         self.inputID = inputID
         self.clearID = clearID ?? "\(inputID)-clear"
@@ -50,6 +56,8 @@ struct PageBottomSearchBar: View {
         expanded: Binding<Bool>,
         query: Binding<String>,
         maxLength: Int = 160,
+        hasTabBarBelow: Bool = false,
+        tabBarClearance: CGFloat = 0,
         openID: String = "page-search-open",
         inputID: String = "page-search-input",
         clearID: String? = nil,
@@ -62,6 +70,8 @@ struct PageBottomSearchBar: View {
         _expanded = expanded
         _query = query
         self.maxLength = maxLength
+        self.hasTabBarBelow = hasTabBarBelow
+        self.tabBarClearance = tabBarClearance
         self.openID = openID
         self.inputID = inputID
         self.clearID = clearID ?? "\(inputID)-clear"
@@ -80,7 +90,10 @@ struct PageBottomSearchBar: View {
     }
 
     private var bottomPadding: CGFloat {
-        expanded ? MobileDockLayout.keyboardSpacing : 8
+        if expanded {
+            return MobileDockLayout.keyboardSpacing
+        }
+        return hasTabBarBelow ? MobileDockLayout.searchTabPadding : 8
     }
 
     private func performCollapse() {
@@ -124,7 +137,7 @@ struct PageBottomSearchBar: View {
         .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: expanded)
         .padding(.horizontal, MobileDockLayout.horizontalPadding)
         .padding(.top, MobileDockLayout.topPadding)
-        .padding(.bottom, bottomPadding)
+        .padding(.bottom, bottomPadding + (expanded ? 0 : tabBarClearance))
         .mobileDockBackdrop(theme.canvas, extendsToBottomSafeArea: true)
         .task(id: expanded) {
             if expanded {

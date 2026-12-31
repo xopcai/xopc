@@ -5,7 +5,6 @@ import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcCapabilityItem } from '../repository/capabilitiesRepository';
 import { XopcReportedCapability } from '../repository/deviceConnectionsRepository';
-import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { appSettings } from '../service/settings';
 import {
   classifyConnectCapability,
@@ -34,7 +33,6 @@ export struct XopcConnectAppsSheet {
   @Event onClose: () => void = (): void => {};
   @Event onUseInChat: (prompt: string) => void = (_prompt: string): void => {};
   @Local colors: XopcThemeColors = appThemeColors;
-  @Local layout: XopcLayoutState = layoutState;
   @Local selectedCategory: string = 'all';
   private previousIds: string[] = [];
   @Local recentId: string = '';
@@ -527,7 +525,7 @@ export struct XopcConnectAppsSheet {
         }
       }
     }.id('connect-apps-discover-list').layoutWeight(1).width('100%')
-      .padding({ left: 16, right: 16, bottom: 12 }).scrollBar(BarState.Off)
+      .padding({ left: 16, right: 16 }).contentEndOffset(78).scrollBar(BarState.Off)
   }
 
   @Builder
@@ -577,7 +575,7 @@ export struct XopcConnectAppsSheet {
         }
       }
     }.id('connect-apps-installed-list').layoutWeight(1).width('100%')
-      .padding({ left: 16, right: 16, bottom: 12 }).scrollBar(BarState.Off)
+      .padding({ left: 16, right: 16 }).contentEndOffset(78).scrollBar(BarState.Off)
   }
 
   @Builder
@@ -591,7 +589,7 @@ export struct XopcConnectAppsSheet {
           onEdit: (): void => { this.searchOpen = true; },
           onClear: (): void => { this.searchQuery = ''; },
         })
-      }.width('100%').padding({ left: 16, right: 16 })
+      }.width('100%').padding({ left: 16, right: 16, bottom: 8 })
     }
   }
 
@@ -613,9 +611,10 @@ export struct XopcConnectAppsSheet {
       searchLabel: $r('app.string.connect_apps_search_placeholder'),
       expanded: this.searchOpen,
       query: this.searchQuery,
-      bottomInset: this.layout.keyboardVisible ? 0 : this.getUIContext().px2vp(this.layout.systemBottomInsetPx),
+      bottomInset: 0,
       searchButtonId: 'connect-apps-open-search',
       inputId: 'connect-apps-search-input',
+      clearId: 'connect-apps-search-clear-inline',
       closeButtonId: 'connect-apps-search-clear',
       onOpen: (): void => { this.searchOpen = true; },
       onChange: (text: string): void => {
@@ -624,28 +623,34 @@ export struct XopcConnectAppsSheet {
       },
       onSubmit: (): void => {
         this.getUIContext().getFocusController().clearFocus();
+        if (!this.searchQuery.trim()) this.searchQuery = '';
         this.searchOpen = false;
       },
-      onCollapse: (): void => { this.searchOpen = false; },
+      onCollapse: (): void => {
+        if (!this.searchQuery.trim()) this.searchQuery = '';
+        this.searchOpen = false;
+      },
       onClose: (): void => { this.searchOpen = false; this.searchQuery = ''; },
       actions: (): void => { this.createAction(); },
     })
   }
 
   build() {
-    Column() {
-      if (this.activeView === 'installed') {
-        this.installedHeader()
-      } else {
-        this.discoverHeader()
-      }
-      this.categoryChips()
-      this.activeSearchChip()
-      if (this.activeView === 'installed') {
-        this.installedList()
-      } else {
-        this.discoverList()
-      }
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column() {
+        if (this.activeView === 'installed') {
+          this.installedHeader()
+        } else {
+          this.discoverHeader()
+        }
+        this.categoryChips()
+        this.activeSearchChip()
+        if (this.activeView === 'installed') {
+          this.installedList()
+        } else {
+          this.discoverList()
+        }
+      }.width('100%').height('100%')
       this.bottomSearchBar()
     }.id('connect-apps-sheet').width('100%').height('100%').backgroundColor(this.colors.surface)
       .bindSheet($$this.detailOpen, this.detailSheet, xopcSheetOptions('large', {

@@ -313,7 +313,14 @@ internal fun AboutYouScreen(
     }
   }
 
-  LaunchedEffect(pager) {
+  val searchActive = searchOpen || searchQuery.trim().isNotEmpty()
+
+  LaunchedEffect(pager, searchActive, openedDocId) {
+    if (searchActive || openedDocId != null) return@LaunchedEffect
+    val targetIdx = sections.indexOf(activeSection)
+    if (targetIdx >= 0 && pager.currentPage != targetIdx) {
+      pager.scrollToPage(targetIdx)
+    }
     snapshotFlow { pager.settledPage }.collect { idx ->
       activeSection = sections[idx]
     }
@@ -327,18 +334,29 @@ internal fun AboutYouScreen(
     }
   }
 
-  fun showSection(key: String) {
-    val idx = sections.indexOf(key)
-    if (idx < 0) return
-    activeSection = key
-    scope.launch { pager.animateScrollToPage(idx) }
+  fun collapseSearch() {
+    focusManager.clearFocus(force = true)
+    keyboard?.hide()
+    if (searchQuery.isBlank()) searchQuery = ""
+    searchOpen = false
   }
 
   fun closeSearch() {
-    focusManager.clearFocus()
+    focusManager.clearFocus(force = true)
     keyboard?.hide()
     searchOpen = false
     searchQuery = ""
+  }
+
+  fun showSection(key: String) {
+    val idx = sections.indexOf(key)
+    if (idx < 0) return
+    val wasSearching = searchOpen || searchQuery.isNotBlank()
+    if (wasSearching) closeSearch()
+    activeSection = key
+    if (!wasSearching && openedDocId == null) {
+      scope.launch { pager.animateScrollToPage(idx) }
+    }
   }
 
   BackHandler(openedDocId != null || searchOpen || searchQuery.isNotBlank()) {
@@ -364,102 +382,82 @@ internal fun AboutYouScreen(
               ),
             ),
         )
-        if (searchOpen && openedDocId == null) {
-          AboutYouTopSearchHeader(
-            query = searchQuery,
-            onQueryChange = { searchQuery = it.take(100) },
-            onClose = ::closeSearch,
-          )
-        } else {
-          XopcPageHeader(
-            backTag = "about-you-back",
-            onBack = {
-              when {
-                openedDocId != null -> openedDocId = null
-                searchOpen || searchQuery.isNotBlank() -> closeSearch()
-                else -> onBack()
-              }
-            },
-            title = if (openedDocId != null) (openedDoc?.frontmatter?.title ?: stringResource(R.string.memory_notebook_fallback)) else null,
-            titleContent = if (openedDocId == null) ({
-              PageTitleMenu(
-                listOf(
-                  SegmentOption("about", stringResource(R.string.memory_tab_about), "about-you-tab-overview"),
-                  SegmentOption("timeline", stringResource(R.string.memory_tab_timeline), "about-you-tab-timeline"),
-                  SegmentOption("settings", stringResource(R.string.memory_tab_settings), "about-you-tab-settings"),
-                ),
-                activeSection,
-                "about-you-menu",
-                onSelect = ::showSection,
-              )
-            }) else null,
-          ) {
-            if (openedDocId == null) {
-              XopcHeaderIconButton(
-                onClick = { searchOpen = true },
-                modifier = Modifier.testTag("about-you-search-toggle"),
-              ) {
-                ActionIcon(
-                  R.drawable.action_search,
-                  size = XopcDesignTokens.IconHeader,
-                  contentDescription = stringResource(R.string.memory_search_placeholder),
-                )
-              }
+        XopcPageHeader(
+          backTag = "about-you-back",
+          onBack = {
+            when {
+              openedDocId != null -> openedDocId = null
+              searchOpen || searchQuery.isNotBlank() -> closeSearch()
+              else -> onBack()
             }
-            Box {
-              XopcHeaderIconButton(
-                onClick = { overflowMenuOpen = true },
-                modifier = Modifier.testTag("about-you-more"),
-              ) {
-                ActionIcon(
-                  R.drawable.action_more_horizontal,
-                  size = XopcDesignTokens.IconHeader,
-                  contentDescription = stringResource(R.string.memory_raw_action),
+          },
+          title = if (openedDocId != null) (openedDoc?.frontmatter?.title ?: stringResource(R.string.memory_notebook_fallback)) else null,
+          titleContent = if (openedDocId == null) ({
+            PageTitleMenu(
+              listOf(
+                SegmentOption("about", stringResource(R.string.memory_tab_about), "about-you-tab-overview"),
+                SegmentOption("timeline", stringResource(R.string.memory_tab_timeline), "about-you-tab-timeline"),
+                SegmentOption("settings", stringResource(R.string.memory_tab_settings), "about-you-tab-settings"),
+              ),
+              activeSection,
+              "about-you-menu",
+              onSelect = ::showSection,
+            )
+          }) else null,
+        ) {
+          Box {
+            XopcHeaderIconButton(
+              onClick = { overflowMenuOpen = true },
+              modifier = Modifier.testTag("about-you-more"),
+            ) {
+              ActionIcon(
+                R.drawable.action_more_horizontal,
+                size = XopcDesignTokens.IconHeader,
+                contentDescription = stringResource(R.string.memory_raw_action),
+              )
+            }
+            XopcDropdownMenu(
+              expanded = overflowMenuOpen,
+              onDismissRequest = { overflowMenuOpen = false },
+              modifier = Modifier.widthIn(min = 200.dp),
+            ) {
+              val targetDoc = if (openedDocId != null) openedDoc else profileDoc
+              if (targetDoc != null) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.memory_menu_raw)) },
+                  onClick = {
+                    overflowMenuOpen = false
+                    rawEditorDoc = targetDoc
+                  },
                 )
               }
-              XopcDropdownMenu(
-                expanded = overflowMenuOpen,
-                onDismissRequest = { overflowMenuOpen = false },
-                modifier = Modifier.widthIn(min = 200.dp),
-              ) {
-                val targetDoc = if (openedDocId != null) openedDoc else profileDoc
-                if (targetDoc != null) {
+              if (openedDocId == null) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.memory_menu_consolidate)) },
+                  enabled = !consolidating && repository != null,
+                  onClick = {
+                    overflowMenuOpen = false
+                    runConsolidate()
+                  },
+                )
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.memory_menu_settings)) },
+                  onClick = {
+                    overflowMenuOpen = false
+                    showSection("settings")
+                  },
+                )
+              } else {
+                val doc = openedDoc
+                if (doc != null && doc.frontmatter.kind != "profile") {
+                  XopcMenuDangerSeparator()
                   DropdownMenuItem(
-                    text = { Text(stringResource(R.string.memory_menu_raw)) },
+                    text = { Text(stringResource(R.string.memory_delete_doc), color = MaterialTheme.colorScheme.error) },
                     onClick = {
                       overflowMenuOpen = false
-                      rawEditorDoc = targetDoc
+                      confirmDeleteDoc = doc
                     },
                   )
-                }
-                if (openedDocId == null) {
-                  DropdownMenuItem(
-                    text = { Text(stringResource(R.string.memory_menu_consolidate)) },
-                    enabled = !consolidating && repository != null,
-                    onClick = {
-                      overflowMenuOpen = false
-                      runConsolidate()
-                    },
-                  )
-                  DropdownMenuItem(
-                    text = { Text(stringResource(R.string.memory_menu_settings)) },
-                    onClick = {
-                      overflowMenuOpen = false
-                      showSection("settings")
-                    },
-                  )
-                } else {
-                  val doc = openedDoc
-                  if (doc != null && doc.frontmatter.kind != "profile") {
-                    XopcMenuDangerSeparator()
-                    DropdownMenuItem(
-                      text = { Text(stringResource(R.string.memory_delete_doc), color = MaterialTheme.colorScheme.error) },
-                      onClick = {
-                        overflowMenuOpen = false
-                        confirmDeleteDoc = doc
-                      },
-                    )
-                  }
                 }
               }
             }
@@ -470,7 +468,12 @@ internal fun AboutYouScreen(
   ) { headerTopPadding ->
     Box(Modifier.fillMaxSize()) {
       val activeDocId = openedDocId
-      val listBottomPadding = if (toastText != null) 84.dp else 36.dp
+      val listBottomPadding = when {
+        activeDocId == null && toastText != null -> 144.dp
+        activeDocId == null -> 84.dp
+        toastText != null -> 84.dp
+        else -> 36.dp
+      }
       if (activeDocId != null) {
         MemoryDocDetailContent(
           doc = openedDoc,
@@ -501,10 +504,10 @@ internal fun AboutYouScreen(
             }
           },
         )
-      } else if (searchOpen || searchQuery.trim().isNotEmpty()) {
+      } else if (searchActive) {
         LazyColumn(
           Modifier.fillMaxSize(),
-          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = 32.dp),
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = listBottomPadding),
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           if (searchQuery.trim().isEmpty()) {
@@ -578,8 +581,10 @@ internal fun AboutYouScreen(
                       modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                          closeSearch()
-                          if (hit.docId == "profile") showSection("about") else openedDocId = hit.docId
+                          if (hit.docId == "profile") showSection("about") else {
+                            closeSearch()
+                            openedDocId = hit.docId
+                          }
                         }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                       verticalAlignment = Alignment.CenterVertically,
@@ -1058,7 +1063,29 @@ internal fun AboutYouScreen(
           },
           modifier = Modifier
             .align(Alignment.BottomCenter)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(
+              start = 16.dp,
+              end = 16.dp,
+              bottom = if (activeDocId == null) BOTTOM_SEARCH_CLEARANCE else 14.dp,
+            ),
+        )
+      }
+
+      if (activeDocId == null) {
+        PageBottomSearchBar(
+          label = stringResource(R.string.memory_search_placeholder),
+          expanded = searchOpen,
+          query = searchQuery,
+          onOpen = { searchOpen = true },
+          onChange = { searchQuery = it.take(100) },
+          onCollapse = ::collapseSearch,
+          onClose = ::closeSearch,
+          maxLength = 100,
+          openTag = "about-you-search-toggle",
+          inputTag = "about-you-search",
+          clearTag = "about-you-search-clear",
+          closeTag = "about-you-search-close",
+          modifier = Modifier.align(Alignment.BottomCenter),
         )
       }
     }
@@ -1402,89 +1429,6 @@ internal fun AboutYouScreen(
       destructive = true,
       confirmEnabled = repository != null,
     )
-  }
-}
-
-@Composable
-private fun AboutYouTopSearchHeader(
-  query: String,
-  onQueryChange: (String) -> Unit,
-  onClose: () -> Unit,
-) {
-  val focusRequester = remember { FocusRequester() }
-  LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 8.dp)
-      .heightIn(min = XopcDesignTokens.ButtonHeightMd),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    XopcHeaderIconButton(
-      onClick = onClose,
-      modifier = Modifier.testTag("about-you-back"),
-    ) {
-      ActionIcon(R.drawable.action_back, size = XopcDesignTokens.IconHeader, contentDescription = stringResource(R.string.progress_back))
-    }
-    Surface(
-      shape = CircleShape,
-      color = floatingPillSurfaceColor(MaterialTheme.colorScheme),
-      modifier = Modifier.weight(1f).heightIn(min = XopcDesignTokens.ButtonHeightMd),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        ActionIcon(R.drawable.action_search, size = 17.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        BasicTextField(
-          value = query,
-          onValueChange = onQueryChange,
-          singleLine = true,
-          textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-          cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-          modifier = Modifier
-            .weight(1f)
-            .focusRequester(focusRequester)
-            .testTag("about-you-search"),
-          decorationBox = { inner ->
-            Box(contentAlignment = Alignment.CenterStart) {
-              if (query.isEmpty()) {
-                Text(
-                  stringResource(R.string.memory_search_placeholder),
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-              inner()
-            }
-          },
-        )
-        if (query.isNotEmpty()) {
-          Box(
-            modifier = Modifier
-              .size(28.dp)
-              .clip(CircleShape)
-              .background(MaterialTheme.colorScheme.surfaceContainer)
-              .clickable { onQueryChange("") }
-              .testTag("about-you-search-clear"),
-            contentAlignment = Alignment.Center,
-          ) {
-            ActionIcon(R.drawable.action_close, size = 14.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-          }
-        }
-      }
-    }
-    XopcHeaderIconButton(
-      onClick = onClose,
-      modifier = Modifier.testTag("about-you-search-toggle-close"),
-    ) {
-      ActionIcon(R.drawable.action_close, size = XopcDesignTokens.IconHeader, contentDescription = stringResource(R.string.assistant_close))
-    }
   }
 }
 

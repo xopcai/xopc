@@ -3323,9 +3323,9 @@ final class MobileLayoutParityUITests: XCTestCase {
         notesClose.tap()
         XCTAssertTrue(app.descendants(matching: .any)["note-row-note-1"].firstMatch.waitForExistence(timeout: 8))
 
-        let open = app.buttons["dock-search-open"]
-        let input = app.textFields["dock-search-input"]
-        let close = app.buttons["dock-search-close"]
+        let open = app.buttons["space-open-search"]
+        let input = app.textFields["space-search"]
+        let close = app.buttons["space-open-search-close"]
         app.buttons["bottom-tab-library"].tap()
         XCTAssertTrue(open.waitForExistence(timeout: 5))
         XCTAssertEqual(open.label, "搜索资料")

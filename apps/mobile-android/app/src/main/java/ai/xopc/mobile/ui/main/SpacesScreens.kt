@@ -18,6 +18,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,11 +37,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -49,6 +48,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +65,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,9 +81,12 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -97,7 +101,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun SpaceContainerScreen(
@@ -109,6 +112,7 @@ internal fun SpaceContainerScreen(
   onOpenSidebar: (() -> Unit)?,
   onBack: (() -> Unit)?,
   onOpenHub: () -> Unit,
+  insets: PaddingValues = PaddingValues(),
   isPinnedToBottomBar: Boolean = false,
   onToggleBottomPin: (() -> Unit)? = null,
   onEditBottomTabs: (() -> Unit)? = null,
@@ -249,7 +253,7 @@ internal fun SpaceContainerScreen(
     modifier = modifier
       .fillMaxSize()
       .background(scheme.background)
-      .statusBarsPadding(),
+      .padding(insets),
   ) {
     Column(Modifier.fillMaxSize()) {
       Row(
@@ -629,13 +633,32 @@ internal fun SpacesHubScreen(
   onCreateViaChat: (String) -> Unit,
   onApplyLayout: suspend (SpacesLayout) -> Unit,
   onOpenTabEditor: (BottomTabEditorRequest) -> Unit,
+  insets: PaddingValues = PaddingValues(),
 ) {
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
+  val focusManager = LocalFocusManager.current
+  val keyboard = LocalSoftwareKeyboardController.current
   val scope = rememberCoroutineScope()
   val haptics = LocalHapticFeedback.current
   val accountScope = remember(profile.gatewayId, profile.deviceId) { "${profile.gatewayId}_${profile.deviceId}" }
   var busy by remember { mutableStateOf(false) }
+  var searchOpen by rememberSaveable(profile.gatewayId) { mutableStateOf(false) }
+  var searchQuery by rememberSaveable(profile.gatewayId) { mutableStateOf("") }
+  val cleanQuery = searchQuery.trim()
+  val hasSearchQuery = cleanQuery.isNotEmpty()
+  fun collapseSearch() {
+    focusManager.clearFocus(force = true)
+    keyboard?.hide()
+    if (searchQuery.isBlank()) searchQuery = ""
+    searchOpen = false
+  }
+  fun closeSearch() {
+    focusManager.clearFocus(force = true)
+    keyboard?.hide()
+    searchQuery = ""
+    searchOpen = false
+  }
   var showRemixImport by remember { mutableStateOf(false) }
   var remixInitialUrl by remember { mutableStateOf("") }
   val pendingRemixUrl by ai.xopc.mobile.XopcSpaceRemixInbox.url.collectAsStateWithLifecycle()
@@ -762,40 +785,65 @@ internal fun SpacesHubScreen(
     val verified = storeApps.filter { it.verified }
     (if (verified.isNotEmpty()) verified else storeApps).take(3)
   }
-  val filteredStoreApps = remember(storeApps, selectedCategory) {
-    if (selectedCategory == "all") storeApps else storeApps.filter { it.category == selectedCategory || selectedCategory in it.categories }
+  val filteredSpaces = remember(spaces, cleanQuery) {
+    if (cleanQuery.isEmpty()) spaces
+    else spaces.filter { space ->
+      listOfNotNull(space.name, space.description, space.idea, space.extensionId)
+        .any { it.contains(cleanQuery, ignoreCase = true) }
+    }
   }
-  val spaceRows = remember(spaces) { spaces.chunked(2) }
+  val filteredStoreApps = remember(storeApps, selectedCategory, cleanQuery) {
+    storeApps.filter { app ->
+      val matchesCat = cleanQuery.isNotEmpty() || selectedCategory == "all" || app.category == selectedCategory || selectedCategory in app.categories
+      val matchesQuery = cleanQuery.isEmpty() || listOfNotNull(app.displayName, app.name, app.description, app.category)
+        .any { it.contains(cleanQuery, ignoreCase = true) }
+      matchesCat && matchesQuery
+    }
+  }
+  val spaceRows = remember(filteredSpaces) { filteredSpaces.chunked(2) }
 
-  Box(
+  BackHandler(enabled = draggedSpace == null && (searchOpen || hasSearchQuery)) {
+    closeSearch()
+  }
+
+  XopcFloatingHeaderScaffold(
     modifier = Modifier
       .fillMaxSize()
       .background(scheme.background)
-      .statusBarsPadding()
+      .padding(insets)
       .onGloballyPositioned { rootWindowOrigin = it.positionInWindow() },
-  ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        XopcHeaderIconButton(onClick = onBack) {
-          Icon(painterResource(R.drawable.action_back), "返回", Modifier.size(20.dp), tint = scheme.onSurface)
+    header = {
+      Column(Modifier.fillMaxWidth()) {
+        XopcPageHeader(
+          backTag = "spaces-hub-back",
+          onBack = { if (searchOpen || hasSearchQuery) closeSearch() else onBack() },
+          title = stringResource(R.string.more_app_workshop),
+        )
+        if (!searchOpen && hasSearchQuery) {
+          Box(Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 4.dp)) {
+            ActiveSearchChip(
+              query = cleanQuery,
+              onEdit = { searchOpen = true },
+              onClear = ::closeSearch,
+              chipTag = "spaces-hub-active-search-chip",
+              clearTag = "spaces-hub-active-search-clear",
+            )
+          }
         }
-        Text("我的应用", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 8.dp))
-        XopcHeaderIconButton(
-          onClick = { showRemixImport = true },
-          modifier = Modifier.testTag("spaces-hub-remix-import"),
-        ) {
-          Icon(painterResource(R.drawable.action_link), "链接 Remix", Modifier.size(20.dp), tint = scheme.onSurface)
-        }
-        Button(onClick = { onCreateViaChat(createAppChatPrompt) }) { Text("新建") }
       }
-
+    },
+  ) { headerTopPadding ->
+    Box(Modifier.fillMaxSize()) {
+      val hasUndoBar = undoToastText != null && undoPreviousLayout != null
       LazyColumn(
-        modifier = Modifier.weight(1f),
+        modifier = Modifier.fillMaxSize(),
         userScrollEnabled = draggedSpace == null,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = if (draggedSpace != null) 140.dp else 20.dp),
+        contentPadding = PaddingValues(
+          start = 16.dp,
+          end = 16.dp,
+          top = headerTopPadding + 6.dp,
+          bottom = if (draggedSpace != null || hasUndoBar) 144.dp else 84.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
       errorText?.let { message ->
@@ -813,7 +861,7 @@ internal fun SpacesHubScreen(
         }
       }
 
-      item("creator-studio") {
+      if (!hasSearchQuery) item("creator-studio") {
         Surface(shape = RoundedCornerShape(20.dp), color = scheme.surface) {
           Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -848,11 +896,23 @@ internal fun SpacesHubScreen(
         }
       }
 
-      if (spaces.isNotEmpty()) {
+      if (hasSearchQuery && filteredSpaces.isEmpty() && filteredStoreApps.isEmpty()) {
+        item("search-empty") {
+          XopcEmptyState(
+            message = stringResource(R.string.dock_search_no_results),
+            icon = R.drawable.action_search,
+            actionLabel = stringResource(R.string.conversations_clear),
+            onAction = ::closeSearch,
+            modifier = Modifier.padding(top = 24.dp).testTag("spaces-hub-search-empty"),
+          )
+        }
+      }
+
+      if (filteredSpaces.isNotEmpty()) {
         item("my-apps-header") {
           Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-              Text("我的应用 (${spaces.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+              Text("我的应用 (${filteredSpaces.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
               Surface(
                 shape = CircleShape,
                 color = scheme.primaryContainer,
@@ -992,8 +1052,8 @@ internal fun SpacesHubScreen(
         }
       }
 
-      if (storeApps.isNotEmpty()) {
-        if (featuredStoreApps.isNotEmpty()) {
+      if (storeApps.isNotEmpty() && (!hasSearchQuery || filteredStoreApps.isNotEmpty())) {
+        if (!hasSearchQuery && featuredStoreApps.isNotEmpty()) {
           item("spotlight-header") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
               Text("精选推荐", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -1063,7 +1123,7 @@ internal fun SpacesHubScreen(
               Text("探索全部", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
               Text("一键获取 · 离线可用", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
             }
-            if (categories.size > 1) {
+            if (!hasSearchQuery && categories.size > 1) {
               LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(categories, key = { it }) { cat ->
                   val active = selectedCategory == cat
@@ -1085,7 +1145,7 @@ internal fun SpacesHubScreen(
           }
         }
 
-        itemsIndexed(filteredStoreApps, key = { idx, item -> "store:${item.name}:$selectedCategory#$idx" }) { _, item ->
+        itemsIndexed(filteredStoreApps, key = { idx, item -> "store:${item.name}:${if (hasSearchQuery) "search" else selectedCategory}#$idx" }) { _, item ->
           Surface(
             shape = RoundedCornerShape(18.dp),
             color = scheme.surface,
@@ -1168,7 +1228,6 @@ internal fun SpacesHubScreen(
         }
       }
     }
-    }
 
     val activeDragged = draggedSpace
     if (activeDragged != null) {
@@ -1193,31 +1252,93 @@ internal fun SpacesHubScreen(
         space = activeDragged,
         modifier = Modifier.offset { IntOffset(localX, localY) },
       )
-    } else if (undoToastText != null && undoPreviousLayout != null) {
-      val currentUndoText = undoToastText ?: ""
-      Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = scheme.surfaceContainerHigh,
-        modifier = Modifier
-          .align(Alignment.BottomCenter)
-          .fillMaxWidth()
-          .navigationBarsPadding()
-          .padding(horizontal = 16.dp, vertical = 14.dp),
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
+    } else {
+      if (undoToastText != null && undoPreviousLayout != null) {
+        val currentUndoText = undoToastText ?: ""
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = scheme.surfaceContainerHigh,
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = BOTTOM_SEARCH_CLEARANCE),
         ) {
-          Text(currentUndoText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-          TextButton(onClick = {
-            val prev = undoPreviousLayout ?: return@TextButton
-            undoDismissJob?.cancel()
-            undoToastText = null
-            undoPreviousLayout = null
-            applyWithToast(prev, null)
-          }) { Text("撤销") }
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(currentUndoText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = {
+              val prev = undoPreviousLayout ?: return@TextButton
+              undoDismissJob?.cancel()
+              undoToastText = null
+              undoPreviousLayout = null
+              applyWithToast(prev, null)
+            }) { Text("撤销") }
+          }
         }
       }
+      BottomActionSearchBar(
+        label = stringResource(R.string.spaces_search),
+        expanded = searchOpen,
+        query = searchQuery,
+        onOpen = { searchOpen = true },
+        onChange = { searchQuery = it },
+        onSubmit = ::collapseSearch,
+        onCollapse = ::collapseSearch,
+        onClose = ::closeSearch,
+        searchButtonTag = "spaces-hub-open-search",
+        inputTag = "spaces-hub-search",
+        clearTag = "spaces-hub-search-clear",
+        closeButtonTag = "spaces-hub-open-search-close",
+        modifier = Modifier.align(Alignment.BottomCenter),
+      ) {
+        Surface(
+          modifier = Modifier
+            .height(ROOT_DOCK_CONTROL_HEIGHT)
+            .testTag("spaces-hub-actions"),
+          shape = CircleShape,
+          color = floatingPillSurfaceColor(scheme),
+        ) {
+          Row(
+            Modifier.padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            TextButton(
+              onClick = {
+                collapseSearch()
+                showRemixImport = true
+              },
+              modifier = Modifier
+                .height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp)
+                .testTag("spaces-hub-remix-import"),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+              colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSurface),
+            ) {
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                ActionIcon(R.drawable.action_link, size = 17.dp)
+                Text(
+                  stringResource(R.string.spaces_import_short),
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+            DockCreateButton(
+              label = stringResource(R.string.automation_new_short),
+              tag = "spaces-hub-create",
+            ) {
+              collapseSearch()
+              onCreateViaChat(createAppChatPrompt)
+            }
+          }
+        }
+      }
+    }
     }
   }
 

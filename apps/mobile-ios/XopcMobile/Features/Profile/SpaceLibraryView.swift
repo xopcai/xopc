@@ -93,8 +93,9 @@ struct SpaceLibraryView: View {
     let onUseInChat: (MessageAttachment, LibraryOrigin?) async throws -> Void
     var onOpenSidebar: (() -> Void)?
     var retapToken = 0
-    var dockSearchQuery: String?
-    var dockSearchClearance: CGFloat = 0
+    var tabBarClearance: CGFloat = 0
+    var searchDismissToken = 0
+    var onSearchOpenChange: ((Bool) -> Void)?
     @Environment(\.locale) private var locale
     @Environment(\.mobileTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -117,7 +118,7 @@ struct SpaceLibraryView: View {
     }
 
     private var effectiveQuery: String {
-        String((dockSearchQuery ?? query).prefix(160)).trimmingCharacters(in: .whitespacesAndNewlines)
+        String(query.prefix(160)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var filters: [String] {
@@ -164,19 +165,30 @@ struct SpaceLibraryView: View {
                         }
                         .padding(.horizontal, MobileDesignTokens.pagePaddingX)
                         .padding(.vertical, 8)
+                        .zIndex(1)
                     }
-                    if onOpenSidebar == nil {
-                        PageBottomSearchBar(
-                            verbatim: label("搜索资料", "Search files"),
-                            expanded: $searchOpen,
-                            query: $query,
-                            openID: "space-open-search",
-                            inputID: "space-search",
-                            clearID: "space-search-clear",
-                            closeID: "space-open-search-close"
-                        )
-                    }
+                    PageBottomSearchBar(
+                        verbatim: label("搜索资料", "Search files"),
+                        expanded: $searchOpen,
+                        query: $query,
+                        hasTabBarBelow: onOpenSidebar != nil,
+                        tabBarClearance: tabBarClearance,
+                        openID: "space-open-search",
+                        inputID: "space-search",
+                        clearID: "space-search-clear",
+                        closeID: "space-open-search-close"
+                    )
                 }
+            }
+            .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
+            .onChange(of: searchDismissToken) { _, _ in searchOpen = false }
+            .onChange(of: ComposerDraftStore.accountScope(configuration)) { _, _ in
+                query = ""
+                searchOpen = false
+            }
+            .onDisappear {
+                searchOpen = false
+                onSearchOpenChange?(false)
             }
             .mobilePageTitle(Text(verbatim: label("资料库", "Library"))) {
                 MobilePageTitleMenu(options: scopeOptions, selected: scope, identifier: "space-scope-menu") { next in
@@ -194,21 +206,15 @@ struct SpaceLibraryView: View {
                             .accessibilityIdentifier("chat-header-sidebar")
                     }
                     .mobileTransparentToolbarItem()
-                    ToolbarItem(placement: .topBarTrailing) {
-                        fileTypeMenu
-                    }
-                    .mobileTransparentToolbarItem()
-                } else {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        fileTypeMenu
-                    }
-                    .mobileTransparentToolbarItem()
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    fileTypeMenu
+                }
+                .mobileTransparentToolbarItem()
             }
             .onChange(of: scope) {
-                if onOpenSidebar != nil {
-                    query = ""
-                }
+                query = ""
+                searchOpen = false
                 undo = nil
             }
             .task(id: filters + [String(refresh), ComposerDraftStore.accountScope(configuration)]) {
@@ -255,6 +261,7 @@ struct SpaceLibraryView: View {
                     }
                     ForEach(items) { item in
                         Button {
+                            searchOpen = false
                             selectedItem = item
                         } label: {
                             row(item)
@@ -275,7 +282,7 @@ struct SpaceLibraryView: View {
             .listStyle(.plain)
             .environment(\.defaultMinListRowHeight, 0)
             .scrollContentBackground(.hidden)
-            .contentMargins(.bottom, 24 + dockSearchClearance, for: .scrollContent)
+            .contentMargins(.bottom, 24, for: .scrollContent)
             .refreshable { await load(filters) }
             .onChange(of: scope) {
                 scroller.scrollTo("library-list-top", anchor: .top)

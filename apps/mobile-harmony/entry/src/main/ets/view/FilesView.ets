@@ -1,3 +1,4 @@
+import { ROOT_DOCK_CONTROL_HEIGHT_VP } from '../common/composerLayout';
 import { XOPC_PAGE_PADDING_X } from '../common/designTokens';
 import { xopcConfirmDialog, xopcContextMenuOptions, xopcSheetOptions } from '../common/dialogActions';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
@@ -11,7 +12,10 @@ import { XopcChatMediaView } from './ChatMediaView';
 import {
   XOPC_BOTTOM_SEARCH_CLEARANCE_VP,
   XOPC_PAGE_HEADER_HEIGHT_VP,
+  XopcActiveSearchChip,
+  XopcBottomActionSearchBar,
   XopcBrandLoading,
+  XopcDockCreateButton,
   XopcEmptyHint,
   XopcErrorState,
   XopcHubRow,
@@ -33,6 +37,7 @@ export struct XopcFilesView {
   @Local searchOpen: boolean = false;
   @Local shareResult?: XopcShareResult;
   @Local shareOpen: boolean = false;
+  private lastLoadedQuery: string = '';
 
   aboutToAppear(): void { void this.openInitial(); }
   private async openInitial(): Promise<void> {
@@ -45,10 +50,34 @@ export struct XopcFilesView {
   }
   aboutToDisappear(): void { this.model.dispose(); }
 
-  private collapseSearch(): void {
+  private collapseSearch(syncQuery: boolean = true): void {
     this.getUIContext().getFocusController().clearFocus();
-    if (!this.search.trim()) this.search = '';
+    const trimmed = this.search.trim();
+    if (!trimmed) {
+      this.search = '';
+      if (syncQuery && this.lastLoadedQuery) {
+        this.lastLoadedQuery = '';
+        this.model.clearSearch();
+      }
+    } else if (syncQuery && trimmed !== this.lastLoadedQuery) {
+      this.lastLoadedQuery = trimmed;
+      void this.model.load(this.search);
+    }
     this.searchOpen = false;
+  }
+
+  private submitSearch(): void {
+    const trimmed = this.search.trim();
+    if (!trimmed) {
+      this.search = '';
+      if (this.lastLoadedQuery) {
+        this.lastLoadedQuery = '';
+        this.model.clearSearch();
+      }
+      return;
+    }
+    this.lastLoadedQuery = trimmed;
+    void this.model.load(this.search);
   }
 
   private closeSearch(): void {
@@ -56,6 +85,7 @@ export struct XopcFilesView {
     this.getUIContext().getFocusController().clearFocus();
     this.searchOpen = false;
     this.search = '';
+    this.lastLoadedQuery = '';
   }
 
   private async goBack(): Promise<void> {
@@ -150,6 +180,18 @@ export struct XopcFilesView {
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 10 })
 
+      if (this.model.space?.writable && !this.searchOpen && this.search.trim().length > 0) {
+        Row() {
+          XopcActiveSearchChip({
+            query: this.search.trim(),
+            chipId: 'files-active-search-chip',
+            clearId: 'files-active-search-clear',
+            onEdit: (): void => { this.searchOpen = true; },
+            onClear: (): void => { this.closeSearch(); },
+          })
+        }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
+      }
+
       Refresh({ refreshing: this.model.busy && (this.model.items.length > 0 || this.model.spaces.length > 0) }) {
         List({ space: 0 }) {
           if (!this.model.busy && this.model.error && !this.model.items.length && !this.model.spaces.length) {
@@ -163,7 +205,11 @@ export struct XopcFilesView {
               ListItem() {
                 XopcHubRow({ heading: space.title, symbol: $r('sys.symbol.folder'),
                   compact: true,
-                  onOpen: (): void => { void this.model.choose(space); } })
+                  onOpen: (): void => {
+                    if (this.searchOpen) this.collapseSearch(false);
+                    this.lastLoadedQuery = '';
+                    void this.model.choose(space);
+                  } })
               }
             }, (space: XopcFileSpace): string => space.id)
           }
@@ -172,7 +218,14 @@ export struct XopcFilesView {
               XopcHubRow({ heading: file.name, summary: this.fileSummary(file),
                 compact: true,
                 symbol: file.kind === 'directory' ? $r('sys.symbol.folder') : $r('sys.symbol.doc'),
-                onOpen: (): void => { void this.model.open(file); } })
+                onOpen: (): void => {
+                  if (this.searchOpen) this.collapseSearch(false);
+                  if (file.kind === 'directory') {
+                    this.search = '';
+                    this.lastLoadedQuery = '';
+                  }
+                  void this.model.open(file);
+                } })
             }.bindContextMenu(this.hasContextActions(file) ? this.fileContextMenu(file) : undefined, ResponseType.LongPress, xopcContextMenuOptions())
           }, (file: XopcFile): string => file.id)
           if (!this.model.busy && !this.model.error && !this.model.items.length && (!!this.model.space || !!this.search.trim() || !this.model.spaces.length)) {
@@ -191,6 +244,22 @@ export struct XopcFilesView {
       }.layoutWeight(1).width('100%').pullToRefresh(!this.model.busy)
         .onRefreshing((): void => { void this.model.load(this.search); })
     }.layoutWeight(1).width('100%')
+  }
+
+  @Builder
+  private uploadDockAction() {
+    Row() {
+      XopcDockCreateButton({
+        label: $r('app.string.upload'),
+        accessibleLabel: $r('app.string.upload'),
+        available: !this.model.busy,
+        onCreate: (): void => {
+          const context = this.getUIContext().getHostContext();
+          if (context) void this.model.upload(context);
+        },
+      }).id('files-upload')
+    }.height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(4)
+      .borderRadius(ROOT_DOCK_CONTROL_HEIGHT_VP / 2).backgroundColor(this.colors.panel)
   }
 
   build() {
@@ -220,33 +289,43 @@ export struct XopcFilesView {
           showStaticTitle: true,
           backVisible: true,
           backId: 'files-back',
-          backEnabled: this.searchOpen || !this.model.busy,
+          backEnabled: this.searchOpen || this.search.trim().length > 0 || !this.model.busy,
           onBack: (): void => { void this.goBack(); },
-          actionLabel: this.model.space?.writable && !this.model.selected ? $r('app.string.upload') : '',
-          actionIcon: $r('sys.symbol.plus'),
-          actionTone: 'accent',
-          actionEnabled: !this.model.busy,
-          onAction: (): void => {
-            const context = this.getUIContext().getHostContext();
-            if (context) void this.model.upload(context);
-          },
         })
-        if (!this.model.selected) {
+        if (!this.model.selected && !(this.initialId && (this.model.busy || !!this.model.error))) {
           Column() {
-            XopcPageBottomSearchBar({
-              searchLabel: $r('app.string.search'),
-              expanded: this.searchOpen,
-              query: this.search,
-              openId: 'files-open-search',
-              inputId: 'files-search',
-              clearId: 'files-search-clear',
-              closeId: 'files-open-search-close',
-              onOpen: (): void => { this.searchOpen = true; },
-              onChange: (query: string): void => { this.search = query; },
-              onSubmit: (): void => { void this.model.load(this.search); },
-              onCollapse: (): void => { this.collapseSearch(); },
-              onClose: (): void => { this.closeSearch(); },
-            })
+            if (this.model.space?.writable) {
+              XopcBottomActionSearchBar({
+                searchLabel: $r('app.string.search'),
+                expanded: this.searchOpen,
+                query: this.search,
+                searchButtonId: 'files-open-search',
+                inputId: 'files-search',
+                clearId: 'files-search-clear',
+                closeButtonId: 'files-open-search-close',
+                onOpen: (): void => { this.searchOpen = true; },
+                onChange: (query: string): void => { this.search = query; },
+                onSubmit: (): void => { this.submitSearch(); },
+                onCollapse: (): void => { this.collapseSearch(); },
+                onClose: (): void => { this.closeSearch(); },
+                actions: (): void => { this.uploadDockAction(); },
+              })
+            } else {
+              XopcPageBottomSearchBar({
+                searchLabel: $r('app.string.search'),
+                expanded: this.searchOpen,
+                query: this.search,
+                openId: 'files-open-search',
+                inputId: 'files-search',
+                clearId: 'files-search-clear',
+                closeId: 'files-open-search-close',
+                onOpen: (): void => { this.searchOpen = true; },
+                onChange: (query: string): void => { this.search = query; },
+                onSubmit: (): void => { this.submitSearch(); },
+                onCollapse: (): void => { this.collapseSearch(); },
+                onClose: (): void => { this.closeSearch(); },
+              })
+            }
           }.width('100%').position({ x: 0, y: '100%' }).markAnchor({ x: 0, y: '100%' }).hitTestBehavior(HitTestMode.None)
         }
       }.height('100%').width('100%').backgroundColor(this.colors.surface)

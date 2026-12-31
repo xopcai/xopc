@@ -1855,4 +1855,6 @@
   <string name="connect_apps_add_apps">添加应用</string>
   <string name="connect_apps_create">新建连接器</string>
   <string name="connect_apps_view_all">查看全部</string>
+  <string name="spaces_search">搜索应用</string>
+  <string name="spaces_import_short">导入</string>
 </resources>

@@ -3,6 +3,7 @@ import { util } from '@kit.ArkTS';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { XOPC_PAGE_PADDING_X } from '../common/designTokens';
 import { xopcConfirmDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
+import { XOPC_MOTION_STANDARD_MS, xopcStandardCurve, xopcWithMotion } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { chatMediaSource } from '../common/chatMediaSource';
 import { MAX_ATTACHMENT_BYTES } from '../common/attachments';
@@ -15,11 +16,13 @@ import { appSettings } from '../service/settings';
 import { readChatMedia } from '../service/chatMedia';
 import { downloadGatewayMediaFile, removeGeneratedMediaFile } from '../service/generatedMediaFile';
 import { gatewaySession } from '../service/gatewaySession';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { activeListScope, XopcListSnapshots } from '../service/listSnapshots';
 import { XopcChatMediaView } from './ChatMediaView';
 import {
   XOPC_BOTTOM_SEARCH_CLEARANCE_VP,
   XOPC_PAGE_HEADER_HEIGHT_VP,
+  xopcBottomDockInset,
   XopcEmptyHint,
   XopcErrorState,
   XopcInlineBanner,
@@ -93,16 +96,18 @@ export struct XopcSpaceLibraryView {
   @Param rootTab: boolean = false;
   @Param activePage: boolean = true;
   @Param bottomChromeInset: number = 0;
-  @Param dockSearchQuery: string | undefined = undefined;
   @Param scrollTopRevision: number = 0;
+  @Param searchDismissToken: number = 0;
   @Event onExit: () => void = (): void => {};
   @Event onOpenSidebar: () => void = (): void => {};
+  @Event onSearchOpenChange: (open: boolean) => void = (_open: boolean): void => {};
   @Event onDetailOpenChange: (open: boolean) => void = (_open: boolean): void => {};
   @Event onBackHandler: (handler?: () => boolean) => void = (_handler?: () => boolean): void => {};
   @Event onOpenSource: (source: XopcLibraryOrigin) => void = (_source: XopcLibraryOrigin): void => {};
   @Event onUseInChat: (file: XopcChatAttachment, source?: XopcLibraryOrigin) => Promise<void> =
     (_file: XopcChatAttachment, _source?: XopcLibraryOrigin): Promise<void> => Promise.resolve();
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
   @Local scope: string = 'all';
   @Local items: XopcLibraryItem[] = [];
   @Local cursor: string = '';
@@ -145,9 +150,25 @@ export struct XopcSpaceLibraryView {
     if (this.initialId) void this.open(this.initialId);
   }
 
+  @Monitor('searchDismissToken')
+  onSearchDismissTokenChange(): void {
+    if (this.searchDismissToken > 0 && this.searchOpen) {
+      this.getUIContext().getFocusController().clearFocus();
+      this.searchOpen = false;
+      this.onSearchOpenChange(false);
+    }
+  }
+
   @Monitor('activePage')
   onActivePageChange(): void {
-    if (!this.activePage) return;
+    if (!this.activePage) {
+      if (this.searchOpen) {
+        this.getUIContext().getFocusController().clearFocus();
+        this.searchOpen = false;
+        this.onSearchOpenChange(false);
+      }
+      return;
+    }
     if (!this.initialized) {
       this.initialized = true;
       void this.load();
@@ -165,6 +186,7 @@ export struct XopcSpaceLibraryView {
   }
 
   aboutToDisappear(): void {
+    if (this.searchOpen) this.onSearchOpenChange(false);
     this.onBackHandler();
     ++this.listRequest;
     ++this.detailRequest;
@@ -229,11 +251,16 @@ export struct XopcSpaceLibraryView {
     finally { if (seq === this.listRequest) this.listLoading = false; }
   }
 
-  @Monitor('dockSearchQuery')
-  onDockSearchChanged(): void {
-    if (this.dockSearchQuery === undefined || this.query === this.dockSearchQuery) return;
-    this.query = this.dockSearchQuery;
-    this.setFilters();
+  private setSearchOpen(open: boolean): void {
+    if (this.searchOpen === open) return;
+    xopcWithMotion(this.getUIContext(), XOPC_MOTION_STANDARD_MS, xopcStandardCurve(), (): void => {
+      this.searchOpen = open;
+      this.onSearchOpenChange(open);
+    }, undefined, this.layout.reduceMotion);
+  }
+
+  private bottomSearchBarInset(): number {
+    return xopcBottomDockInset(this.rootTab, this.searchOpen, this.bottomChromeInset);
   }
 
   private setFilters(reset: boolean = true): void {
@@ -252,9 +279,10 @@ export struct XopcSpaceLibraryView {
 
   private selectScope(scope: string): void {
     if (!LIBRARY_SCOPES.includes(scope) || scope === this.scope || this.busy || this.detailOpen) return;
-    if (this.rootTab) {
+    if (this.searchOpen || this.query) {
       this.getUIContext().getFocusController().clearFocus();
       this.query = '';
+      this.setSearchOpen(false);
     }
     this.scope = scope;
     appSettings.rememberPageSelection('library-scope', scope);
@@ -265,6 +293,9 @@ export struct XopcSpaceLibraryView {
   }
 
   private async open(id: string, preview?: XopcLibraryItem): Promise<void> {
+    if (this.searchOpen) {
+      this.collapseSearch();
+    }
     const seq = ++this.detailRequest;
     this.selected = preview;
     this.detailLoaded = false;
@@ -284,12 +315,12 @@ export struct XopcSpaceLibraryView {
   private collapseSearch(): void {
     this.getUIContext().getFocusController().clearFocus();
     if (!this.query.trim()) this.query = '';
-    this.searchOpen = false;
+    this.setSearchOpen(false);
   }
 
   private closeSearch(): void {
     this.getUIContext().getFocusController().clearFocus();
-    this.searchOpen = false;
+    this.setSearchOpen(false);
     if (this.query) {
       this.query = '';
       this.setFilters();
@@ -299,7 +330,7 @@ export struct XopcSpaceLibraryView {
   private back(): void {
     if (this.busy) return;
     if (this.detailOpen) this.detailOpen = false;
-    else if (!this.rootTab && (this.searchOpen || this.query.trim().length > 0)) this.closeSearch();
+    else if (this.searchOpen || this.query.trim().length > 0) this.closeSearch();
     else this.onExit();
   }
 
@@ -466,15 +497,6 @@ export struct XopcSpaceLibraryView {
         this.setFilters();
       },
     }).id('space-library-header')
-    if (this.rootTab && this.dockSearchQuery === undefined) {
-      Column() {
-        TextInput({ text: this.query, placeholder: this.t('搜索资料', 'Search files') }).id('space-search')
-          .width('100%').height(44).maxLength(160).backgroundColor(this.colors.panel).fontColor(this.colors.foreground)
-          .borderRadius(22).onChange((value: string): void => { this.query = value; this.setFilters(); })
-      }.width('100%').constraintSize({ minHeight: 52 })
-        .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
-        .hitTestBehavior(HitTestMode.Default)
-    }
   }
 
   @Builder
@@ -653,8 +675,10 @@ export struct XopcSpaceLibraryView {
           }
         }
       }.id('space-list-' + this.scope).height('100%').width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X })
-        .contentStartOffset(XOPC_PAGE_HEADER_HEIGHT_VP + (this.rootTab && this.dockSearchQuery === undefined ? 52 : 0))
-        .contentEndOffset(this.rootTab ? this.bottomChromeInset + 24 : XOPC_BOTTOM_SEARCH_CLEARANCE_VP).cachedCount(5)
+        .contentStartOffset(XOPC_PAGE_HEADER_HEIGHT_VP)
+        .contentEndOffset((this.undo || (!this.detailOpen && !!this.error))
+          ? 12
+          : XOPC_BOTTOM_SEARCH_CLEARANCE_VP + this.bottomSearchBarInset()).cachedCount(5)
     }.layoutWeight(1).width('100%').pullToRefresh(!this.listLoading && !this.busy).onRefreshing((): void => { void this.load(); })
   }
 
@@ -675,7 +699,7 @@ export struct XopcSpaceLibraryView {
           }.width('100%').padding({
             left: XOPC_PAGE_PADDING_X,
             right: XOPC_PAGE_PADDING_X,
-            bottom: this.rootTab ? 8 + this.bottomChromeInset : XOPC_BOTTOM_SEARCH_CLEARANCE_VP,
+            bottom: (this.rootTab ? 74 : 80) + this.bottomSearchBarInset(),
           })
         } else if (!this.detailOpen && this.error) {
           Column() {
@@ -683,31 +707,31 @@ export struct XopcSpaceLibraryView {
           }.width('100%').padding({
             left: XOPC_PAGE_PADDING_X,
             right: XOPC_PAGE_PADDING_X,
-            bottom: this.rootTab ? 8 + this.bottomChromeInset : XOPC_BOTTOM_SEARCH_CLEARANCE_VP,
+            bottom: (this.rootTab ? 74 : 80) + this.bottomSearchBarInset(),
           })
         }
       }.width('100%').height('100%')
       Column() {
         this.listHeader()
       }.width('100%').hitTestBehavior(HitTestMode.None)
-      if (!this.rootTab) {
-        Column() {
-          XopcPageBottomSearchBar({
-            searchLabel: this.t('搜索资料', 'Search files'),
-            expanded: this.searchOpen,
-            query: this.query,
-            openId: 'space-open-search',
-            inputId: 'space-search',
-            clearId: 'space-search-clear',
-            closeId: 'space-open-search-close',
-            onOpen: (): void => { this.searchOpen = true; },
-            onChange: (value: string): void => { this.query = value; this.setFilters(); },
-            onSubmit: (): void => { this.getUIContext().getFocusController().clearFocus(); },
-            onCollapse: (): void => { this.collapseSearch(); },
-            onClose: (): void => { this.closeSearch(); },
-          })
-        }.width('100%').position({ x: 0, y: '100%' }).markAnchor({ x: 0, y: '100%' }).hitTestBehavior(HitTestMode.None)
-      }
+      Column() {
+        XopcPageBottomSearchBar({
+          searchLabel: this.t('搜索资料', 'Search files'),
+          expanded: this.searchOpen,
+          query: this.query,
+          hasTabBarBelow: this.rootTab,
+          bottomInset: this.bottomSearchBarInset(),
+          openId: 'space-open-search',
+          inputId: 'space-search',
+          clearId: 'space-search-clear',
+          closeId: 'space-open-search-close',
+          onOpen: (): void => { this.setSearchOpen(true); },
+          onChange: (value: string): void => { this.query = value; this.setFilters(); },
+          onSubmit: (): void => { this.getUIContext().getFocusController().clearFocus(); },
+          onCollapse: (): void => { this.collapseSearch(); },
+          onClose: (): void => { this.closeSearch(); },
+        })
+      }.width('100%').position({ x: 0, y: '100%' }).markAnchor({ x: 0, y: '100%' }).hitTestBehavior(HitTestMode.None)
     }.id('space-library').width('100%').height('100%').backgroundColor(this.colors.surface)
       .bindSheet($$this.detailOpen, this.previewSheet, xopcSheetOptions('immersive', {
         height: '95%',

@@ -16,9 +16,11 @@ import {
 } from '../model/userUnderstanding';
 import { XopcUserUnderstandingViewModel } from '../viewmodel/userUnderstandingViewModel';
 import {
+  XOPC_BOTTOM_SEARCH_CLEARANCE_VP,
   XOPC_PAGE_HEADER_HEIGHT_VP,
   XopcBrandLoading,
   XopcListSkeleton,
+  XopcPageBottomSearchBar,
   XopcPageHeader,
   XopcPageTitleOption,
   XopcSheetHeader,
@@ -119,6 +121,12 @@ export struct XopcAboutYouView {
     } finally {
       this.refreshing = false;
     }
+  }
+
+  private collapseSearch(): void {
+    if (this.searchOpen) this.getUIContext().getFocusController().clearFocus();
+    if (!this.model.query.trim()) this.model.search('');
+    this.searchOpen = false;
   }
 
   private closeSearch(): void {
@@ -370,50 +378,12 @@ export struct XopcAboutYouView {
           if (this.searchOpen || this.model.query.trim().length > 0) this.closeSearch();
           else this.onExit();
         },
-        searchId: 'about-you-search-open',
-        searchOpen: this.searchOpen,
-        searchLabel: $r('app.string.memory_search_placeholder'),
-        onSearch: (): void => {
-          if (this.searchOpen) this.closeSearch();
-          else this.searchOpen = true;
-        },
         actionIcon: xopcMoreIcon(),
         actionId: 'about-you-more',
         actionLabel: $r('app.string.memory_menu_raw'),
         actionMenuOptions: this.overflowMenuOptions(),
         onSelectActionMenu: (key: string): void => { this.handleOverflowSelect(key); },
       })
-
-      if (this.searchOpen) {
-        Row({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(16).fontColor([this.colors.secondary])
-          TextInput({ text: this.model.query, placeholder: $r('app.string.memory_search_placeholder') })
-            .id('about-you-search')
-            .layoutWeight(1)
-            .height(40)
-            .backgroundColor(Color.Transparent)
-            .fontColor(this.colors.foreground)
-            .placeholderColor(this.colors.tertiary)
-            .onChange((val: string): void => { this.model.search(val.slice(0, 100)); })
-            .onSubmit((): void => { this.getUIContext().getFocusController().clearFocus(); })
-          if (this.model.query.length > 0) {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.xmark')).fontSize(12).fontColor([this.colors.secondary])
-            }
-              .id('about-you-search-clear')
-              .width(26).height(26).padding(0)
-              .backgroundColor(this.colors.input)
-              .onClick((): void => { this.model.search(''); })
-          }
-        }
-          .width('100%')
-          .height(44)
-          .padding({ left: 14, right: 10 })
-          .borderRadius(22)
-          .backgroundColor(this.colors.panel)
-          .margin({ left: 16, right: 16 })
-          .hitTestBehavior(HitTestMode.Default)
-      }
     }.width('100%').backgroundColor(Color.Transparent).hitTestBehavior(HitTestMode.None)
   }
 
@@ -437,7 +407,7 @@ export struct XopcAboutYouView {
         }.width('100%').hitTestBehavior(HitTestMode.Default)
       }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 16 })
+        .padding({ left: 16, right: 16, bottom: this.model.openedDoc ? 16 : 80 })
         .position({ x: 0, y: '100%' })
         .markAnchor({ x: 0, y: '100%' })
         .hitTestBehavior(HitTestMode.None)
@@ -487,7 +457,7 @@ export struct XopcAboutYouView {
             }, (hit: XopcMemorySearchHit): string => hit.docId + ':' + hit.entryKey)
           }.width('100%')
         }
-      }.width('100%').padding({ left: 16, right: 16, top: XOPC_PAGE_HEADER_HEIGHT_VP + 56, bottom: 32 })
+      }.width('100%').padding({ left: 16, right: 16, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: XOPC_BOTTOM_SEARCH_CLEARANCE_VP + 16 })
     }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
       .backgroundColor(this.colors.surface)
   }
@@ -1331,7 +1301,8 @@ export struct XopcAboutYouView {
             }, (section: string): string => section)
           }.id('about-you-pager').index(this.section).loop(false).indicator(false).cachedCount(2)
             .duration(xopcPagerDuration(this.layout.reduceMotion))
-            .disableSwipe(this.entrySheetOpen || this.createDocSheetOpen || this.rawSheetOpen || this.searchOpen)
+            .disableSwipe(this.entrySheetOpen || this.createDocSheetOpen || this.rawSheetOpen
+              || this.searchOpen || this.model.query.trim().length > 0)
             .onChange((index: number): void => { this.commitSection(index); })
             .width('100%').height('100%')
 
@@ -1340,6 +1311,25 @@ export struct XopcAboutYouView {
           }
 
           this.mainHeader()
+          if (this.searchOpen || !this.layout.keyboardVisible) {
+            Column() {
+              XopcPageBottomSearchBar({
+                searchLabel: $r('app.string.memory_search_placeholder'),
+                expanded: this.searchOpen,
+                query: this.model.query,
+                maxLength: 100,
+                openId: 'about-you-search-open',
+                inputId: 'about-you-search',
+                clearId: 'about-you-search-clear',
+                closeId: 'about-you-search-close',
+                onOpen: (): void => { this.searchOpen = true; },
+                onChange: (val: string): void => { this.model.search(val.slice(0, 100)); },
+                onSubmit: (): void => { this.getUIContext().getFocusController().clearFocus(); },
+                onCollapse: (): void => { this.collapseSearch(); },
+                onClose: (): void => { this.closeSearch(); },
+              })
+            }.width('100%').position({ x: 0, y: '100%' }).markAnchor({ x: 0, y: '100%' }).hitTestBehavior(HitTestMode.None)
+          }
           this.floatingUndoBar()
         }.width('100%').height('100%')
       }

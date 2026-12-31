@@ -14,17 +14,20 @@ const zhStrings = JSON.parse(readFileSync(new URL('../entry/src/main/resources/z
 };
 
 describe('about you memory 2.0 layout', () => {
-  it('uses a 3-tab pager with floating header, top search trigger, overflow menu, and floating undo bar', () => {
+  it('uses a 3-tab pager with floating header, bottom search bar, overflow menu, and floating undo bar', () => {
     const buildStart = aboutYou.indexOf('  build()');
     const build = aboutYou.slice(buildStart);
     const pager = build.indexOf('Swiper(this.pager)');
 
     expect(aboutYou).toContain("titleMenuId: 'about-you-menu'");
-    expect(aboutYou).toContain("searchId: 'about-you-search-open'");
-    expect(aboutYou).toContain(".id('about-you-search')");
+    expect(aboutYou).not.toContain("searchId: 'about-you-search-open'");
+    expect(aboutYou).toContain("openId: 'about-you-search-open'");
+    expect(aboutYou).toContain("inputId: 'about-you-search'");
+    expect(aboutYou).toContain("clearId: 'about-you-search-clear'");
+    expect(aboutYou).toContain("closeId: 'about-you-search-close'");
     expect(aboutYou).toContain('xopcMoreIcon()');
     expect(aboutYou).toContain('XopcUndoBar(');
-    expect(aboutYou).not.toContain('XopcPageBottomSearchBar(');
+    expect(aboutYou).toContain('XopcPageBottomSearchBar(');
     expect(build).toContain('Stack({ alignContent: Alignment.Top })');
     expect(build.indexOf('this.mainHeader()')).toBeGreaterThan(-1);
     expect(pager).toBeGreaterThan(-1);

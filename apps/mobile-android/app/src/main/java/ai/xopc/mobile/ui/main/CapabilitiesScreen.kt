@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -283,7 +282,7 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
   }
 
   XopcFloatingHeaderScaffold(
-    modifier = Modifier.fillMaxSize().background(colors.background).padding(insets).imePadding(),
+    modifier = Modifier.fillMaxSize().background(colors.background).padding(insets),
     header = {
       XopcPageHeader(
         backTag = "capability-back",
@@ -292,23 +291,7 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
           else onExit()
         },
         title = stringResource(category.title),
-      ) {
-        if (agents || connections) {
-          val label = stringResource(when {
-            agents -> R.string.capability_create_agent
-            else -> R.string.capability_add_mcp
-          })
-          val prompt = stringResource(R.string.capability_agent_setup_prompt)
-          XopcHeaderIconButton(onClick = {
-            focus.clearFocus()
-            keyboard?.hide()
-            if (connections) detail = CapabilityItem("mcp:setup", label, group = "available")
-            else onSetupChat(prompt, agents)
-          }, accent = true, modifier = Modifier.testTag(if (connections) "capability-add-mcp" else "capability-chat-setup-${category.key}")) {
-            ActionIcon(R.drawable.action_add, color = colors.primary, contentDescription = label)
-          }
-        }
-      }
+      )
     },
   ) { headerTopPadding ->
     Box(Modifier.fillMaxSize()) {
@@ -361,10 +344,19 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
               start = XopcDesignTokens.PagePaddingX,
               end = XopcDesignTokens.PagePaddingX,
               top = headerTopPadding + 4.dp,
-              bottom = BOTTOM_SEARCH_CLEARANCE,
+              bottom = if (connections || agents) 84.dp else BOTTOM_SEARCH_CLEARANCE,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
+            if ((connections || agents) && !searchOpen && search.isNotEmpty()) item("capability-active-search") {
+              ActiveSearchChip(
+                query = search,
+                onEdit = { searchOpen = true },
+                onClear = ::closeSearch,
+                chipTag = "capability-active-search-chip",
+                clearTag = "capability-active-search-clear",
+              )
+            }
             if (pending && catalog == null) item { CapabilityListSkeleton() }
             if (failed || catalog?.incomplete == true) item {
               XopcInlineBanner(
@@ -422,20 +414,56 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
             }
           }
         }
-        PageBottomSearchBar(
-          label = stringResource(R.string.capability_search, stringResource(category.title)),
-          expanded = searchOpen,
-          query = query,
-          onOpen = { searchOpen = true },
-          onChange = ::updateQuery,
-          onCollapse = ::collapseSearch,
-          onClose = ::closeSearch,
-          openTag = "capability-open-search",
-          inputTag = "capability-search",
-          clearTag = "capability-search-clear",
-          closeTag = "capability-search-close",
-          modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        if (connections || agents) {
+          val createLabel = stringResource(if (connections) R.string.connect_apps_create else R.string.automation_new_short)
+          val createTag = if (connections) "capability-add-mcp" else "capability-chat-setup-agents"
+          val mcpTitle = stringResource(R.string.capability_add_mcp)
+          val agentPrompt = stringResource(R.string.capability_agent_setup_prompt)
+          BottomActionSearchBar(
+            label = stringResource(R.string.capability_search, stringResource(category.title)),
+            expanded = searchOpen,
+            query = query,
+            onOpen = { searchOpen = true },
+            onChange = ::updateQuery,
+            onSubmit = ::collapseSearch,
+            onCollapse = ::collapseSearch,
+            onClose = ::closeSearch,
+            searchButtonTag = "capability-open-search",
+            inputTag = "capability-search",
+            clearTag = "capability-search-clear",
+            closeButtonTag = "capability-search-close",
+            modifier = Modifier.align(Alignment.BottomCenter),
+          ) {
+            Surface(
+              modifier = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT),
+              shape = CircleShape,
+              color = floatingPillSurfaceColor(colors),
+            ) {
+              Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
+                DockCreateButton(createLabel, createTag) {
+                  collapseSearch()
+                  if (connections) detail = CapabilityItem("mcp:setup", mcpTitle, group = "available")
+                  else onSetupChat(agentPrompt, true)
+                }
+              }
+            }
+          }
+        } else {
+          PageBottomSearchBar(
+            label = stringResource(R.string.capability_search, stringResource(category.title)),
+            expanded = searchOpen,
+            query = query,
+            onOpen = { searchOpen = true },
+            onChange = ::updateQuery,
+            onCollapse = ::collapseSearch,
+            onClose = ::closeSearch,
+            openTag = "capability-open-search",
+            inputTag = "capability-search",
+            clearTag = "capability-search-clear",
+            closeTag = "capability-search-close",
+            modifier = Modifier.align(Alignment.BottomCenter),
+          )
+        }
       }
     }
   }
@@ -553,79 +581,102 @@ private fun SkillLibrary(
   val rows = if (market) result?.items.orEmpty() else catalog?.items.orEmpty().filter {
     listOf(it.name, it.id, it.description).any { text -> text.contains(query.trim(), ignoreCase = true) }
   }
-  Column(modifier) {
-    SegmentedTabs(
-      options = listOf(SegmentOption(false, stringResource(R.string.skill_mine), "skill-mine"),
-        SegmentOption(true, title, "capability-add-skills")),
-      selected = market, onSelect = { if (market != it) onSelect(it, false) },
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-    )
-    if (!expanded && query.isNotBlank()) ActiveSearchChip(query, onExpand, onClose, modifier = Modifier.padding(horizontal = 18.dp))
-    val allLabel = stringResource(R.string.connect_apps_tab_all)
-    val categories = result?.categories.orEmpty()
-    if (market && (categories.isNotEmpty() || filter.isNotEmpty())) LazyRow(contentPadding = PaddingValues(horizontal = 18.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      items(listOf("" to allLabel) + categories) { (id, label) ->
-        FilterChip(selected = filter == id, onClick = { filter = id }, label = { Text(label) })
-      }
-    }
-    XopcPullToRefreshBox(isRefreshing = !market && loading && catalog != null,
-      onRefresh = { if (market) retry++ else onRefresh() }, modifier = Modifier.weight(1f)) {
-      LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("capability-catalog-skills"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)) {
-        if (busy) item { CapabilityListSkeleton() }
-        if (!busy && (broken || market && result?.incomplete == true)) item {
-          XopcInlineBanner(message = stringResource(if (broken) R.string.capability_load_failed else R.string.capability_partial),
-            tone = XopcBannerTone.Warning, actionLabel = stringResource(R.string.capability_retry),
-            onAction = { if (market) retry++ else onRefresh() })
-          if (market && broken) TextButton(onClick = { onOpen(CapabilityItem("marketplace:search", title, group = "available")) }) {
-            Text(stringResource(R.string.skill_search_store))
-          }
+  Box(modifier) {
+    Column(Modifier.fillMaxSize()) {
+      SegmentedTabs(
+        options = listOf(SegmentOption(false, stringResource(R.string.skill_mine), "skill-mine"),
+          SegmentOption(true, title, "capability-add-skills")),
+        selected = market, onSelect = { if (market != it) onSelect(it, false) },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+      )
+      if (!expanded && query.isNotBlank()) ActiveSearchChip(
+        query = query,
+        onEdit = onExpand,
+        onClear = onClose,
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+      )
+      val allLabel = stringResource(R.string.connect_apps_tab_all)
+      val categories = result?.categories.orEmpty()
+      if (market && (categories.isNotEmpty() || filter.isNotEmpty())) LazyRow(contentPadding = PaddingValues(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(listOf("" to allLabel) + categories) { (id, label) ->
+          FilterChip(selected = filter == id, onClick = { filter = id }, label = { Text(label) })
         }
-        if (!busy && !broken) {
-          if (!market && rows.isNotEmpty()) item {
-            Text(stringResource(R.string.skill_enabled) + " " + rows.count { it.group != "disabled" } + " / " + rows.size,
-              style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-          }
-          if (rows.isEmpty()) item {
-            XopcEmptyState(message = stringResource(if (query.isBlank()) R.string.capability_empty else R.string.capability_no_matches),
-              icon = R.drawable.action_search, modifier = Modifier.testTag("capability-empty"))
-          }
-          items(rows, key = { it.id }) { row ->
-            CapabilityCard(row.name, row.description, modifier = Modifier.testTag("capability-row-${row.id}"),
-              onClick = if (saving) null else ({ undo = null; onOpen(row) }),
-              leading = { CapabilityLogo(row.iconUrl, catalog?.origin, row.name, CapabilityCategory.Skills.icon, 42.dp) }) {
-              if (market) Text(stringResource(if (row.group == "available") R.string.capability_action_install else R.string.capability_installed),
-                color = colors.primary, style = MaterialTheme.typography.labelLarge)
-              else XopcSwitch(checked = row.group != "disabled", onCheckedChange = { save(row) },
-                enabled = !saving && !loading, modifier = Modifier.testTag("skill-toggle-${row.id}"))
+      }
+      XopcPullToRefreshBox(isRefreshing = !market && loading && catalog != null,
+        onRefresh = { if (market) retry++ else onRefresh() }, modifier = Modifier.weight(1f)) {
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("capability-catalog-skills"),
+          contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = if (undo != null) 144.dp else 84.dp)) {
+          if (busy) item { CapabilityListSkeleton() }
+          if (!busy && (broken || market && result?.incomplete == true)) item {
+            XopcInlineBanner(message = stringResource(if (broken) R.string.capability_load_failed else R.string.capability_partial),
+              tone = XopcBannerTone.Warning, actionLabel = stringResource(R.string.capability_retry),
+              onAction = { if (market) retry++ else onRefresh() })
+            if (market && broken) TextButton(onClick = { onOpen(CapabilityItem("marketplace:search", title, group = "available")) }) {
+              Text(stringResource(R.string.skill_search_store))
             }
           }
-          if (!market && (query.isNotBlank() || rows.isEmpty())) item {
-            TextButton(onClick = { onSelect(true, true) }) { Text(stringResource(R.string.skill_search_store)) }
-          }
-          if (market && (page > 1 || (result?.totalPages ?: 1) > 1)) item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-              TextButton(onClick = { page-- }, enabled = page > 1) { Text(stringResource(R.string.skill_prev)) }
-              TextButton(onClick = { page++ }, enabled = page < (result?.totalPages ?: 1)) { Text(stringResource(R.string.skill_next)) }
+          if (!busy && !broken) {
+            if (!market && rows.isNotEmpty()) item {
+              Text(stringResource(R.string.skill_enabled) + " " + rows.count { it.group != "disabled" } + " / " + rows.size,
+                style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+            }
+            if (rows.isEmpty()) item {
+              XopcEmptyState(message = stringResource(if (query.isBlank()) R.string.capability_empty else R.string.capability_no_matches),
+                icon = R.drawable.action_search, modifier = Modifier.testTag("capability-empty"))
+            }
+            items(rows, key = { it.id }) { row ->
+              CapabilityCard(row.name, row.description, modifier = Modifier.testTag("capability-row-${row.id}"),
+                onClick = if (saving) null else ({ undo = null; onOpen(row) }),
+                leading = { CapabilityLogo(row.iconUrl, catalog?.origin, row.name, CapabilityCategory.Skills.icon, 42.dp) }) {
+                if (market) Text(stringResource(if (row.group == "available") R.string.capability_action_install else R.string.capability_installed),
+                  color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                else XopcSwitch(checked = row.group != "disabled", onCheckedChange = { save(row) },
+                  enabled = !saving && !loading, modifier = Modifier.testTag("skill-toggle-${row.id}"))
+              }
+            }
+            if (!market && (query.isNotBlank() || rows.isEmpty())) item {
+              TextButton(onClick = { onSelect(true, true) }) { Text(stringResource(R.string.skill_search_store)) }
+            }
+            if (market && (page > 1 || (result?.totalPages ?: 1) > 1)) item {
+              Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = { page-- }, enabled = page > 1) { Text(stringResource(R.string.skill_prev)) }
+                TextButton(onClick = { page++ }, enabled = page < (result?.totalPages ?: 1)) { Text(stringResource(R.string.skill_next)) }
+              }
             }
           }
         }
       }
     }
     undo?.let { row ->
-      XopcUndoBar(row.name + " · " + stringResource(if (row.group == "disabled") R.string.skill_enabled else R.string.capability_disabled),
-        stringResource(R.string.skill_undo), { save(row, true) }, enabled = !loading && !saving)
+      XopcUndoBar(
+        message = row.name + " · " + stringResource(if (row.group == "disabled") R.string.skill_enabled else R.string.capability_disabled),
+        undoLabel = stringResource(R.string.skill_undo),
+        onUndo = { save(row, true) },
+        enabled = !loading && !saving,
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .padding(start = 16.dp, end = 16.dp, bottom = BOTTOM_SEARCH_CLEARANCE),
+      )
     }
     BottomActionSearchBar(
       label = stringResource(if (market) R.string.skill_search_store else R.string.capability_search_installed_skills),
       expanded = expanded, query = query, onOpen = onExpand, onChange = onChange,
       onSubmit = onCollapse, onCollapse = onCollapse, onClose = onClose,
-      searchButtonTag = "capability-open-search", inputTag = "capability-search", closeButtonTag = "capability-open-search-close",
+      searchButtonTag = "capability-open-search", inputTag = "capability-search",
+      clearTag = "capability-search-clear", closeButtonTag = "capability-search-close",
+      modifier = Modifier.align(Alignment.BottomCenter),
     ) {
-      Surface(shape = CircleShape, color = floatingPillSurfaceColor(colors)) {
-        Box(Modifier.padding(4.dp)) {
-          DockCreateButton(stringResource(R.string.skill_create), "capability-chat-setup-skills") { onCreate(prompt) }
+      Surface(
+        modifier = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT),
+        shape = CircleShape,
+        color = floatingPillSurfaceColor(colors),
+      ) {
+        Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
+          DockCreateButton(stringResource(R.string.skill_create), "capability-chat-setup-skills") {
+            onCollapse()
+            onCreate(prompt)
+          }
         }
       }
     }

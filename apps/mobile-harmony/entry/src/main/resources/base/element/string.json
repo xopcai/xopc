@@ -1554,6 +1554,8 @@
     {"name":"connect_apps_section_external","value":"External Connectors"},
     {"name":"connect_apps_section_device_enabled","value":"Enabled on This Device"},
     {"name":"connect_apps_installed_empty","value":"No connected apps or device capabilities yet"},
-    {"name":"connect_apps_device_toggle_failed","value":"Could not update device capability"}
+    {"name":"connect_apps_device_toggle_failed","value":"Could not update device capability"},
+    {"name":"spaces_search_placeholder","value":"Search apps"},
+    {"name":"spaces_import_short","value":"Import"}
   ]
 }

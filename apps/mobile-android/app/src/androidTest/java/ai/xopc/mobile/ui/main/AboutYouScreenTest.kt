@@ -94,7 +94,7 @@ class AboutYouScreenTest {
     }
     rule.onNodeWithTag("about-you-search-toggle").performClick()
     rule.onNodeWithTag("about-you-search").assertExists()
-    rule.onNodeWithTag("about-you-search-toggle-close").performClick()
+    rule.onNodeWithTag("about-you-search-close").performClick()
     rule.onNodeWithTag("about-you-search").assertDoesNotExist()
   }
 }

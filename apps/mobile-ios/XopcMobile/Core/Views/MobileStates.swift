@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import SwiftUI
 #if canImport(UIKit)
     import UIKit
@@ -317,11 +318,14 @@ struct BottomActionSearchBar<Actions: View>: View {
     @Environment(\.mobileTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: LocalizedStringKey
+    var verbatimTitle: String?
     @Binding var expanded: Bool
     @Binding var query: String
     var hasTabBarBelow = false
+    var tabBarClearance: CGFloat = 0
     var searchButtonID = "bottom-search-open"
     var inputID = "bottom-search-input"
+    var clearID = "bottom-search-clear"
     var closeButtonID = "bottom-search-close"
     var onSubmit: () -> Void = {}
     var onCollapse: () -> Void
@@ -365,8 +369,8 @@ struct BottomActionSearchBar<Actions: View>: View {
         .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: expanded)
         .padding(.horizontal, MobileDockLayout.horizontalPadding)
         .padding(.top, MobileDockLayout.topPadding)
-        .padding(.bottom, bottomPadding)
-        .mobileDockBackdrop(theme.canvas, extendsToBottomSafeArea: !hasTabBarBelow || expanded)
+        .padding(.bottom, bottomPadding + (expanded ? 0 : tabBarClearance))
+        .mobileDockBackdrop(theme.canvas, extendsToBottomSafeArea: true)
         .task(id: expanded) {
             if expanded {
                 await Task.yield()
@@ -414,8 +418,25 @@ struct BottomActionSearchBar<Actions: View>: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .accessibilityLabel(titleText)
         .accessibilityIdentifier(searchButtonID)
+    }
+
+    private var titleText: Text {
+        if let verbatimTitle {
+            Text(verbatim: verbatimTitle)
+        } else {
+            Text(title)
+        }
+    }
+
+    @ViewBuilder
+    private var rawTextField: some View {
+        if let verbatimTitle {
+            TextField(verbatimTitle, text: $query)
+        } else {
+            TextField(title, text: $query)
+        }
     }
 
     private var expandedInput: some View {
@@ -424,7 +445,7 @@ struct BottomActionSearchBar<Actions: View>: View {
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(theme.foreground)
                 .accessibilityHidden(true)
-            TextField(title, text: $query)
+            rawTextField
                 .foregroundStyle(theme.foreground)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -447,9 +468,12 @@ struct BottomActionSearchBar<Actions: View>: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 16))
                         .foregroundStyle(theme.tertiary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("清除搜索")
+                .accessibilityIdentifier(clearID)
             }
         }
         .frame(height: MobileDockLayout.controlHeight)
@@ -480,14 +504,48 @@ struct BottomActionSearchBar<Actions: View>: View {
     }
 }
 
+extension BottomActionSearchBar {
+    init(
+        verbatim title: String,
+        expanded: Binding<Bool>,
+        query: Binding<String>,
+        hasTabBarBelow: Bool = false,
+        tabBarClearance: CGFloat = 0,
+        searchButtonID: String = "bottom-search-open",
+        inputID: String = "bottom-search-input",
+        clearID: String = "bottom-search-clear",
+        closeButtonID: String = "bottom-search-close",
+        onSubmit: @escaping () -> Void = {},
+        onCollapse: @escaping () -> Void,
+        onClose: @escaping () -> Void,
+        @ViewBuilder actions: @escaping () -> Actions
+    ) {
+        self.title = LocalizedStringKey(title)
+        verbatimTitle = title
+        _expanded = expanded
+        _query = query
+        self.hasTabBarBelow = hasTabBarBelow
+        self.tabBarClearance = tabBarClearance
+        self.searchButtonID = searchButtonID
+        self.inputID = inputID
+        self.clearID = clearID
+        self.closeButtonID = closeButtonID
+        self.onSubmit = onSubmit
+        self.onCollapse = onCollapse
+        self.onClose = onClose
+        self.actions = actions
+    }
+}
+
 struct DockCreateButton: View {
     @Environment(\.mobileTheme) private var theme
     let title: LocalizedStringKey
+    var systemImage = "plus"
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: "plus")
+            Label(title, systemImage: systemImage)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .frame(height: MobileDockLayout.controlHeight - 8)

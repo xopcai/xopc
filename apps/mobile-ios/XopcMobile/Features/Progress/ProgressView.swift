@@ -6,7 +6,10 @@ struct TasksView: View {
     let configuration: GatewayConfiguration
     let isActive: Bool
     var onNavigate: ((HomeDestination) -> Void)?
-    var dockSearchQuery: String?
+    var onOpenSidebar: (() -> Void)?
+    var tabBarClearance: CGFloat = 0
+    var searchDismissToken = 0
+    var onSearchOpenChange: ((Bool) -> Void)?
 
     @State private var items: [TaskListItem] = []
     @State private var projectNames: [String: String] = [:]
@@ -25,7 +28,7 @@ struct TasksView: View {
     @State private var selectedTaskID: String?
 
     private var query: String {
-        (dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines)
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var attentionCount: Int {
@@ -44,86 +47,123 @@ struct TasksView: View {
     }
 
     var body: some View {
-        tasksList
-            .background(theme.canvas)
-            .mobilePageTitle(Text("任务")) {
-                MobilePageTitleMenu(
-                    options: filterOptions,
-                    selected: filter,
-                    identifier: "tasks-filter-menu",
-                    attentionDot: attentionCount > 0 && filter != TaskListFilterGroup.attention.rawValue
-                ) { next in
-                    MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { filter = next }
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if dockSearchQuery == nil {
-                    PageBottomSearchBar(
-                        "搜索任务",
-                        expanded: $searchOpen,
-                        query: $searchText,
-                        openID: "tasks-open-search",
-                        inputID: "tasks-search",
-                        clearID: "tasks-search-clear",
-                        closeID: "tasks-open-search-close"
+        VStack(spacing: 0) {
+            if !searchOpen, !query.isEmpty {
+                HStack {
+                    ActiveSearchChip(
+                        query: query,
+                        chipID: "tasks-active-search-chip",
+                        clearID: "tasks-active-search-clear",
+                        onEdit: {
+                            MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                                searchOpen = true
+                            }
+                        },
+                        onClear: { searchText = "" }
                     )
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                .padding(.bottom, 8)
             }
-            .mobileSearchBack(isActive && dockSearchQuery == nil && (searchOpen || !query.isEmpty)) {
-                searchOpen = false
+            tasksList
+        }
+        .background(theme.canvas)
+        .mobilePageTitle(Text("任务")) {
+            MobilePageTitleMenu(
+                options: filterOptions,
+                selected: filter,
+                identifier: "tasks-filter-menu",
+                attentionDot: attentionCount > 0 && filter != TaskListFilterGroup.attention.rawValue
+            ) { next in
+                MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { filter = next }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            BottomActionSearchBar(
+                title: "搜索任务",
+                expanded: $searchOpen,
+                query: $searchText,
+                hasTabBarBelow: onOpenSidebar != nil,
+                tabBarClearance: tabBarClearance,
+                searchButtonID: "tasks-open-search",
+                inputID: "tasks-search",
+                clearID: "tasks-search-clear",
+                closeButtonID: "tasks-open-search-close",
+                onSubmit: collapseSearchKeepingFilter,
+                onCollapse: collapseSearchKeepingFilter,
+                onClose: closeSearchAndClear
+            ) {
+                DockCreateButton(title: "新建") {
+                    collapseSearchKeepingFilter()
+                    creating = true
+                }
+                .padding(4)
+                .accessibilityLabel("新建任务")
+                .accessibilityIdentifier("tasks-create")
+            }
+        }
+        .mobileSearchBack(onOpenSidebar == nil && isActive && (searchOpen || !query.isEmpty)) {
+            if searchOpen {
+                closeSearchAndClear()
+            } else {
                 searchText = ""
             }
-            .onChange(of: isActive) {
-                if !isActive {
-                    searchOpen = false
+        }
+        .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
+        .onChange(of: searchDismissToken) { _, _ in searchOpen = false }
+        .onDisappear {
+            searchOpen = false
+            onSearchOpenChange?(false)
+        }
+        .onChange(of: isActive) {
+            if !isActive {
+                searchOpen = false
+            }
+        }
+        .task(id: isActive ? query : nil) {
+            guard isActive, loadedSearch != query else { return }
+            error = nil
+            if !query.isEmpty {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            }
+            async let loadTasks: Void = load(search: query)
+            async let loadProjects: Void = loadProjectNames()
+            _ = await (loadTasks, loadProjects)
+        }
+        .toolbar {
+            if let onOpenSidebar {
+                ToolbarItem(placement: .topBarLeading) {
+                    MobileHeaderIconButton("打开导航", systemImage: "line.3.horizontal", action: onOpenSidebar)
+                        .accessibilityIdentifier("chat-header-sidebar")
                 }
+                .mobileTransparentToolbarItem()
             }
-            .task(id: isActive ? query : nil) {
-                guard isActive, loadedSearch != query else { return }
-                error = nil
-                if !query.isEmpty {
-                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                }
-                async let loadTasks: Void = load(search: query)
-                async let loadProjects: Void = loadProjectNames()
-                _ = await (loadTasks, loadProjects)
+        }
+        .sheet(isPresented: $creating, onDismiss: {
+            guard let taskID = createdTaskID else { return }
+            createdTaskID = nil
+            if let onNavigate {
+                onNavigate(.taskChat(taskID))
+            } else {
+                selectedTaskID = taskID
             }
-            .toolbar {
-                if isActive {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        MobileHeaderIconButton("新建任务", systemImage: "plus", tone: .accent) {
-                            searchOpen = false
-                            creating = true
-                        }
-                        .accessibilityIdentifier("tasks-create")
-                    }
-                    .mobileTransparentToolbarItem()
-                }
+            Task { await load(search: query) }
+        }) {
+            TaskEditorView(configuration: configuration) { createdTaskID = $0.id }
+        }
+        .navigationDestination(item: $selectedTaskID) { taskID in
+            TaskConversationView(configuration: configuration, taskID: taskID)
+        }
+        .alert("操作失败", isPresented: Binding(get: { quickActionError != nil }, set: {
+            if !$0 {
+                quickActionError = nil
             }
-            .sheet(isPresented: $creating, onDismiss: {
-                guard let taskID = createdTaskID else { return }
-                createdTaskID = nil
-                if let onNavigate {
-                    onNavigate(.taskChat(taskID))
-                } else {
-                    selectedTaskID = taskID
-                }
-                Task { await load(search: query) }
-            }) {
-                TaskEditorView(configuration: configuration) { createdTaskID = $0.id }
-            }
-            .navigationDestination(item: $selectedTaskID) { taskID in
-                TaskConversationView(configuration: configuration, taskID: taskID)
-            }
-            .alert("操作失败", isPresented: Binding(get: { quickActionError != nil }, set: {
-                if !$0 {
-                    quickActionError = nil
-                }
-            })) {
-                Button("好", role: .cancel) { quickActionError = nil }
-            } message: {
-                Text(quickActionError ?? "")
-            }
+        })) {
+            Button("好", role: .cancel) { quickActionError = nil }
+        } message: {
+            Text(quickActionError ?? "")
+        }
     }
 }
 
@@ -147,7 +187,7 @@ private extension TasksView {
                     Text(filtered ? "没有匹配的任务" : "暂无任务").foregroundStyle(theme.secondary)
                     if !filtered {
                         Button("新建任务") { creating = true }
-                    } else if dockSearchQuery == nil || filter != TaskListFilterGroup.all.rawValue {
+                    } else {
                         Button("清除筛选") {
                             MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { filter = TaskListFilterGroup.all.rawValue }
                             searchText = ""
@@ -375,6 +415,18 @@ private extension TasksView {
         guard loadedSearch == query else { return [] }
         let group = TaskListFilterGroup(rawValue: filter) ?? .all
         return items.filter { group.matches($0) }
+    }
+
+    private func collapseSearchKeepingFilter() {
+        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            searchText = ""
+        }
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = false }
+    }
+
+    private func closeSearchAndClear() {
+        searchText = ""
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = false }
     }
 
     @MainActor private func loadProjectNames() async {

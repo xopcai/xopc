@@ -1092,3 +1092,8 @@
 "connect_apps_add_apps" = "添加应用";
 "connect_apps_create" = "新建连接器";
 "connect_apps_view_all" = "查看全部";
+"搜索应用" = "搜索应用";
+"导入" = "导入";
+"新建应用" = "新建应用";
+"链接 Remix" = "链接 Remix";
+"没有匹配的应用" = "没有匹配的应用";

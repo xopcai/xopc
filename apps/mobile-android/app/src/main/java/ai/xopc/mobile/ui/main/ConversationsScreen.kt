@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
@@ -112,6 +111,9 @@ internal fun ConversationsScreen(
   bottomChromeInset: Dp = 0.dp,
   scrollToTopRevision: Int = 0,
   sidebarGesture: Modifier = Modifier,
+  isTabActive: Boolean = true,
+  onSearchOpenChange: (Boolean) -> Unit = {},
+  searchDismissRevision: Int = 0,
 ) {
   val isConversationsRoot = onOpenSidebar != null && onExit == null
   val navigation = rememberNavigationPreferences()
@@ -138,8 +140,33 @@ internal fun ConversationsScreen(
   LaunchedEffect(mode, connection.profile?.gatewayId) {
     if (mode == "projects") onLoadProjects()
   }
+  val focusManager = LocalFocusManager.current
+  val keyboardController = LocalSoftwareKeyboardController.current
+  val latestOnSearchOpenChange by rememberUpdatedState(onSearchOpenChange)
   var menuConversationId by rememberSaveable { mutableStateOf<String?>(null) }
   var searchOpen by remember(startSearching) { mutableStateOf(startSearching) }
+  LaunchedEffect(searchDismissRevision) {
+    if (searchDismissRevision > 0 && searchOpen) {
+      focusManager.clearFocus(force = true)
+      keyboardController?.hide()
+      searchOpen = false
+    }
+  }
+  LaunchedEffect(isTabActive) {
+    if (!isTabActive && searchOpen) {
+      focusManager.clearFocus(force = true)
+      keyboardController?.hide()
+      searchOpen = false
+      latestOnSearchOpenChange(false)
+    }
+  }
+  LaunchedEffect(searchOpen, isTabActive) {
+    if (isTabActive) latestOnSearchOpenChange(searchOpen)
+  }
+  DisposableEffect(Unit) {
+    onDispose { latestOnSearchOpenChange(false) }
+  }
+  val effectiveBottomInset = resolveBottomDockInset(isConversationsRoot, searchOpen, bottomChromeInset)
   var expandedTaskParents by rememberSaveable { mutableStateOf(emptyList<String>()) }
   var collapsedTaskParents by rememberSaveable { mutableStateOf(emptyList<String>()) }
   var selecting by rememberSaveable(connection.profile?.gatewayId) { mutableStateOf(false) }
@@ -183,8 +210,6 @@ internal fun ConversationsScreen(
         (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) >= layout.totalItemsCount - 2
     }.collect { nearEnd -> if (nearEnd) currentLoadMore() }
   }
-  val focusManager = LocalFocusManager.current
-  val keyboardController = LocalSoftwareKeyboardController.current
   val menuConversation = connection.conversations.firstOrNull { it.id == menuConversationId && !it.isLocalDraft }
   if (menuConversation != null) XopcBottomSheet(XopcSheetPreset.Compact, onDismissRequest = { menuConversationId = null }) {
     val managementEnabled = !connection.renamingConversation && connection.pinningConversationId == null &&
@@ -357,11 +382,11 @@ internal fun ConversationsScreen(
     groupId = ""
     groupName = ""
   }
-  BackHandler(enabled = selecting) {
+  BackHandler(enabled = isTabActive && selecting) {
     selecting = false
     selectedIds = emptyList()
   }
-  BackHandler(enabled = !selecting && (searchOpen || activeSearchQuery.isNotBlank() || groupId.isNotEmpty())) {
+  BackHandler(enabled = isTabActive && !selecting && (searchOpen || activeSearchQuery.isNotBlank() || groupId.isNotEmpty())) {
     when {
       searchOpen -> closeSearch()
       activeSearchQuery.isNotBlank() -> clearSearchFilter()
@@ -526,7 +551,7 @@ internal fun ConversationsScreen(
           }
           else -> LazyColumn(
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(top = headerTopPadding, bottom = bottomChromeInset + 80.dp),
+            contentPadding = PaddingValues(top = headerTopPadding, bottom = effectiveBottomInset + 84.dp),
           ) {
             items(matches, key = { it.first }) { (id, name) ->
               Card(onClick = { closeSearch(); groupId = id; groupName = name },
@@ -611,7 +636,7 @@ internal fun ConversationsScreen(
         modifier = Modifier.fillMaxSize().testTag("conversations-refresh-gesture"),
       ) {
       LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("conversations-list"),
-        contentPadding = PaddingValues(top = if (hasTopNotice) 0.dp else headerTopPadding, bottom = bottomChromeInset + 80.dp)) {
+        contentPadding = PaddingValues(top = if (hasTopNotice) 0.dp else headerTopPadding, bottom = effectiveBottomInset + 84.dp)) {
         val visibleGroups = ConversationGroups.group(ConversationGroups.visibleHistory(connection.conversations)
           .filterNot { connection.isConversationDeleting(it.id) || it.id == connection.me.agent?.conversationId })
         visibleGroups.forEachIndexed { groupIndex, group ->
@@ -726,7 +751,7 @@ internal fun ConversationsScreen(
         onChange = { if (browsingGroups) groupQuery = it else onSearchChange(it) },
         onCollapse = ::collapseSearchKeepingFilter,
         onClose = ::closeSearch,
-        bottomInset = bottomChromeInset,
+        bottomInset = effectiveBottomInset,
         hasTabBarBelow = isConversationsRoot,
         searchButtonTag = "conversations-open-search",
         inputTag = "conversations-search",
@@ -760,24 +785,14 @@ internal fun ConversationsScreen(
                 Text(stringResource(R.string.conversations_choose_expert), maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
             }
-            Button(
-              onClick = {
-                focusManager.clearFocus(force = true)
-                onCreateConversation()
-              },
-              modifier = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp).testTag("chats-new"),
-              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            DockCreateButton(
+              label = newConversationLabel,
+              tag = "chats-new",
+              iconRes = R.drawable.action_new_chat,
               enabled = !connection.creatingConversation,
-              shape = CircleShape,
-              colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-              ),
             ) {
-              Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                ActionIcon(R.drawable.action_new_chat, size = 17.dp)
-                Text(newConversationLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-              }
+              focusManager.clearFocus(force = true)
+              onCreateConversation()
             }
           }
         }

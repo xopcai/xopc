@@ -80,6 +80,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -90,6 +91,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -149,10 +151,13 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   scrollToTopRevision: Int = 0,
   dockSearchQuery: String? = null,
   onSearchOpenChange: (Boolean) -> Unit = {},
+  searchDismissRevision: Int = 0,
   onNavigateRoute: ((MobileRoute) -> Unit)? = null,
-  sidebarGesture: Modifier = Modifier) {
+  sidebarGesture: Modifier = Modifier,
+  isTabActive: Boolean = true) {
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
+  val keyboard = LocalSoftwareKeyboardController.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val scope = rememberCoroutineScope()
   val editorController = remember(state.gatewayId) { NoteRichEditorController() }
@@ -204,11 +209,13 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   var searchOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   fun collapseSearchKeepingFilter() {
     focusManager.clearFocus(force = true)
+    keyboard?.hide()
     if (localQuery.isBlank()) localQuery = ""
     searchOpen = false
   }
   fun closeSearchAndClear() {
     focusManager.clearFocus(force = true)
+    keyboard?.hide()
     localQuery = ""
     searchOpen = false
   }
@@ -380,11 +387,13 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   }
   val collapseFileSearch = {
     focusManager.clearFocus(force = true)
+    keyboard?.hide()
     if (fileSearch.isBlank()) fileSearch = ""
     fileSearchOpen = false
   }
   val closeFileSearch = {
     focusManager.clearFocus(force = true)
+    keyboard?.hide()
     fileSearch = ""
     fileSearchOpen = false
   }
@@ -400,10 +409,10 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       else -> fileBrowserOpen = false
     }
   }
-  BackHandler(enabled = editorOpen || selectedId != null) {
+  BackHandler(enabled = isTabActive && (editorOpen || selectedId != null)) {
     if (editorOpen) closeEditor() else closeNote()
   }
-  BackHandler(enabled = fileBrowserOpen, onBack = closeFile)
+  BackHandler(enabled = isTabActive && fileBrowserOpen, onBack = closeFile)
   LaunchedEffect(state.createdNoteId) {
     if (state.createdNoteId != null) {
       editorOpen = false
@@ -540,13 +549,29 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     dismissButton = { TextButton(enabled = !uploadBusy, onClick = { conflictUri = null }) { Text(stringResource(R.string.progress_cancel)) } })
   val isNotesRoot = onOpenSidebar != null && !fileBrowserOpen && !editorOpen && selectedId == null
   val showingNotesList = !fileBrowserOpen && !editorOpen && selectedId == null
-  LaunchedEffect(searchOpen, showingNotesList) {
-    onSearchOpenChange(searchOpen && showingNotesList)
+  val latestOnSearchOpenChange by rememberUpdatedState(onSearchOpenChange)
+  LaunchedEffect(searchDismissRevision) {
+    if (searchDismissRevision > 0 && searchOpen) {
+      focusManager.clearFocus(force = true)
+      keyboard?.hide()
+      searchOpen = false
+    }
+  }
+  LaunchedEffect(isTabActive) {
+    if (!isTabActive && searchOpen) {
+      focusManager.clearFocus(force = true)
+      keyboard?.hide()
+      searchOpen = false
+      latestOnSearchOpenChange(false)
+    }
+  }
+  LaunchedEffect(searchOpen, showingNotesList, isTabActive) {
+    if (isTabActive) latestOnSearchOpenChange(searchOpen && showingNotesList)
   }
   DisposableEffect(Unit) {
-    onDispose { onSearchOpenChange(false) }
+    onDispose { latestOnSearchOpenChange(false) }
   }
-  androidx.activity.compose.BackHandler(enabled = showingNotesList && (searchOpen || query.isNotBlank())) {
+  BackHandler(enabled = isTabActive && showingNotesList && (searchOpen || query.isNotBlank())) {
     if (searchOpen) closeSearchAndClear() else clearSearchFilter()
   }
   val noteStatusOptions = listOf(
@@ -590,19 +615,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         }) else null,
       ) {
         if (fileBrowserOpen) {
-          if (selectedFile == null && onUploadSpaceFile != null &&
-            fileSpaces.any { it.id == fileSpaceId && it.writable }) {
-            XopcHeaderPillButton(
-              label = stringResource(R.string.file_space_upload),
-              onClick = {
-                uploadTarget = (fileSpaceId ?: return@XopcHeaderPillButton) to filePath
-                uploadPicker.launch(arrayOf("*/*"))
-              },
-              enabled = !uploadBusy,
-              accent = true,
-              modifier = Modifier.testTag("notes-file-upload"),
-            )
-          }
+          // Upload action lives in BottomActionSearchBar inside NotesFilesContent.
         } else if (editorOpen) {
           val draft = state.draft
           val conflict = draft?.let { d -> state.draftConflict?.takeIf { it.id == d.id } }
@@ -754,6 +767,8 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         } else {
           XopcHeaderIconButton(onClick = {
             focusManager.clearFocus(force = true)
+            keyboard?.hide()
+            if (searchOpen) searchOpen = false
             if (onNavigateRoute != null && isNotesRoot) {
               onNavigateRoute(MobileRoute.NoteFiles)
             } else {
@@ -814,6 +829,9 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       filePath.isNotEmpty() -> filePath
       else -> ""
     }
+    val canUploadToCurrentSpace = selectedFile == null && onUploadSpaceFile != null &&
+      fileSpaces.any { it.id == fileSpaceId && it.writable }
+    val filesHasTopBanner = uploadBusy || uploadIssue != 0
     if (fileBrowserOpen) NotesFilesContent(
       spaces = visibleFileSpaces,
       items = visibleFileItems,
@@ -843,6 +861,16 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       onCloseSearch = closeFileSearch,
       breadcrumb = fileBreadcrumb,
       showRecentSectionTitle = fileSpaceId == null && fileSearch.isBlank(),
+      topInset = if (filesHasTopBanner) 0.dp else headerTopPadding,
+      onUpload = if (canUploadToCurrentSpace) ({
+        val spaceId = fileSpaceId
+        if (spaceId != null) {
+          if (fileSearchOpen) collapseFileSearch()
+          uploadTarget = spaceId to filePath
+          uploadPicker.launch(arrayOf("*/*"))
+        }
+      }) else null,
+      uploadEnabled = !uploadBusy,
     )
     else if (editorOpen) NoteDraftContent(
       state = state,
@@ -864,7 +892,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       onDismissEditing = closeEditor,
     )
     else if (selectedId == null) {
-      val effectiveBottomInset = if (isNotesRoot) bottomChromeInset else 0.dp
+      val effectiveBottomInset = resolveBottomDockInset(isNotesRoot, searchOpen, bottomChromeInset)
       Box(Modifier.weight(1f).fillMaxWidth()) {
         NotesListContent(state, query, { localQuery = it },
           { onSearch(query.trim(), state.status) }, { status -> onSearch(query.trim(), status) },
@@ -938,29 +966,19 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
                   }
                 }
               }
-              Button(
-                onClick = {
-                  focusManager.clearFocus(force = true)
-                  if (onNavigateRoute != null && isNotesRoot) {
-                    onNew()
-                    onNavigateRoute(MobileRoute.NoteEditor())
-                  } else {
-                    initialEditorFocusBlock = 0
-                    editorOpen = true; onNew()
-                  }
-                },
-                modifier = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp).testTag("notes-new"),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+              DockCreateButton(
+                label = stringResource(R.string.notes_new),
+                tag = "notes-new",
+                iconRes = R.drawable.action_new_chat,
                 enabled = !state.draftLoading && !state.draftSaving,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                  containerColor = MaterialTheme.colorScheme.primaryContainer,
-                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
               ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                  ActionIcon(R.drawable.action_new_chat, size = 17.dp)
-                  Text(stringResource(R.string.notes_new), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                focusManager.clearFocus(force = true)
+                if (onNavigateRoute != null && isNotesRoot) {
+                  onNew()
+                  onNavigateRoute(MobileRoute.NoteEditor())
+                } else {
+                  initialEditorFocusBlock = 0
+                  editorOpen = true; onNew()
                 }
               }
             }
@@ -1687,11 +1705,13 @@ private fun NotesFilesContent(
   onCloseSearch: () -> Unit = {},
   breadcrumb: String = "",
   showRecentSectionTitle: Boolean = true,
+  topInset: Dp = LocalFloatingHeaderTopPadding.current,
+  onUpload: (() -> Unit)? = null,
+  uploadEnabled: Boolean = true,
 ) {
-  val headerTopPadding = LocalFloatingHeaderTopPadding.current
   if (selected != null) {
     Column(
-      modifier = modifier.fillMaxSize().padding(top = headerTopPadding),
+      modifier = modifier.fillMaxSize().padding(top = topInset),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       if (error) {
@@ -1774,10 +1794,23 @@ private fun NotesFilesContent(
         contentPadding = PaddingValues(
           start = XopcDesignTokens.PagePaddingX,
           end = XopcDesignTokens.PagePaddingX,
-          top = headerTopPadding + 4.dp,
-          bottom = BOTTOM_SEARCH_CLEARANCE,
+          top = topInset + 4.dp,
+          bottom = if (onUpload != null) 84.dp else BOTTOM_SEARCH_CLEARANCE,
         ),
       ) {
+        if (onUpload != null && !searchOpen && search.isNotBlank()) {
+          item(key = "files-active-search") {
+            Box(Modifier.padding(bottom = 8.dp)) {
+              ActiveSearchChip(
+                query = search,
+                onEdit = onOpenSearch,
+                onClear = onCloseSearch,
+                chipTag = "notes-files-active-search-chip",
+                clearTag = "notes-files-active-search-clear",
+              )
+            }
+          }
+        }
         if (breadcrumb.isNotBlank()) {
           item(key = "breadcrumb") {
             Row(
@@ -1877,21 +1910,54 @@ private fun NotesFilesContent(
         }
       }
     }
-    PageBottomSearchBar(
-      label = stringResource(R.string.notes_search_files),
-      expanded = searchOpen,
-      query = search,
-      onOpen = onOpenSearch,
-      onChange = onSearchChange,
-      onCollapse = onCollapseSearch,
-      onClose = onCloseSearch,
-      maxLength = 200,
-      openTag = "notes-files-open-search",
-      inputTag = "notes-files-search",
-      clearTag = "notes-files-search-clear",
-      closeTag = "notes-files-search-close",
-      modifier = Modifier.align(Alignment.BottomCenter),
-    )
+    if (onUpload != null) {
+      BottomActionSearchBar(
+        label = stringResource(R.string.notes_search_files),
+        expanded = searchOpen,
+        query = search,
+        onOpen = onOpenSearch,
+        onChange = onSearchChange,
+        onCollapse = onCollapseSearch,
+        onClose = onCloseSearch,
+        maxLength = 200,
+        searchButtonTag = "notes-files-open-search",
+        inputTag = "notes-files-search",
+        clearTag = "notes-files-search-clear",
+        closeButtonTag = "notes-files-search-close",
+        modifier = Modifier.align(Alignment.BottomCenter),
+      ) {
+        Surface(
+          modifier = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT),
+          shape = CircleShape,
+          color = floatingPillSurfaceColor(MaterialTheme.colorScheme),
+        ) {
+          Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
+            DockCreateButton(
+              label = stringResource(R.string.file_space_upload),
+              tag = "notes-file-upload",
+              enabled = uploadEnabled,
+              onClick = onUpload,
+            )
+          }
+        }
+      }
+    } else {
+      PageBottomSearchBar(
+        label = stringResource(R.string.notes_search_files),
+        expanded = searchOpen,
+        query = search,
+        onOpen = onOpenSearch,
+        onChange = onSearchChange,
+        onCollapse = onCollapseSearch,
+        onClose = onCloseSearch,
+        maxLength = 200,
+        openTag = "notes-files-open-search",
+        inputTag = "notes-files-search",
+        clearTag = "notes-files-search-clear",
+        closeTag = "notes-files-search-close",
+        modifier = Modifier.align(Alignment.BottomCenter),
+      )
+    }
   }
 }
 

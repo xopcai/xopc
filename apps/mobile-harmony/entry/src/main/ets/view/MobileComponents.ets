@@ -1,6 +1,6 @@
 import { CHAT_MESSAGE_TAP_SLOP_VP } from '../common/chatSidebarGesture';
 import { ROOT_DOCK_CONTROL_HEIGHT_VP, ROOT_DOCK_HORIZONTAL_PADDING_VP, ROOT_DOCK_KEYBOARD_SPACING_VP,
-  ROOT_DOCK_TOP_PADDING_VP } from '../common/composerLayout';
+  ROOT_DOCK_TOP_PADDING_VP, xopcBottomDockInset as resolveBottomDockInset } from '../common/composerLayout';
 import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, XOPC_RADIUS_COMPOSER, xopcBackIcon } from '../common/designTokens';
 import { FLOATING_TAB_BAR_COMPOSER_GAP_VP } from '../common/mobileTabNavigation';
 import {
@@ -316,6 +316,10 @@ const ROOT_DOCK_SEARCH_TAB_SPACING_VP: number = FLOATING_TAB_BAR_COMPOSER_GAP_VP
 export const XOPC_DOCK_SEARCH_HEIGHT_VP: number = ROOT_DOCK_TOP_PADDING_VP + ROOT_DOCK_CONTROL_HEIGHT_VP + ROOT_DOCK_SEARCH_TAB_SPACING_VP;
 export const XOPC_BOTTOM_SEARCH_CLEARANCE_VP: number = 76;
 
+export function xopcBottomDockInset(rootTab: boolean, searchOpen: boolean, bottomChromeInset: number): number {
+  return resolveBottomDockInset(rootTab, searchOpen, bottomChromeInset);
+}
+
 export function xopcDockGradient(colors: XopcThemeColors, measuredHeight: number, enabled: boolean): LinearGradientOptions {
   if (!enabled) {
     return { direction: GradientDirection.Bottom, colors: [[Color.Transparent, 0], [Color.Transparent, 1]] };
@@ -407,6 +411,7 @@ export struct XopcPageBottomSearchBar {
   @Param expanded: boolean = false;
   @Param query: string = '';
   @Param bottomInset: number = 0;
+  @Param hasTabBarBelow: boolean = false;
   @Param maxLength: number = 160;
   @Param openId: string = 'page-search-open';
   @Param inputId: string = 'page-search-input';
@@ -436,7 +441,8 @@ export struct XopcPageBottomSearchBar {
   }
 
   private bottomPadding(): number {
-    return (this.expanded ? ROOT_DOCK_KEYBOARD_SPACING_VP : 12) + this.bottomInset;
+    if (this.expanded) return ROOT_DOCK_KEYBOARD_SPACING_VP + this.bottomInset;
+    return (this.hasTabBarBelow ? ROOT_DOCK_SEARCH_TAB_SPACING_VP : 12) + this.bottomInset;
   }
 
   @Monitor('expanded')
@@ -613,13 +619,14 @@ export struct XopcDockCreateButton {
   @Local colors: XopcThemeColors = appThemeColors;
   @Param label: Resource = $r('app.string.automation_new_short');
   @Param accessibleLabel: Resource = $r('app.string.automation_new_short');
+  @Param icon: Resource = $r('sys.symbol.plus');
   @Param available: boolean = true;
   @Event onCreate: () => void = (): void => {};
 
   build() {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 6 }) {
-        SymbolGlyph($r('sys.symbol.plus')).fontSize(17).fontColor([this.colors.accent])
+        SymbolGlyph(this.icon).fontSize(17).fontColor([this.colors.accent])
         Text(this.label).fontSize(14).fontWeight(FontWeight.Medium)
           .fontColor(this.colors.accent).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.justifyContent(FlexAlign.Center)
@@ -644,6 +651,7 @@ export struct XopcBottomActionSearchBar {
   @Param hasTabBarBelow: boolean = false;
   @Param searchButtonId: string = 'bottom-search-open';
   @Param inputId: string = 'bottom-search-input';
+  @Param clearId: string = 'bottom-search-clear';
   @Param closeButtonId: string = 'bottom-search-close';
   @Event onOpen: () => void = (): void => {};
   @Event onChange: (text: string) => void = (_text: string): void => {};
@@ -730,7 +738,7 @@ export struct XopcBottomActionSearchBar {
             if (this.query.length > 0) {
               Button({ type: ButtonType.Circle }) {
                 SymbolGlyph($r('sys.symbol.xmark_circle_fill')).fontSize(18).fontColor([this.colors.tertiary])
-              }.width(28).height(28).padding(0).backgroundColor(Color.Transparent)
+              }.id(this.clearId).width(28).height(28).padding(0).backgroundColor(Color.Transparent)
                 .accessibilityText($r('app.string.capability_clear'))
                 .onClick((): void => { this.onChange(''); })
             }

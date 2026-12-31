@@ -8,10 +8,11 @@ import {
   unpinSpaceFromLayout,
   XopcBottomTabEditorRequest,
 } from '../common/bottomTabLayoutEditor';
+import { ROOT_DOCK_CONTROL_HEIGHT_VP } from '../common/composerLayout';
 import { XOPC_PAGE_PADDING_X, xopcMoreIcon } from '../common/designTokens';
 import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
 import { pinnedSpaceTabId, XopcMobileTab } from '../common/mobileTabNavigation';
-import { xopcClickEffect } from '../common/motionTokens';
+import { XOPC_MOTION_STANDARD_MS, xopcClickEffect, xopcStandardCurve, xopcWithMotion } from '../common/motionTokens';
 import { resolveMobileTabLayout } from '../common/spaceScheduleResolver';
 import {
   createEmptySpacesLayout,
@@ -23,9 +24,19 @@ import {
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { spacesRepository } from '../repository/spacesRepository';
 import { gatewaySession } from '../service/gatewaySession';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { appSettings } from '../service/settings';
 import { createHarmonySpaceBundleCache, XopcPersistentSpaceRecordsStore } from '../service/spaceBundleCache';
-import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader } from './MobileComponents';
+import {
+  XOPC_PAGE_HEADER_HEIGHT_VP,
+  XopcActiveSearchChip,
+  XopcBottomActionSearchBar,
+  xopcBottomDockInset,
+  XopcDockCreateButton,
+  XopcEmptyHint,
+  XopcPageHeader,
+} from './MobileComponents';
+import { SEGMENTED_PAGE_TAP_SLOP_VP } from './SegmentedTabs';
 import { XopcSpaceBlueprintImportResponse } from '../common/spaceShareModels';
 import { XopcRectBox, XopcSpaceDragDropDock, XopcSpaceDragPreviewPill } from './SpaceDragDropDock';
 import { XopcSpaceRemixImportSheet } from './SpaceRemixImportSheet';
@@ -76,7 +87,12 @@ export struct XopcSpacesHubView {
   @Param spaces: XopcSpaceSummary[] = [];
   @Param spacesLayout: XopcSpacesLayout = createEmptySpacesLayout();
   @Param initialRemixUrl: string = '';
+  @Param rootTab: boolean = false;
+  @Param bottomChromeInset: number = 0;
   @Event onBack: () => void = (): void => {};
+  @Event onOpenSidebar: () => void = (): void => {};
+  @Event onSearchOpenChange: (open: boolean) => void = (_open: boolean): void => {};
+  @Event onBackHandler: (handler?: () => boolean) => void = (_handler?: () => boolean): void => {};
   @Event onRefresh: () => void = (): void => {};
   @Event onOpenSpace: (space: XopcSpaceSummary) => void = (_space: XopcSpaceSummary): void => {};
   @Event onCreateViaChat: (prompt: string) => void = (_prompt: string): void => {};
@@ -84,6 +100,9 @@ export struct XopcSpacesHubView {
   @Event onOpenTabEditor: (request: XopcBottomTabEditorRequest) => void = (_req: XopcBottomTabEditorRequest): void => {};
 
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Local searchOpen: boolean = false;
+  @Local searchQuery: string = '';
   @Local busy: boolean = false;
   @Local showRemixImport: boolean = false;
   @Local remixInitialUrl: string = '';
@@ -122,11 +141,65 @@ export struct XopcSpacesHubView {
   }
 
   aboutToAppear(): void {
+    this.onBackHandler((): boolean => this.handleBack());
     void this.loadStoreApps();
     if (this.initialRemixUrl.trim().length > 0) {
       this.remixInitialUrl = this.initialRemixUrl.trim();
       this.showRemixImport = true;
     }
+  }
+
+  aboutToDisappear(): void {
+    if (this.undoTimerId >= 0) {
+      clearTimeout(this.undoTimerId);
+      this.undoTimerId = -1;
+    }
+    if (this.searchOpen) this.onSearchOpenChange(false);
+    this.onBackHandler();
+  }
+
+  private setSearchOpen(open: boolean): void {
+    if (this.searchOpen === open) return;
+    xopcWithMotion(this.getUIContext(), XOPC_MOTION_STANDARD_MS, xopcStandardCurve(), (): void => {
+      this.searchOpen = open;
+      this.onSearchOpenChange(open);
+    }, undefined, this.layout.reduceMotion);
+  }
+
+  private collapseSearch(): void {
+    this.getUIContext().getFocusController().clearFocus();
+    if (!this.searchQuery.trim()) this.searchQuery = '';
+    this.setSearchOpen(false);
+  }
+
+  private closeSearch(): void {
+    this.getUIContext().getFocusController().clearFocus();
+    this.searchQuery = '';
+    this.setSearchOpen(false);
+  }
+
+  private handleBack(): boolean {
+    if (this.searchOpen || this.searchQuery.trim().length > 0) {
+      this.closeSearch();
+      return true;
+    }
+    return false;
+  }
+
+  private bottomActionBarInset(): number {
+    return xopcBottomDockInset(this.rootTab, this.searchOpen, this.bottomChromeInset);
+  }
+
+  private matchesSearch(values: Array<string | undefined>): boolean {
+    const query = this.searchQuery.trim().toLowerCase();
+    if (!query) return true;
+    return values.some((value: string | undefined): boolean => (value ?? '').toLowerCase().includes(query));
+  }
+
+  private filteredSpaces(): XopcSpaceSummary[] {
+    if (!this.searchQuery.trim()) return this.spaces;
+    return this.spaces.filter((space: XopcSpaceSummary): boolean =>
+      this.matchesSearch([space.name, space.description, space.extensionId, space.storePackageName]));
   }
 
   private createAppChatPrompt(): string {
@@ -420,11 +493,25 @@ export struct XopcSpacesHubView {
   }
 
   private filteredStoreApps(): XopcStoreAppItem[] {
-    if (this.selectedCategory === 'all') return this.storeApps;
-    return this.storeApps.filter(
-      (item: XopcStoreAppItem): boolean => item.category === this.selectedCategory
-        || (item.categories ?? []).includes(this.selectedCategory),
-    );
+    if (this.searchQuery.trim().length > 0) {
+      return this.storeApps.filter((item: XopcStoreAppItem): boolean => {
+        const categories: Array<string | undefined> = [
+          item.category,
+          item.category ? this.categoryLabel(item.category) : undefined,
+        ];
+        for (const cat of (item.categories ?? [])) {
+          categories.push(cat);
+          categories.push(this.categoryLabel(cat));
+        }
+        return this.matchesSearch([item.displayName, item.name, item.description, ...categories]);
+      });
+    }
+    return this.selectedCategory === 'all'
+      ? this.storeApps
+      : this.storeApps.filter(
+        (item: XopcStoreAppItem): boolean => item.category === this.selectedCategory
+          || (item.categories ?? []).includes(this.selectedCategory),
+      );
   }
 
   private featuredStoreApps(): XopcStoreAppItem[] {
@@ -447,10 +534,11 @@ export struct XopcSpacesHubView {
   }
 
   private pairedSpaces(): SpaceRowPair[] {
+    const source = this.filteredSpaces();
     const pairs: SpaceRowPair[] = [];
-    for (let i = 0; i < this.spaces.length; i += 2) {
-      const left = this.spaces[i];
-      const right = i + 1 < this.spaces.length ? this.spaces[i + 1] : undefined;
+    for (let i = 0; i < source.length; i += 2) {
+      const left = source[i];
+      const right = i + 1 < source.length ? source[i + 1] : undefined;
       const key = (left.id || left.extensionId) + ':' + (right ? (right.id || right.extensionId) : '_');
       pairs.push({ key, left, right });
     }
@@ -696,7 +784,10 @@ export struct XopcSpacesHubView {
     .opacity(this.draggedSpace?.extensionId === space.extensionId ? 0.45 : 1)
     .clickEffect(xopcClickEffect())
     .onClick((): void => {
-      if (!this.draggedSpace) this.onOpenSpace(space);
+      if (!this.draggedSpace) {
+        if (this.searchOpen) this.collapseSearch();
+        this.onOpenSpace(space);
+      }
     })
     .gesture(
       GestureGroup(
@@ -762,6 +853,7 @@ export struct XopcSpacesHubView {
         .fontColor(this.colors.foreground)
         .clickEffect(xopcClickEffect())
         .onClick((): void => {
+          if (this.searchOpen) this.collapseSearch();
           const found = this.spaces.find((s: XopcSpaceSummary): boolean => s.id === item.installedAppId);
           if (found) this.onOpenSpace(found);
         })
@@ -851,6 +943,7 @@ export struct XopcSpacesHubView {
     .clip(true)
     .clickEffect(xopcClickEffect())
     .onClick((): void => {
+      if (this.searchOpen) this.collapseSearch();
       if (item.installedAppId) {
         const found = this.spaces.find((s: XopcSpaceSummary): boolean => s.id === item.installedAppId);
         if (found) this.onOpenSpace(found);
@@ -915,6 +1008,7 @@ export struct XopcSpacesHubView {
       .padding({ left: 14, right: 14, top: 13, bottom: 13 })
       .alignItems(VerticalAlign.Center)
       .onClick((): void => {
+        if (this.searchOpen) this.collapseSearch();
         if (item.installedAppId) {
           const found = this.spaces.find((s: XopcSpaceSummary): boolean => s.id === item.installedAppId);
           if (found) this.onOpenSpace(found);
@@ -949,9 +1043,47 @@ export struct XopcSpacesHubView {
     })
   }
 
+  @Builder
+  private spacesDockActions() {
+    Row({ space: 4 }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.link')).fontSize(17).fontColor([this.colors.secondary])
+          Text($r('app.string.spaces_import_short')).fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }.justifyContent(FlexAlign.Center)
+      }.id('spaces-hub-import-action').height(ROOT_DOCK_CONTROL_HEIGHT_VP - 8).padding({ left: 12, right: 12 })
+        .borderRadius(20).backgroundColor(Color.Transparent)
+        .onClick((): void => {
+          this.getUIContext().getFocusController().clearFocus();
+          this.showRemixImport = true;
+        }, SEGMENTED_PAGE_TAP_SLOP_VP)
+      XopcDockCreateButton({
+        label: $r('app.string.automation_new_short'),
+        accessibleLabel: $r('app.string.automation_new_short'),
+        onCreate: (): void => {
+          this.statusMessage = '';
+          this.onCreateViaChat(this.createAppChatPrompt());
+        },
+      }).id('spaces-hub-create')
+    }.id('spaces-hub-capture-actions').height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(4)
+      .borderRadius(ROOT_DOCK_CONTROL_HEIGHT_VP / 2).backgroundColor(this.colors.panel)
+  }
+
   build() {
     Stack({ alignContent: Alignment.Top }) {
       Column() {
+        if (!this.searchOpen && this.searchQuery.trim().length > 0) {
+          Row() {
+            XopcActiveSearchChip({
+              query: this.searchQuery.trim(),
+              chipId: 'spaces-hub-active-search-chip',
+              clearId: 'spaces-hub-active-search-clear',
+              onEdit: (): void => { this.setSearchOpen(true); },
+              onClear: (): void => { this.searchQuery = ''; },
+            })
+          }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: 4, bottom: 6 })
+        }
         List({ space: 12 }) {
           if (this.statusMessage) {
             ListItem() {
@@ -982,42 +1114,55 @@ export struct XopcSpacesHubView {
             }
           }
 
-          ListItem() {
-            this.creatorStudioCard()
-          }
-
-          ListItem() {
-            Row({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.link'))
-                .fontSize(18)
-                .fontColor([this.colors.accent])
-              Column({ space: 2 }) {
-                Text('通过 *.xopc.space 链接一键 Remix')
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors.foreground)
-                Text('粘贴他人分享的 Space 链接，脱敏克隆为自己的应用')
-                  .fontSize(12)
-                  .fontColor(this.colors.secondary)
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
-
-              SymbolGlyph($r('sys.symbol.chevron_right'))
-                .fontSize(14)
-                .fontColor([this.colors.tertiary])
+          if (!this.searchQuery.trim()) {
+            ListItem() {
+              this.creatorStudioCard()
             }
-            .id('spaces-hub-remix-import')
-            .width('100%')
-            .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-            .borderRadius(this.colors.corner(16))
-            .backgroundColor(this.colors.panel)
-            .alignItems(VerticalAlign.Center)
-            .clickEffect(xopcClickEffect())
-            .onClick((): void => { this.showRemixImport = true; })
+
+            ListItem() {
+              Row({ space: 10 }) {
+                SymbolGlyph($r('sys.symbol.link'))
+                  .fontSize(18)
+                  .fontColor([this.colors.accent])
+                Column({ space: 2 }) {
+                  Text('通过 *.xopc.space 链接一键 Remix')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors.foreground)
+                  Text('粘贴他人分享的 Space 链接，脱敏克隆为自己的应用')
+                    .fontSize(12)
+                    .fontColor(this.colors.secondary)
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(14)
+                  .fontColor([this.colors.tertiary])
+              }
+              .id('spaces-hub-remix-import')
+              .width('100%')
+              .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+              .borderRadius(this.colors.corner(16))
+              .backgroundColor(this.colors.panel)
+              .alignItems(VerticalAlign.Center)
+              .clickEffect(xopcClickEffect())
+              .onClick((): void => { this.showRemixImport = true; })
+            }
           }
 
-          if (this.spaces.length > 0) {
+          if (this.searchQuery.trim().length > 0 && this.filteredSpaces().length === 0 && this.filteredStoreApps().length === 0) {
+            ListItem() {
+              XopcEmptyHint({
+                message: $r('app.string.dock_search_no_results'),
+                actionLabel: $r('app.string.capability_clear'),
+                centered: true,
+                onAction: (): void => { this.searchQuery = ''; },
+              })
+            }
+          }
+
+          if (this.filteredSpaces().length > 0) {
             ListItem() {
               Column({ space: 4 }) {
                 Row() {
@@ -1026,7 +1171,7 @@ export struct XopcSpacesHubView {
                       .fontSize(14)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(this.colors.foreground)
-                    Text(String(this.spaces.length))
+                    Text(String(this.filteredSpaces().length))
                       .fontSize(11)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(this.colors.secondary)
@@ -1076,8 +1221,8 @@ export struct XopcSpacesHubView {
             }, (pair: SpaceRowPair): string => pair.key)
           }
 
-          if (this.storeApps.length > 0) {
-            if (this.featuredStoreApps().length > 0) {
+          if (this.storeApps.length > 0 && (!this.searchQuery.trim() || this.filteredStoreApps().length > 0)) {
+            if (!this.searchQuery.trim() && this.featuredStoreApps().length > 0) {
               ListItem() {
                 Column({ space: 10 }) {
                   Row() {
@@ -1147,22 +1292,25 @@ export struct XopcSpacesHubView {
               .padding({ top: 8 })
             }
 
-            ListItem() {
-              Column() {
-                ForEach(this.filteredStoreApps(), (item: XopcStoreAppItem, idx: number): void => {
-                  this.storeAppRow(item, idx === this.filteredStoreApps().length - 1)
-                }, (item: XopcStoreAppItem): string => item.name + ':' + (item.installedVersion ?? '') + ':' + (item.updateAvailable ? '1' : '0') + ':' + this.selectedCategory)
+            if (this.filteredStoreApps().length > 0) {
+              ListItem() {
+                Column() {
+                  ForEach(this.filteredStoreApps(), (item: XopcStoreAppItem, idx: number): void => {
+                    this.storeAppRow(item, idx === this.filteredStoreApps().length - 1)
+                  }, (item: XopcStoreAppItem): string => item.name + ':' + (item.installedVersion ?? '') + ':' + (item.updateAvailable ? '1' : '0') + ':' + this.selectedCategory + ':' + this.searchQuery)
+                }
+                .width('100%')
+                .borderRadius(this.colors.corner(20))
+                .backgroundColor(this.colors.panel)
+                .clip(true)
               }
-              .width('100%')
-              .borderRadius(this.colors.corner(20))
-              .backgroundColor(this.colors.panel)
-              .clip(true)
             }
           }
         }
         .width('100%')
         .layoutWeight(1)
-        .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: 6, bottom: this.draggedSpace ? 140 : 28 })
+        .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: 6 })
+        .contentEndOffset(this.draggedSpace ? 140 : 78 + this.bottomActionBarInset())
         .scrollBar(BarState.Off)
         .enableScrollInteraction(this.draggedSpace === null)
       }
@@ -1174,25 +1322,42 @@ export struct XopcSpacesHubView {
       XopcPageHeader({
         heading: '我的应用',
         showStaticTitle: true,
-        backVisible: true,
+        backVisible: !this.rootTab,
         backId: 'spaces-hub-back',
-        onBack: (): void => { this.onBack(); },
-        secondaryActionLabel: '刷新',
-        secondaryActionIcon: $r('sys.symbol.arrow_clockwise'),
-        secondaryActionId: 'spaces-hub-refresh',
-        onSecondaryAction: (): void => {
+        onBack: (): void => { if (!this.handleBack()) this.onBack(); },
+        drawerVisible: this.rootTab,
+        drawerId: 'spaces-hub-header-sidebar',
+        onOpenDrawer: (): void => { this.onOpenSidebar(); },
+        actionLabel: '刷新',
+        actionIcon: $r('sys.symbol.arrow_clockwise'),
+        actionId: 'spaces-hub-refresh',
+        onAction: (): void => {
           this.onRefresh();
           void this.loadStoreApps();
         },
-        actionLabel: '新建',
-        actionIcon: $r('sys.symbol.plus'),
-        actionId: 'spaces-hub-create',
-        actionTone: 'accent',
-        onAction: (): void => {
-          this.statusMessage = '';
-          this.onCreateViaChat(this.createAppChatPrompt());
-        },
       })
+
+      if (!this.draggedSpace) {
+        Column() {
+          XopcBottomActionSearchBar({
+            searchLabel: $r('app.string.spaces_search_placeholder'),
+            expanded: this.searchOpen,
+            query: this.searchQuery,
+            bottomInset: this.bottomActionBarInset(),
+            hasTabBarBelow: this.rootTab,
+            searchButtonId: 'spaces-hub-open-search',
+            inputId: 'spaces-hub-search',
+            clearId: 'spaces-hub-search-clear',
+            closeButtonId: 'spaces-hub-open-search-close',
+            onOpen: (): void => { this.setSearchOpen(true); },
+            onChange: (value: string): void => { this.searchQuery = value; },
+            onSubmit: (): void => { this.collapseSearch(); },
+            onCollapse: (): void => { this.collapseSearch(); },
+            onClose: (): void => { this.closeSearch(); },
+            actions: (): void => { this.spacesDockActions(); },
+          })
+        }.width('100%').position({ x: 0, y: '100%' }).markAnchor({ x: 0, y: '100%' }).hitTestBehavior(HitTestMode.None)
+      }
 
       if (this.draggedSpace) {
         Stack({ alignContent: Alignment.Bottom }) {
@@ -1251,11 +1416,12 @@ export struct XopcSpacesHubView {
           .padding({ left: 14, right: 14, top: 11, bottom: 11 })
           .borderRadius(14)
           .backgroundColor(this.colors.panel)
+          .hitTestBehavior(HitTestMode.Default)
         }
         .width('100%')
         .height('100%')
-        .padding({ left: 16, right: 16, bottom: 20 })
-        .hitTestBehavior(HitTestMode.Transparent)
+        .padding({ left: 16, right: 16, bottom: 80 + this.bottomActionBarInset() })
+        .hitTestBehavior(HitTestMode.None)
       }
     }
     .width('100%')

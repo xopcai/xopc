@@ -8,7 +8,7 @@ struct NotesView: View {
     var onOpenSidebar: (() -> Void)?
     var retapToken = 0
     var tabBarClearance: CGFloat = 0
-    var dockSearchQuery: String?
+    var searchDismissToken = 0
     var onSearchOpenChange: ((Bool) -> Void)?
     var onDetailPresentedChange: ((Bool) -> Void)?
 
@@ -29,7 +29,7 @@ struct NotesView: View {
 extension NotesView {
     var body: some View {
         let matchingNotes = loadedQuery == currentQuery ? notes : []
-        let activeFilter = (dockSearchQuery ?? search).trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeFilter = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(spacing: 0) {
             if !searchOpen, !activeFilter.isEmpty {
                 HStack {
@@ -150,18 +150,32 @@ extension NotesView {
         .background(mobileTheme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             BottomActionSearchBar(
-                title: "搜索笔记", expanded: $searchOpen, query: $search, hasTabBarBelow: onOpenSidebar != nil,
-                searchButtonID: "notes-open-search", inputID: "notes-search-field", closeButtonID: "notes-open-search-close",
-                onSubmit: { Task { await load() } }, onCollapse: collapseSearchKeepingFilter, onClose: closeSearchAndClear
+                title: "搜索笔记",
+                expanded: $searchOpen,
+                query: $search,
+                hasTabBarBelow: onOpenSidebar != nil,
+                tabBarClearance: tabBarClearance,
+                searchButtonID: "notes-open-search",
+                inputID: "notes-search-field",
+                clearID: "notes-search-clear",
+                closeButtonID: "notes-open-search-close",
+                onSubmit: { Task { await load() } },
+                onCollapse: collapseSearchKeepingFilter,
+                onClose: closeSearchAndClear
             ) {
                 NotesCaptureActions(onRecord: { collapseSearchKeepingFilter(); pushedDestination = .createRecording },
                                     onCreate: { collapseSearchKeepingFilter(); pushedDestination = .create })
             }
-            .padding(.bottom, tabBarClearance)
         }
         .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
+        .onChange(of: searchDismissToken) { _, _ in searchOpen = false }
+        .onChange(of: ComposerDraftStore.accountScope(configuration)) { _, _ in
+            search = ""
+            searchOpen = false
+        }
         .onChange(of: pushedDestination) { _, destination in onDetailPresentedChange?(destination != nil) }
         .onDisappear {
+            searchOpen = false
             onSearchOpenChange?(false)
             if pushedDestination == nil {
                 onDetailPresentedChange?(false)
@@ -256,7 +270,7 @@ extension NotesView {
 
 private extension NotesView {
     var currentQuery: NotesSearch {
-        NotesSearch(query: (dockSearchQuery ?? search).trimmingCharacters(in: .whitespacesAndNewlines), status: status, configuration: configuration)
+        NotesSearch(query: search.trimmingCharacters(in: .whitespacesAndNewlines), status: status, configuration: configuration)
     }
 
     var statusOptions: [SegmentOption<String>] {
@@ -424,7 +438,6 @@ private enum NotesDestination: Hashable, Identifiable {
 }
 
 private struct NotesCaptureActions: View {
-    @Environment(\.mobileTheme) private var mobileTheme
     let onRecord: () -> Void
     let onCreate: () -> Void
 
@@ -438,15 +451,8 @@ private struct NotesCaptureActions: View {
                     .contentShape(.capsule)
             }
             .accessibilityIdentifier("notes-create-voice")
-            Button(action: onCreate) {
-                Label("新建笔记", systemImage: "square.and.pencil")
-                    .lineLimit(1)
-                    .padding(.horizontal, 12)
-                    .frame(height: MobileDockLayout.controlHeight - 8)
-                    .foregroundStyle(mobileTheme.action)
-                    .background(mobileTheme.action.opacity(0.12), in: .capsule)
-            }
-            .accessibilityIdentifier("notes-create-text")
+            DockCreateButton(title: "新建笔记", systemImage: "square.and.pencil", action: onCreate)
+                .accessibilityIdentifier("notes-create-text")
         }
         .buttonStyle(.plain)
         .font(.subheadline.weight(.semibold))

@@ -32,6 +32,7 @@ import {
   xopcPagerDuration,
 } from '../entry/src/main/ets/common/motionTokens.ets';
 import { xopcContextMenuOptions, xopcSheetOptions } from '../entry/src/main/ets/common/dialogActions.ets';
+import { xopcBottomDockInset } from '../entry/src/main/ets/common/composerLayout.ets';
 import { appThemeColors } from '../entry/src/main/ets/common/themePalette.ets';
 
 const etsRoot = new URL('../entry/src/main/ets/', import.meta.url).pathname;
@@ -225,15 +226,82 @@ describe('HarmonyOS UI & interaction unification guard', () => {
     expect(taskHeader).toContain('.height(0.5).backgroundColor(this.colors.border)');
   });
 
-  it('adopts bottom-docked XopcPageBottomSearchBar across collection sub-pages and top search in AboutYouView', () => {
-    for (const view of ['FilesView.ets', 'CapabilitiesView.ets', 'SpaceLibraryView.ets', 'WorkspaceView.ets']) {
+  it('computes xopcBottomDockInset accurately across rootTab and searchOpen states', () => {
+    expect(xopcBottomDockInset(true, false, 48)).toBe(48);
+    expect(xopcBottomDockInset(true, true, 48)).toBe(0);
+    expect(xopcBottomDockInset(false, false, 48)).toBe(0);
+    expect(xopcBottomDockInset(false, true, 48)).toBe(0);
+    expect(xopcBottomDockInset(true, false, 0)).toBe(0);
+  });
+
+  it('enforces unified bottom search + create dock across collection views and guards against bottom safe-area double-counting', () => {
+    const createViews = [
+      'WorkspaceView.ets',
+      'NotesTabView.ets',
+      'SessionsView.ets',
+      'CapabilitiesView.ets',
+      'SpacesHubView.ets',
+      'FilesView.ets',
+      'ConnectAppsSheet.ets',
+    ];
+    for (const view of createViews) {
+      const source = readFileSync(join(etsRoot, 'view', view), 'utf8');
+      expect(source, `${view} must adopt XopcBottomActionSearchBar`).toContain('XopcBottomActionSearchBar(');
+      expect(source, `${view} must reuse XopcDockCreateButton`).toContain('XopcDockCreateButton(');
+      expect(source, `${view} must not put a + create button inside XopcPageHeader`).not.toMatch(
+        /XopcPageHeader\(\{[\s\S]*?actionIcon:\s*\$r\('sys\.symbol\.plus'\)/,
+      );
+    }
+
+    for (const view of ['SpaceLibraryView.ets', 'AboutYouView.ets', 'CapabilitiesView.ets', 'FilesView.ets', 'HomeView.ets']) {
       const source = readFileSync(join(etsRoot, 'view', view), 'utf8');
       expect(source, `${view} must adopt XopcPageBottomSearchBar`).toContain('XopcPageBottomSearchBar(');
+    }
+
+    for (const view of ['FilesView.ets', 'CapabilitiesView.ets', 'SpaceLibraryView.ets', 'WorkspaceView.ets', 'SpacesHubView.ets']) {
+      const source = readFileSync(join(etsRoot, 'view', view), 'utf8');
       expect(source, `${view} must not render top-expanded XopcPageSearchField`).not.toContain('XopcPageSearchField(');
     }
+
     const aboutYou = readFileSync(join(etsRoot, 'view', 'AboutYouView.ets'), 'utf8');
-    expect(aboutYou, 'AboutYouView must expose top search toggle without bottom-docked search').toContain("searchId: 'about-you-search-open'");
-    expect(aboutYou, 'AboutYouView must not dock bottom search bar').not.toContain('XopcPageBottomSearchBar(');
+    expect(aboutYou, 'AboutYouView must not expose top header search toggle').not.toContain("searchId: 'about-you-search-open'");
+    expect(aboutYou, 'AboutYouView must dock bottom search bar').toContain("openId: 'about-you-search-open'");
+
+    const components = readFileSync(join(etsRoot, 'view', 'MobileComponents.ets'), 'utf8');
+    expect(components, 'MobileComponents must export xopcBottomDockInset').toContain('export function xopcBottomDockInset(');
+    expect(components, 'XopcPageBottomSearchBar must support hasTabBarBelow').toContain('@Param hasTabBarBelow: boolean = false;');
+    expect(components, 'XopcBottomActionSearchBar must support clearId').toContain("@Param clearId: string = 'bottom-search-clear';");
+    expect(components, 'XopcDockCreateButton must support custom icon').toContain("@Param icon: Resource = $r('sys.symbol.plus');");
+
+    for (const view of ['WorkspaceView.ets', 'NotesTabView.ets', 'SessionsView.ets', 'SpaceLibraryView.ets', 'SpacesHubView.ets']) {
+      const source = readFileSync(join(etsRoot, 'view', view), 'utf8');
+      expect(source, `${view} must compute bottom dock inset via xopcBottomDockInset`).toContain('xopcBottomDockInset(');
+      expect(source, `${view} must not double-count systemBottomInsetPx inside safe-area-bounded bottom bars`).not.toContain('systemBottomInsetPx');
+    }
+
+    const connectApps = readFileSync(join(etsRoot, 'view', 'ConnectAppsSheet.ets'), 'utf8');
+    expect(connectApps, 'ConnectAppsSheet must not double-count systemBottomInsetPx inside bindSheet').not.toContain('systemBottomInsetPx');
+    expect(connectApps, 'ConnectAppsSheet must overlay bottom search bar in a Stack').toContain('Stack({ alignContent: Alignment.Bottom })');
+
+    const home = readFileSync(join(etsRoot, 'view', 'HomeView.ets'), 'utf8');
+    const dockSearchStart = home.indexOf('XopcDockSearchBar({');
+    const floatingTabBarStart = home.indexOf('XopcFloatingTabBar({');
+    expect(dockSearchStart).toBeGreaterThanOrEqual(0);
+    expect(floatingTabBarStart).toBeGreaterThan(dockSearchStart);
+    const dockSearchCall = home.slice(dockSearchStart, floatingTabBarStart);
+    expect(dockSearchCall, 'HomeView XopcDockSearchBar must not add systemBottomInsetPx').not.toContain('systemBottomInsetPx');
+    expect(dockSearchCall).toContain('bottomInset: 0,');
+    const dockHeightStart = home.indexOf('@Computed get dockHeight()');
+    const notesInsetStart = home.indexOf('@Computed get notesTabBottomInset()');
+    expect(dockHeightStart).toBeGreaterThanOrEqual(0);
+    expect(notesInsetStart).toBeGreaterThan(dockHeightStart);
+    const dockHeightBlock = home.slice(dockHeightStart, notesInsetStart);
+    expect(dockHeightBlock, 'HomeView dockHeight must not add systemBottomInsetPx').not.toContain('systemBottomInsetPx');
+    expect(home).toContain("this.selectedTab !== 'library'");
+    expect(home).toContain('this.librarySearchOpen = false;');
+    expect(home).toContain('this.automationsSearchOpen = false;');
+    expect(home).toContain('tabSearchDismissToken');
+    expect(home).toContain('pushedBackHandlers');
   });
 
   it('routes every bindContextMenu through unified xopcContextMenuOptions and adopts Proposal A sidebar popovers', () => {

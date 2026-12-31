@@ -301,7 +301,10 @@ describe('ConnectAppsViewModel & unified Connect Apps sheet', () => {
     expect(sheet).toContain("@Monitor('activeView')");
     expect(sheet).toContain('if (this.detailOpen) return;');
     expect(sheet).toContain('this.detailItem = undefined;');
-    expect(sheet).toContain('this.layout.keyboardVisible');
+    expect(sheet).toContain('bottomInset: 0,');
+    expect(sheet).not.toContain('systemBottomInsetPx');
+    expect(sheet).toContain('Stack({ alignContent: Alignment.Bottom })');
+    expect(sheet).toContain('.contentEndOffset(78)');
     expect(sheet).toContain("$r('app.string.capability_disabled')");
     expect(sheet).toContain("$r('app.string.capability_configured')");
     expect(sheet).toContain('.flexShrink(1)');

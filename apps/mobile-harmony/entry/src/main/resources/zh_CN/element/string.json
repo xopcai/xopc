@@ -1554,6 +1554,8 @@
     {"name":"connect_apps_section_external","value":"外部连接器"},
     {"name":"connect_apps_section_device_enabled","value":"此设备已开启"},
     {"name":"connect_apps_installed_empty","value":"暂未连接应用或设备能力"},
-    {"name":"connect_apps_device_toggle_failed","value":"无法更新设备能力权限"}
+    {"name":"connect_apps_device_toggle_failed","value":"无法更新设备能力权限"},
+    {"name":"spaces_search_placeholder","value":"搜索应用"},
+    {"name":"spaces_import_short","value":"导入"}
   ]
 }

@@ -1,0 +1,1777 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>xopc 移动端 · 统一底部搜索与新建交互原型（iOS / Android / HarmonyOS）</title>
+  <style>
+    :root {
+      --canvas: #F5F5F7;
+      --panel: #FFFFFF;
+      --grouped: #F7F8FA;
+      --inset: #ECEDF1;
+      --hover: #EFEFF2;
+      --fg: #141518;
+      --fg-muted: #52555E;
+      --fg-subtle: #6B707B;
+      --fg-disabled: #9A9EA8;
+      --edge: #E5E6EA;
+      --accent: #2C5FE8;
+      --accent-soft: #E9EFFD;
+      --accent-fg: #1F4FD1;
+      --success: #176141;
+      --success-soft: #E6F5EC;
+      --warning: #734600;
+      --warning-soft: #FFF2D2;
+      --danger: #A12632;
+      --danger-soft: #FDECEC;
+      --purple: #6D4AFF;
+      --purple-soft: #F1EDFF;
+
+      --pill-bg: #FFFFFF;
+      --pill-shadow: 0 4px 16px rgba(20, 21, 24, 0.08), 0 1px 4px rgba(20, 21, 24, 0.05);
+      --card-shadow: 0 1px 2px rgba(20, 21, 24, 0.03);
+      --studio-bg: #ECEEF2;
+      --studio-panel: #FFFFFF;
+      --studio-border: #DCDFE6;
+      --phone-bezel: #1B1D22;
+      --shadow-phone: 0 24px 60px rgba(20, 21, 24, 0.16), 0 4px 14px rgba(20, 21, 24, 0.08);
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+    }
+
+    [data-theme="dark"] {
+      --canvas: #141518;
+      --panel: #1C1D22;
+      --grouped: #18191E;
+      --inset: #272930;
+      --hover: #25272D;
+      --fg: #F3F4F6;
+      --fg-muted: #A8ACB6;
+      --fg-subtle: #8F94A0;
+      --fg-disabled: #5E636E;
+      --edge: #30333C;
+      --accent: #749AFF;
+      --accent-soft: #1E2C4D;
+      --accent-fg: #B8CEFF;
+      --success: #66D89A;
+      --success-soft: #1A2F24;
+      --warning: #FFBC63;
+      --warning-soft: #352C22;
+      --danger: #FF8383;
+      --danger-soft: #382124;
+      --purple: #A794FF;
+      --purple-soft: #262040;
+
+      --pill-bg: #23252C;
+      --pill-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      --card-shadow: none;
+      --studio-bg: #0D0E11;
+      --studio-panel: #17191E;
+      --studio-border: #282B33;
+      --phone-bezel: #090A0D;
+      --shadow-phone: 0 28px 70px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--studio-bg);
+      color: var(--fg);
+      min-height: 100vh;
+      line-height: 1.45;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    button { font-family: inherit; cursor: pointer; border: none; background: transparent; color: inherit; }
+    input { font-family: inherit; }
+
+    /* Studio Top Bar */
+    .studio-header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--studio-panel);
+      border-bottom: 1px solid var(--studio-border);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .studio-title-wrap { display: flex; align-items: center; gap: 12px; }
+    .studio-badge {
+      width: 34px; height: 34px; border-radius: 10px;
+      background: var(--accent-soft); color: var(--accent);
+      display: grid; place-items: center; font-weight: 700; font-size: 14px;
+    }
+    .studio-title { font-size: 15px; font-weight: 650; }
+    .studio-sub { font-size: 12px; color: var(--fg-subtle); }
+
+    .studio-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    .seg-group {
+      display: inline-flex;
+      background: var(--inset);
+      padding: 3px;
+      border-radius: 10px;
+      gap: 2px;
+    }
+    .seg-btn {
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--fg-muted);
+      transition: all 0.16s ease;
+      white-space: nowrap;
+    }
+    .seg-btn.active {
+      background: var(--panel);
+      color: var(--fg);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    .toggle-chip {
+      padding: 6px 11px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--inset);
+      color: var(--fg-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.16s ease;
+    }
+    .toggle-chip.active { background: var(--accent-soft); color: var(--accent); }
+    .toggle-chip.warn.active { background: var(--danger-soft); color: var(--danger); }
+
+    /* Main Workspace Grid */
+    .workspace {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 24px 20px 44px;
+      display: grid;
+      grid-template-columns: 404px minmax(0, 1fr);
+      gap: 28px;
+      align-items: start;
+    }
+    @media (max-width: 960px) {
+      .workspace { grid-template-columns: 1fr; justify-items: center; }
+      .spec-column { width: 100%; max-width: 680px; }
+    }
+
+    /* Phone Shell */
+    .phone-stage {
+      position: sticky;
+      top: 76px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .phone-frame {
+      width: 390px;
+      height: 820px;
+      border-radius: 46px;
+      background: var(--phone-bezel);
+      padding: 10px;
+      box-shadow: var(--shadow-phone);
+      position: relative;
+    }
+
+    .phone-screen {
+      width: 100%;
+      height: 100%;
+      border-radius: 37px;
+      background: var(--canvas);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Status Bar */
+    .status-bar {
+      height: 44px;
+      padding: 12px 24px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg);
+      flex-shrink: 0;
+      z-index: 30;
+    }
+    .status-right { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+    .battery-pill {
+      padding: 1px 5px; border-radius: 4px;
+      background: var(--fg); color: var(--canvas);
+      font-size: 10px; font-weight: 700;
+    }
+
+    /* Viewport inside Safe Area */
+    .app-viewport {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Floating Transparent Header */
+    .app-header {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 60px;
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      z-index: 20;
+      pointer-events: none;
+    }
+    .header-btn {
+      width: 44px; height: 44px; border-radius: 22px;
+      background: var(--pill-bg);
+      box-shadow: var(--pill-shadow);
+      display: grid; place-items: center;
+      color: var(--fg);
+      pointer-events: auto;
+      transition: transform 0.14s ease, background 0.16s ease;
+    }
+    .header-btn:active { transform: scale(0.94); }
+    .header-btn.accent { background: var(--accent-soft); color: var(--accent); }
+    .header-btn.hidden { opacity: 0; pointer-events: none; }
+
+    .header-center {
+      position: absolute;
+      left: 50%; transform: translateX(-50%);
+      pointer-events: auto;
+      max-width: 56%;
+    }
+    .header-title-pill {
+      height: 44px; padding: 0 16px;
+      border-radius: 22px;
+      background: var(--pill-bg);
+      box-shadow: var(--pill-shadow);
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 16px; font-weight: 600; color: var(--fg);
+      white-space: nowrap;
+    }
+    .header-title-plain {
+      font-size: 17px; font-weight: 600; color: var(--fg);
+      white-space: nowrap;
+    }
+
+    /* Scroll Body */
+    .scroll-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 66px 16px 110px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      scrollbar-width: none;
+    }
+    .scroll-body::-webkit-scrollbar { display: none; }
+    .scroll-body.with-tab-bar { padding-bottom: 158px; }
+    .scroll-body.with-undo { padding-bottom: 176px; }
+
+    /* Active Search Chip */
+    .active-chip-row {
+      display: flex;
+      align-items: center;
+      margin-bottom: 2px;
+    }
+    .active-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 34px;
+      padding: 0 6px 0 12px;
+      border-radius: 17px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 500;
+      animation: chipIn 0.2s ease;
+    }
+    .active-chip-clear {
+      width: 24px; height: 24px; border-radius: 12px;
+      display: grid; place-items: center; color: var(--accent);
+    }
+    @keyframes chipIn {
+      from { opacity: 0; transform: translateY(-6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Cards & Lists */
+    .item-card {
+      background: var(--panel);
+      border-radius: 18px;
+      padding: 14px;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      box-shadow: var(--card-shadow);
+      transition: transform 0.14s ease;
+    }
+    .item-card:active { transform: scale(0.985); }
+    .item-icon {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: var(--inset);
+      color: var(--fg-muted);
+      display: grid; place-items: center;
+      flex-shrink: 0;
+    }
+    .item-icon.blue { background: var(--accent-soft); color: var(--accent); }
+    .item-icon.green { background: var(--success-soft); color: var(--success); }
+    .item-icon.amber { background: var(--warning-soft); color: var(--warning); }
+    .item-icon.purple { background: var(--purple-soft); color: var(--purple); }
+    .item-main { flex: 1; min-width: 0; }
+    .item-title {
+      font-size: 15px; font-weight: 550; color: var(--fg);
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .item-meta { font-size: 12.5px; color: var(--fg-subtle); margin-top: 3px; }
+    .item-status {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: 12px; font-weight: 500; margin-top: 4px;
+    }
+    .item-status.on { color: var(--accent); }
+    .item-status.paused { color: var(--fg-subtle); }
+    .item-status.ok { color: var(--success); }
+    .item-status.warn { color: var(--warning); }
+    .item-more { color: var(--fg-subtle); padding: 4px; flex-shrink: 0; }
+
+    /* More Grid */
+    .more-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .more-card {
+      background: var(--panel);
+      border-radius: 20px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      text-align: left;
+      box-shadow: var(--card-shadow);
+      transition: transform 0.14s ease, box-shadow 0.14s ease;
+    }
+    .more-card:hover { transform: translateY(-1px); }
+    .more-card:active { transform: scale(0.97); }
+    .more-card-top { display: flex; align-items: center; justify-content: space-between; }
+    .more-card-title { font-size: 15px; font-weight: 600; color: var(--fg); }
+    .more-card-tag {
+      font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 999px;
+      background: var(--inset); color: var(--fg-subtle);
+    }
+    .more-card-tag.action { background: var(--accent-soft); color: var(--accent); }
+
+    .section-label {
+      font-size: 12px; font-weight: 600; color: var(--fg-subtle);
+      padding: 6px 4px 2px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 46px 20px;
+      color: var(--fg-subtle);
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+    }
+    .empty-btn {
+      padding: 8px 16px; border-radius: 18px;
+      background: var(--accent-soft); color: var(--accent);
+      font-size: 13px; font-weight: 500;
+    }
+
+    /* Undo Bar (always above dock fade!) */
+    .undo-bar-wrap {
+      position: absolute;
+      left: 16px; right: 16px;
+      bottom: 82px;
+      z-index: 26;
+      transition: bottom 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    .undo-bar-wrap.above-tab { bottom: 132px; }
+    .undo-bar-wrap.hidden { display: none; }
+    .undo-bar {
+      background: var(--panel);
+      border-radius: 16px;
+      padding: 12px 14px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      box-shadow: var(--pill-shadow);
+      font-size: 13px;
+    }
+    .undo-action { color: var(--accent); font-weight: 600; }
+
+    /* Bottom Dock Overlay */
+    .bottom-dock-layer {
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      z-index: 24;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    .dock-fade {
+      height: 16px;
+      background: linear-gradient(to bottom, transparent, var(--canvas));
+      opacity: 0.72;
+      pointer-events: none;
+    }
+
+    .dock-surface {
+      background: var(--canvas);
+      padding: 4px 12px 12px;
+      pointer-events: none;
+      transition: padding-bottom 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    .dock-surface.has-tab { padding-bottom: 6px; }
+    .dock-surface.expanded { padding-bottom: 6px; }
+    /* Simulated buggy pre-fix HarmonyOS double safe-area offset */
+    .dock-surface.bug-preview { padding-bottom: 42px; }
+
+    .dock-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+    }
+    .dock-row.expanded { justify-content: flex-start; }
+
+    .dock-circle-btn {
+      width: 48px; height: 48px; border-radius: 24px;
+      background: var(--pill-bg);
+      box-shadow: var(--pill-shadow);
+      display: grid; place-items: center;
+      color: var(--fg);
+      flex-shrink: 0;
+      pointer-events: auto;
+      transition: all 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    .dock-circle-btn.has-query { background: var(--accent-soft); color: var(--accent); }
+    .dock-circle-btn:active { transform: scale(0.93); }
+
+    .dock-actions-pill {
+      height: 48px;
+      padding: 4px;
+      border-radius: 24px;
+      background: var(--pill-bg);
+      box-shadow: var(--pill-shadow);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      pointer-events: auto;
+      max-width: calc(100% - 56px);
+    }
+
+    .dock-secondary-btn {
+      height: 40px;
+      padding: 0 12px;
+      border-radius: 20px;
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 14px; font-weight: 500;
+      color: var(--fg);
+      white-space: nowrap;
+      transition: background 0.14s ease;
+    }
+    .dock-secondary-btn:hover { background: var(--hover); }
+
+    .dock-create-btn {
+      height: 40px;
+      padding: 0 13px;
+      border-radius: 20px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 14px; font-weight: 600;
+      white-space: nowrap;
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+    .dock-create-btn:active { transform: scale(0.96); }
+
+    /* Search-only full-width pill (PageBottomSearchBar) */
+    .dock-search-pill {
+      flex: 1;
+      height: 48px;
+      padding: 0 14px;
+      border-radius: 24px;
+      background: var(--pill-bg);
+      box-shadow: var(--pill-shadow);
+      display: flex; align-items: center; justify-content: center;
+      position: relative;
+      color: var(--fg-subtle);
+      font-size: 15px;
+      pointer-events: auto;
+    }
+    .dock-search-pill .leading-ic {
+      position: absolute; left: 14px; display: grid; place-items: center;
+    }
+    .dock-search-pill.active-query {
+      justify-content: flex-start;
+      gap: 10px;
+      color: var(--fg);
+      font-weight: 500;
+      padding-right: 10px;
+    }
+    .dock-search-pill.active-query .leading-ic { position: static; color: var(--accent); }
+
+    /* Expanded Search Input */
+    .dock-input-pill {
+      flex: 1;
+      height: 48px;
+      padding: 0 10px 0 14px;
+      border-radius: 24px;
+      background: var(--pill-bg);
+      box-shadow: var(--pill-shadow);
+      display: flex; align-items: center; gap: 10px;
+      pointer-events: auto;
+    }
+    .dock-input-pill input {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--fg);
+      font-size: 15px;
+    }
+    .dock-input-pill input::placeholder { color: var(--fg-subtle); }
+    .dock-clear-btn {
+      width: 28px; height: 28px; border-radius: 14px;
+      display: grid; place-items: center;
+      color: var(--fg-disabled);
+      flex-shrink: 0;
+    }
+
+    /* Floating Tab Bar */
+    .floating-tab-bar {
+      background: var(--canvas);
+      padding: 2px 12px 4px;
+      pointer-events: auto;
+      transition: all 0.2s ease;
+    }
+    .floating-tab-bar.hidden { display: none; }
+    .tab-pill-strip {
+      height: 48px;
+      border-radius: 24px;
+      background: var(--pill-bg);
+      box-shadow: var(--pill-shadow);
+      padding: 4px;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      align-items: center;
+    }
+    .tab-btn {
+      height: 40px;
+      border-radius: 20px;
+      display: grid; place-items: center;
+      color: var(--fg-muted);
+      transition: all 0.16s ease;
+    }
+    .tab-btn.active { background: var(--accent-soft); color: var(--accent); }
+
+    /* System Home Indicator / Safe Area */
+    .home-indicator-area {
+      height: 28px;
+      background: var(--canvas);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 8px;
+      flex-shrink: 0;
+      position: relative;
+      z-index: 28;
+    }
+    .home-indicator-bar {
+      width: 128px; height: 4.5px; border-radius: 99px;
+      background: var(--fg-disabled);
+      opacity: 0.45;
+    }
+
+    /* Safe Area Measurement Overlay */
+    .ruler-overlay {
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      pointer-events: none;
+      z-index: 35;
+      display: none;
+    }
+    .ruler-overlay.visible { display: block; }
+    .ruler-band {
+      position: absolute; left: 0; right: 0;
+      display: flex; align-items: center; justify-content: flex-end;
+      padding-right: 10px;
+      font-family: var(--font-mono);
+      font-size: 10px; font-weight: 700;
+    }
+    .ruler-safe {
+      bottom: 0; height: 28px;
+      background: rgba(44, 95, 232, 0.14);
+      border-top: 1px dashed var(--accent);
+      color: var(--accent);
+    }
+    .ruler-pad {
+      bottom: 28px; height: 12px;
+      background: rgba(23, 97, 65, 0.18);
+      border-top: 1px dashed var(--success);
+      color: var(--success);
+    }
+    .ruler-bug {
+      bottom: 40px; height: 30px;
+      background: rgba(161, 38, 50, 0.22);
+      border-top: 1px dashed var(--danger);
+      color: var(--danger);
+    }
+
+    /* Simulated Toast inside phone */
+    .phone-toast {
+      position: absolute;
+      top: 66px; left: 50%; transform: translateX(-50%) translateY(-8px);
+      background: var(--fg); color: var(--canvas);
+      padding: 8px 14px; border-radius: 999px;
+      font-size: 12.5px; font-weight: 500;
+      z-index: 38;
+      opacity: 0; pointer-events: none;
+      transition: all 0.2s ease;
+      white-space: nowrap;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+    }
+    .phone-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* Simulated Keyboard Bar (when search expanded) */
+    .sim-keyboard {
+      background: var(--inset);
+      border-top: 1px solid var(--edge);
+      padding: 8px 10px 6px;
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
+      z-index: 29;
+    }
+    .sim-keyboard.open { display: flex; }
+    .kb-toolbar {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 11.5px; color: var(--fg-subtle); padding: 0 4px 2px;
+    }
+    .kb-done-btn {
+      padding: 3px 10px; border-radius: 6px;
+      background: var(--accent-soft); color: var(--accent);
+      font-size: 11.5px; font-weight: 600;
+    }
+    .kb-row { display: flex; gap: 5px; justify-content: center; }
+    .kb-key {
+      flex: 1; height: 34px; border-radius: 7px;
+      background: var(--panel);
+      display: grid; place-items: center;
+      font-size: 13px; font-weight: 500; color: var(--fg);
+      box-shadow: 0 1px 0 rgba(0,0,0,0.12);
+    }
+    .kb-key.action { flex: 1.6; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; }
+
+    /* Right Spec Column */
+    .spec-column { display: flex; flex-direction: column; gap: 18px; }
+
+    .spec-card {
+      background: var(--studio-panel);
+      border: 1px solid var(--studio-border);
+      border-radius: 18px;
+      padding: 18px 20px;
+    }
+    .spec-card-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      margin-bottom: 12px;
+    }
+    .spec-card-title { font-size: 14px; font-weight: 650; }
+    .spec-pill {
+      font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px;
+      background: var(--accent-soft); color: var(--accent);
+    }
+    .spec-pill.neutral { background: var(--inset); color: var(--fg-muted); }
+    .spec-pill.ok { background: var(--success-soft); color: var(--success); }
+
+    .page-matrix {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 8px;
+    }
+    .matrix-item {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--grouped);
+      border: 1.5px solid transparent;
+      text-align: left;
+      transition: all 0.15s ease;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .matrix-item:hover { background: var(--hover); }
+    .matrix-item.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+    .matrix-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .matrix-name { font-size: 13px; font-weight: 600; color: var(--fg); }
+    .matrix-mode {
+      font-size: 10px; padding: 1px 6px; border-radius: 999px;
+      background: var(--panel); color: var(--fg-subtle);
+      font-weight: 600;
+    }
+    .matrix-desc { font-size: 11.5px; color: var(--fg-subtle); }
+
+    .detail-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 640px) { .detail-grid { grid-template-columns: 1fr; } }
+    .detail-box {
+      background: var(--grouped);
+      border-radius: 12px;
+      padding: 11px 13px;
+    }
+    .detail-k { font-size: 11px; color: var(--fg-subtle); margin-bottom: 4px; font-weight: 500; }
+    .detail-v { font-size: 13px; color: var(--fg); font-weight: 550; }
+    .detail-v code {
+      font-family: var(--font-mono); font-size: 11.5px;
+      background: var(--inset); padding: 1px 5px; border-radius: 5px;
+    }
+
+    .compare-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    @media (max-width: 640px) { .compare-grid { grid-template-columns: 1fr; } }
+    .compare-box {
+      border-radius: 12px; padding: 12px; font-size: 12.5px;
+    }
+    .compare-box.before { background: var(--danger-soft); color: var(--danger); }
+    .compare-box.after { background: var(--success-soft); color: var(--success); }
+    .compare-box strong { display: block; margin-bottom: 4px; font-size: 13px; }
+    .compare-box code {
+      font-family: var(--font-mono); font-size: 11px;
+      background: rgba(0,0,0,0.06); padding: 1px 4px; border-radius: 4px;
+    }
+
+    .phone-caption {
+      font-size: 12px; color: var(--fg-subtle); text-align: center;
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;
+    }
+  </style>
+</head>
+<body>
+  <header class="studio-header">
+    <div class="studio-title-wrap">
+      <div class="studio-badge">xopc</div>
+      <div>
+        <div class="studio-title">移动端统一底部搜索与新建交互原型</div>
+        <div class="studio-sub">覆盖全部 14 个页面 · 适配 Tab 栏与独立推入页 · iOS / Android / HarmonyOS 三端一致</div>
+      </div>
+    </div>
+
+    <div class="studio-controls">
+      <div class="seg-group" id="modeSeg" title="挂载模式">
+        <button class="seg-btn active" data-mode="standalone">独立页面</button>
+        <button class="seg-btn" data-mode="tab">底部 Tab 页</button>
+      </div>
+
+      <div class="seg-group" id="platformSeg" title="平台">
+        <button class="seg-btn active" data-platform="harmony">HarmonyOS</button>
+        <button class="seg-btn" data-platform="ios">iOS</button>
+        <button class="seg-btn" data-platform="android">Android</button>
+      </div>
+
+      <div class="seg-group" id="themeSeg" title="主题">
+        <button class="seg-btn active" data-theme="light">浅色</button>
+        <button class="seg-btn" data-theme="dark">深色</button>
+      </div>
+
+      <button class="toggle-chip" id="undoToggle">撤销条</button>
+      <button class="toggle-chip" id="rulerToggle">安全区标尺</button>
+      <button class="toggle-chip warn" id="bugToggle" title="对比修复前鸿蒙双倍安全区偏移">修复前对比 (72vp)</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left: Interactive Phone -->
+    <section class="phone-stage">
+      <div class="phone-frame">
+        <div class="phone-screen">
+          <div class="status-bar">
+            <span>05:37</span>
+            <div class="status-right">
+              <span id="platformBadge">HarmonyOS</span>
+              <span>5A</span>
+              <span class="battery-pill">88</span>
+            </div>
+          </div>
+
+          <div class="app-viewport">
+            <div class="phone-toast" id="phoneToast"></div>
+
+            <!-- Floating Header -->
+            <div class="app-header" id="appHeader"></div>
+
+            <!-- Scrollable Content -->
+            <div class="scroll-body" id="scrollBody"></div>
+
+            <!-- Undo Bar -->
+            <div class="undo-bar-wrap hidden" id="undoBarWrap">
+              <div class="undo-bar">
+                <span id="undoText">已移入回收站</span>
+                <button class="undo-action" id="undoActionBtn">撤销</button>
+              </div>
+            </div>
+
+            <!-- Unified Bottom Dock Layer -->
+            <div class="bottom-dock-layer" id="bottomDockLayer"></div>
+
+            <!-- Safe Area Ruler Overlay -->
+            <div class="ruler-overlay" id="rulerOverlay">
+              <div class="ruler-band ruler-bug" id="rulerBugBand" style="display:none;">重复 systemBottomInsetPx (+30vp) ❌</div>
+              <div class="ruler-band ruler-pad" id="rulerPadBand">dock padding (12vp)</div>
+              <div class="ruler-band ruler-safe">系统导航条安全区 (~28vp)</div>
+            </div>
+          </div>
+
+          <!-- Simulated Keyboard (appears when search expanded) -->
+          <div class="sim-keyboard" id="simKeyboard">
+            <div class="kb-toolbar">
+              <span>点击输入关键词实时筛选当前页</span>
+              <button class="kb-done-btn" id="kbCollapseBtn">收起键盘</button>
+            </div>
+            <div class="kb-row">
+              <button class="kb-key" data-k="报">报</button>
+              <button class="kb-key" data-k="警">警</button>
+              <button class="kb-key" data-k="P">P</button>
+              <button class="kb-key" data-k="r">r</button>
+              <button class="kb-key" data-k="o">o</button>
+              <button class="kb-key" data-k="MCP">MCP</button>
+              <button class="kb-key action" id="kbSearchBtn">搜索</button>
+            </div>
+          </div>
+
+          <div class="home-indicator-area">
+            <div class="home-indicator-bar"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="phone-caption">
+        <span>提示：点击手机内「🔍 搜索」「+ 新建」「← 返回」或从「更多」页直接进入任意页面体验完整交互</span>
+      </div>
+    </section>
+
+    <!-- Right: Spec & Page Matrix -->
+    <section class="spec-column">
+      <div class="spec-card">
+        <div class="spec-card-head">
+          <div class="spec-card-title">全部 14 个页面交互矩阵（点击在左侧实时预览）</div>
+          <span class="spec-pill ok">三端 100% 对齐</span>
+        </div>
+        <div class="page-matrix" id="pageMatrix"></div>
+      </div>
+
+      <div class="spec-card" id="currentSpecCard"></div>
+
+      <div class="spec-card">
+        <div class="spec-card-head">
+          <div class="spec-card-title">鸿蒙底部安全区偏移修复原理 & 统一公式</div>
+          <span class="spec-pill">xopcBottomDockInset</span>
+        </div>
+        <p style="font-size:13px; color:var(--fg-muted);">
+          点击顶部「安全区标尺」与「修复前对比 (72vp)」按钮，可在左侧手机直接看到修复前后的像素级差异。
+        </p>
+        <div class="compare-grid">
+          <div class="compare-box before">
+            <strong>修复前（异常悬空 ~72vp）</strong>
+            <code>NavDestination</code> 已避让系统底部导航条 (~30vp)，但 <code>automationBottomActionBarInset()</code> 再次叠加 <code>px2vp(systemBottomInsetPx)</code> (~30vp) + <code>12vp</code> = <strong>~72vp</strong>（Notes / Sessions 同病）。
+          </div>
+          <div class="compare-box after">
+            <strong>修复后（精准贴合安全区）</strong>
+            统一使用 <code>xopcBottomDockInset(rootTab, searchOpen, bottomChromeInset)</code>：<br/>
+            • 独立页 / 搜索展开 → <code>0</code>（仅保留 12vp/6vp 呼吸间距）<br/>
+            • Tab 根页收起态 → <code>bottomChromeInset</code>（紧贴 Tab 栏上方 6vp）
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // =========================================================================
+    // Icons (minimal crisp inline SVGs)
+    // =========================================================================
+    const ICONS = {
+      back: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>`,
+      menu: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>`,
+      filter: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="17" x2="14" y2="17"/></svg>`,
+      settings: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+      search: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`,
+      searchSm: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`,
+      plus: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>`,
+      close: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+      closeSm: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+      wand: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m15 4-1 1 5 5 1-1a2.1 2.1 0 0 0-3-3z"/><path d="m14 5-9.5 9.5a2.1 2.1 0 0 0 3 3L17 8"/><path d="M5 3v2"/><path d="M3 5h2"/><path d="M19 15v2"/><path d="M17 17h2"/></svg>`,
+      mic: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>`,
+      compose: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+      link: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`,
+      spark: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2 6 6 2-6 2-2 6-2-6-6-2 6-2Z"/></svg>`,
+      clock: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round"/></svg>`,
+      folder: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>`,
+      check: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`,
+      note: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>`,
+      grid: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`,
+      plug: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8Z"/></svg>`,
+      bot: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4"/><circle cx="9" cy="13.5" r="1"/><circle cx="15" cy="13.5" r="1"/></svg>`,
+      box: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>`,
+      chat: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.9 7L4 20l1.2-4.6A8 8 0 1 1 21 12Z"/></svg>`,
+      user: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>`,
+      chevronDown: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
+      dots: `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>`,
+    };
+
+    // =========================================================================
+    // Page Definitions (all 14 unified screens)
+    // =========================================================================
+    const PAGES = [
+      {
+        id: 'automations',
+        name: '自动化',
+        dockType: 'action',
+        supportsTab: true,
+        tabId: 'automations',
+        headerStyle: 'plain',
+        headerRight: 'filter',
+        searchPlaceholder: '搜索自动化',
+        secondaryAction: { label: '示例', icon: 'wand', toast: '打开「自动化示例」底部抽屉' },
+        createAction: { label: '新建', icon: 'plus', toast: '打开对话式创建自动化' },
+        headerChange: '顶栏仅保留标题与筛选，无 + 号',
+        undoLabel: '已删除自动化规则',
+        items: [
+          { icon: 'clock', title: 'Proactive pulse digest flush', meta: '每 4 小时 · 下次运行 12-31 19:34', status: '已启用', tone: 'on' },
+          { icon: 'clock', title: 'Browser Use 进展每 12 小时追踪与 HTML 更新', meta: '自定义计划', status: '已暂停', tone: 'paused' },
+          { icon: 'clock', title: '监控 today-cloud-alerts-prod 并调查告警', meta: '每 5 分钟', status: '已暂停', tone: 'paused' },
+          { icon: 'clock', title: 'Proactive Evening Pulse Digest', meta: '每天 18:30 · 下次运行 12-31 18:30', status: '已启用', tone: 'on' },
+          { icon: 'clock', title: 'Proactive Morning Pulse Digest', meta: '每天 08:30 · 下次运行 01-01 08:30', status: '已启用', tone: 'on' },
+          { icon: 'clock', title: '工作日日报：今日进展与待决策', meta: '工作日 18:30 · 下次运行 01-01 18:30', status: '已启用', tone: 'on' },
+        ],
+      },
+      {
+        id: 'notes',
+        name: '笔记',
+        dockType: 'action',
+        supportsTab: true,
+        tabId: 'notes',
+        headerStyle: 'menu',
+        headerMenuLabel: '全部笔记',
+        headerRight: 'none',
+        searchPlaceholder: '搜索笔记',
+        secondaryAction: { label: '录音', icon: 'mic', toast: '开始语音笔记录音' },
+        createAction: { label: '新建笔记', icon: 'compose', toast: '打开新笔记编辑器' },
+        headerChange: '顶栏筛选胶囊菜单，底部统一搜索+录音+新建',
+        undoLabel: '已删除 1 条笔记',
+        items: [
+          { icon: 'note', toneBg: 'green', title: '移动端三端底部栏统一设计规范', meta: '更新于 10 分钟前 · #设计系统', status: '已置顶', tone: 'on' },
+          { icon: 'note', toneBg: 'green', title: '鸿蒙安全区适配排查记录（NavDestination vs FullScreen）', meta: '今天 16:40 · #HarmonyOS', status: '收件箱', tone: 'paused' },
+          { icon: 'note', toneBg: 'green', title: 'Q1 产品路线与 Agent 记忆优化想法', meta: '昨天 21:15 · 含 2 段录音转写', status: '已整理', tone: 'ok' },
+          { icon: 'note', toneBg: 'green', title: '每周告警复盘模板', meta: '12-28 · #运维', status: '已归档', tone: 'paused' },
+        ],
+      },
+      {
+        id: 'conversations',
+        name: '对话',
+        dockType: 'action',
+        supportsTab: true,
+        tabId: 'conversations',
+        headerStyle: 'menu',
+        headerMenuLabel: '最近对话',
+        headerRight: 'none',
+        searchPlaceholder: '搜索对话',
+        secondaryAction: { label: '选专家', icon: 'bot', toast: '打开专家助手选择抽屉' },
+        createAction: { label: '新对话', icon: 'compose', toast: '创建新对话' },
+        headerChange: '顶栏切换最近/项目，底部统一搜索+选专家+新对话',
+        undoLabel: '已删除对话',
+        items: [
+          { icon: 'chat', toneBg: 'blue', title: '排查鸿蒙自动化页底部安全区偏移问题', meta: '刚刚 · xopc 助手', status: '进行中', tone: 'on' },
+          { icon: 'chat', toneBg: 'blue', title: 'Proactive Morning Pulse Digest 汇总', meta: '今天 08:31 · Ada', status: '2 条未读', tone: 'warn' },
+          { icon: 'chat', toneBg: 'purple', title: 'Browser Use 每周技术调研与对比', meta: '昨天 · 研究助手', status: '已完成', tone: 'ok' },
+        ],
+      },
+      {
+        id: 'projects',
+        name: '项目',
+        dockType: 'action',
+        supportsTab: false,
+        headerStyle: 'menu',
+        headerMenuLabel: '活跃项目',
+        headerRight: 'none',
+        searchPlaceholder: '搜索项目',
+        createAction: { label: '新建', icon: 'plus', toast: '打开新建项目页面' },
+        headerChange: '✨ 已移除顶栏 + 按钮，统一收口到底部栏',
+        undoLabel: '已归档项目',
+        items: [
+          { icon: 'folder', toneBg: 'amber', title: 'xopc 移动端 3 端体验统一', meta: '12 个任务 · 4 个自动化 · 最近活跃 5 分钟前', status: '活跃', tone: 'on' },
+          { icon: 'folder', toneBg: 'amber', title: 'Cloud Cell 容器与远端同步', meta: '7 个任务 · 2 篇笔记', status: '活跃', tone: 'on' },
+          { icon: 'folder', toneBg: 'amber', title: '个人知识库与周报自动生成', meta: '3 个任务 · 2 个自动化', status: '活跃', tone: 'ok' },
+        ],
+      },
+      {
+        id: 'tasks',
+        name: '任务',
+        dockType: 'action',
+        supportsTab: false,
+        headerStyle: 'menu',
+        headerMenuLabel: '进行中',
+        headerRight: 'none',
+        searchPlaceholder: '搜索任务',
+        createAction: { label: '新建', icon: 'plus', toast: '打开新建任务页面' },
+        headerChange: '✨ 已移除顶栏 + 按钮，统一收口到底部栏',
+        undoLabel: '已取消任务',
+        items: [
+          { icon: 'check', toneBg: 'blue', title: '统一 iOS / Android / HarmonyOS 底部搜索与新建组件', meta: 'xopc 移动端 · 刚刚更新', status: '进行中', tone: 'on' },
+          { icon: 'check', toneBg: 'blue', title: '检查今日生产告警并输出根因报告', meta: '告警值班 · 等待确认', status: '待处理', tone: 'warn' },
+          { icon: 'check', toneBg: 'blue', title: '补全自动化示例抽屉本地化文案', meta: 'xopc 移动端', status: '已完成', tone: 'ok' },
+        ],
+      },
+      {
+        id: 'spaces',
+        name: '应用',
+        dockType: 'action',
+        supportsTab: false,
+        headerStyle: 'plain',
+        headerRight: 'none',
+        searchPlaceholder: '搜索应用',
+        secondaryAction: { label: '导入', icon: 'link', toast: '打开 Remix 链接导入抽屉' },
+        createAction: { label: '新建', icon: 'plus', toast: '通过对话打造新应用' },
+        headerChange: '✨ 移除顶栏 + / 导入按钮，新增本地搜索 + 底部 [导入 | + 新建]',
+        undoLabel: '已调整底部栏应用固定位置',
+        items: [
+          { icon: 'grid', toneBg: 'blue', title: '每日脉冲看板 (Pulse Board)', meta: '已固定到底部栏 · 含 28 条记录', status: '已安装', tone: 'on' },
+          { icon: 'grid', toneBg: 'purple', title: '告警值班台 (Alert Desk)', meta: '本地 Space · 关联监控自动化', status: '已安装', tone: 'ok' },
+          { icon: 'grid', toneBg: 'green', title: '阅读与灵感卡片 (Store 商店)', meta: '官方商店模板 · 一键安装试用', status: '商店推荐', tone: 'paused' },
+        ],
+      },
+      {
+        id: 'skills',
+        name: '技能',
+        dockType: 'action',
+        supportsTab: false,
+        headerStyle: 'plain',
+        headerRight: 'none',
+        searchPlaceholder: '搜索已安装技能',
+        createAction: { label: '新建技能', icon: 'plus', toast: '打开对话式创建技能' },
+        headerChange: '✨ 修复鸿蒙/Android 叠层边距 & iOS Chip 居中问题',
+        undoLabel: '已停用技能 dingtalk-aitable',
+        items: [
+          { icon: 'spark', toneBg: 'amber', title: 'dingtalk-aitable', meta: '钉钉 AI 表格查询、统计与同步', status: '已启用', tone: 'ok' },
+          { icon: 'spark', toneBg: 'amber', title: 'taste-design', meta: 'UI 设计系统与原型生成规范', status: '已启用', tone: 'ok' },
+          { icon: 'spark', toneBg: 'amber', title: 'hyperframes', meta: 'HTML 动效渲染与演示视频生成', status: '已停用', tone: 'paused' },
+        ],
+      },
+      {
+        id: 'connections',
+        name: '连接',
+        dockType: 'action',
+        supportsTab: false,
+        headerStyle: 'plain',
+        headerRight: 'none',
+        searchPlaceholder: '搜索连接',
+        createAction: { label: '新建连接', icon: 'plus', toast: '打开添加自定义 MCP / 服务连接' },
+        headerChange: '✨ 移除顶栏 + 按钮，与「技能」和「连接应用弹窗」完全一致',
+        undoLabel: '已断开连接',
+        items: [
+          { icon: 'plug', toneBg: 'green', title: 'GitHub MCP', meta: '已授权 · Issues / PR / Actions 工具', status: '已连接', tone: 'ok' },
+          { icon: 'plug', toneBg: 'green', title: 'Linear Workspace', meta: 'OAuth 令牌有效', status: '已连接', tone: 'ok' },
+          { icon: 'plug', toneBg: 'green', title: 'Notion Knowledge', meta: '可接入知识库同步', status: '未连接', tone: 'paused' },
+        ],
+      },
+      {
+        id: 'agents',
+        name: '智能体',
+        dockType: 'action',
+        supportsTab: false,
+        headerStyle: 'plain',
+        headerRight: 'none',
+        searchPlaceholder: '搜索智能体',
+        createAction: { label: '新建', icon: 'plus', toast: '打开创建助手对话' },
+        headerChange: '✨ 移除顶栏 + 按钮，统一收口到底部栏',
+        undoLabel: '已移除智能体',
+        items: [
+          { icon: 'bot', toneBg: 'purple', title: 'Ada（默认主助手）', meta: '全能日常协作、记忆与自动化编排', status: '默认', tone: 'on' },
+          { icon: 'bot', toneBg: 'purple', title: '研究助手', meta: '深度资料检索、对比来源并输出报告', status: '可用', tone: 'ok' },
+          { icon: 'bot', toneBg: 'purple', title: '值班排查专家', meta: '只读日志与告警诊断工作流', status: '可用', tone: 'ok' },
+        ],
+      },
+      {
+        id: 'files',
+        name: '文件',
+        dockType: 'action',
+        supportsTab: false,
+        headerStyle: 'plain',
+        headerRight: 'none',
+        searchPlaceholder: '搜索文件',
+        createAction: { label: '上传', icon: 'plus', toast: '打开系统文件选择器上传' },
+        headerChange: '✨ 移除顶栏上传按钮；可写目录底部 [🔍] [+ 上传]，只读退化为纯搜索栏',
+        undoLabel: '已删除文件',
+        items: [
+          { icon: 'folder', toneBg: 'amber', title: 'design-prototypes/', meta: '文件夹 · 11 项 · 可写工作区', status: '目录', tone: 'paused' },
+          { icon: 'note', toneBg: 'blue', title: 'mobile-unified-bottom-dock.html', meta: '24 KB · 刚刚更新', status: 'HTML', tone: 'on' },
+          { icon: 'note', toneBg: 'green', title: 'release-checklist-v0.0.612.md', meta: '6.4 KB · 今天 15:20', status: 'Markdown', tone: 'ok' },
+        ],
+      },
+      {
+        id: 'library',
+        name: '资料库',
+        dockType: 'search-only',
+        supportsTab: true,
+        tabId: 'library',
+        headerStyle: 'menu',
+        headerMenuLabel: '全部资料',
+        headerRight: 'filter',
+        searchPlaceholder: '搜索资料',
+        headerChange: '✨ Tab 与独立页统一由页面自身渲染 PageBottomSearchBar（消除撤销条遮挡）',
+        undoLabel: '已将 1 项资料移入回收站',
+        items: [
+          { icon: 'box', toneBg: 'blue', title: 'Proactive Morning Digest · 12-31.pdf', meta: '来自自动化 · 1.2 MB', status: '已收藏', tone: 'on' },
+          { icon: 'box', toneBg: 'green', title: '鸿蒙底部安全区测量截图.webp', meta: '来自对话 · 184 KB', status: '图片', tone: 'paused' },
+          { icon: 'box', toneBg: 'amber', title: '三端交互一致性审计报告.md', meta: '来自任务 · 42 KB', status: '文档', tone: 'ok' },
+        ],
+      },
+      {
+        id: 'channels',
+        name: '频道',
+        dockType: 'search-only',
+        supportsTab: false,
+        headerStyle: 'plain',
+        headerRight: 'none',
+        searchPlaceholder: '搜索频道',
+        headerChange: '纯搜索页统一使用底部 PageBottomSearchBar + 返回先关搜索',
+        undoLabel: '已断开频道',
+        items: [
+          { icon: 'chat', toneBg: 'blue', title: 'Telegram Bot (@xopc_bot)', meta: 'DM allowlist · 流式回复已开启', status: '在线', tone: 'ok' },
+          { icon: 'chat', toneBg: 'green', title: '微信接入通道', meta: '企业 / 个人消息桥接', status: '已配置', tone: 'on' },
+        ],
+      },
+      {
+        id: 'about',
+        name: '关于你',
+        dockType: 'search-only',
+        supportsTab: false,
+        headerStyle: 'menu',
+        headerMenuLabel: '关于你',
+        headerRight: 'none',
+        searchPlaceholder: '搜索所有记忆本…',
+        headerChange: '✨ 移除顶栏右上角搜索图标与顶部搜索条，统一迁移至底部 PageBottomSearchBar',
+        undoLabel: '已删除 1 条记忆条目',
+        items: [
+          { icon: 'user', toneBg: 'purple', title: '核心工作目标：推进三端原生移动端交互一致性', meta: '目标记忆 · 高优先级', status: '活跃目标', tone: 'on' },
+          { icon: 'user', toneBg: 'blue', title: '界面偏好：简洁克制，搜索与新建统一在拇指热区', meta: '长期偏好 · 自动提取', status: '已确认', tone: 'ok' },
+          { icon: 'user', toneBg: 'amber', title: '开发环境：macOS + Node 26 + DevEco Studio / Xcode / Gradle', meta: '技术画像', status: '已确认', tone: 'paused' },
+        ],
+      },
+      {
+        id: 'more',
+        name: '更多',
+        dockType: 'search-only',
+        supportsTab: true,
+        tabId: 'more',
+        headerStyle: 'plain',
+        headerRight: 'settings',
+        searchPlaceholder: '搜索功能',
+        headerChange: '✨ Tab 与独立推入页均提供底部搜索功能栏（点击卡片可直接进入对应页面）',
+        undoLabel: '已更新底部栏排序',
+        cards: [
+          { target: 'spaces', title: '应用', icon: 'grid', toneBg: 'blue', tag: '🔍 + 新建', isAction: true },
+          { target: 'projects', title: '项目', icon: 'folder', toneBg: 'amber', tag: '🔍 + 新建', isAction: true },
+          { target: 'automations', title: '自动化', icon: 'clock', toneBg: 'purple', tag: '🔍 + 新建', isAction: true },
+          { target: 'library', title: '资料库', icon: 'box', toneBg: '', tag: '🔍 纯搜索', isAction: false },
+          { target: 'notes', title: '笔记', icon: 'note', toneBg: 'green', tag: '🔍 + 新建', isAction: true },
+          { target: 'tasks', title: '任务', icon: 'check', toneBg: 'blue', tag: '🔍 + 新建', isAction: true },
+          { target: 'skills', title: '技能', icon: 'spark', toneBg: 'amber', tag: '🔍 + 新建', isAction: true },
+          { target: 'connections', title: '连接', icon: 'plug', toneBg: 'green', tag: '🔍 + 新建', isAction: true },
+          { target: 'agents', title: '智能体', icon: 'bot', toneBg: 'purple', tag: '🔍 + 新建', isAction: true },
+          { target: 'files', title: '文件', icon: 'folder', toneBg: 'amber', tag: '🔍 + 上传', isAction: true },
+          { target: 'channels', title: '频道', icon: 'chat', toneBg: 'blue', tag: '🔍 纯搜索', isAction: false },
+          { target: 'about', title: '关于你', icon: 'user', toneBg: 'purple', tag: '🔍 纯搜索', isAction: false },
+        ],
+      },
+    ];
+
+    const BOTTOM_TABS = [
+      { id: 'conversations', icon: 'chat', label: '对话' },
+      { id: 'notes', icon: 'note', label: '笔记' },
+      { id: 'automations', icon: 'clock', label: '自动化' },
+      { id: 'library', icon: 'box', label: '资料库' },
+      { id: 'more', icon: 'grid', label: '更多' },
+    ];
+
+    // =========================================================================
+    // State
+    // =========================================================================
+    const state = {
+      pageId: 'automations',
+      mode: 'standalone', // 'standalone' | 'tab'
+      platform: 'harmony', // 'harmony' | 'ios' | 'android'
+      theme: 'light',
+      searchOpen: false,
+      query: '',
+      showUndo: false,
+      showRuler: false,
+      bugPreview: false,
+      toastTimer: null,
+    };
+
+    const byId = (id) => document.getElementById(id);
+    const currentPage = () => PAGES.find((p) => p.id === state.pageId) || PAGES[0];
+    const effectiveTabMode = () => state.mode === 'tab' && currentPage().supportsTab;
+
+    function showToast(msg) {
+      const el = byId('phoneToast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(state.toastTimer);
+      state.toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
+    }
+
+    function openSearch() {
+      state.searchOpen = true;
+      renderPhone();
+      setTimeout(() => {
+        const inp = byId('dockSearchInput');
+        if (inp) inp.focus();
+      }, 30);
+    }
+
+    function collapseSearch() {
+      if (!state.query.trim()) state.query = '';
+      state.searchOpen = false;
+      renderPhone();
+    }
+
+    function closeSearch() {
+      state.searchOpen = false;
+      state.query = '';
+      renderPhone();
+    }
+
+    function selectPage(id, forceMode = null) {
+      state.pageId = id;
+      state.searchOpen = false;
+      state.query = '';
+      if (forceMode) state.mode = forceMode;
+      syncStudioControls();
+      renderAll();
+    }
+
+    // =========================================================================
+    // Render Phone
+    // =========================================================================
+    function renderHeader(page, isTab) {
+      const el = byId('appHeader');
+      const leftBtn = isTab
+        ? `<button class="header-btn" id="hdrLeftBtn" title="打开侧栏">${ICONS.menu}</button>`
+        : `<button class="header-btn" id="hdrLeftBtn" title="返回（搜索态优先关搜索）">${ICONS.back}</button>`;
+
+      const center = page.headerStyle === 'menu'
+        ? `<button class="header-title-pill" id="hdrTitleBtn"><span>${page.headerMenuLabel}</span>${ICONS.chevronDown}</button>`
+        : `<div class="header-title-plain">${page.name}</div>`;
+
+      let rightBtn = `<button class="header-btn hidden" aria-hidden="true"></button>`;
+      if (page.headerRight === 'filter') {
+        rightBtn = `<button class="header-btn" id="hdrRightBtn" title="筛选">${ICONS.filter}</button>`;
+      } else if (page.headerRight === 'settings') {
+        rightBtn = `<button class="header-btn" id="hdrRightBtn" title="设置">${ICONS.settings}</button>`;
+      }
+
+      el.innerHTML = `${leftBtn}<div class="header-center">${center}</div>${rightBtn}`;
+
+      byId('hdrLeftBtn').onclick = () => {
+        if (isTab) {
+          if (state.searchOpen) collapseSearch();
+          showToast('打开左侧边栏（已同步收起搜索态）');
+        } else {
+          if (state.searchOpen || state.query.trim()) {
+            closeSearch();
+            showToast('返回键优先关闭/清空搜索');
+          } else if (page.id !== 'more') {
+            selectPage('more', 'tab');
+            showToast('返回「更多」页');
+          } else {
+            showToast('已在顶层页面');
+          }
+        }
+      };
+
+      const titleBtn = byId('hdrTitleBtn');
+      if (titleBtn) {
+        titleBtn.onclick = () => showToast(`切换「${page.name}」顶部分组菜单`);
+      }
+      const rBtn = byId('hdrRightBtn');
+      if (rBtn) {
+        rBtn.onclick = () => showToast(page.headerRight === 'settings' ? '打开设置页' : `打开「${page.name}」筛选菜单`);
+      }
+    }
+
+    function renderScrollBody(page, isTab) {
+      const body = byId('scrollBody');
+      body.className = 'scroll-body'
+        + (isTab && !state.searchOpen ? ' with-tab-bar' : '')
+        + (state.showUndo ? ' with-undo' : '');
+
+      const q = state.query.trim().toLowerCase();
+      let html = '';
+
+      // ActiveSearchChip for BottomActionSearchBar pages when collapsed with active query
+      if (page.dockType === 'action' && !state.searchOpen && q.length > 0) {
+        html += `
+          <div class="active-chip-row">
+            <div class="active-chip">
+              <button id="editChipBtn" style="display:inline-flex;align-items:center;gap:6px;">
+                ${ICONS.searchSm}
+                <span>${escapeHtml(state.query.trim())}</span>
+              </button>
+              <button class="active-chip-clear" id="clearChipBtn" title="清除搜索">${ICONS.closeSm}</button>
+            </div>
+          </div>
+        `;
+      }
+
+      if (page.id === 'more') {
+        const cards = page.cards.filter((c) => !q || c.title.toLowerCase().includes(q) || c.tag.toLowerCase().includes(q));
+        if (!cards.length) {
+          html += renderEmpty();
+        } else {
+          html += `<div class="more-grid">` + cards.map((c) => `
+            <button class="more-card" data-target="${c.target}">
+              <div class="more-card-top">
+                <div class="item-icon ${c.toneBg}">${ICONS[c.icon]}</div>
+                <span class="more-card-tag ${c.isAction ? 'action' : ''}">${c.tag}</span>
+              </div>
+              <div class="more-card-title">${c.title}</div>
+            </button>
+          `).join('') + `</div>`;
+        }
+      } else {
+        const items = (page.items || []).filter((it) =>
+          !q || it.title.toLowerCase().includes(q) || it.meta.toLowerCase().includes(q) || it.status.toLowerCase().includes(q)
+        );
+        if (!items.length) {
+          html += renderEmpty();
+        } else {
+          html += items.map((it) => `
+            <div class="item-card" data-item="${escapeHtml(it.title)}">
+              <div class="item-icon ${it.toneBg || ''}">${ICONS[it.icon]}</div>
+              <div class="item-main">
+                <div class="item-title">${escapeHtml(it.title)}</div>
+                <div class="item-meta">${escapeHtml(it.meta)}</div>
+                <div class="item-status ${it.tone || ''}">${escapeHtml(it.status)}</div>
+              </div>
+              <div class="item-more">${ICONS.dots}</div>
+            </div>
+          `).join('');
+        }
+      }
+
+      body.innerHTML = html;
+
+      const editChip = byId('editChipBtn');
+      if (editChip) editChip.onclick = openSearch;
+      const clearChip = byId('clearChipBtn');
+      if (clearChip) clearChip.onclick = closeSearch;
+      const emptyClear = byId('emptyClearBtn');
+      if (emptyClear) emptyClear.onclick = closeSearch;
+
+      body.querySelectorAll('.more-card').forEach((card) => {
+        card.onclick = () => {
+          const target = card.getAttribute('data-target');
+          selectPage(target, 'standalone');
+          showToast(`从「更多」推入独立页面：${currentPage().name}`);
+        };
+      });
+      body.querySelectorAll('.item-card').forEach((row) => {
+        row.onclick = () => {
+          if (state.searchOpen) collapseSearch();
+          showToast(`打开详情：${row.getAttribute('data-item').slice(0, 18)}`);
+        };
+      });
+    }
+
+    function renderEmpty() {
+      return `
+        <div class="empty-state">
+          <div>${ICONS.search}</div>
+          <div>没有匹配「${escapeHtml(state.query.trim())}」的结果</div>
+          <button class="empty-btn" id="emptyClearBtn">清除搜索</button>
+        </div>
+      `;
+    }
+
+    function renderBottomDock(page, isTab) {
+      const layer = byId('bottomDockLayer');
+      const showTabBar = isTab && !state.searchOpen;
+      const hasQuery = state.query.trim().length > 0;
+      const bugActive = state.bugPreview && !isTab && state.platform === 'harmony';
+
+      let controlsHtml = '';
+      if (state.searchOpen) {
+        controlsHtml = `
+          <div class="dock-row expanded">
+            <div class="dock-input-pill">
+              ${ICONS.search}
+              <input id="dockSearchInput" type="text" value="${escapeAttr(state.query)}" placeholder="${page.searchPlaceholder}" autocomplete="off" />
+              ${state.query.length ? `<button class="dock-clear-btn" id="dockClearBtn" title="清空">${ICONS.closeSm}</button>` : ''}
+            </div>
+            <button class="dock-circle-btn" id="dockCloseBtn" title="关闭搜索">${ICONS.close}</button>
+          </div>
+        `;
+      } else if (page.dockType === 'action') {
+        controlsHtml = `
+          <div class="dock-row">
+            <button class="dock-circle-btn ${hasQuery ? 'has-query' : ''}" id="dockSearchOpenBtn" title="${page.searchPlaceholder}">
+              ${ICONS.search}
+            </button>
+            <div class="dock-actions-pill">
+              ${page.secondaryAction ? `
+                <button class="dock-secondary-btn" id="dockSecondaryBtn">
+                  ${ICONS[page.secondaryAction.icon]}
+                  <span>${page.secondaryAction.label}</span>
+                </button>
+              ` : ''}
+              <button class="dock-create-btn" id="dockCreateBtn">
+                ${ICONS[page.createAction.icon]}
+                <span>${page.createAction.label}</span>
+              </button>
+            </div>
+          </div>
+        `;
+      } else {
+        // PageBottomSearchBar (search-only)
+        if (hasQuery) {
+          controlsHtml = `
+            <div class="dock-row">
+              <div class="dock-search-pill active-query" id="dockSearchOpenBtn">
+                <span class="leading-ic">${ICONS.search}</span>
+                <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(state.query.trim())}</span>
+                <button class="dock-clear-btn" id="dockClearPillBtn" title="清除">${ICONS.closeSm}</button>
+              </div>
+            </div>
+          `;
+        } else {
+          controlsHtml = `
+            <div class="dock-row">
+              <button class="dock-search-pill" id="dockSearchOpenBtn">
+                <span class="leading-ic">${ICONS.search}</span>
+                <span>${page.searchPlaceholder}</span>
+              </button>
+            </div>
+          `;
+        }
+      }
+
+      const tabBarHtml = `
+        <div class="floating-tab-bar ${showTabBar ? '' : 'hidden'}">
+          <div class="tab-pill-strip">
+            ${BOTTOM_TABS.map((t) => `
+              <button class="tab-btn ${t.id === page.id ? 'active' : ''}" data-tab="${t.id}" title="${t.label}">
+                ${ICONS[t.icon]}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+
+      layer.innerHTML = `
+        <div class="dock-fade"></div>
+        <div class="dock-surface ${showTabBar ? 'has-tab' : ''} ${state.searchOpen ? 'expanded' : ''} ${bugActive ? 'bug-preview' : ''}">
+          ${controlsHtml}
+        </div>
+        ${tabBarHtml}
+      `;
+
+      // Bind dock events
+      const openBtn = byId('dockSearchOpenBtn');
+      if (openBtn) openBtn.onclick = openSearch;
+
+      const clearPillBtn = byId('dockClearPillBtn');
+      if (clearPillBtn) {
+        clearPillBtn.onclick = (e) => { e.stopPropagation(); closeSearch(); };
+      }
+
+      const inp = byId('dockSearchInput');
+      if (inp) {
+        inp.oninput = (e) => {
+          state.query = e.target.value;
+          renderScrollBody(page, isTab);
+          // Toggle clear button visibility cleanly without losing focus
+          const hasLen = state.query.length > 0;
+          const existing = byId('dockClearBtn');
+          if (hasLen && !existing) {
+            const btn = document.createElement('button');
+            btn.className = 'dock-clear-btn';
+            btn.id = 'dockClearBtn';
+            btn.innerHTML = ICONS.closeSm;
+            btn.onclick = () => { state.query = ''; inp.value = ''; renderScrollBody(page, isTab); btn.remove(); inp.focus(); };
+            inp.parentElement.appendChild(btn);
+          } else if (!hasLen && existing) {
+            existing.remove();
+          }
+        };
+        inp.onkeydown = (e) => {
+          if (e.key === 'Enter') collapseSearch();
+          if (e.key === 'Escape') closeSearch();
+        };
+      }
+
+      const clearBtn = byId('dockClearBtn');
+      if (clearBtn) clearBtn.onclick = () => { state.query = ''; renderPhone(); byId('dockSearchInput')?.focus(); };
+
+      const closeBtn = byId('dockCloseBtn');
+      if (closeBtn) closeBtn.onclick = closeSearch;
+
+      const secBtn = byId('dockSecondaryBtn');
+      if (secBtn && page.secondaryAction) {
+        secBtn.onclick = () => showToast(page.secondaryAction.toast);
+      }
+      const createBtn = byId('dockCreateBtn');
+      if (createBtn && page.createAction) {
+        createBtn.onclick = () => showToast(page.createAction.toast);
+      }
+
+      layer.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.onclick = () => selectPage(btn.getAttribute('data-tab'), 'tab');
+      });
+
+      // Undo bar position
+      const undoWrap = byId('undoBarWrap');
+      undoWrap.className = 'undo-bar-wrap'
+        + (state.showUndo ? '' : ' hidden')
+        + (showTabBar ? ' above-tab' : '');
+      byId('undoText').textContent = page.undoLabel || '操作已完成';
+
+      // Keyboard visibility
+      byId('simKeyboard').className = 'sim-keyboard' + (state.searchOpen ? ' open' : '');
+
+      // Ruler overlay
+      const ruler = byId('rulerOverlay');
+      ruler.className = 'ruler-overlay' + (state.showRuler && !state.searchOpen ? ' visible' : '');
+      const bugBand = byId('rulerBugBand');
+      const padBand = byId('rulerPadBand');
+      if (bugActive) {
+        bugBand.style.display = 'flex';
+        padBand.textContent = 'dock padding (12vp) · 总偏移 72vp';
+      } else {
+        bugBand.style.display = 'none';
+        padBand.textContent = showTabBar
+          ? 'Tab 栏 (54vp) + 间距 6vp'
+          : (state.platform === 'harmony' ? 'dock padding (12vp) · 精准贴合 ✅' : 'dock padding (8pt/dp) · 精准贴合 ✅');
+      }
+    }
+
+    function renderPhone() {
+      const page = currentPage();
+      const isTab = effectiveTabMode();
+      byId('platformBadge').textContent = state.platform === 'harmony' ? 'HarmonyOS' : state.platform === 'ios' ? 'iOS' : 'Android';
+      renderHeader(page, isTab);
+      renderScrollBody(page, isTab);
+      renderBottomDock(page, isTab);
+    }
+
+    // =========================================================================
+    // Render Right Spec Panel
+    // =========================================================================
+    function renderMatrix() {
+      const el = byId('pageMatrix');
+      el.innerHTML = PAGES.map((p) => `
+        <button class="matrix-item ${p.id === state.pageId ? 'active' : ''}" data-page="${p.id}">
+          <div class="matrix-item-top">
+            <span class="matrix-name">${p.name}</span>
+            <span class="matrix-mode">${p.supportsTab ? 'Tab / 独立' : '独立页'}</span>
+          </div>
+          <div class="matrix-desc">
+            ${p.dockType === 'action'
+              ? `🔍 + ${p.secondaryAction ? p.secondaryAction.label + ' / ' : ''}${p.createAction.label}`
+              : '🔍 全宽底部搜索栏'}
+          </div>
+        </button>
+      `).join('');
+
+      el.querySelectorAll('.matrix-item').forEach((btn) => {
+        btn.onclick = () => selectPage(btn.getAttribute('data-page'));
+      });
+    }
+
+    function renderSpecCard() {
+      const page = currentPage();
+      const isTab = effectiveTabMode();
+      const compName = page.dockType === 'action'
+        ? 'BottomActionSearchBar + DockCreateButton'
+        : 'PageBottomSearchBar';
+      const insetText = isTab
+        ? (state.searchOpen ? '0（展开搜索自动隐藏 Tab 栏）' : 'bottomChromeInset（紧贴 Tab 栏上方 6vp/dp/pt）')
+        : '0（容器已避让系统安全区，仅留 8–12vp 呼吸间距）';
+
+      byId('currentSpecCard').innerHTML = `
+        <div class="spec-card-head">
+          <div class="spec-card-title">当前预览规范：${page.name}</div>
+          <span class="spec-pill ${page.dockType === 'action' ? '' : 'neutral'}">
+            ${page.dockType === 'action' ? '搜索 + 新建组件' : '纯搜索组件'}
+          </span>
+        </div>
+        <div class="detail-grid">
+          <div class="detail-box">
+            <div class="detail-k">统一底部组件</div>
+            <div class="detail-v"><code>${compName}</code></div>
+          </div>
+          <div class="detail-box">
+            <div class="detail-k">当前挂载模式</div>
+            <div class="detail-v">${isTab ? '底部 Tab 根页（汉堡菜单 + 悬浮 Tab 栏）' : (page.supportsTab ? '独立推入页（返回键，可切 Tab 模式预览）' : '独立推入页（双模式接口已就绪）')}</div>
+          </div>
+          <div class="detail-box">
+            <div class="detail-k">顶栏规范变化</div>
+            <div class="detail-v">${page.headerChange}</div>
+          </div>
+          <div class="detail-box">
+            <div class="detail-k">底部安全区 & Inset</div>
+            <div class="detail-v">${insetText}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function syncStudioControls() {
+      const page = currentPage();
+      document.documentElement.setAttribute('data-theme', state.theme);
+      byId('modeSeg').querySelectorAll('.seg-btn').forEach((b) => {
+        const m = b.getAttribute('data-mode');
+        b.classList.toggle('active', m === (page.supportsTab ? state.mode : 'standalone'));
+        b.style.opacity = (m === 'tab' && !page.supportsTab) ? '0.45' : '1';
+      });
+      byId('platformSeg').querySelectorAll('.seg-btn').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-platform') === state.platform);
+      });
+      byId('themeSeg').querySelectorAll('.seg-btn').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-theme') === state.theme);
+      });
+      byId('undoToggle').classList.toggle('active', state.showUndo);
+      byId('rulerToggle').classList.toggle('active', state.showRuler);
+      byId('bugToggle').classList.toggle('active', state.bugPreview);
+    }
+
+    function renderAll() {
+      renderPhone();
+      renderMatrix();
+      renderSpecCard();
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (m) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+    function escapeAttr(s) { return escapeHtml(s); }
+
+    // =========================================================================
+    // Studio Control Bindings
+    // =========================================================================
+    byId('modeSeg').onclick = (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      const m = btn.getAttribute('data-mode');
+      if (m === 'tab' && !currentPage().supportsTab) {
+        showToast(`「${currentPage().name}」默认不在底部 Tab，已切换至「自动化」预览 Tab 模式`);
+        state.pageId = 'automations';
+      }
+      state.mode = m;
+      state.bugPreview = false;
+      syncStudioControls();
+      renderAll();
+    };
+
+    byId('platformSeg').onclick = (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      state.platform = btn.getAttribute('data-platform');
+      if (state.platform !== 'harmony') state.bugPreview = false;
+      syncStudioControls();
+      renderAll();
+    };
+
+    byId('themeSeg').onclick = (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      state.theme = btn.getAttribute('data-theme');
+      syncStudioControls();
+    };
+
+    byId('undoToggle').onclick = () => {
+      state.showUndo = !state.showUndo;
+      syncStudioControls();
+      renderPhone();
+    };
+
+    byId('rulerToggle').onclick = () => {
+      state.showRuler = !state.showRuler;
+      syncStudioControls();
+      renderPhone();
+    };
+
+    byId('bugToggle').onclick = () => {
+      state.bugPreview = !state.bugPreview;
+      if (state.bugPreview) {
+        state.platform = 'harmony';
+        state.mode = 'standalone';
+        state.searchOpen = false;
+        state.showRuler = true;
+        showToast('模拟修复前鸿蒙双倍安全区偏移（~72vp）');
+      } else {
+        showToast('已切回修复后精准贴合位置');
+      }
+      syncStudioControls();
+      renderAll();
+    };
+
+    byId('undoActionBtn').onclick = () => {
+      state.showUndo = false;
+      syncStudioControls();
+      renderPhone();
+      showToast('已撤销操作');
+    };
+
+    byId('kbCollapseBtn').onclick = collapseSearch;
+    byId('kbSearchBtn').onclick = collapseSearch;
+    byId('simKeyboard').querySelectorAll('.kb-key[data-k]').forEach((k) => {
+      k.onclick = () => {
+        state.query += k.getAttribute('data-k');
+        const inp = byId('dockSearchInput');
+        if (inp) {
+          inp.value = state.query;
+          inp.dispatchEvent(new Event('input'));
+          inp.focus();
+        }
+      };
+    });
+
+    // Initial render
+    syncStudioControls();
+    renderAll();
+  </script>
+</body>
+</html>
