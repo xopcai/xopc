@@ -6,11 +6,11 @@ product
 
 ## Users
 
-Solo builders, independent operators, and technical knowledge workers using xopc as a personal AI workstation. They are usually inside a focused work session: chatting with agents, managing sessions, configuring channels, reviewing logs, tuning model/provider setup, or maintaining long-running automation.
+Solo builders, independent operators, and technical knowledge workers using xopc as an AI workstation. They are usually inside a focused work session: chatting with agents, managing sessions, configuring channels, reviewing logs, tuning model/provider setup, or maintaining long-running automation.
 
 ## Product Purpose
 
-xopc Web is the gateway console for a personal AI operating system. It exists to make agent work inspectable, configurable, and repeatable without forcing users into raw config files. Success means users can understand current runtime state, adjust agent capabilities, and recover from setup issues quickly while staying in flow.
+xopc Web is the gateway console for an AI agent operating system. It exists to make agent work inspectable, configurable, and repeatable without forcing users into raw config files. Success means users can understand current runtime state, adjust agent capabilities, and recover from setup issues quickly while staying in flow.
 
 ## Brand Personality
 

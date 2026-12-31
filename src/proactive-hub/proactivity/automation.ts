@@ -7,7 +7,7 @@ export async function reconcileProactivityAutomation(service: AutomationService)
   const id = 'system-proactivity';
   const current = await service.get(id);
   const definition = {
-    name: 'Personal AI attention checks', description: 'Check due attention and resume pending Personal messages.',
+    name: 'AI agent attention checks', description: 'Check due attention and resume pending assistant messages.',
     enabled: current?.enabled ?? true,
     trigger: current?.trigger ?? { kind: 'schedule' as const, schedule: { kind: 'interval' as const, everyMs: 60_000 } },
     action: { kind: 'system' as const, capability: 'proactivity.tick' as const },

@@ -8,7 +8,7 @@ Create one when you need a real capability boundary, for example:
 
 - a coding Agent allowed to edit repositories;
 - a research Agent with web and connector access;
-- a personal Agent that uses a separate workspace;
+- a dedicated Agent that uses a separate workspace;
 - a lightweight Agent that uses a lower-cost model.
 
 Do not create a new Agent only to start a different conversation. A new [Session](./session.md) is enough for that.

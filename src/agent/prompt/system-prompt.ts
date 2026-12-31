@@ -117,7 +117,7 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
 
   if (promptMode === 'none') {
     return joinSections([
-      'You are a personal AI assistant running inside xopc.',
+      'You are an AI agent running inside xopc.',
       customInstructions?.trim()
         ? `<custom_instructions>\n${customInstructions.trim()}\n</custom_instructions>`
         : undefined,
@@ -142,7 +142,7 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
   );
 
   const stableSections: string[] = [
-    'You are a personal AI assistant running inside xopc.',
+    'You are an AI agent running inside xopc.',
     ...(customInstructions?.trim()
       ? [`<custom_instructions>\n${customInstructions.trim()}\n</custom_instructions>`]
       : []),

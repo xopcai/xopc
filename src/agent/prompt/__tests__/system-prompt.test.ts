@@ -82,7 +82,7 @@ describe('buildSystemPrompt prompt modes', () => {
 
   it('keeps the response-language contract in none mode', () => {
     const prompt = buildSystemPrompt('/ws', { promptMode: 'none' });
-    expect(prompt).toContain('You are a personal AI assistant running inside xopc.');
+    expect(prompt).toContain('You are an AI agent running inside xopc.');
     expect(prompt).toContain('## Response Language');
     expect(prompt).toContain('language of the current user request');
   });
@@ -92,7 +92,7 @@ describe('buildSystemPrompt prompt modes', () => {
       promptMode: 'none',
       activeProjectContext: '# Active Project\n\nProject: xopc',
     });
-    expect(prompt).toContain('You are a personal AI assistant running inside xopc.');
+    expect(prompt).toContain('You are an AI agent running inside xopc.');
     expect(prompt).toContain('# Active Project');
     expect(prompt).toContain('Project: xopc');
   });
@@ -419,7 +419,7 @@ describe('buildSystemPrompt role isolation', () => {
   it.each(['full', 'minimal'] as const)('appends Personal Assistant onto the unified prompt in %s mode', promptMode => {
     const prompt = buildSystemPrompt('/ws', { promptMode, promptRole: 'personal', agentId: 'coder',
       toolNames: ['delegate_task', 'read_file'], actionTrustLevel: 'confirm' });
-    expect(prompt).toContain('## Personal Assistant');
+    expect(prompt).toContain('## AI Assistant');
     expect(prompt).toContain('Keep the main conversation fast and responsive');
     expect(prompt).toContain('delegate_task(command="submit")');
     expect(prompt).toContain('## Safety');
@@ -435,7 +435,7 @@ describe('buildSystemPrompt role isolation', () => {
     expect(prompt).toContain('## Coder Harness');
     expect(prompt).toContain('## Working Principles');
     expect(prompt).toContain('## Tone & Collaboration');
-    expect(prompt).not.toContain('## Personal Assistant');
+    expect(prompt).not.toContain('## AI Assistant');
   });
 });
 
@@ -462,8 +462,8 @@ describe('conversation communication preferences', () => {
       agentProfile: { name: 'Ada', language: 'zh-CN' },
     };
     const english = buildSystemPrompt('/ws', { ...options, responseLanguage: 'en' });
-    expect(english.startsWith('You are a personal AI assistant running inside xopc.')).toBe(true);
-    expect(english).toContain('## Personal Assistant');
+    expect(english.startsWith('You are an AI agent running inside xopc.')).toBe(true);
+    expect(english).toContain('## AI Assistant');
     expect(english).toContain('Default: Write all user-facing prose in English.');
     expect(english).toContain('Fixed English applies even when the question');
     expect(english).toContain('current-turn override first');
@@ -473,7 +473,7 @@ describe('conversation communication preferences', () => {
     const auto = buildSystemPrompt('/ws', options);
     expect(auto).toContain('Default: Write user-facing prose in the language of the current user request.');
     expect(auto).toContain('(fall back to Simplified Chinese)');
-    expect(auto).toContain('## Personal Assistant');
+    expect(auto).toContain('## AI Assistant');
   });
 
   it('loads profile context files uniformly for Personal and standard agents', () => {
@@ -487,7 +487,7 @@ describe('conversation communication preferences', () => {
       contextFiles: stockFiles,
     });
     expect(personalPrompt).toContain('### profile/SOUL.md');
-    expect(personalPrompt).toContain('## Personal Assistant');
+    expect(personalPrompt).toContain('## AI Assistant');
     const executorPrompt = buildSystemPrompt('/ws', { contextFiles: stockFiles });
     expect(executorPrompt).toContain('### profile/SOUL.md');
     expect(executorPrompt).toContain('Record environment-specific notes here');

@@ -247,11 +247,11 @@ const CLOUD_STARTER_IDEAS: readonly CapabilityIdeaDefinition[] = [
     icon: 'image',
     zh: {
       title: '用内置云端模型直接生成一张视觉概念图',
-      prompt: '帮我用内置云端生图能力创作一张极简科技风格的「个人 AI 助手工作台」概念插画，16:9 比例，柔和蓝灰光影。',
+      prompt: '帮我用内置云端生图能力创作一张极简科技风格的「AI 智能体工作台」概念插画，16:9 比例，柔和蓝灰光影。',
     },
     en: {
       title: 'Generate a visual concept with built-in cloud image AI',
-      prompt: 'Use the built-in cloud image generator to create a clean minimalist tech concept illustration of a personal AI workspace (16:9, calm slate-blue lighting).',
+      prompt: 'Use the built-in cloud image generator to create a clean minimalist tech concept illustration of an AI agent workspace (16:9, calm slate-blue lighting).',
     },
   },
   {

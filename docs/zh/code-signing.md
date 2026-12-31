@@ -4,7 +4,7 @@
 
 ## 项目与下载
 
-[xopc](https://github.com/xopcai/xopc) 是 MIT 许可的个人 AI 助理，支持本地 Gateway 与用户选择的远端 Gateway。文件、命令、桌面、浏览器、麦克风等能力具有实际权限和数据影响，应按需配置。
+[xopc](https://github.com/xopcai/xopc) 是 MIT 许可的 AI Agent，支持本地 Gateway 与用户选择的远端 Gateway。文件、命令、桌面、浏览器、麦克风等能力具有实际权限和数据影响，应按需配置。
 
 仅从 [xopc.ai](https://xopc.ai/zh#download) 或 [GitHub Releases](https://github.com/xopcai/xopc/releases) 下载对应版本和架构的安装包。现有 macOS 签名与拟接入的 Windows SignPath 签名是独立流程。
 

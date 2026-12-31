@@ -74,7 +74,7 @@ function personalReplyPlan(payload: unknown): NotificationPlan | null {
       type: event.failed === true ? 'chat.failed' : 'chat.completed',
       target: { kind: 'chat', conversationId: event.conversationId, assistant: true },
       priority: event.failed === true ? 'high' : 'normal',
-      title: { en: displayName || 'Personal AI', zh: displayName || 'Personal AI' },
+      title: { en: displayName || 'AI Agent', zh: displayName || 'AI Agent' },
       body: preview ? { en: preview, zh: preview } : { en: 'Your task result is ready.', zh: '你的任务有了新结果。' },
       payload: { deliveryId: event.deliveryId },
     },

@@ -45,4 +45,4 @@ In the understanding panel, choose **Update understanding** for one source or **
 
 Check the last update and result, then correct inaccurate understanding. Restore authorization if a source is disconnected and keep the desktop app online when native collection is required. Manual refresh does not expand the read scope or replace automatic maintenance.
 
-See [Personal AI follow-ups](./personal-agent-proactivity.md) for continued attention to a topic.
+See [AI agent follow-ups](./personal-agent-proactivity.md) for continued attention to a topic.

@@ -762,7 +762,7 @@
     <string name="conversations_replying">回复中…</string>
     <string name="conversations_active_run_desc">有对话正在回答</string>
     <string name="assistant_create">开始对话</string>
-    <string name="assistant_open_error">无法打开个人助手，请重试。</string>
+    <string name="assistant_open_error">无法打开 AI 助手，请重试。</string>
     <string name="me_goals">目标</string>
     <string name="me_retry">重试</string>
     <string name="about_you_title">关于你</string>
@@ -1161,7 +1161,7 @@
     <string name="capability_retry">重试</string>
     <string name="capability_clear">清空搜索</string>
     <string name="capability_start_chat">开始对话</string>
-    <string name="capability_assistant_description">你的个人助手</string>
+    <string name="capability_assistant_description">你的 AI 助手</string>
     <string name="capability_search">搜索%1$s</string>
     <string name="capability_create_agent">创建助手</string>
     <string name="skill_mine">我的技能</string>

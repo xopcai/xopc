@@ -4,7 +4,7 @@ Status: SignPath application preparation. xopc has not yet been accepted by Sign
 
 ## Project and release identity
 
-[xopc](https://github.com/xopcai/xopc) is an MIT-licensed personal AI assistant. It can use a local Gateway or a server selected by the user, and can invoke tools within the configured permissions. Desktop automation, command execution, file access, microphone access, and optional network integrations are security-sensitive capabilities, not hidden background functionality.
+[xopc](https://github.com/xopcai/xopc) is an MIT-licensed AI agent. It can use a local Gateway or a server selected by the user, and can invoke tools within the configured permissions. Desktop automation, command execution, file access, microphone access, and optional network integrations are security-sensitive capabilities, not hidden background functionality.
 
 Download official installers from [xopc.ai](https://xopc.ai/en#download) or [GitHub Releases](https://github.com/xopcai/xopc/releases). Match each download to its version and architecture. Existing macOS signing is independent of the proposed Windows SignPath integration.
 

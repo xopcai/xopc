@@ -220,7 +220,7 @@
 "capability_retry" = "重试";
 "capability_clear" = "清空搜索";
 "capability_start_chat" = "开始对话";
-"capability_assistant_description" = "你的个人助手";
+"capability_assistant_description" = "你的 AI 助手";
 "capability_search" = "搜索%@";
 
 "display_mode" = "显示模式";
@@ -314,7 +314,7 @@
 "选择 Agent" = "选择助手";
 "选择 Agent 后开始执行，将创建一次任务运行。" = "选择助手后开始执行，将创建一次任务运行。";
 "返回会话" = "返回对话";
-"无法打开个人助理" = "无法打开个人助手";
+"无法打开个人助理" = "无法打开 AI 助手";
 "自动与后台任务" = "自动化与后台任务";
 "请更新 Gateway 后再使用模型设置。" = "请更新网关后再使用模型设置。";
 "分享会话" = "分享对话";

@@ -2,9 +2,9 @@
 
 > **Keep what matters moving.**
 >
-> Your open-source, local-first personal AI agent for work and everyday life—AI carries the execution, you keep the direction.
+> Your open-source, local-first AI agent for work and everyday life—AI carries the execution, you keep the direction.
 
-xopc is an open-source, local-first personal AI agent for work and everyday life. It builds a governed, inspectable understanding of your habits and goals, takes on delegated multi-step work with verifiable deliverables, operates authorized browsers and desktop windows with one-click takeover, and lets you pick up right where you left off across devices.
+xopc is an open-source, local-first AI agent for work and everyday life. It builds a governed, inspectable understanding of your habits and goals, takes on delegated multi-step work with verifiable deliverables, operates authorized browsers and desktop windows with one-click takeover, and lets you pick up right where you left off across devices.
 
 ## Our vision
 
@@ -18,7 +18,7 @@ To build AI that learns each person’s habits, goals, and circumstances, takes 
 
 Start with a conversation or bring files straight to the workspace. These are two ways to begin, and both can help with work and everyday life.
 
-Work and life are connected parts of being human. A personal assistant should understand you across both, combining the ability to get things done with an awareness of your habits, preferences, and what you need at the moment. The value of greater efficiency should be felt in everyday life: fewer repetitive steps, more opportunities to bring ideas to life, and more time of your own. How you spend that time is up to you.
+Work and life are connected parts of being human. An AI agent should understand you across both, combining the ability to get things done with an awareness of your habits, preferences, and what you need at the moment. The value of greater efficiency should be felt in everyday life: fewer repetitive steps, more opportunities to bring ideas to life, and more time of your own. How you spend that time is up to you.
 
 
 xopc can run on a computer you choose, including a local computer or self-hosted server; mobile access connects to a running gateway. Multiple Agents and devices support different contexts without automatically sharing memory or permissions between computers.

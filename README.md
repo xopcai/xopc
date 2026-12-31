@@ -6,8 +6,8 @@
 
 <p align="center">
   <strong>Keep what matters moving.</strong><br />
-  An open-source, local-first personal AI agent for work and everyday life.<br />
-  One local hub on your computer—with Rust P2P sync, external coding agents, a live browser with encrypted Vault, and personal Spaces across desktop, mobile, web, Chrome, terminal, and 7 messengers.
+  An open-source, local-first AI agent for work and everyday life.<br />
+  One local hub on your computer—with Rust P2P sync, external coding agents, a live browser with encrypted Vault, and Living Spaces across desktop, mobile, web, Chrome, terminal, and 7 messengers.
 </p>
 
 <p align="center">
@@ -108,9 +108,9 @@ xopc is **local-first by default**, and scales cleanly when you need remote or a
 
 ## Core capabilities
 
-### 1. Ada — Personal Agent, realtime voice & overnight delegation
+### 1. Ada — Built-in AI Agent, realtime voice & overnight delegation
 
-Ada is the personal Agent built directly into xopc—no separate install or account required.
+Ada is the AI Agent built directly into xopc—no separate install or account required.
 
 - **Text, realtime voice calls & 4-hour voice notes:** Talk through ideas by text or **action-capable realtime voice calls** (powered by a native Rust media engine) with dual-channel spoken + chat card output—hanging up never cancels delegated background work. Or record up to **4-hour streaming AAC voice/meeting notes** with live transcription on mobile and desktop.
 - **Overnight & background delegation without blocking chat:** Hand off multi-step work to background specialists and async subagents with explicit **delegation budgets**, outbox approvals, desktop keep-awake, and morning delivery briefings. Open a parallel **Side Chat** anytime for quick tangents.

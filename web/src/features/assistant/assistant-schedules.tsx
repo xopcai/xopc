@@ -262,7 +262,7 @@ export function AssistantScheduleDialog({ zh, schedule, onClose, onSaved }: {
           <Dialog.Title className="font-semibold text-fg">{schedule ? (zh ? '编辑自动化' : 'Edit automation') : (zh ? '新建自动化' : 'New automation')}</Dialog.Title>
           <Dialog.Close asChild><Button type="button" variant="ghost" className="size-9 p-0" disabled={busy} aria-label={zh ? '关闭' : 'Close'}><X className="size-4" /></Button></Dialog.Close>
         </header>
-        <Dialog.Description className="sr-only">{zh ? '指定 Personal Agent 要做的事和执行时间。' : 'Choose what your Personal Agent should do and when.'}</Dialog.Description>
+        <Dialog.Description className="sr-only">{zh ? '指定 AI 智能体要做的事和执行时间。' : 'Choose what your AI agent should do and when.'}</Dialog.Description>
         <form onSubmit={save} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
             <fieldset disabled={busy} className="space-y-4">

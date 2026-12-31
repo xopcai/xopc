@@ -83,7 +83,7 @@ body:
     attributes:
       label: Feature (optional)
       options:
-        - Personal Agent / Ada
+        - AI Agent / Ada
         - Task delegation / delivery / acceptance
         - Files / workspace / projects
         - Browser recording / automation

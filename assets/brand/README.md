@@ -2,7 +2,7 @@
 
 Brand slogan: **AI，让生活更美好。** / **A better life, with AI.**
 
-xopc is a personal AI assistant for work and everyday life. Its vision is to give
+xopc is an AI agent for work and everyday life. Its vision is to give
 people more time to create, be with the people who matter, and enjoy life.
 See [Product philosophy](../../docs/product.md) for the vision and mission.
 

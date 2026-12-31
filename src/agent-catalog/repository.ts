@@ -152,7 +152,7 @@ export class AgentCatalogRepository {
         VALUES (?, 1, NULL, ?, '{}', 'pending', NULL, 1, ?, ?, NULL)`)
         .run(DEFAULT_AGENT_ID, JSON.stringify({
           name: 'Assistant',
-          description: 'General-purpose personal assistant.',
+          description: 'General-purpose AI assistant.',
           creature: 'assistant',
           language: 'en',
           emoji: '✨',

@@ -27,7 +27,7 @@
 
 ## Project Overview
 
-**xopc** (`@xopcai/xopc`) is a personal AI assistant on Node.js + TypeScript: CLI, HTTP/realtime **gateway** (REST + WebSocket), and a **React** gateway console (`web/`). Channels (e.g. Telegram) load as extensions; additional backends appear in config/registry as the project evolves.
+**xopc** (`@xopcai/xopc`) is an AI agent on Node.js + TypeScript: CLI, HTTP/realtime **gateway** (REST + WebSocket), and a **React** gateway console (`web/`). Channels (e.g. Telegram) load as extensions; additional backends appear in config/registry as the project evolves.
 
 | Metric | Value |
 |--------|-------|

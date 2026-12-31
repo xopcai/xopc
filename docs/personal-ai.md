@@ -1,6 +1,6 @@
-# Meet Ada, your personal Agent
+# Meet Ada, your AI Agent
 
-Ada is the personal Agent inside xopc, helping across work and everyday life. Start with a conversation, clarify a goal, or delegate something to do while you keep talking. You can also go directly to the workspace to handle files and projects. Conversation and the workspace are two ways to begin in the same xopc, and both can help with work and everyday life.
+Ada is the AI Agent built into xopc, helping across work and everyday life. Start with a conversation, clarify a goal, or delegate something to do while you keep talking. You can also go directly to the workspace to handle files and projects. Conversation and the workspace are two ways to begin in the same xopc, and both can help with work and everyday life.
 
 ## Before you begin
 
@@ -8,7 +8,7 @@ Install the [desktop app](./desktop-app.md) or open the Gateway console, connect
 
 ## Start your conversation
 
-1. Open the personal Agent from the sidebar (`#/personal`). Its default name is **Ada**; an existing installation may show a name you chose.
+1. Open Ada from the sidebar (`#/personal`). Its default name is **Ada**; an existing installation may show a name you chose.
 2. Complete the setup shown on the page and choose an available model if requested.
 3. Share a little context: `I work independently. Keep replies concise, ask when the goal is unclear, and help me finish one useful thing at a time.`
 4. Bring a real question or small task. If you only want to discuss, say so.
@@ -45,7 +45,7 @@ Allocation is durable across Gateway restarts. Before execution, allocation fail
 
 | Problem | Next step |
 | --- | --- |
-| Personal Agent setup cannot finish | Check the model credential, available model, and Gateway connection |
+| AI Agent setup cannot finish | Check the model credential, available model, and Gateway connection |
 | The name is different | Review the saved profile; Ada is the default name, not a separate installation |
 | A voice call is unavailable | Configure and test [Voice](./voice.md); text chat does not establish speech availability |
 | An unexpected follow-up arrives | Review Proactive messages and the explanation attached to the topic |

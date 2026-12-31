@@ -374,8 +374,8 @@ export const BUILTIN_TOOL_CATALOG = [
     scope: 'assistant_only',
     promptSummary: 'Create, manage, and read results of persistent background tasks',
     description: {
-      en: 'Create and manage persistent delegated tasks from the personal assistant.',
-      zh: '从个人助手创建和管理持久委派任务。',
+      en: 'Create and manage persistent delegated tasks from the AI agent.',
+      zh: '从 AI 智能体创建和管理持久委派任务。',
     },
   },
   {
@@ -391,7 +391,7 @@ export const BUILTIN_TOOL_CATALOG = [
     },
   },
 
-  // 5. Personal assistant proactivity & inbox (Ada only)
+  // 5. Assistant proactivity & inbox (Ada only)
   {
     id: 'follow_up',
     category: 'personal',
@@ -399,10 +399,10 @@ export const BUILTIN_TOOL_CATALOG = [
     deferredGroup: 'personal',
     readOnly: false,
     scope: 'assistant_only',
-    promptSummary: 'Manage personal proactivity settings and inspect or stop legacy follow-ups',
+    promptSummary: 'Manage proactivity settings and inspect or stop legacy follow-ups',
     description: {
-      en: 'Manage personal proactivity settings and inspect or resolve legacy follow-ups.',
-      zh: '管理个人助手主动性设置，并查看或停止历史跟进事项。',
+      en: 'Manage proactivity settings and inspect or resolve legacy follow-ups.',
+      zh: '管理 AI 智能体主动性设置，并查看或停止历史跟进事项。',
     },
   },
   {
@@ -414,8 +414,8 @@ export const BUILTIN_TOOL_CATALOG = [
     scope: 'assistant_only',
     promptSummary: 'Inspect and triage pending Proactive Inbox items (drafts, alerts, digests)',
     description: {
-      en: 'Review and triage proactive inbox items in the personal assistant.',
-      zh: '在个人助手中查看并分拣主动收件箱条目。',
+      en: 'Review and triage proactive inbox items in the AI agent.',
+      zh: '在 AI 智能体中查看并分拣主动收件箱条目。',
     },
   },
 

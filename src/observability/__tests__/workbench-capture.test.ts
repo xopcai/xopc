@@ -30,7 +30,7 @@ afterAll(async () => {
 describe('workbench capture & content-addressable blobs', () => {
   it('analyzes system prompt sections across the cache boundary', () => {
     const prompt = [
-      'You are a personal AI assistant running inside xopc.',
+      'You are an AI agent running inside xopc.',
       '<custom_instructions>\nAlways be concise.\n</custom_instructions>',
       '## Tooling\nUse read_file and grep.',
       '# Project Context\nAGENTS.md content here.',

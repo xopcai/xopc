@@ -5,7 +5,7 @@ const base = '/xopc/'
 
 export default defineConfig({
   title: 'xopc',
-  description: 'Open-source, local-first personal AI agent for work and life. Governed memory, verifiable task delivery, and live browser automation with one-click takeover.',
+  description: 'Open-source, local-first AI agent for work and life. Governed memory, verifiable task delivery, and live browser automation with one-click takeover.',
   base,
   // Product documentation is published here. Engineering plans and ADRs stay
   // in the repository, but are deliberately excluded from the user site.
@@ -33,12 +33,12 @@ export default defineConfig({
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }],
     ['link', { rel: 'apple-touch-icon', sizes: '180x180', href: `${base}apple-touch-icon.png` }],
     ['meta', { property: 'og:title', content: 'xopc · Keep what matters moving' }],
-    ['meta', { property: 'og:description', content: 'Open-source, local-first personal AI agent for work and life. Governed memory, verifiable task delivery, and live browser automation with one-click takeover.' }],
+    ['meta', { property: 'og:description', content: 'Open-source, local-first AI agent for work and life. Governed memory, verifiable task delivery, and live browser automation with one-click takeover.' }],
     ['meta', { property: 'og:image', content: `https://xopcai.github.io${base}social-preview.png` }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:title', content: 'xopc · Keep what matters moving' }],
-    ['meta', { name: 'twitter:description', content: 'Open-source, local-first personal AI agent for work and life. Governed memory, verifiable task delivery, and live browser automation with one-click takeover.' }],
+    ['meta', { name: 'twitter:description', content: 'Open-source, local-first AI agent for work and life. Governed memory, verifiable task delivery, and live browser automation with one-click takeover.' }],
     ['meta', { name: 'twitter:image', content: `https://xopcai.github.io${base}social-preview.png` }],
   ],
   locales: {
@@ -82,7 +82,7 @@ export default defineConfig({
               { text: 'Work with files and projects', link: '/workspace-guide' },
               { text: 'Review and accept a Task', link: '/task-review' },
               { text: 'User understanding', link: '/user-understanding' },
-              { text: 'Personal AI follow-ups', link: '/personal-agent-proactivity' },
+              { text: 'AI agent follow-ups', link: '/personal-agent-proactivity' },
               { text: 'Chat and sessions', link: '/session' },
               { text: 'Share a conversation', link: '/session-sharing' },
               { text: 'Agents', link: '/routing-system' },
@@ -165,7 +165,7 @@ export default defineConfig({
     zh: {
       label: '简体中文',
       lang: 'zh-CN',
-      description: '开源、本地优先的个人 AI 助理。透明可治理的长期记忆、可验收的任务交付，以及实时可见、一键接管的浏览器自动化，全端无缝接续。',
+      description: '开源、本地优先的 AI Agent。透明可治理的长期记忆、可验收的任务交付，以及实时可见、一键接管的浏览器自动化，全端无缝接续。',
       link: '/zh/',
       themeConfig: {
         siteTitle: 'xopc',
@@ -204,7 +204,7 @@ export default defineConfig({
               { text: '处理文件与项目', link: '/zh/workspace-guide' },
               { text: '检查与验收任务', link: '/zh/task-review' },
               { text: '用户理解', link: '/zh/user-understanding' },
-              { text: 'Personal AI 持续跟进', link: '/zh/personal-agent-proactivity' },
+              { text: 'AI Agent 持续跟进', link: '/zh/personal-agent-proactivity' },
               { text: '聊天与会话', link: '/zh/session' },
               { text: '分享会话', link: '/zh/session-sharing' },
               { text: 'Agent', link: '/zh/routing-system' },

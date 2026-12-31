@@ -59,7 +59,7 @@ export function renderHomebrewCask({
 
   url "https://github.com/${normalizedSourceRepo}/releases/download/v#{version}/xopc-#{version}-#{arch}.dmg"
   name "xopc"
-  desc "Open-source, local-first personal AI agent for work and everyday life"
+  desc "Open-source, local-first AI agent for work and everyday life"
   homepage "https://xopc.ai/"
 
   livecheck do

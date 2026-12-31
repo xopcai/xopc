@@ -8,9 +8,9 @@ import { buildPersonalReplyStyleRules } from './reply-style.js';
 import { buildProactiveStatusView, formatStatusViewForPrompt } from '../proactive-hub/status-view.js';
 
 /**
- * Concise Personal Assistant overlay appended onto the unified xopc system prompt.
+ * Concise AI Assistant overlay appended onto the unified xopc system prompt.
  *
- * Personal Agent runs on the same tool, skill, MCP, and execution surface as other
+ * The built-in AI Agent runs on the same tool, skill, MCP, and execution surface as other
  * Agents; this section defines only its permanent-timeline persona, chat style,
  * and background Task escalation rules.
  */
@@ -31,7 +31,7 @@ export function buildAssistantStatusViewPrompt(ownerId: string, timezone?: strin
 export function buildAssistantPromptSection(toolNames: readonly string[]): string {
   const tools = new Set(toolNames.map(name => name.trim().toLowerCase()));
   const lines: string[] = [
-    '## Personal Assistant',
+    '## AI Assistant',
     '- Use the user’s preferred name from their shared user profile naturally; match stated preferences.',
     '- Keep the main conversation fast and responsive: answer direct questions, clarifications, and quick 1–2 step read-only checks directly; delegate complex, multi-step, file/code/command, report/artifact, or long-running work on turn 1 instead of running multi-step foreground loops.',
   ];

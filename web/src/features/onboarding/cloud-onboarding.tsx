@@ -22,7 +22,7 @@ export function CloudOnboardingCard({ context, onDismiss, onConnected }: {
   const heading = context === 'chat'
     ? (zh ? '为对话连接更多模型' : 'Connect more models for chat')
     : context === 'personal'
-      ? (zh ? '为个人 Agent 一次配好模型' : 'Set up models for your personal agent')
+      ? (zh ? '为 AI Agent 一次配好模型' : 'Set up models for your AI agent')
       : (zh ? '连接 XOPC Cloud，省去逐个配置模型' : 'Connect XOPC Cloud to simplify model setup');
   const description = context === 'chat'
     ? (zh
@@ -30,8 +30,8 @@ export function CloudOnboardingCard({ context, onDismiss, onConnected }: {
       : 'Connect XOPC Cloud to sync the chat, image, and voice models available to your account. You can keep using your current chat model and switch later.')
     : context === 'personal'
       ? (zh
-        ? '连接一次即可为个人 Agent 准备此账号可用的聊天、图片和语音模型。已有模型和明确设置不会改变。'
-        : 'Connect once to make the chat, image, and voice models available to your personal agent. Your current model and explicit settings stay in place.')
+        ? '连接一次即可为 AI Agent 准备此账号可用的聊天、图片和语音模型。已有模型和明确设置不会改变。'
+        : 'Connect once to make the chat, image, and voice models available to your AI agent. Your current model and explicit settings stay in place.')
       : (zh
         ? '授权后会同步此账号可用的聊天、图片和语音等模型。已有的默认聊天模型及明确设置保持不变，之后可自行切换。'
         : 'Authorize once to sync the chat, image, and voice models available to your account. Your current default chat model and explicit settings stay in place.');

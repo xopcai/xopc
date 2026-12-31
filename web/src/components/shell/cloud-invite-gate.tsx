@@ -281,7 +281,7 @@ export function CloudInviteGate() {
                       <textarea
                         rows={3}
                         maxLength={500}
-                        placeholder={zh ? '例如：日常研究整理、代码协作、自动化任务…' : 'e.g. Research, coding workflows, personal assistant…'}
+                        placeholder={zh ? '例如：日常研究整理、代码协作、自动化任务…' : 'e.g. Research, coding workflows, AI automation…'}
                         value={waitlistNote}
                         onChange={(e) => setWaitlistNote(e.target.value)}
                         disabled={busy !== null}

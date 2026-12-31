@@ -360,7 +360,7 @@ describe('Cloud Cell internal control plane & two-phase quiesce', () => {
       const now = Date.now();
       saveAutomation({
         id: 'system-proactivity',
-        name: 'Personal AI attention checks',
+        name: 'AI agent attention checks',
         enabled: true,
         trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 60_000, anchorMs: now } },
         action: { kind: 'system', capability: 'proactivity.tick' },

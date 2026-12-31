@@ -1,6 +1,6 @@
 # Get started with xopc
 
-xopc is an open-source, local-first personal AI agent for work and everyday life. It keeps governed memory on your machine, delegates tasks for verifiable deliverables, supports live browser automation with one-click takeover, and syncs across desktop, mobile, and messengers. Start with the desktop app, connect one model, then talk with Ada or open your workspace for files and projects.
+xopc is an open-source, local-first AI agent for work and everyday life. It keeps governed memory on your machine, delegates tasks for verifiable deliverables, supports live browser automation with one-click takeover, and syncs across desktop, mobile, and messengers. Start with the desktop app, connect one model, then talk with Ada or open your workspace for files and projects.
 
 ## Choose a model and a starting point
 

@@ -63,7 +63,7 @@ describe('cloud-onboarding-concierge', () => {
     // Built-in system-managed automations (e.g. proactivity.tick) must NOT suppress Day-1 onboarding
     saveAutomation({
       id: 'system-proactivity',
-      name: 'Personal AI attention checks',
+      name: 'AI agent attention checks',
       enabled: true,
       trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 60_000, anchorMs: 1_700_000_000_000 } },
       action: { kind: 'system', capability: 'proactivity.tick' },

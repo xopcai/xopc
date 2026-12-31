@@ -17,7 +17,7 @@ metadata:
 
 # Watch & Scheduled Automation
 
-Use this skill whenever the user asks to **watch/monitor something**, **set a reminder/follow-up**, or **run a recurring/scheduled job** — whether in a regular chat or with Personal Assistant.
+Use this skill whenever the user asks to **watch/monitor something**, **set a reminder/follow-up**, or **run a recurring/scheduled job** — whether in a regular chat or with the main AI agent.
 
 ## Choose the Right Primitive (Only 2 Primitives Exist)
 

@@ -607,8 +607,8 @@ function buildCloudColdStartCards(readiness: WelcomeReadinessSnapshot, locale: '
         citations: [],
         ctaLabel: locale === 'zh' ? '生成概念图' : 'Generate visual',
         prefillPrompt: locale === 'zh'
-          ? '帮我用内置云端生图能力创作一张极简科技风格的「个人 AI 助手工作台」概念插画，16:9 比例，柔和蓝灰光影。'
-          : 'Use the built-in cloud image generator to create a clean minimalist tech concept illustration of a personal AI workspace (16:9, calm slate-blue lighting).',
+          ? '帮我用内置云端生图能力创作一张极简科技风格的「AI 智能体工作台」概念插画，16:9 比例，柔和蓝灰光影。'
+          : 'Use the built-in cloud image generator to create a clean minimalist tech concept illustration of an AI agent workspace (16:9, calm slate-blue lighting).',
         feedbackTarget: { kind: 'readiness_idea', targetId: 'cloud:image-and-browser' },
       },
     },

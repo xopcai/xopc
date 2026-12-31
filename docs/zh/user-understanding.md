@@ -47,4 +47,4 @@ xopc 自动维护用户理解与工作记忆，普通记忆无需逐条确认。
 
 请检查最后更新时间和结果，再纠正不准确的理解。来源失效时先恢复授权；需要原生采集时保持桌面应用在线。手动更新不会扩大读取范围，也不替代自动维护。
 
-需要持续关注主题时，见[Personal AI 持续跟进](./personal-agent-proactivity.md)。
+需要持续关注主题时，见 [AI Agent 持续跟进](./personal-agent-proactivity.md)。

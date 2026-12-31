@@ -61,7 +61,7 @@ describe('SystemPromptBuilder runtime responsibility', () => {
     const prompt = builder.build([], { conversationId: personal, customInstructions: 'USER_CUSTOM_RULE',
       registeredToolNames: ['delegate_task', 'read_file'],
       agentProfile: { name: 'Ada' } });
-    expect(prompt).toContain('## Personal Assistant');
+    expect(prompt).toContain('## AI Assistant');
     expect(prompt).toContain('USER_CUSTOM_RULE');
     expect(prompt).toContain('Keep the main conversation fast and responsive');
     expect(prompt).toContain('delegate_task(command="submit")');
@@ -72,12 +72,12 @@ describe('SystemPromptBuilder runtime responsibility', () => {
     expect(prompt).toContain('## Collaboration');
 
     const workerPrompt = builder.build([], { conversationId: worker, registeredToolNames: ['read_file'] });
-    expect(workerPrompt).not.toContain('## Personal Assistant');
+    expect(workerPrompt).not.toContain('## AI Assistant');
     const fullWorkerPrompt = builder.build([], { conversationId: worker, promptMode: 'full', registeredToolNames: ['read_file'] });
     expect(fullWorkerPrompt).toContain('## Working Principles');
     expect(fullWorkerPrompt).toContain('## Tone & Collaboration');
     expect(fullWorkerPrompt).toContain('read named inputs directly');
-    expect(fullWorkerPrompt).not.toContain('## Personal Assistant');
+    expect(fullWorkerPrompt).not.toContain('## AI Assistant');
   });
 
   it('passes synced UI locale into response language fallback for attachment-only turns', () => {

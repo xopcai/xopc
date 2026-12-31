@@ -91,7 +91,7 @@ async function provisionAssistant(
   const chosenModel = preferredModel
     ? available.find(model => `${model.provider}/${model.id}` === preferredModel)
     : available.find(model => `${model.provider}/${model.id}` === foregroundModel) ?? available[0];
-  if (!chosenModel) throw new Error('Choose a configured model to create your Personal Agent');
+  if (!chosenModel) throw new Error('Choose a configured model to create your AI Agent');
   const chosenId = `${chosenModel.provider}/${chosenModel.id}`;
   const initialThinking = resolveInitialAssistantThinking(chosenModel);
   const catalog = new AgentCatalogService();
@@ -101,7 +101,7 @@ async function provisionAssistant(
       enabled: true,
       profile: {
         name: initial?.displayName ?? 'Ada',
-        description: 'A personal AI that adapts its responses to the user and coordinates work.',
+        description: 'An AI agent that adapts its responses to the user and coordinates work.',
         creature: 'assistant',
         language: 'zh',
         emoji: appearanceEmoji(initial?.appearance ?? 'loopi'),
@@ -113,7 +113,7 @@ async function provisionAssistant(
     await catalog.update(agentId, {});
   }
   const record = getAssistant(ownerId);
-  if (!record) throw new Error('Personal Agent provisioning did not complete');
+  if (!record) throw new Error('AI Agent provisioning did not complete');
   const conversationId = record.conversationId;
   service.refreshAgentCatalog();
   if (!getSessionMetadata(conversationId)) {

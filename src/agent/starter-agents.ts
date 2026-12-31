@@ -35,7 +35,7 @@ export const STARTER_AGENTS: readonly StarterAgent[] = [
     },
     profile: {
       name: 'Assistant',
-      description: 'General-purpose personal assistant.',
+      description: 'General-purpose AI assistant.',
       creature: 'assistant',
       language: 'en',
       emoji: '✨',

@@ -1458,8 +1458,8 @@ export function ChatPage({
                   ? running
                     ? m.chat.inputPlaceholderSteering
                     : language === 'zh'
-                      ? `发消息给「${personalWelcome?.name || 'Personal AI'}」…`
-                      : `Message ${personalWelcome?.name || 'Personal AI'}…`
+                      ? `发消息给「${personalWelcome?.name || 'Ada'}」…`
+                      : `Message ${personalWelcome?.name || 'Ada'}…`
                   : agentSetup
                     ? m.agentsSettings.setupComposerPlaceholder
                     : skillDiscovery

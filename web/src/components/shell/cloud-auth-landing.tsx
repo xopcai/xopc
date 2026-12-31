@@ -662,7 +662,7 @@ export function CloudAuthLanding() {
             <p className="mt-2 text-[13.5px] leading-relaxed text-fg-muted">
               {step === 'email' ? (
                 zh
-                  ? '云端常驻的个人 AI 工作台，零配置即开即用。'
+                  ? '云端常驻的 AI 智能体工作台，零配置即开即用。'
                   : 'Your always-on AI workstation in the cloud, zero setup.'
               ) : step === 'otp' ? (
                 <>
@@ -864,7 +864,7 @@ export function CloudAuthLanding() {
                     <textarea
                       rows={3}
                       maxLength={500}
-                      placeholder={zh ? '例如：日常研究整理、代码协作、自动化任务…' : 'e.g. Research, coding workflows, personal assistant…'}
+                      placeholder={zh ? '例如：日常研究整理、代码协作、自动化任务…' : 'e.g. Research, coding workflows, AI automation…'}
                       value={waitlistNote}
                       onChange={(e) => setWaitlistNote(e.target.value)}
                       disabled={busy !== null}

@@ -815,8 +815,8 @@ export function AutomationsWorkspace({
                       </h2>
                       <p className="mt-1.5 max-w-md text-xs leading-5 text-fg-muted">
                         {language === 'zh'
-                          ? '在这里统一查看、暂停或立即检查所有对话与个人助手中的持续跟进任务。直接向助手交代需要盯着的进展，或在聊天输入框点击时钟图标即可创建。'
-                          : 'View, pause, or trigger ongoing watches across all chats and Personal Assistant in one place. Ask in chat to watch anything, or click the clock button in the composer.'}
+                          ? '在这里统一查看、暂停或立即检查所有对话与 AI 助手中的持续跟进任务。直接向助手交代需要盯着的进展，或在聊天输入框点击时钟图标即可创建。'
+                          : 'View, pause, or trigger ongoing watches across all chats and your AI agent in one place. Ask in chat to watch anything, or click the clock button in the composer.'}
                       </p>
                       <Link
                         to="/chat"

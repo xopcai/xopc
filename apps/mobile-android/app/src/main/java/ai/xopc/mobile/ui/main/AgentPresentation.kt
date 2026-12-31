@@ -10,7 +10,7 @@ private data class BuiltInAgent(val avatar: Int, val name: Int, val description:
 
 private val builtIns = mapOf(
   "main" to BuiltInAgent(R.drawable.agent_main, R.string.agent_builtin_assistant_name, R.string.agent_builtin_assistant_description,
-    listOf("Main", "Assistant", "Smart Assistant", "General agent", "通用助手", "通用智能体"), listOf("General assistant", "General-purpose personal assistant.",
+    listOf("Main", "Assistant", "Smart Assistant", "General agent", "通用助手", "通用智能体"), listOf("General assistant", "General-purpose AI assistant.", "General-purpose personal assistant.",
       "Your personal intelligent assistant for answering questions, handling everyday tasks, and chatting with you anytime.")),
   "conductor" to BuiltInAgent(R.drawable.agent_conductor, R.string.agent_builtin_conductor_name, R.string.agent_builtin_conductor_description,
     listOf("Conductor"), listOf("Talks with the user, delegates complex work to specialist Agents, and delivers verified results.",
@@ -65,7 +65,7 @@ internal fun agentDisplayName(agent: ConversationAgent): String {
 internal fun agentDisplayDescription(agent: ConversationAgent): String {
   val description = agent.description.trim()
   if (agent.id.matches(Regex("assistant-[a-f0-9]{12}")) && description.matchesDefault(
-    listOf("A personal AI that adapts its responses to the user and coordinates work.")))
+    listOf("An AI agent that adapts its responses to the user and coordinates work.", "A personal AI that adapts its responses to the user and coordinates work.")))
     return stringResource(R.string.agent_assistant_description)
   val builtIn = builtIns[agent.id]
   return if (builtIn != null && description.matchesDefault(builtIn.defaultDescriptions)) stringResource(builtIn.description)

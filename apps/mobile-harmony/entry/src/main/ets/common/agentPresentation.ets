@@ -18,7 +18,7 @@ class XopcBuiltInAgentCopy {
 function createBuiltInCopies(): Map<string, XopcBuiltInAgentCopy> {
   return new Map<string, XopcBuiltInAgentCopy>([
     ['main', new XopcBuiltInAgentCopy($r('app.string.agent_builtin_assistant_name'), $r('app.string.agent_builtin_assistant_description'),
-      ["main", "Main", "Assistant", "Smart Assistant", "General agent", "通用助手", "通用智能体"], ["General assistant", "General-purpose personal assistant.", "Your personal intelligent assistant for answering questions, handling everyday tasks, and chatting with you anytime."])],
+      ["main", "Main", "Assistant", "Smart Assistant", "General agent", "通用助手", "通用智能体"], ["General assistant", "General-purpose AI assistant.", "General-purpose personal assistant.", "Your personal intelligent assistant for answering questions, handling everyday tasks, and chatting with you anytime."])],
     ['conductor', new XopcBuiltInAgentCopy($r('app.string.agent_builtin_conductor_name'), $r('app.string.agent_builtin_conductor_description'),
       ["conductor", "Conductor"], ["Talks with the user, delegates complex work to specialist Agents, and delivers verified results.", "User-facing coordination Agent for task planning, delegation, progress, verification, and reporting to the user."])],
     ['task-router', new XopcBuiltInAgentCopy($r('app.string.agent_builtin_task_router_name'), $r('app.string.agent_builtin_task_router_description'),
@@ -61,7 +61,7 @@ export function agentDisplayDescription(agent: XopcChatAgent): ResourceStr {
   const copy = builtInCopy(agent.id);
   const description = agent.description?.trim() ?? '';
   if (/^assistant-[a-f0-9]{12}$/.test(agent.id) && (!description ||
-    isDefault(description, ['A personal AI that adapts its responses to the user and coordinates work.']))) {
+    isDefault(description, ['An AI agent that adapts its responses to the user and coordinates work.', 'A personal AI that adapts its responses to the user and coordinates work.']))) {
     return $r('app.string.agent_assistant_description');
   }
   return copy && (!description || isDefault(description, copy.defaultDescriptions)) ? copy.description : description;

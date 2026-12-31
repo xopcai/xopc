@@ -403,8 +403,8 @@ export function AssistantOnboarding({
           {/* Greeting bubble */}
           <div className="max-w-xl rounded-2xl border border-edge-subtle bg-surface-panel px-4 py-3 text-sm leading-relaxed text-fg">
             {zh
-              ? '你好！我是你的个人助手，可以帮你处理日常与工作事务，替你分担杂事。'
-              : "Hi! I'm your personal assistant. I can help with your work and everyday life, and take things off your plate."}
+              ? '你好！我是你的 AI 助手，可以帮你处理日常与工作事务，替你分担杂事。'
+              : "Hi! I'm your AI agent. I can help with your work and everyday life, and take things off your plate."}
           </div>
 
           {/* Inline naming card */}

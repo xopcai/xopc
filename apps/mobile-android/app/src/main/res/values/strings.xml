@@ -1010,7 +1010,7 @@
     <string name="progress_evidence_more">Show %1$d more</string>
     <string name="progress_evidence_less">Show fewer</string>
     <string name="progress_remaining_work">Remaining work</string>
-    <string name="agent_assistant_description">A personal AI that adapts to your preferences and coordinates your work.</string>
+    <string name="agent_assistant_description">An AI agent that adapts to your preferences and coordinates your work.</string>
     <string name="agent_builtin_assistant_name">Assistant</string>
     <string name="agent_builtin_assistant_description">Answers general questions and helps with everyday work.</string>
     <string name="agent_builtin_conductor_name">Conductor</string>
@@ -1167,7 +1167,7 @@
     <string name="capability_retry">Retry</string>
     <string name="capability_clear">Clear search</string>
     <string name="capability_start_chat">Start chat</string>
-    <string name="capability_assistant_description">Your personal assistant</string>
+    <string name="capability_assistant_description">Your AI agent</string>
     <string name="capability_search">Search %1$s</string>
     <string name="capability_create_agent">Create an assistant</string>
     <string name="skill_mine">My skills</string>

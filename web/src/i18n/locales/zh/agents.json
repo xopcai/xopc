@@ -97,7 +97,7 @@
     "listViewAgent": "查看 {{name}}",
     "listDefaultBadge": "全局默认",
     "listBuiltInBadge": "官方内置",
-    "listPersonalDefaultBadge": "个人智能体",
+    "listPersonalDefaultBadge": "AI 智能体",
     "listDisabledBadge": "已停用",
     "listCustomBadge": "自定义",
     "listAssistantRecordDescription": "了解你的交流偏好，为你提供贴合需求的回应，并协调各项工作。",

@@ -7,6 +7,7 @@ extension AgentSummary {
             ["Main", "Assistant", "Smart Assistant", "General agent", "通用助手", "通用智能体"],
             [
                 "General assistant",
+                "General-purpose AI assistant.",
                 "General-purpose personal assistant.",
                 "Your personal intelligent assistant for answering questions, handling everyday tasks, and chatting with you anytime."
             ],
@@ -43,7 +44,9 @@ extension AgentSummary {
     func localizedDescription(_ locale: Locale) -> String {
         let value = description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if id.range(of: #"^assistant-[a-f0-9]{12}$"#, options: .regularExpression) != nil,
-           value.isEmpty || value.caseInsensitiveCompare("A personal AI that adapts its responses to the user and coordinates work.") == .orderedSame
+           value.isEmpty
+            || value.caseInsensitiveCompare("An AI agent that adapts its responses to the user and coordinates work.") == .orderedSame
+            || value.caseInsensitiveCompare("A personal AI that adapts its responses to the user and coordinates work.") == .orderedSame
         {
             return AppLocalization.string("agent_assistant_description", locale: locale)
         }

@@ -23,7 +23,7 @@ For spreadsheets or presentations, configure the relevant tools or skills first.
 
 ## Follow the work
 
-1. Check the delegated task under **Activity** in the personal Agent header.
+1. Check the delegated task under **Activity** in the Ada header.
 2. Inspect the task card for progress, required information, and execution records.
 3. Answer a clarification or authorization request when needed. The task may wait until you respond.
 4. Continue the personal conversation. Your current discussion takes priority over unsolicited task updates.
@@ -46,4 +46,4 @@ Delegated Tasks use automatic acceptance by default: verified results close the 
 | Gateway disconnected | Reconnect to the same instance and check current state |
 | Work should stop | Cancel the task execution; ending a voice call does not cancel it |
 
-Cancellation does not undo writes already completed. For external actions, inspect the actual destination before retrying. Use [Automations](./automations.md) for a fixed schedule and [Personal AI follow-ups](./personal-agent-proactivity.md) for topic-based attention.
+Cancellation does not undo writes already completed. For external actions, inspect the actual destination before retrying. Use [Automations](./automations.md) for a fixed schedule and [AI agent follow-ups](./personal-agent-proactivity.md) for topic-based attention.

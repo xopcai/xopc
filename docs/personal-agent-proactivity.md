@@ -1,10 +1,10 @@
-# Personal AI follow-ups
+# AI agent follow-ups
 
-Personal AI can keep track of a topic you ask it to follow and leave a useful update in your personal conversation. Being inactive alone does not trigger greetings or reminders.
+Your AI agent (Ada) can keep track of a topic you ask it to follow and leave a useful update in your main conversation. Being inactive alone does not trigger greetings or reminders.
 
 ## Ask for a follow-up
 
-In your Personal AI conversation, try:
+In your Ada conversation, try:
 
 ```text
 Check this direction again tomorrow afternoon. If you have a useful suggestion,
@@ -19,7 +19,7 @@ The home page can suggest a draft Task when it sees a repeated request. Open the
 
 ## Control when it contacts you
 
-Open Personal AI's preferences and find **Proactive messages**:
+Open Ada's preferences and find **Proactive messages**:
 
 | Mode | Behavior |
 | --- | --- |
@@ -44,7 +44,7 @@ You can also ask in chat: “Stop following this topic” or “Prepare a comple
 - Keep the local Gateway running and configure a working model. Due items are checked roughly once a minute; this is not a delivery guarantee.
 - After an offline period, checks are combined rather than sending a backlog of outdated messages.
 - User-understanding, session-access and write policies still apply. Background model preparation is paused under the local-only understanding policy in the current release.
-- Updates are delivered in the Personal AI conversation. External channel notifications are not enabled by this feature.
+- Updates are delivered in your Ada conversation. External channel notifications are not enabled by this feature.
 - You can ask what long-term interests the agent has inferred. Interest candidates remain silent and do not automatically start follow-ups.
 - Deleting or revoking a source prevents further disclosure of that evidence; it does not erase message text already delivered.
 

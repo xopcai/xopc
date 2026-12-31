@@ -1,7 +1,7 @@
 {
   "onboarding": {
     "title": "欢迎使用 xopc",
-    "subtitle": "一个接住繁琐执行，把方向、判断和最终决定留给你的个人智能体。",
+    "subtitle": "一个接住繁琐执行，把方向、判断和最终决定留给你的 AI 智能体。",
     "step1Title": "选择模型服务",
     "step1Subtitle": "自动配置推荐模型。",
     "profileCallNameLabel": "称呼",

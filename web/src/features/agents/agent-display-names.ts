@@ -21,6 +21,7 @@ const BUILT_IN_AGENT_PRESENTATIONS: Readonly<Record<string, BuiltInAgentPresenta
     defaultNames: ['main', 'Main', 'Assistant', 'Smart Assistant', 'General agent', '通用助手', '通用智能体'],
     defaultDescriptions: [
       'General assistant',
+      'General-purpose AI assistant.',
       'General-purpose personal assistant.',
       'Your personal intelligent assistant for answering questions, handling everyday tasks, and chatting with you anytime.',
     ],
@@ -99,6 +100,7 @@ export function agentListDisplayDescription(
 ): string {
   const d = ag.description?.trim();
   if (isAssistantRecordId(ag.id) && (!d || isDefaultValue(d, [
+    'An AI agent that adapts its responses to the user and coordinates work.',
     'A personal AI that adapts its responses to the user and coordinates work.',
   ]))) {
     return agentsMessages.listAssistantRecordDescription;

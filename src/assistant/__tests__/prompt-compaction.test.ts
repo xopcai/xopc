@@ -6,7 +6,7 @@ import { buildSystemPrompt } from '../../agent/prompt/system-prompt.js';
 describe('unified personal assistant prompt section', () => {
   it('only includes guidance for registered personal tools', () => {
     const bare = buildAssistantPromptSection(['read_file', 'exec_command']);
-    expect(bare).toContain('## Personal Assistant');
+    expect(bare).toContain('## AI Assistant');
     expect(bare).toContain('Keep the main conversation fast and responsive');
     for (const tool of ['delegate_task', 'read_result', 'follow_up', 'inbox']) {
       expect(bare).not.toContain(tool);
@@ -42,7 +42,7 @@ describe('unified personal assistant prompt section', () => {
       toolNames: ['read_file', 'exec_command', 'delegate_task'],
     });
     expect(prompt).toContain('## Safety');
-    expect(prompt).toContain('## Personal Assistant');
+    expect(prompt).toContain('## AI Assistant');
     expect(prompt).toContain('delegate_task(command="submit")');
     expect(prompt).toContain(custom);
     expect(prompt).not.toContain('read_task_result');
@@ -55,6 +55,6 @@ describe('unified personal assistant prompt section', () => {
       toolNames: ['read_file', 'exec_command'],
     });
     expect(prompt).toContain('## Safety');
-    expect(prompt).not.toContain('## Personal Assistant');
+    expect(prompt).not.toContain('## AI Assistant');
   });
 });

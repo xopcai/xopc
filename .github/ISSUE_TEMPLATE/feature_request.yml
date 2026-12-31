@@ -35,7 +35,7 @@ body:
     attributes:
       label: Primary area
       options:
-        - Personal Agent / Ada
+        - AI Agent / Ada
         - Tasks / delivery / acceptance
         - Files / workspace / projects
         - Mobile apps
