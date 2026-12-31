@@ -23,6 +23,14 @@
   <a href="https://xopcai.github.io/xopc/getting-started">Getting started</a>
 </p>
 
+```bash
+# macOS desktop app via Homebrew (bundles its own runtime — no Node.js required)
+brew install --cask xopcai/tap/xopc
+
+# Terminal CLI & TUI (macOS / Linux / WSL — auto-installs Node.js 26.12.1+ if needed)
+curl -fsSL https://xopc.ai/install.sh | bash
+```
+
 https://github.com/user-attachments/assets/8c2d2eb8-b8ac-4d03-aeb3-cf626a77007a
 
 <p align="center">
@@ -170,15 +178,27 @@ File work requires the relevant folder permissions, tools, or skills; voice, ima
 
 ## Get started
 
-### 1. Desktop app (recommended)
+### 1. Desktop app (recommended — no Node.js required)
 
-1. [Download xopc](https://xopc.ai/en#download) for **macOS**, **Windows**, or **Linux**.
+The desktop app bundles its own local Gateway and runtime, so you don't need Node.js installed.
+
+**macOS (Homebrew):**
+
+```bash
+brew install --cask xopcai/tap/xopc
+```
+
+**macOS, Windows, and Linux installers:**
+
+1. [Download xopc](https://xopc.ai/en#download) for **macOS** (`.dmg`), **Windows** (`.exe`), or **Linux** (`.AppImage` / `.deb`).
 2. Connect XOPC Cloud, your own model API key, or a local model service (Ollama, LM Studio, vLLM).
 3. Open **Ada** or **Chat**—try a small task, then bring in a real project folder or connect Claude Code / Codex.
 
 [Desktop installation](https://xopcai.github.io/xopc/desktop-app) · [Configure your first model](https://xopcai.github.io/xopc/how-to/configure-first-model)
 
 ### 2. Terminal installation (CLI & TUI)
+
+The installer scripts below automatically set up an isolated **Node.js 26.12.1+** runtime when your system Node.js is older, without changing your global Node version.
 
 **macOS, Linux, WSL:**
 
@@ -196,7 +216,7 @@ xopc onboard --quick
 xopc
 ```
 
-With **Node.js 26.12.1+** already installed, you can also run `pnpm add -g @xopcai/xopc`. See the [terminal quick start](https://xopcai.github.io/xopc/first-5-minutes) for mirrors, Docker, and troubleshooting.
+Already running **Node.js 26.12.1+**? You can also install manually via `pnpm add -g @xopcai/xopc` or `npm install -g @xopcai/xopc`. See the [terminal quick start](https://xopcai.github.io/xopc/first-5-minutes) for mirrors, [Docker](https://xopcai.github.io/xopc/docker) (no local Node required), and troubleshooting.
 
 ### 3. Pair mobile, browser & messengers
 

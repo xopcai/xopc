@@ -16,16 +16,17 @@ xopc 是开源、本地优先的个人 AI 助理，陪你推进工作与日常�
 
 | 你的偏好 | 从这里开始 |
 | --- | --- |
-| 像普通应用一样安装使用 | [从 xopc.ai 下载](https://xopc.ai/zh#download) |
+| 桌面应用（macOS Homebrew） | `brew install --cask xopcai/tap/xopc` |
+| 桌面应用（macOS / Windows / Linux 安装包） | [从 xopc.ai 下载](https://xopc.ai/zh#download) |
 | 主要使用终端 | [终端快速开始](./first-5-minutes.md) |
 | 使用容器自托管 | [Docker](./docker.md) |
 
-对大多数人来说，桌面应用最简单。安装细节见[桌面应用指南](./desktop-app.md)。终端版和 Docker 使用相同配置，可以以后再添加。
+对大多数人来说，桌面应用最简单，且自带完整运行时（无需安装 Node.js）。安装细节见[桌面应用指南](./desktop-app.md)。终端版和 Docker 使用相同配置，可以以后再添加。
 
 ## 准备内容
 
 - XOPC Cloud 账号、受支持服务商的 API Key，或者 Ollama 等本地模型服务。
-- 只有安装命令行版本时才需要 Node.js 26.12.1 或更高版本。
+- 桌面应用、Docker 以及一键安装脚本（`install.sh` / `install.ps1` 会自动准备 Node.js 26.12.1+）均**无需提前安装 Node.js**；仅在手动用 `npm` / `pnpm` 全局安装 `@xopcai/xopc` 时才需要本机具备 Node.js 26.12.1+。
 - 只有选择容器安装时才需要 Docker。
 
 第一次聊天前不需要配置消息通道、工具、额外 Agent 或远程访问。

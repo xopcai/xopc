@@ -4,23 +4,33 @@
 
 ## 1. 安装 xopc
 
-macOS、Linux、WSL2 或 Termux：
+macOS、Linux、WSL2 或 Termux（推荐——若本机 Node 版本较低，会自动准备独立的 **Node.js 26.12.1+** 运行时，不改动系统全局 Node）：
 
 ```bash
 curl -fsSL https://xopc.ai/install.sh | bash
 ```
 
-如果已经安装 Node.js 26.12.1 或更高版本：
-
-```bash
-npm install -g @xopcai/xopc
-```
-
 Windows PowerShell：
 
 ```powershell
-iex (irm https://xopc.ai/install.ps1)
+irm https://xopc.ai/install.ps1 | iex
 ```
+
+如果在 macOS 上优先使用桌面应用（内置运行时，无需安装 Node.js）：
+
+```bash
+brew install --cask xopcai/tap/xopc
+```
+
+仅当终端中已经激活 **Node.js 26.12.1+** 时，也可通过 npm 或 pnpm 手动安装：
+
+```bash
+pnpm add -g @xopcai/xopc
+# 或
+npm install -g @xopcai/xopc
+```
+
+> 不想手动升级本机 Node.js？直接使用上方一键安装脚本、[桌面应用](./desktop-app.md)或 [Docker](./docker.md)。
 
 确认命令可用：
 

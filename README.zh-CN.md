@@ -23,6 +23,14 @@
   <a href="https://xopcai.github.io/xopc/zh/getting-started">快速上手指南</a>
 </p>
 
+```bash
+# macOS 桌面应用（Homebrew 安装，内置运行时，无需安装 Node.js）
+brew install --cask xopcai/tap/xopc
+
+# 终端 CLI & TUI（macOS / Linux / WSL — 自动准备 Node.js 26.12.1+）
+curl -fsSL https://xopc.ai/install.sh | bash
+```
+
 https://github.com/user-attachments/assets/c61de66f-33d0-449c-b193-616e8d5ac898
 
 <p align="center">
@@ -170,15 +178,27 @@ xopc 会持续沉淀你的目标、协作偏好、进行中项目与关键决定
 
 ## 快速开始
 
-### 1. 桌面应用（推荐）
+### 1. 桌面应用（推荐，无需安装 Node.js）
 
-1. 前往 [xopc.ai 下载桌面版](https://xopc.ai/zh#download)，选择 **macOS**、**Windows** 或 **Linux**。
+桌面应用内置本地 Gateway 与运行时，无需预先安装或升级本机 Node.js。
+
+**macOS（Homebrew）：**
+
+```bash
+brew install --cask xopcai/tap/xopc
+```
+
+**macOS、Windows、Linux 安装包：**
+
+1. 前往 [xopc.ai 下载桌面版](https://xopc.ai/zh#download)，选择 **macOS**（`.dmg`）、**Windows**（`.exe`）或 **Linux**（`.AppImage` / `.deb`）。
 2. 连接 XOPC Cloud、自己的模型 API Key，或本机运行的本地模型服务（Ollama、LM Studio、vLLM）。
 3. 打开 **Ada** 或 **聊天**——先试一件小事，再带入真实项目目录或一键接入 Claude Code / Codex。
 
 [桌面安装说明](https://xopcai.github.io/xopc/zh/desktop-app) · [配置首个模型](https://xopcai.github.io/xopc/zh/how-to/configure-first-model)
 
 ### 2. 终端安装（CLI & TUI）
+
+下方一键安装脚本会在本机 Node.js 版本较低时自动准备独立的 **Node.js 26.12.1+** 运行时，无需手动升级系统全局 Node。
 
 **macOS、Linux、WSL：**
 
@@ -196,7 +216,7 @@ xopc onboard --quick
 xopc
 ```
 
-已安装 **Node.js 26.12.1+** 时，也可直接执行 `pnpm add -g @xopcai/xopc`。[终端快速开始](https://xopcai.github.io/xopc/zh/first-5-minutes)包含国内镜像、Docker 与排障说明。
+若本机已安装 **Node.js 26.12.1+**，也可手动执行 `pnpm add -g @xopcai/xopc` 或 `npm install -g @xopcai/xopc`。[终端快速开始](https://xopcai.github.io/xopc/zh/first-5-minutes)包含国内镜像、[Docker 部署](https://xopcai.github.io/xopc/zh/docker)（免装 Node）与排障说明。
 
 ### 3. 连接手机、浏览器与聊天软件
 

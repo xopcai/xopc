@@ -1,16 +1,21 @@
 #!/usr/bin/env node
 /**
- * CLI entry: log-level preset must run before any module that initializes the logger.
+ * CLI entry: verify Node.js version before evaluating any Node 26+ imports,
+ * and apply the log-level preset before any module initializes the logger.
  * (Bundlers may reorder imports in `index.ts`; this file stays dependency-minimal.)
  */
-import './cli-log-level-preset.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { ensureSupportedNodeVersion } from './node-version-guard.js';
 
-import { enableCompileCache } from 'node:module';
-import { existsSync } from 'node:fs';
-import pkg from '../../package.json' with { type: 'json' };
-import { ensureXopcCliOnPath } from '../infra/path-env.js';
-import { formatRootHelp } from './command-manifest.js';
-import { isGatewayRunFastPathArgv } from './gateway-run-argv.js';
+ensureSupportedNodeVersion();
+
+await import('./cli-log-level-preset.js');
+
+const [{ ensureXopcCliOnPath }, { formatRootHelp }, { isGatewayRunFastPathArgv }] = await Promise.all([
+  import('../infra/path-env.js'),
+  import('./command-manifest.js'),
+  import('./gateway-run-argv.js'),
+]);
 
 ensureXopcCliOnPath();
 
@@ -20,6 +25,9 @@ function printRootHelp(): void {
 
 const rootArgs = process.argv.slice(2).filter((arg) => arg !== '--');
 if (rootArgs.length === 1 && (rootArgs[0] === '--version' || rootArgs[0] === '-V')) {
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
+    version: string;
+  };
   console.log(pkg.version);
   process.exit(0);
 }
@@ -34,7 +42,10 @@ const filteredArgv = process.argv.filter((arg, index) => {
 });
 
 const foregroundGateway = isGatewayRunFastPathArgv(filteredArgv);
-if (foregroundGateway) enableCompileCache();
+if (foregroundGateway) {
+  const { enableCompileCache } = await import('node:module');
+  enableCompileCache?.();
+}
 const bundles = new URL('../../gateway/server/', import.meta.url);
 if (foregroundGateway && existsSync(new URL('chunks.json', bundles))) {
   const { runGatewayBundle } = await import('./gateway-bundle-loader.js');

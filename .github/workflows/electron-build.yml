@@ -534,3 +534,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: bash scripts/upload-electron-release-assets.sh "$GITHUB_REPOSITORY" "$RELEASE_TAG" release-assets
+
+      - name: Update Homebrew tap cask
+        if: needs.candidate.outputs.skip_macos != 'true'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          if [[ -z "${HOMEBREW_TAP_TOKEN:-}" ]]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN is not set; skipping automatic update of xopcai/homebrew-tap. Run 'node scripts/update-homebrew-cask.mjs --tag $RELEASE_TAG --push' manually or add secrets.HOMEBREW_TAP_TOKEN."
+            exit 0
+          fi
+          node scripts/update-homebrew-cask.mjs --tag "$RELEASE_TAG" --release-dir release-assets --push

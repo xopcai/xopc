@@ -16,16 +16,17 @@ Once the model works, [talk with Ada](./personal-ai.md) or go directly to [files
 
 | If you prefer… | Start with |
 | --- | --- |
-| A normal desktop application | [Download from xopc.ai](https://xopc.ai/en#download) |
+| A desktop application (macOS via Homebrew) | `brew install --cask xopcai/tap/xopc` |
+| A desktop application (macOS, Windows, Linux) | [Download from xopc.ai](https://xopc.ai/en#download) |
 | A terminal | [Terminal quick start](./first-5-minutes.md) |
 | A self-hosted container | [Docker](./docker.md) |
 
-The desktop app is the simplest choice for most people. See the [desktop guide](./desktop-app.md) for installation details. Terminal and Docker use the same configuration and can be added later.
+The desktop app is the simplest choice for most people and bundles its own runtime (no Node.js required). See the [desktop guide](./desktop-app.md) for installation details. Terminal and Docker use the same configuration and can be added later.
 
 ## What you need
 
 - An XOPC Cloud account, a supported provider API key, or a local model server such as Ollama.
-- Node.js 26.12.1 or newer only when installing the command-line package.
+- **No Node.js required** for the desktop app, Docker, or the one-line installer scripts (`install.sh` / `install.ps1` manage Node.js 26.12.1+ automatically). Node.js 26.12.1+ is only needed if you install `@xopcai/xopc` manually with `npm` or `pnpm`.
 - Docker only when choosing the container installation.
 
 You do not need to configure channels, tools, extra Agents, or remote access before the first chat.

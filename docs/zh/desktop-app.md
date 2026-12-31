@@ -6,17 +6,33 @@
 
 ## 安装
 
+桌面应用内置本地 Gateway 与运行时，**无需**预先安装 Node.js。
+
+### macOS（Homebrew）
+
+```bash
+brew install --cask xopcai/tap/xopc
+```
+
+后续通过 Homebrew 更新：
+
+```bash
+brew upgrade --cask xopc
+```
+
+### 直接下载安装包（macOS、Windows、Linux）
+
 1. 打开 [xopc.ai 下载页面](https://xopc.ai/zh#download)。
 2. 选择当前平台并下载最新安装包。
 3. 安装并启动 **xopc**。
 
 | 平台 | 安装包 |
 | --- | --- |
-| macOS | `.dmg` |
+| macOS | Homebrew（`brew install --cask xopcai/tap/xopc`）或 `.dmg` |
 | Windows | 与 x64 或 ARM64 系统匹配的 `.exe` |
 | Linux | `.AppImage` 或 `.deb` |
 
-macOS 用户将 xopc 拖入“应用程序”；Windows 用户运行安装器；Linux 用户安装 `.deb`，或为 `.AppImage` 添加执行权限。
+macOS 用户将 xopc 拖入“应用程序”（Homebrew 会自动完成）；Windows 用户运行安装器；Linux 用户安装 `.deb`，或为 `.AppImage` 添加执行权限。
 
 发布说明和历史安装包仍可在 [GitHub Releases](https://github.com/xopcai/xopc/releases) 查看。
 
@@ -98,7 +114,7 @@ Windows 上关闭窗口后，xopc 会继续在后台运行。彻底退出请使�
 
 ## 卸载
 
-Windows：退出 xopc，进入 **设置 → 应用 → 安装的应用 → xopc → 卸载**。macOS：退出后从 Applications 移除应用。Linux：`.deb` 使用包管理器卸载；AppImage 删除文件及自行创建的快捷方式。
+Windows：退出 xopc，进入 **设置 → 应用 → 安装的应用 → xopc → 卸载**。macOS：退出后运行 `brew uninstall --cask xopc`（若通过 Homebrew 安装）或从 Applications 移除应用。Linux：`.deb` 使用包管理器卸载；AppImage 删除文件及自行创建的快捷方式。
 
 卸载程序不一定删除数据。默认 `~/.xopc` 与 CLI 共享，也可能仍由其他 Gateway 使用；先备份并停止其他使用者，再决定是否移除。卸载桌面程序不会删除远端服务器数据库或撤销外部服务凭据。
 

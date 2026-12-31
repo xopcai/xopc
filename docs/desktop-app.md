@@ -6,17 +6,33 @@ The desktop app is the primary local home for xopc. It includes the Gateway cons
 
 ## Install
 
+The desktop app bundles its own local Gateway and runtime, so you do **not** need Node.js installed.
+
+### macOS via Homebrew
+
+```bash
+brew install --cask xopcai/tap/xopc
+```
+
+To upgrade later via Homebrew:
+
+```bash
+brew upgrade --cask xopc
+```
+
+### Direct installers (macOS, Windows, Linux)
+
 1. Open the [xopc.ai download page](https://xopc.ai/en#download).
 2. Choose your platform and download the newest package for your computer.
 3. Install and launch **xopc**.
 
 | Platform | Package |
 | --- | --- |
-| macOS | `.dmg` |
+| macOS | Homebrew (`brew install --cask xopcai/tap/xopc`) or `.dmg` |
 | Windows | `.exe` matching your x64 or ARM64 system |
 | Linux | `.AppImage` or `.deb` |
 
-On macOS, move xopc to **Applications**. On Windows, run the installer. On Linux, install the `.deb` or allow the `.AppImage` to run.
+On macOS, move xopc to **Applications** (handled automatically by Homebrew). On Windows, run the installer. On Linux, install the `.deb` or allow the `.AppImage` to run.
 
 Release notes and direct historical artifacts remain available on [GitHub Releases](https://github.com/xopcai/xopc/releases).
 
@@ -83,7 +99,7 @@ Windows signing application status and network disclosures are in the [Code sign
 
 ## Uninstall
 
-On Windows, close xopc and open **Settings → Apps → Installed apps → xopc → Uninstall**. On macOS, quit xopc and remove it from Applications. On Linux, use your package manager for a `.deb` installation, or remove the AppImage and shortcuts you created.
+On Windows, close xopc and open **Settings → Apps → Installed apps → xopc → Uninstall**. On macOS, quit xopc and either run `brew uninstall --cask xopc` (if installed via Homebrew) or remove it from Applications. On Linux, use your package manager for a `.deb` installation, or remove the AppImage and shortcuts you created.
 
 Removing the app does not necessarily remove its data. The default `~/.xopc` directory is shared with the CLI and can also be used by another Gateway process. Back it up and stop other owners before deliberately removing data. Uninstalling this desktop app does not delete a remote server's database or revoke its external service credentials.
 

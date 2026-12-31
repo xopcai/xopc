@@ -4,23 +4,33 @@ This is the shortest path from a new installation to a working terminal conversa
 
 ## 1. Install xopc
 
-On macOS, Linux, WSL2, or Termux:
+On macOS, Linux, WSL2, or Termux (recommended — automatically sets up an isolated **Node.js 26.12.1+** runtime if your system Node is older):
 
 ```bash
 curl -fsSL https://xopc.ai/install.sh | bash
 ```
 
-If Node.js 26.12.1 or newer is already installed:
-
-```bash
-npm install -g @xopcai/xopc
-```
-
 On Windows PowerShell:
 
 ```powershell
-iex (irm https://xopc.ai/install.ps1)
+irm https://xopc.ai/install.ps1 | iex
 ```
+
+If you prefer the macOS desktop app instead of a standalone CLI (no Node.js required):
+
+```bash
+brew install --cask xopcai/tap/xopc
+```
+
+Only if **Node.js 26.12.1+** is already active in your shell, you can also install manually via npm or pnpm:
+
+```bash
+pnpm add -g @xopcai/xopc
+# or
+npm install -g @xopcai/xopc
+```
+
+> Prefer not to install Node.js 26.12.1+ locally? Use the installer script above, the [desktop app](./desktop-app.md), or [Docker](./docker.md).
 
 Confirm that the command is available:
 
