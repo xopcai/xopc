@@ -16,7 +16,7 @@
     "remote-access": "远程访问",
     "shares": "分享",
     "assistant": "Ada",
-    "system": "本机权限",
+    "system": "本机权限与系统",
     "desktop-app": "应用数据",
     "cron": "自动化",
     "skills": "技能",
@@ -628,8 +628,43 @@
     }
   },
   "systemSettings": {
-    "title": "本机权限",
+    "title": "本机权限与系统",
+    "subtitle": "管理本机系统授权、桌面运行行为与本地数据安全。",
     "behaviorGroup": "应用行为",
+    "tabs": {
+      "permissions": "系统权限",
+      "behavior": "应用行为",
+      "data": "数据与合规"
+    },
+    "health": {
+      "summary": "{{granted}} / {{total}} 项权限已授权",
+      "allReady": "全部本机权限已就绪，核心视觉、语音与快捷键能力均可正常工作。",
+      "pendingHint": "{{count}} 项待处理可能影响语音、快捷键或按需能力。修改系统设置后可刷新核验。",
+      "lastCheckedJustNow": "刚刚检查",
+      "lastCheckedAt": "已检查 {{time}}",
+      "filterPending": "仅看待处理",
+      "emptyTitle": "所有权限均已就绪",
+      "emptyDesc": "当前没有待处理或未授权的系统权限。"
+    },
+    "permGroups": {
+      "core": "核心能力权限",
+      "extra": "扩展与按需权限",
+      "count": "{{granted}} / {{total}} 已授权"
+    },
+    "permTags": {
+      "fullDisk": "工作区读写",
+      "screen": "视觉识别",
+      "microphone": "语音输入",
+      "accessibility": "全局快捷键",
+      "notifications": "任务提醒",
+      "automation": "跨应用协作",
+      "location": "地理上下文"
+    },
+    "behaviorGroups": {
+      "startup": "后台与启动",
+      "power": "电源与防休眠",
+      "notifications": "通知提醒"
+    },
     "browserNotify": {
       "pageTitle": "浏览器通知",
       "title": "任务通知",
@@ -660,7 +695,10 @@
       "keepAwakeWhenLidClosedMacAuthHint": "首次开启时会弹出一次 macOS 管理员授权框以安装电源守护服务，之后切换开关不再弹窗。",
       "keepAwakeWhenLidClosedStatus": {
         "active": "已生效（接通电源）",
-        "pausedOnBattery": "使用电池中，插电后自动生效",
+        "pausedOnBattery": "电池供电，插电后生效",
+        "pausedOnBatteryDetail": "当前使用电池，系统保持默认休眠策略；接通电源后自动恢复防休眠。",
+        "helperReady": "电源守护服务已就绪，开启后将立即生效（不再弹窗授权）。",
+        "helperRunning": "电源守护服务运行正常。",
         "helperNotInstalled": "电源守护服务未安装，需重新授权",
         "authCancelled": "已取消系统管理员授权。",
         "accessDenied": "受系统电源策略限制，无法自动修改合盖动作。",
@@ -676,7 +714,8 @@
       "notifyDesktop": "桌面通知",
       "notifyDesktopDesc": "应用在后台时显示系统通知（更新提醒、应用内提示、智能体错误等）。",
       "notifySound": "声音通知",
-      "notifySoundDesc": "每条桌面通知播放短提示音。"
+      "notifySoundDesc": "每条桌面通知播放短提示音。",
+      "notifySoundDisabledHint": "需先开启「桌面通知」后才能播放提示音。"
     },
     "permissionsTitle": "系统权限",
     "permissionsHint": "权限状态仅供参考，修改系统设置后请刷新或重新进入本页。",
@@ -687,7 +726,7 @@
     "status": {
       "granted": "已授权",
       "denied": "未授权",
-      "unknown": "未知"
+      "unknown": "待确认"
     },
     "openSettings": "去设置",
     "refresh": "刷新状态",
@@ -727,9 +766,11 @@
       "unsupported": "当前环境不支持系统通知。"
     },
     "desktopNotify": {
+      "sendTest": "发送测试",
       "testTitle": "桌面通知已开启",
       "testBody": "当 xopc 在后台运行时会在此显示提醒。",
       "testShown": "已发送测试通知。若未看到，请在系统设置中允许 xopc 的通知。",
+      "testFailed": "无法发送测试通知，请在系统设置中检查通知权限。",
       "denied": "通知权限被拒绝。请先在系统中允许 xopc 的通知，再重试。"
     },
     "perm": {
@@ -800,7 +841,8 @@
       }
     },
     "desktopApp": {
-      "title": "应用数据",
+      "title": "应用数据与目录",
+      "dangerZoneTitle": "危险操作",
       "loading": "加载中…",
       "devOnlyTitle": "开发模式",
       "devOnlyBody": "删除数据与卸载仅在打包后的桌面应用中可用。下方路径仅供参考。",

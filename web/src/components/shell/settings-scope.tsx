@@ -10,7 +10,7 @@ export function SettingsScope({ tab }: { tab?: Tab }) {
   const mixed = tab === 'settingsAppearance';
   if (!local && !mixed) return null;
   const Icon = local ? ShieldCheck : Monitor;
-  const label = local ? (zh ? '本机权限与系统' : 'Local permissions & system') : (zh ? '客户端与服务设置' : 'Client and server settings');
+  const label = local ? (zh ? '仅作用于当前设备' : 'This device only') : (zh ? '客户端与服务设置' : 'Client and server settings');
   return <div className="mx-auto flex w-full max-w-[56rem] items-center gap-2 px-4 pt-5 text-xs text-fg-muted sm:px-5 xl:px-6" aria-label={zh ? '设置作用范围' : 'Settings scope'}>
     <Icon className="size-3.5 shrink-0" aria-hidden /><span>{label}</span>
   </div>;

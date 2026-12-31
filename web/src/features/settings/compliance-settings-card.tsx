@@ -1,4 +1,4 @@
-import { Lock, RefreshCw, ShieldCheck, Volume2 } from 'lucide-react';
+import { Lock, RefreshCw, Volume2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,7 @@ import {
   useComplianceConfig,
   type ComplianceProfileId,
 } from '@/features/compliance/compliance-api';
-import { settingsFormSectionClassName } from '@/features/settings/settings-form-section.utils';
+import { SettingsGroup } from '@/features/settings/settings-group';
 import { useLocaleStore } from '@/stores/locale-store';
 
 const PROFILE_COPY = {
@@ -150,44 +150,42 @@ export function ComplianceSettingsCard() {
 
   if (isLoading && !compliance) {
     return (
-      <section className={settingsFormSectionClassName()} aria-busy="true">
-        <Skeleton className="h-5 w-48" />
-        <Skeleton className="mt-2 h-4 w-80 max-w-full" />
-        <Skeleton className="mt-4 h-10 w-64 max-w-full rounded-lg" />
-      </section>
+      <SettingsGroup title={t.title}>
+        <div className="px-4 py-4 sm:px-5" aria-busy="true">
+          <Skeleton className="h-4 w-72 max-w-full" />
+          <Skeleton className="mt-3 h-9 w-64 max-w-full rounded-lg" />
+        </div>
+      </SettingsGroup>
     );
   }
 
   return (
-    <section className={settingsFormSectionClassName()} aria-label={t.title}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-fg">
-            <ShieldCheck className="size-4 shrink-0 text-accent-fg" strokeWidth={1.75} aria-hidden />
-            <span>{t.title}</span>
-          </h2>
-          <p className="mt-1 text-xs leading-5 text-fg-muted">{t.description}</p>
-        </div>
-        <span className="shrink-0 rounded-full border border-edge bg-surface-inset px-2.5 py-0.5 text-[11px] font-medium text-fg-muted">
-          {t.effectiveLabel}: <strong className="text-fg">{policy.profile}</strong> · {t.sources[policy.source]}
+    <SettingsGroup
+      title={t.title}
+      headerTrailing={(
+        <span className="rounded-full bg-surface-hover px-2.5 py-0.5 text-[11px] font-medium text-fg-muted">
+          {t.effectiveLabel}: <strong className="font-medium text-fg">{policy.profile}</strong> · {t.sources[policy.source]}
         </span>
-      </div>
-
+      )}
+    >
       {locked ? (
         <div
           role="note"
-          className="mt-3 flex items-center gap-2 rounded-lg border border-edge bg-surface-inset px-3 py-2 text-xs text-fg-muted"
+          className="flex items-center gap-2 px-4 py-2.5 text-xs text-fg-muted sm:px-5"
         >
           <Lock className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
           <span>{t.lockedHint}</span>
         </div>
       ) : null}
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,22rem)_1fr] sm:items-end">
-        <div className="min-w-0 space-y-1.5">
-          <label htmlFor="compliance-profile-select" className="block text-xs font-medium text-fg-muted">
+      <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5">
+        <div className="min-w-0 flex-1">
+          <label htmlFor="compliance-profile-select" className="block text-sm font-medium text-fg">
             {t.profileLabel}
           </label>
+          <p className="mt-0.5 text-xs leading-5 text-fg-muted">{t.description}</p>
+        </div>
+        <div className="w-full shrink-0 sm:w-64">
           <Select
             id="compliance-profile-select"
             value={profile}
@@ -203,98 +201,101 @@ export function ComplianceSettingsCard() {
             <SelectOption value="off">{t.options.off}</SelectOption>
           </Select>
         </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-muted">
-          <span className="rounded-md border border-edge bg-surface-inset px-2 py-1">
-            {t.capabilities.mediaMeta}: <strong className="text-fg">{policy.media.embedImplicitMetadata}</strong>
-          </span>
-          <span className="rounded-md border border-edge bg-surface-inset px-2 py-1">
-            {t.capabilities.shareBanner}: <strong className="text-fg">{policy.share.explicitBanner ? 'ON' : 'OFF'}</strong>
-          </span>
-          <span className="rounded-md border border-edge bg-surface-inset px-2 py-1">
-            {t.capabilities.bgTag}: <strong className="text-fg">{policy.chat.backgroundNotificationTag ? 'ON' : 'OFF'}</strong>
-          </span>
-          <span className="rounded-md border border-edge bg-surface-inset px-2 py-1">
-            {t.capabilities.voiceCue}: <strong className="text-fg">{policy.voice.audioOnlyCue}</strong>
-          </span>
-          {policy.voice.audioOnlyCue === 'morse-ai' ? (
-            <button
-              type="button"
-              disabled={playingCue}
-              onClick={() => {
-                cueAbortRef.current?.abort();
-                const controller = new AbortController();
-                cueAbortRef.current = controller;
-                setPlayingCue(true);
-                void playAigcMorseCueSample(policy, controller.signal).finally(() => {
-                  if (!controller.signal.aborted) setPlayingCue(false);
-                });
-              }}
-              className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface-base px-2 py-1 text-[11px] font-medium text-fg hover:bg-surface-hover disabled:opacity-50"
-            >
-              <Volume2 className="size-3 shrink-0" aria-hidden />
-              <span>{playingCue ? t.previewingCue : t.previewCue}</span>
-            </button>
-          ) : null}
-        </div>
       </div>
 
-      <details className="mt-4 rounded-lg border border-edge-subtle bg-surface-inset/50 px-3 py-2.5">
-        <summary className="cursor-pointer text-xs font-medium text-fg-muted hover:text-fg">
-          {t.identityToggle}
-        </summary>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <label className="block space-y-1 text-xs">
-            <span className="text-fg-muted">{t.producerLabel}</span>
-            <input
-              type="text"
-              maxLength={128}
-              value={contentProducer}
-              disabled={locked || saving}
-              placeholder={policy.identity.contentProducer}
-              onChange={(event) => {
-                setContentProducer(event.target.value);
-                setFeedback(null);
-              }}
-              className="w-full rounded-lg border border-edge bg-surface-base px-2.5 py-1.5 text-xs text-fg outline-none focus:border-accent focus:ring-2 focus:ring-accent/25 disabled:opacity-60"
-            />
-          </label>
-          <label className="block space-y-1 text-xs">
-            <span className="text-fg-muted">{t.propagatorLabel}</span>
-            <input
-              type="text"
-              maxLength={128}
-              value={contentPropagator}
-              disabled={locked || saving}
-              placeholder={policy.identity.contentPropagator}
-              onChange={(event) => {
-                setContentPropagator(event.target.value);
-                setFeedback(null);
-              }}
-              className="w-full rounded-lg border border-edge bg-surface-base px-2.5 py-1.5 text-xs text-fg outline-none focus:border-accent focus:ring-2 focus:ring-accent/25 disabled:opacity-60"
-            />
-          </label>
-        </div>
-      </details>
-
-      {!locked ? (
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <Button
+      <div className="flex flex-wrap items-center gap-1.5 px-4 py-3 text-[11px] text-fg-muted sm:px-5">
+        <span className="rounded-md bg-surface-panel px-2 py-1">
+          {t.capabilities.mediaMeta}: <strong className="font-medium text-fg">{policy.media.embedImplicitMetadata}</strong>
+        </span>
+        <span className="rounded-md bg-surface-panel px-2 py-1">
+          {t.capabilities.shareBanner}: <strong className="font-medium text-fg">{policy.share.explicitBanner ? 'ON' : 'OFF'}</strong>
+        </span>
+        <span className="rounded-md bg-surface-panel px-2 py-1">
+          {t.capabilities.bgTag}: <strong className="font-medium text-fg">{policy.chat.backgroundNotificationTag ? 'ON' : 'OFF'}</strong>
+        </span>
+        <span className="rounded-md bg-surface-panel px-2 py-1">
+          {t.capabilities.voiceCue}: <strong className="font-medium text-fg">{policy.voice.audioOnlyCue}</strong>
+        </span>
+        {policy.voice.audioOnlyCue === 'morse-ai' ? (
+          <button
             type="button"
-            variant="primary"
-            disabled={!dirty || saving}
-            onClick={() => void handleSave()}
+            disabled={playingCue}
+            onClick={() => {
+              cueAbortRef.current?.abort();
+              const controller = new AbortController();
+              cueAbortRef.current = controller;
+              setPlayingCue(true);
+              void playAigcMorseCueSample(policy, controller.signal).finally(() => {
+                if (!controller.signal.aborted) setPlayingCue(false);
+              });
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface-panel px-2 py-1 text-[11px] font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50"
           >
-            {saving ? <RefreshCw className="size-3.5 animate-spin" aria-hidden /> : null}
-            {saving ? t.saving : t.save}
-          </Button>
-          {feedback ? (
-            <span className={feedback.kind === 'error' ? 'text-xs text-danger-fg' : 'text-xs text-fg-muted'}>
-              {feedback.text}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-    </section>
+            <Volume2 className="size-3 shrink-0" aria-hidden />
+            <span>{playingCue ? t.previewingCue : t.previewCue}</span>
+          </button>
+        ) : null}
+      </div>
+
+      <div className="px-4 py-3 sm:px-5">
+        <details>
+          <summary className="cursor-pointer text-xs font-medium text-fg-muted hover:text-fg">
+            {t.identityToggle}
+          </summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="block space-y-1 text-xs">
+              <span className="text-fg-muted">{t.producerLabel}</span>
+              <input
+                type="text"
+                maxLength={128}
+                value={contentProducer}
+                disabled={locked || saving}
+                placeholder={policy.identity.contentProducer}
+                onChange={(event) => {
+                  setContentProducer(event.target.value);
+                  setFeedback(null);
+                }}
+                className="w-full rounded-lg border border-edge bg-surface-panel px-2.5 py-1.5 text-xs text-fg focus-visible:border-accent focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-60"
+              />
+            </label>
+            <label className="block space-y-1 text-xs">
+              <span className="text-fg-muted">{t.propagatorLabel}</span>
+              <input
+                type="text"
+                maxLength={128}
+                value={contentPropagator}
+                disabled={locked || saving}
+                placeholder={policy.identity.contentPropagator}
+                onChange={(event) => {
+                  setContentPropagator(event.target.value);
+                  setFeedback(null);
+                }}
+                className="w-full rounded-lg border border-edge bg-surface-panel px-2.5 py-1.5 text-xs text-fg focus-visible:border-accent focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-60"
+              />
+            </label>
+          </div>
+        </details>
+
+        {!locked && (dirty || saving || feedback) ? (
+          <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-edge-subtle pt-3">
+            <Button
+              type="button"
+              variant="primary"
+              disabled={!dirty || saving}
+              onClick={() => void handleSave()}
+              className="h-8 px-3 text-xs"
+            >
+              {saving ? <RefreshCw className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : null}
+              {saving ? t.saving : t.save}
+            </Button>
+            {feedback ? (
+              <span className={feedback.kind === 'error' ? 'text-xs text-danger-fg' : 'text-xs text-success-fg'} role="status">
+                {feedback.text}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </SettingsGroup>
   );
 }

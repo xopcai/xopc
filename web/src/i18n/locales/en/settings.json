@@ -16,7 +16,7 @@
     "remote-access": "Remote access",
     "shares": "Sharing",
     "assistant": "Ada",
-    "system": "Local permissions",
+    "system": "Local permissions & system",
     "desktop-app": "Application data",
     "cron": "Automations",
     "skills": "Skills",
@@ -628,8 +628,43 @@
     }
   },
   "systemSettings": {
-    "title": "Local permissions",
+    "title": "Local permissions & system",
+    "subtitle": "Manage local OS permissions, desktop behavior, and local data security.",
     "behaviorGroup": "App behavior",
+    "tabs": {
+      "permissions": "System permissions",
+      "behavior": "App behavior",
+      "data": "Data & compliance"
+    },
+    "health": {
+      "summary": "{{granted}} / {{total}} permissions allowed",
+      "allReady": "All local permissions are ready. Vision, voice, and global shortcuts work normally.",
+      "pendingHint": "{{count}} item(s) need attention and may affect voice, shortcuts, or optional features. Refresh after updating System Settings.",
+      "lastCheckedJustNow": "Checked just now",
+      "lastCheckedAt": "Checked {{time}}",
+      "filterPending": "Needs attention",
+      "emptyTitle": "All permissions are ready",
+      "emptyDesc": "There are no denied or unconfirmed system permissions."
+    },
+    "permGroups": {
+      "core": "Core capabilities",
+      "extra": "Optional & on-demand",
+      "count": "{{granted}} / {{total}} allowed"
+    },
+    "permTags": {
+      "fullDisk": "Workspace files",
+      "screen": "Screen vision",
+      "microphone": "Voice input",
+      "accessibility": "Global shortcuts",
+      "notifications": "Task alerts",
+      "automation": "App automation",
+      "location": "Location context"
+    },
+    "behaviorGroups": {
+      "startup": "Background & startup",
+      "power": "Power & sleep",
+      "notifications": "Notifications"
+    },
     "browserNotify": {
       "pageTitle": "Browser notifications",
       "title": "Task notifications",
@@ -661,6 +696,9 @@
       "keepAwakeWhenLidClosedStatus": {
         "active": "Active (on AC power)",
         "pausedOnBattery": "Paused on battery — resumes on AC power",
+        "pausedOnBatteryDetail": "Running on battery with normal system sleep. Keep-awake resumes automatically when plugged in.",
+        "helperReady": "Sleep helper service is installed and ready (no extra prompt on toggle).",
+        "helperRunning": "Sleep helper service is active.",
         "helperNotInstalled": "Sleep helper is not installed; re-authorization required",
         "authCancelled": "Administrator authorization was cancelled.",
         "accessDenied": "Blocked by system power policy.",
@@ -676,7 +714,8 @@
       "notifyDesktop": "Desktop notifications",
       "notifyDesktopDesc": "Show native notifications when the app is in the background (updates, toasts, and agent errors).",
       "notifySound": "Sound notifications",
-      "notifySoundDesc": "Play a short sound with each desktop notification."
+      "notifySoundDesc": "Play a short sound with each desktop notification.",
+      "notifySoundDisabledHint": "Enable desktop notifications first to play alert sounds."
     },
     "permissionsTitle": "System permissions",
     "permissionsHint": "Status is best-effort. After changing system settings, refresh or revisit this page.",
@@ -687,7 +726,7 @@
     "status": {
       "granted": "Allowed",
       "denied": "Not allowed",
-      "unknown": "Unknown"
+      "unknown": "Needs check"
     },
     "openSettings": "Open settings",
     "refresh": "Refresh status",
@@ -727,9 +766,11 @@
       "unsupported": "System notifications are not supported in this environment."
     },
     "desktopNotify": {
+      "sendTest": "Send test",
       "testTitle": "Desktop notifications enabled",
       "testBody": "You will see alerts here when xopc is in the background.",
       "testShown": "Test notification sent. Allow notifications in System Settings if you did not see it.",
+      "testFailed": "Could not send a test notification. Check notification access in System Settings.",
       "denied": "Notification permission was denied. Enable notifications for xopc, then try again."
     },
     "perm": {
@@ -800,7 +841,8 @@
       }
     },
     "desktopApp": {
-      "title": "Application data",
+      "title": "Application data & paths",
+      "dangerZoneTitle": "Danger zone",
       "loading": "Loading…",
       "devOnlyTitle": "Development build",
       "devOnlyBody": "Deleting data and uninstalling are only available in the packaged desktop app. Paths below are for reference.",

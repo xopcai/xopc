@@ -4,21 +4,37 @@ import { cn } from '@/lib/cn';
 
 export function SettingsGroup({
   title,
+  headerTrailing,
   footer,
   children,
   className,
+  danger = false,
 }: {
   title?: ReactNode;
+  headerTrailing?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
   className?: string;
+  danger?: boolean;
 }) {
   return (
     <section className={cn('min-w-0', className)}>
-      {title ? (
-        <h2 className="mb-2 px-1 text-xs font-medium text-fg-muted">{title}</h2>
+      {title || headerTrailing ? (
+        <div className="mb-2 flex items-center justify-between gap-3 px-1">
+          {title ? (
+            <h2 className={cn('text-xs font-medium', danger ? 'text-danger-fg' : 'text-fg-muted')}>
+              {title}
+            </h2>
+          ) : <span />}
+          {headerTrailing ? <div className="shrink-0 text-xs text-fg-subtle">{headerTrailing}</div> : null}
+        </div>
       ) : null}
-      <div className="flex flex-col gap-1 overflow-hidden rounded-xl bg-surface-hover/20 p-1 [&>*]:rounded-lg [&>*]:bg-surface-base/45">
+      <div
+        className={cn(
+          'flex flex-col gap-1 overflow-hidden rounded-xl bg-surface-hover/20 p-1 [&>*]:rounded-lg [&>*]:bg-surface-base/45',
+          danger && 'ring-1 ring-inset ring-danger-fg/20',
+        )}
+      >
         {children}
       </div>
       {footer ? (

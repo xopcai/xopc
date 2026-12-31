@@ -1,0 +1,1621 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>xopc · 本机权限与系统 设置页优化原型</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    .proto-shell {
+      --surface-base: #F5F5F7;
+      --surface-rail: #FAFAFB;
+      --surface-panel: #FFFFFF;
+      --surface-grouped: #F7F8FA;
+      --surface-hover: #EFEFF1;
+      --surface-active: #E7E8EC;
+      --surface-inset: #E4E5E9;
+      --fg: #141518;
+      --fg-muted: #52555E;
+      --fg-subtle: #5D616B;
+      --fg-disabled: #9A9EA8;
+      --edge-subtle: #ECEEF1;
+      --edge: #E5E6EA;
+      --edge-strong: #CFD2D9;
+      --accent: #2C5FE8;
+      --accent-hover: #2353D6;
+      --accent-soft: #F0F5FF;
+      --accent-fg: #1F4FD1;
+      --on-accent: #FFFFFF;
+      --switch-on: #3F4856;
+      --switch-off: #D6D9E0;
+      --success-fg: #176141;
+      --success-solid: #1E8E5A;
+      --success-soft: #E6F5EC;
+      --warning-fg: #734600;
+      --warning-solid: #D9820B;
+      --warning-soft: #FFF2D2;
+      --danger-fg: #A12632;
+      --danger-solid: #D63B47;
+      --danger-soft: #FDECEC;
+      --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.05);
+      --shadow-popover: 0 10px 30px rgba(17, 24, 39, 0.12), 0 2px 10px rgba(17, 24, 39, 0.06);
+
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      height: 100%;
+      background: var(--surface-base);
+      color: var(--fg);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .proto-shell[data-theme="dark"] {
+      --surface-base: #141518;
+      --surface-rail: #101114;
+      --surface-panel: #1C1D22;
+      --surface-grouped: #17181C;
+      --surface-hover: #25272D;
+      --surface-active: #2F323A;
+      --surface-inset: #272930;
+      --fg: #F3F4F6;
+      --fg-muted: #A8ACB6;
+      --fg-subtle: #8F94A0;
+      --fg-disabled: #5E636E;
+      --edge-subtle: #24262B;
+      --edge: #2F3239;
+      --edge-strong: #434752;
+      --accent: #749AFF;
+      --accent-hover: #8DACFF;
+      --accent-soft: #1C2844;
+      --accent-fg: #AEC4FF;
+      --on-accent: #0D1220;
+      --switch-on: #D8DCE5;
+      --switch-off: #3A3E47;
+      --success-fg: #66D89A;
+      --success-solid: #2CCB7F;
+      --success-soft: #1A2F24;
+      --warning-fg: #FFBC63;
+      --warning-solid: #FFB84D;
+      --warning-soft: #352C22;
+      --danger-fg: #FF8383;
+      --danger-solid: #FF5D5D;
+      --danger-soft: #382124;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+      --shadow-popover: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    /* Prototype Toolbar */
+    .proto-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 16px;
+      background: var(--surface-panel);
+      border-bottom: 1px solid var(--edge);
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+    .proto-bar-left, .proto-bar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .proto-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+    }
+    .proto-hint {
+      font-size: 12px;
+      color: var(--fg-subtle);
+    }
+    .proto-seg {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--surface-hover);
+    }
+    .proto-seg-btn {
+      border: 0;
+      background: transparent;
+      color: var(--fg-muted);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background-color 150ms, color 150ms;
+    }
+    .proto-seg-btn.is-active {
+      background: var(--surface-panel);
+      color: var(--fg);
+      box-shadow: var(--shadow-sm);
+    }
+    .proto-theme-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: 1px solid var(--edge);
+      background: var(--surface-panel);
+      color: var(--fg);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background-color 150ms;
+    }
+    .proto-theme-btn:hover { background: var(--surface-hover); }
+
+    /* Shell Body: Settings Rail + Main Content */
+    .shell-body {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .settings-rail {
+      width: 224px;
+      flex-shrink: 0;
+      background: var(--surface-rail);
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      overflow-y: auto;
+    }
+    @media (max-width: 820px) {
+      .settings-rail { display: none; }
+    }
+    .rail-back {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--fg-muted);
+    }
+    .rail-group-label {
+      padding: 0 12px 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--fg-subtle);
+    }
+    .rail-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .rail-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 12px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--fg-muted);
+      cursor: default;
+    }
+    .rail-item.is-active {
+      background: var(--surface-active);
+      color: var(--fg);
+    }
+    .rail-item.is-active svg { color: var(--accent-fg); }
+
+    /* Main Canvas */
+    .settings-canvas {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      overflow-y: auto;
+      background: var(--surface-base);
+      padding: 24px 24px 56px;
+    }
+    .settings-frame {
+      max-width: 780px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .settings-scope {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--fg-subtle);
+    }
+    .page-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .page-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.3;
+    }
+    .page-subtitle {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--fg-muted);
+    }
+
+    /* Sliding PageTabs */
+    .page-tabs {
+      position: relative;
+      display: inline-flex;
+      align-self: flex-start;
+      padding: 4px;
+      border-radius: 12px;
+      background: var(--surface-hover);
+      gap: 2px;
+    }
+    .tab-indicator {
+      position: absolute;
+      top: 4px;
+      left: 4px;
+      height: calc(100% - 8px);
+      border-radius: 8px;
+      background: var(--surface-panel);
+      box-shadow: var(--shadow-sm);
+      transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), width 200ms cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+    }
+    .tab-btn {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 0;
+      background: transparent;
+      color: var(--fg-muted);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 6px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: color 150ms;
+    }
+    .tab-btn.is-active, .tab-btn:hover { color: var(--fg); }
+    .tab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .tab-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--warning-soft);
+      color: var(--warning-fg);
+    }
+
+    .tab-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .tab-panel[hidden] { display: none; }
+
+    /* Health Bar */
+    .health-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: var(--surface-panel);
+      flex-wrap: wrap;
+    }
+    .health-left {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      min-width: 0;
+      flex: 1;
+    }
+    .health-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      margin-top: 6px;
+      flex-shrink: 0;
+    }
+    .health-dot.is-ok { background: var(--success-solid); box-shadow: 0 0 0 4px var(--success-soft); }
+    .health-dot.is-warn { background: var(--warning-solid); box-shadow: 0 0 0 4px var(--warning-soft); }
+    .health-copy { min-width: 0; }
+    .health-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .health-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--fg);
+    }
+    .health-meta {
+      font-size: 12px;
+      color: var(--fg-subtle);
+    }
+    .health-desc {
+      margin: 3px 0 0;
+      font-size: 12px;
+      color: var(--fg-muted);
+    }
+    .health-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* SettingsGroup Pattern */
+    .settings-group {
+      display: flex;
+      flex-direction: column;
+    }
+    .settings-group[hidden] { display: none; }
+    .group-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4px 8px;
+    }
+    .group-title {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--fg-muted);
+    }
+    .group-title.is-danger { color: var(--danger-fg); }
+    .group-count {
+      font-size: 12px;
+      color: var(--fg-subtle);
+    }
+    .group-card {
+      display: flex;
+      flex-direction: column;
+      background: var(--surface-panel);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .group-card.is-danger-card {
+      border: 1px solid color-mix(in srgb, var(--danger-fg) 22%, transparent);
+    }
+    .group-card > * + * {
+      border-top: 1px solid var(--edge-subtle);
+    }
+    .group-footer {
+      margin: 8px 4px 0;
+      font-size: 12px;
+      color: var(--fg-subtle);
+    }
+
+    /* Setting Rows */
+    .setting-row-block {
+      display: flex;
+      flex-direction: column;
+    }
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 13px 16px;
+      min-height: 58px;
+      transition: background-color 150ms;
+    }
+    .setting-row.is-clickable { cursor: pointer; }
+    .setting-row.is-clickable:hover { background: var(--surface-hover); }
+    .setting-row.is-disabled { opacity: 0.54; cursor: not-allowed; }
+    .setting-row.is-disabled:hover { background: transparent; }
+
+    .row-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: var(--surface-base);
+      color: var(--fg-muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .row-icon.is-warn-ico {
+      background: var(--warning-soft);
+      color: var(--warning-fg);
+    }
+    .row-main {
+      flex: 1;
+      min-width: 0;
+    }
+    .row-main.is-clickable { cursor: pointer; }
+    .row-title-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .row-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--fg);
+      line-height: 1.35;
+    }
+    .row-desc {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--fg-muted);
+      line-height: 1.45;
+    }
+    .row-trailing {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .cap-pill {
+      font-size: 11px;
+      font-weight: 500;
+      padding: 1px 7px;
+      border-radius: 6px;
+      background: var(--surface-base);
+      color: var(--fg-subtle);
+    }
+
+    /* Status Pills (WCAG AA Semantic Triads) */
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .status-pill.is-success { background: var(--success-soft); color: var(--success-fg); }
+    .status-pill.is-warning { background: var(--warning-soft); color: var(--warning-fg); }
+    .status-pill.is-neutral { background: var(--surface-hover); color: var(--fg-muted); }
+
+    /* Contextual Sub-bars & Inline Feedback */
+    .row-subbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 16px 11px 62px;
+      background: var(--surface-grouped);
+      border-top: 1px solid var(--edge-subtle);
+      flex-wrap: wrap;
+    }
+    .subbar-text {
+      font-size: 12px;
+      color: var(--fg-muted);
+    }
+    .subbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .row-inline-feedback {
+      padding: 8px 16px 10px 62px;
+      font-size: 12px;
+      color: var(--fg-muted);
+      background: var(--surface-grouped);
+      border-top: 1px solid var(--edge-subtle);
+    }
+
+    /* Switch Control (Calm Neutral) */
+    .switch {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      width: 38px;
+      height: 22px;
+      flex-shrink: 0;
+    }
+    .switch input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .switch-track {
+      position: relative;
+      width: 38px;
+      height: 22px;
+      border-radius: 999px;
+      background: var(--switch-off);
+      transition: background-color 160ms ease-out;
+      cursor: pointer;
+    }
+    .switch-track::after {
+      content: '';
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      background: #FFFFFF;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .proto-shell[data-theme="dark"] .switch input:checked + .switch-track::after {
+      background: #141518;
+    }
+    .switch input:checked + .switch-track { background: var(--switch-on); }
+    .switch input:checked + .switch-track::after { transform: translateX(16px); }
+    .switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .switch input:disabled + .switch-track { cursor: not-allowed; }
+
+    /* Buttons */
+    .btn-secondary, .btn-secondary-sm, .btn-primary-sm, .btn-ghost-sm, .btn-danger-outline, .chip-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      font-family: inherit;
+      font-weight: 500;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background-color 150ms, border-color 150ms, transform 120ms;
+      white-space: nowrap;
+    }
+    .btn-secondary:focus-visible, .btn-secondary-sm:focus-visible, .btn-primary-sm:focus-visible, .btn-ghost-sm:focus-visible, .btn-danger-outline:focus-visible, .chip-toggle:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .btn-secondary:active, .btn-secondary-sm:active, .btn-primary-sm:active, .btn-ghost-sm:active, .btn-danger-outline:active {
+      transform: scale(0.97);
+    }
+    .btn-secondary {
+      border: 1px solid var(--edge);
+      background: var(--surface-panel);
+      color: var(--fg);
+      font-size: 13px;
+      padding: 6px 12px;
+    }
+    .btn-secondary:hover { background: var(--surface-hover); }
+
+    .btn-secondary-sm {
+      border: 1px solid var(--edge);
+      background: var(--surface-panel);
+      color: var(--fg);
+      font-size: 12px;
+      padding: 5px 10px;
+    }
+    .btn-secondary-sm:hover { background: var(--surface-hover); }
+
+    .btn-primary-sm {
+      border: 0;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 12px;
+      padding: 6px 12px;
+    }
+    .btn-primary-sm:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-primary-sm:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-ghost-sm {
+      border: 0;
+      background: transparent;
+      color: var(--fg-muted);
+      font-size: 12px;
+      padding: 4px 8px;
+    }
+    .btn-ghost-sm:hover:not(:disabled) { background: var(--surface-hover); color: var(--fg); }
+    .btn-ghost-sm:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-danger-outline {
+      border: 1px solid color-mix(in srgb, var(--danger-fg) 35%, transparent);
+      background: var(--danger-soft);
+      color: var(--danger-fg);
+      font-size: 12px;
+      padding: 5px 11px;
+    }
+    .btn-danger-outline:hover { filter: brightness(0.96); }
+
+    .chip-toggle {
+      border: 1px solid var(--edge);
+      background: transparent;
+      color: var(--fg-muted);
+      font-size: 12px;
+      padding: 6px 10px;
+    }
+    .chip-toggle:hover { background: var(--surface-hover); color: var(--fg); }
+    .chip-toggle.is-active {
+      background: var(--accent-soft);
+      border-color: transparent;
+      color: var(--accent-fg);
+    }
+
+    /* Data & Compliance */
+    .path-code {
+      display: inline-block;
+      margin-top: 2px;
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 12px;
+      color: var(--fg-muted);
+      background: var(--surface-base);
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+    .expand-pane {
+      padding: 12px 16px 14px;
+      background: var(--surface-grouped);
+      border-top: 1px solid var(--edge-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .expand-pane[hidden] { display: none; }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 560px) {
+      .form-grid { grid-template-columns: 1fr; }
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+      color: var(--fg-muted);
+    }
+    .field input {
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--edge);
+      background: var(--surface-panel);
+      color: var(--fg);
+      font-size: 13px;
+      outline: none;
+    }
+    .field input:focus { border-color: var(--accent); }
+    .expand-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .select-ctrl {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--edge);
+      background: var(--surface-panel);
+      color: var(--fg);
+      font-size: 12px;
+      font-family: inherit;
+    }
+    .cap-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .cap-tag {
+      font-size: 11px;
+      color: var(--fg-muted);
+      background: var(--surface-base);
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+    .cap-tag strong { color: var(--fg); font-weight: 500; }
+
+    /* Empty state */
+    .empty-filter {
+      text-align: center;
+      padding: 36px 16px;
+      border-radius: 14px;
+      background: var(--surface-panel);
+      color: var(--fg-subtle);
+    }
+    .empty-filter[hidden] { display: none; }
+    .empty-title { margin: 10px 0 0; font-size: 14px; font-weight: 600; color: var(--fg); }
+    .empty-desc { margin: 4px 0 0; font-size: 12px; color: var(--fg-muted); }
+
+    /* Snackbar */
+    .snackbar {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%);
+      padding: 9px 14px;
+      border-radius: 10px;
+      background: var(--surface-panel);
+      border: 1px solid var(--edge);
+      border-left: 3px solid var(--accent);
+      box-shadow: var(--shadow-popover);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--fg);
+      z-index: 20;
+    }
+
+    /* Icons */
+    .ico { width: 16px; height: 16px; flex-shrink: 0; }
+    .ico-sm { width: 14px; height: 14px; flex-shrink: 0; }
+    .ico-xs { width: 12px; height: 12px; flex-shrink: 0; }
+    .ico-lg { width: 32px; height: 32px; color: var(--success-solid); }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .is-spinning { animation: spin 520ms linear infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .tab-indicator, .switch-track, .switch-track::after, .is-spinning {
+        transition: none !important;
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="proto-shell" id="protoRoot" data-theme="light">
+    <!-- Prototype Sandbox Toolbar -->
+    <div class="proto-bar" role="toolbar" aria-label="原型预览控制栏">
+      <div class="proto-bar-left">
+        <span class="proto-badge">xopc 交互原型 · v1</span>
+        <span class="proto-hint">点击上方标签、权限操作、开关与模拟场景进行体验</span>
+      </div>
+      <div class="proto-bar-right">
+        <div class="proto-seg" role="group" aria-label="模拟状态">
+          <button type="button" class="proto-seg-btn is-active" data-scenario="attention">待处理态</button>
+          <button type="button" class="proto-seg-btn" data-scenario="healthy">全部就绪</button>
+        </div>
+        <button type="button" class="proto-theme-btn" id="themeToggle" aria-label="切换浅色或深色模式">
+          <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          <span id="themeLabel">深色</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Settings Shell -->
+    <div class="shell-body">
+      <aside class="settings-rail" aria-label="设置导航（示意）">
+        <div class="rail-back">
+          <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+          <span>返回工作台</span>
+        </div>
+        <div>
+          <div class="rail-group-label">通用</div>
+          <div class="rail-list">
+            <div class="rail-item">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>
+              <span>总览</span>
+            </div>
+            <div class="rail-item">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+              <span>外观与偏好</span>
+            </div>
+            <div class="rail-item is-active">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
+              <span>本机权限与系统</span>
+            </div>
+            <div class="rail-item">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              <span>更新</span>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="rail-group-label">连接</div>
+          <div class="rail-list">
+            <div class="rail-item"><span>网关</span></div>
+            <div class="rail-item"><span>设备与渠道</span></div>
+            <div class="rail-item"><span>远程访问</span></div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main xopc Settings Canvas -->
+      <main class="settings-canvas">
+        <div class="settings-frame">
+          <div class="settings-scope">
+            <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+            <span>仅作用于当前设备（macOS）</span>
+          </div>
+
+          <header class="page-header">
+            <div>
+              <h1 class="page-title">本机权限与系统</h1>
+              <p class="page-subtitle">管理 macOS 系统授权、桌面运行行为与本地数据安全。</p>
+            </div>
+          </header>
+
+          <!-- Sliding PageTabs -->
+          <nav class="page-tabs" role="tablist" aria-label="本机权限与系统分类" id="pageTabs">
+            <div class="tab-indicator" id="tabIndicator" aria-hidden="true"></div>
+            <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="permissions">
+              <span>系统权限</span>
+              <span class="tab-count" id="tabAttentionCount">3</span>
+            </button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="behavior">
+              <span>应用行为</span>
+            </button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="data">
+              <span>数据与合规</span>
+            </button>
+          </nav>
+
+          <!-- TAB 1: 系统权限 -->
+          <section class="tab-panel is-active" id="panel-permissions" role="tabpanel">
+            <div class="health-bar">
+              <div class="health-left">
+                <div class="health-dot" id="healthDot"></div>
+                <div class="health-copy">
+                  <div class="health-title-row">
+                    <span class="health-title" id="healthTitle">4 / 7 项权限已授权</span>
+                    <span class="health-meta" id="lastCheckedMeta">刚刚检查</span>
+                  </div>
+                  <p class="health-desc" id="healthDesc"></p>
+                </div>
+              </div>
+              <div class="health-actions">
+                <button type="button" class="chip-toggle" id="filterPendingBtn" aria-pressed="false">仅看待处理</button>
+                <button type="button" class="btn-secondary" id="refreshPermBtn">
+                  <svg class="ico-sm" id="refreshSpinIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+                  <span id="refreshPermLabel">刷新状态</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="settings-group" id="corePermGroup">
+              <div class="group-header">
+                <h2 class="group-title">核心能力权限</h2>
+                <span class="group-count" id="coreCountText"></span>
+              </div>
+              <div class="group-card" id="corePermList"></div>
+            </div>
+
+            <div class="settings-group" id="extraPermGroup">
+              <div class="group-header">
+                <h2 class="group-title">扩展与按需权限</h2>
+                <span class="group-count" id="extraCountText"></span>
+              </div>
+              <div class="group-card" id="extraPermList"></div>
+              <p class="group-footer">macOS 隐私权限状态仅供参考；部分权限仅在首次调用相关功能时由系统确认。</p>
+            </div>
+
+            <div class="empty-filter" id="emptyFilterState" hidden>
+              <svg class="ico-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>
+              <p class="empty-title">所有权限均已就绪</p>
+              <p class="empty-desc">当前没有待处理或未授权的系统权限。</p>
+            </div>
+          </section>
+
+          <!-- TAB 2: 应用行为 -->
+          <section class="tab-panel" id="panel-behavior" role="tabpanel" hidden>
+            <div class="settings-group">
+              <div class="group-header">
+                <h2 class="group-title">后台与启动</h2>
+              </div>
+              <div class="group-card">
+                <label class="setting-row is-clickable">
+                  <div class="row-icon">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+                  </div>
+                  <div class="row-main">
+                    <div class="row-title">关闭窗口后继续运行</div>
+                    <p class="row-desc">保持后台服务与远程连接在线；电脑休眠或完全退出后将断开。</p>
+                  </div>
+                  <div class="row-trailing">
+                    <span class="switch">
+                      <input type="checkbox" id="swBackground" checked />
+                      <span class="switch-track"></span>
+                    </span>
+                  </div>
+                </label>
+
+                <label class="setting-row is-clickable">
+                  <div class="row-icon">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
+                  </div>
+                  <div class="row-main">
+                    <div class="row-title">开机自动启动</div>
+                    <p class="row-desc">登录本机用户时自动在后台启动 xopc。</p>
+                  </div>
+                  <div class="row-trailing">
+                    <span class="switch">
+                      <input type="checkbox" id="swLogin" />
+                      <span class="switch-track"></span>
+                    </span>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="group-header">
+                <h2 class="group-title">电源与防休眠</h2>
+              </div>
+              <div class="group-card">
+                <label class="setting-row is-clickable">
+                  <div class="row-icon">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+                  </div>
+                  <div class="row-main">
+                    <div class="row-title">保持系统唤醒</div>
+                    <p class="row-desc">减少系统因空闲休眠中断长时间运行的智能体任务。</p>
+                  </div>
+                  <div class="row-trailing">
+                    <span class="switch">
+                      <input type="checkbox" id="swKeepAwake" />
+                      <span class="switch-track"></span>
+                    </span>
+                  </div>
+                </label>
+
+                <div class="setting-row-block">
+                  <label class="setting-row is-clickable">
+                    <div class="row-icon">
+                      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7h1a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-2"/><path d="M6 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h1"/><path d="m11 7-3 5h4l-3 5"/><line x1="22" x2="22" y1="11" y2="13"/></svg>
+                    </div>
+                    <div class="row-main">
+                      <div class="row-title-line">
+                        <span class="row-title">合盖保持运行</span>
+                        <span class="status-pill is-neutral" id="lidBadge" hidden></span>
+                      </div>
+                      <p class="row-desc">仅接通电源时生效：合上屏幕后保持后台任务与消息渠道在线，拔电自动恢复系统休眠。</p>
+                    </div>
+                    <div class="row-trailing">
+                      <span class="switch">
+                        <input type="checkbox" id="swLidAwake" />
+                        <span class="switch-track"></span>
+                      </span>
+                    </div>
+                  </label>
+                  <div class="row-subbar" id="lidSubbar">
+                    <span class="subbar-text" id="lidSubText"></span>
+                    <div class="subbar-actions" id="lidSubActions"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="group-header">
+                <h2 class="group-title">通知提醒</h2>
+              </div>
+              <div class="group-card">
+                <div class="setting-row-block">
+                  <div class="setting-row">
+                    <div class="row-icon">
+                      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+                    </div>
+                    <label class="row-main is-clickable" for="swDesktopNotify">
+                      <div class="row-title">桌面通知</div>
+                      <p class="row-desc">应用在后台时显示任务完成、更新提醒与异常提示。</p>
+                    </label>
+                    <div class="row-trailing">
+                      <button type="button" class="btn-ghost-sm" id="testNotifyBtn">发送测试</button>
+                      <span class="switch">
+                        <input type="checkbox" id="swDesktopNotify" checked />
+                        <span class="switch-track"></span>
+                      </span>
+                    </div>
+                  </div>
+                  <div class="row-inline-feedback" id="notifyInlineFeedback" hidden></div>
+                </div>
+
+                <label class="setting-row is-clickable" id="soundRow">
+                  <div class="row-icon">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                  </div>
+                  <div class="row-main">
+                    <div class="row-title">声音通知</div>
+                    <p class="row-desc" id="soundRowDesc">每条桌面通知播放短提示音。</p>
+                  </div>
+                  <div class="row-trailing">
+                    <span class="switch">
+                      <input type="checkbox" id="swSoundNotify" checked />
+                      <span class="switch-track"></span>
+                    </span>
+                  </div>
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 3: 数据与合规 -->
+          <section class="tab-panel" id="panel-data" role="tabpanel" hidden>
+            <div class="settings-group">
+              <div class="group-header">
+                <h2 class="group-title">应用数据与目录</h2>
+                <span class="group-count">占用 148.6 MB</span>
+              </div>
+              <div class="group-card">
+                <div class="setting-row">
+                  <div class="row-main">
+                    <div class="row-title">安装位置</div>
+                    <code class="path-code">/Applications/xopc.app</code>
+                  </div>
+                  <div class="row-trailing">
+                    <button type="button" class="btn-secondary-sm copy-btn" data-copy="/Applications/xopc.app">复制</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="row-main">
+                    <div class="row-title">共享数据目录</div>
+                    <code class="path-code">/Users/micjoyce/.xopc</code>
+                    <p class="row-desc">由网关、Electron 与 TUI 共用，清理前请先停止其他 xopc 进程。</p>
+                  </div>
+                  <div class="row-trailing">
+                    <button type="button" class="btn-secondary-sm copy-btn" data-copy="/Users/micjoyce/.xopc">复制</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="group-header">
+                <h2 class="group-title">数据主权与加密备份</h2>
+              </div>
+              <div class="group-card">
+                <div class="setting-row-block">
+                  <div class="setting-row">
+                    <div class="row-main">
+                      <div class="row-title">导出端到端加密备份（.tar.gz）</div>
+                      <p class="row-desc">使用 AES-256-GCM 打包对话、记忆、笔记、任务与工作区文件，支持迁回任意自托管实例。</p>
+                    </div>
+                    <div class="row-trailing">
+                      <button type="button" class="btn-secondary-sm" id="toggleBackupFormBtn">配置导出</button>
+                    </div>
+                  </div>
+                  <div class="expand-pane" id="backupFormPane" hidden>
+                    <div class="form-grid">
+                      <label class="field">
+                        <span>加密口令（至少 12 位）</span>
+                        <input type="password" id="backupPass1" placeholder="请妥善保管，丢失无法找回" autocomplete="new-password" />
+                      </label>
+                      <label class="field">
+                        <span>确认加密口令</span>
+                        <input type="password" id="backupPass2" placeholder="再次输入加密口令" autocomplete="new-password" />
+                      </label>
+                    </div>
+                    <div class="expand-footer">
+                      <span class="subbar-text" id="backupHint">口令仅用于本次本地加密，不会被记录。</span>
+                      <button type="button" class="btn-primary-sm" id="exportBackupBtn" disabled>导出加密备份</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="group-header">
+                <h2 class="group-title">AIGC 内容标识与合规</h2>
+                <span class="status-pill is-neutral" id="complianceEffectivePill">当前生效：minimal · 默认精简</span>
+              </div>
+              <div class="group-card">
+                <div class="setting-row">
+                  <div class="row-main">
+                    <div class="row-title">合规配置档</div>
+                    <p class="row-desc">统一控制对话提示、媒体显隐式元数据（GB 45438—2025）与分享声明。</p>
+                  </div>
+                  <div class="row-trailing">
+                    <select class="select-ctrl" id="complianceSelect" aria-label="合规配置档">
+                      <option value="auto">自动（按环境 / 区域）</option>
+                      <option value="minimal" selected>精简（默认）</option>
+                      <option value="cn-gb45438">中国 GB 45438—2025</option>
+                      <option value="off">关闭（仅本地调试）</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="row-main">
+                    <div class="cap-tags" id="complianceCaps">
+                      <span class="cap-tag">媒体元数据：<strong>inherit</strong></span>
+                      <span class="cap-tag">分享声明：<strong>ON</strong></span>
+                      <span class="cap-tag">后台通知标：<strong>OFF</strong></span>
+                      <span class="cap-tag">纯语音提示：<strong>off</strong></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="group-header">
+                <h2 class="group-title is-danger">危险操作</h2>
+              </div>
+              <div class="group-card is-danger-card">
+                <div class="setting-row">
+                  <div class="row-main">
+                    <div class="row-title">删除应用数据</div>
+                    <p class="row-desc">永久删除共享配置、密钥、对话记录与工作区文件，操作不可恢复。</p>
+                  </div>
+                  <div class="row-trailing">
+                    <button type="button" class="btn-danger-outline" id="clearDataBtn">删除数据…</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="row-main">
+                    <div class="row-title">卸载 xopc</div>
+                    <p class="row-desc">将应用移至废纸篓，卸载时可选择是否保留共享数据目录。</p>
+                  </div>
+                  <div class="row-trailing">
+                    <button type="button" class="btn-secondary-sm" id="uninstallBtn">卸载应用…</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <div class="snackbar" id="snackbar" role="status" aria-live="polite" hidden></div>
+  </div>
+
+  <script>
+    (() => {
+      const root = document.getElementById('protoRoot');
+      const tabsEl = document.getElementById('pageTabs');
+      const indicator = document.getElementById('tabIndicator');
+      const tabBtns = Array.from(tabsEl.querySelectorAll('.tab-btn'));
+      const panels = {
+        permissions: document.getElementById('panel-permissions'),
+        behavior: document.getElementById('panel-behavior'),
+        data: document.getElementById('panel-data'),
+      };
+
+      const ICONS = {
+        fullDisk: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
+        screen: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>',
+        microphone: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>',
+        accessibility: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/></svg>',
+        notifications: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+        automation: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></svg>',
+        location: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>',
+        ext: '<svg class="ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+        check: '<svg class="ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+      };
+
+      const PERM_DEFS = [
+        { key: 'fullDisk', group: 'core', title: '文件与磁盘访问', tag: '工作区读写', desc: '按需访问项目工作区与用户目录文件。', action: 'settings' },
+        { key: 'screen', group: 'core', title: '录屏', tag: '视觉识别', desc: '采集整屏或窗口画面，供视觉理解能力使用。', action: 'settings' },
+        { key: 'microphone', group: 'core', title: '麦克风', tag: '语音输入', desc: '在对话与实时语音交互中录制声音。', action: 'request' },
+        { key: 'accessibility', group: 'core', title: '辅助功能', tag: '全局快捷键', desc: '支持全局唤起快捷键与桌面交互能力。', action: 'settings' },
+        { key: 'notifications', group: 'core', title: '系统通知', tag: '任务提醒', desc: '在后台任务结束或需要确认时推送系统提醒。', action: 'request' },
+        { key: 'automation', group: 'extra', title: '自动化与应用集成', tag: '跨应用协作', desc: '通过系统自动化与其他本机应用协同工作。', action: 'settings' },
+        { key: 'location', group: 'extra', title: '位置', tag: '地理上下文', desc: '在需要地理位置信息的任务中获取当前位置。', action: 'settings' },
+      ];
+
+      const SCENARIOS = {
+        attention: {
+          perms: {
+            fullDisk: 'granted',
+            screen: 'granted',
+            microphone: 'denied',
+            accessibility: 'unknown',
+            notifications: 'granted',
+            automation: 'granted',
+            location: 'unknown',
+          },
+          lidEnabled: true,
+          lidHelperInstalled: true,
+          lidPowerState: 'paused-on-battery',
+        },
+        healthy: {
+          perms: {
+            fullDisk: 'granted',
+            screen: 'granted',
+            microphone: 'granted',
+            accessibility: 'granted',
+            notifications: 'granted',
+            automation: 'granted',
+            location: 'granted',
+          },
+          lidEnabled: true,
+          lidHelperInstalled: true,
+          lidPowerState: 'active',
+        },
+      };
+
+      const state = {
+        activeTab: 'permissions',
+        scenario: 'attention',
+        filterPending: false,
+        perms: { ...SCENARIOS.attention.perms },
+        inlineNotes: {},
+        lastChecked: '刚刚检查',
+        lidEnabled: false,
+        lidHelperInstalled: false,
+        lidPowerState: 'off',
+      };
+
+      let snackTimer = null;
+      function showSnack(msg) {
+        const el = document.getElementById('snackbar');
+        el.textContent = msg;
+        el.hidden = false;
+        clearTimeout(snackTimer);
+        snackTimer = setTimeout(() => { el.hidden = true; }, 2400);
+      }
+
+      function positionIndicator(animate = true) {
+        const activeBtn = tabsEl.querySelector('.tab-btn.is-active');
+        if (!activeBtn) return;
+        if (!animate) indicator.style.transition = 'none';
+        indicator.style.width = `${activeBtn.offsetWidth}px`;
+        indicator.style.transform = `translateX(${activeBtn.offsetLeft - 4}px)`;
+        if (!animate) {
+          indicator.getBoundingClientRect();
+          indicator.style.transition = '';
+        }
+      }
+
+      function switchTab(nextTab) {
+        state.activeTab = nextTab;
+        tabBtns.forEach((btn) => {
+          const active = btn.dataset.tab === nextTab;
+          btn.classList.toggle('is-active', active);
+          btn.setAttribute('aria-selected', String(active));
+        });
+        Object.entries(panels).forEach(([id, el]) => {
+          const active = id === nextTab;
+          el.hidden = !active;
+          el.classList.toggle('is-active', active);
+        });
+        positionIndicator(true);
+      }
+
+      tabBtns.forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
+      window.addEventListener('resize', () => positionIndicator(false));
+
+      function statusRank(s) {
+        return s === 'denied' ? 0 : s === 'unknown' ? 1 : 2;
+      }
+
+      function renderPermRow(def) {
+        const st = state.perms[def.key];
+        const note = state.inlineNotes[def.key];
+        const isGranted = st === 'granted';
+        const isDenied = st === 'denied';
+        const pillClass = isGranted ? 'is-success' : isDenied ? 'is-warning' : 'is-neutral';
+        const pillText = isGranted ? '已授权' : isDenied ? '未授权' : '待确认';
+
+        let actionHtml = '';
+        if (!isGranted) {
+          if (def.action === 'request' && st === 'unknown') {
+            actionHtml = `<button type="button" class="btn-secondary-sm" data-perm-act="request" data-perm-key="${def.key}">请求访问</button>`;
+          } else {
+            actionHtml = `<button type="button" class="btn-secondary-sm" data-perm-act="settings" data-perm-key="${def.key}">去设置 ${ICONS.ext}</button>`;
+          }
+        }
+
+        return `
+          <div class="setting-row-block">
+            <div class="setting-row perm-row">
+              <div class="row-icon ${isDenied ? 'is-warn-ico' : ''}">${ICONS[def.key]}</div>
+              <div class="row-main">
+                <div class="row-title-line">
+                  <span class="row-title">${def.title}</span>
+                  <span class="cap-pill">${def.tag}</span>
+                </div>
+                <p class="row-desc">${def.desc}</p>
+              </div>
+              <div class="row-trailing">
+                <span class="status-pill ${pillClass}">${isGranted ? ICONS.check : ''}${pillText}</span>
+                ${actionHtml}
+              </div>
+            </div>
+            ${note ? `<div class="row-inline-feedback">${note}</div>` : ''}
+          </div>
+        `;
+      }
+
+      function renderPermissions() {
+        const allKeys = PERM_DEFS.map((d) => d.key);
+        const grantedCount = allKeys.filter((k) => state.perms[k] === 'granted').length;
+        const pendingCount = allKeys.length - grantedCount;
+
+        const badge = document.getElementById('tabAttentionCount');
+        badge.textContent = String(pendingCount);
+        badge.hidden = pendingCount === 0;
+
+        const dot = document.getElementById('healthDot');
+        dot.className = 'health-dot ' + (pendingCount === 0 ? 'is-ok' : 'is-warn');
+        document.getElementById('healthTitle').textContent = `${grantedCount} / ${allKeys.length} 项权限已授权`;
+        document.getElementById('lastCheckedMeta').textContent = state.lastChecked;
+        document.getElementById('healthDesc').textContent = pendingCount === 0
+          ? '全部本机权限已就绪，核心视觉、语音与快捷键能力均可正常工作。'
+          : `${pendingCount} 项待处理可能影响语音、快捷键或按需能力。在系统设置中开启后可刷新核验。`;
+
+        const filterBtn = document.getElementById('filterPendingBtn');
+        filterBtn.classList.toggle('is-active', state.filterPending);
+        filterBtn.setAttribute('aria-pressed', String(state.filterPending));
+
+        const coreItems = PERM_DEFS.filter((d) => d.group === 'core')
+          .filter((d) => !state.filterPending || state.perms[d.key] !== 'granted')
+          .sort((a, b) => statusRank(state.perms[a.key]) - statusRank(state.perms[b.key]));
+
+        const extraItems = PERM_DEFS.filter((d) => d.group === 'extra')
+          .filter((d) => !state.filterPending || state.perms[d.key] !== 'granted')
+          .sort((a, b) => statusRank(state.perms[a.key]) - statusRank(state.perms[b.key]));
+
+        document.getElementById('corePermGroup').hidden = coreItems.length === 0;
+        document.getElementById('extraPermGroup').hidden = extraItems.length === 0;
+        document.getElementById('emptyFilterState').hidden = !(coreItems.length === 0 && extraItems.length === 0);
+
+        const coreGranted = PERM_DEFS.filter((d) => d.group === 'core' && state.perms[d.key] === 'granted').length;
+        const extraGranted = PERM_DEFS.filter((d) => d.group === 'extra' && state.perms[d.key] === 'granted').length;
+        document.getElementById('coreCountText').textContent = `${coreGranted} / 5 已授权`;
+        document.getElementById('extraCountText').textContent = `${extraGranted} / 2 已授权`;
+
+        document.getElementById('corePermList').innerHTML = coreItems.map(renderPermRow).join('');
+        document.getElementById('extraPermList').innerHTML = extraItems.map(renderPermRow).join('');
+      }
+
+      document.getElementById('panel-permissions').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-perm-act]');
+        if (!btn) return;
+        const key = btn.dataset.permKey;
+        const act = btn.dataset.permAct;
+        const def = PERM_DEFS.find((d) => d.key === key);
+        if (act === 'request') {
+          state.perms[key] = 'granted';
+          state.inlineNotes[key] = `已向系统申请并获得「${def.title}」权限。`;
+        } else {
+          if (state.inlineNotes[key + '_opened']) {
+            state.perms[key] = 'granted';
+            state.inlineNotes[key] = `已检测到「${def.title}」权限开启。`;
+            delete state.inlineNotes[key + '_opened'];
+          } else {
+            state.inlineNotes[key] = `已打开 macOS 系统设置 · ${def.title}。开启后点击「刷新状态」即可生效（再次点击模拟已授权）。`;
+            state.inlineNotes[key + '_opened'] = true;
+          }
+        }
+        renderPermissions();
+      });
+
+      document.getElementById('filterPendingBtn').addEventListener('click', () => {
+        state.filterPending = !state.filterPending;
+        renderPermissions();
+      });
+
+      document.getElementById('refreshPermBtn').addEventListener('click', () => {
+        const icon = document.getElementById('refreshSpinIcon');
+        const label = document.getElementById('refreshPermLabel');
+        icon.classList.add('is-spinning');
+        label.textContent = '刷新中…';
+        setTimeout(() => {
+          icon.classList.remove('is-spinning');
+          label.textContent = '刷新状态';
+          const now = new Date();
+          state.lastChecked = `已检查 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+          state.inlineNotes = {};
+          renderPermissions();
+        }, 520);
+      });
+
+      const swLid = document.getElementById('swLidAwake');
+      const lidBadge = document.getElementById('lidBadge');
+      const lidSubbar = document.getElementById('lidSubbar');
+      const lidSubText = document.getElementById('lidSubText');
+      const lidSubActions = document.getElementById('lidSubActions');
+
+      function renderLidAwake() {
+        swLid.checked = state.lidEnabled;
+        if (state.lidEnabled && state.lidPowerState === 'active') {
+          lidBadge.hidden = false;
+          lidBadge.className = 'status-pill is-success';
+          lidBadge.textContent = '已生效（接通电源）';
+          lidSubbar.hidden = false;
+          lidSubText.textContent = '电源守护服务运行正常。';
+          lidSubActions.innerHTML = `<button type="button" class="btn-ghost-sm" id="simBatteryBtn">模拟拔电</button><button type="button" class="btn-ghost-sm" id="removeHelperBtn">移除守护服务</button>`;
+        } else if (state.lidEnabled && state.lidPowerState === 'paused-on-battery') {
+          lidBadge.hidden = false;
+          lidBadge.className = 'status-pill is-warning';
+          lidBadge.textContent = '电池供电，插电后生效';
+          lidSubbar.hidden = false;
+          lidSubText.textContent = '当前使用电池，系统保持默认休眠策略；接通电源后自动恢复防休眠。';
+          lidSubActions.innerHTML = `<button type="button" class="btn-ghost-sm" id="simAcBtn">模拟插电</button><button type="button" class="btn-ghost-sm" id="removeHelperBtn">移除守护服务</button>`;
+        } else {
+          lidBadge.hidden = true;
+          lidSubbar.hidden = false;
+          lidSubText.textContent = state.lidHelperInstalled
+            ? '电源守护服务已就绪，开启后将立即生效（不再弹窗授权）。'
+            : '首次开启将弹出一次 macOS 管理员授权以安装电源守护服务，之后切换不再弹窗。';
+          lidSubActions.innerHTML = state.lidHelperInstalled
+            ? `<button type="button" class="btn-ghost-sm" id="removeHelperBtn">移除守护服务</button>`
+            : '';
+        }
+      }
+
+      swLid.addEventListener('change', () => {
+        state.lidEnabled = swLid.checked;
+        if (state.lidEnabled) {
+          if (!state.lidHelperInstalled) {
+            state.lidHelperInstalled = true;
+            showSnack('已通过管理员授权并安装电源守护服务');
+          }
+          state.lidPowerState = state.scenario === 'attention' ? 'paused-on-battery' : 'active';
+        } else {
+          state.lidPowerState = 'off';
+        }
+        renderLidAwake();
+      });
+
+      lidSubActions.addEventListener('click', (e) => {
+        if (e.target.id === 'simBatteryBtn') {
+          state.lidPowerState = 'paused-on-battery';
+          renderLidAwake();
+        } else if (e.target.id === 'simAcBtn') {
+          state.lidPowerState = 'active';
+          renderLidAwake();
+        } else if (e.target.id === 'removeHelperBtn') {
+          state.lidEnabled = false;
+          state.lidHelperInstalled = false;
+          state.lidPowerState = 'off';
+          renderLidAwake();
+          showSnack('已移除电源守护服务');
+        }
+      });
+
+      const swDesktop = document.getElementById('swDesktopNotify');
+      const swSound = document.getElementById('swSoundNotify');
+      const soundRow = document.getElementById('soundRow');
+      const soundRowDesc = document.getElementById('soundRowDesc');
+      const testNotifyBtn = document.getElementById('testNotifyBtn');
+      const notifyFeedback = document.getElementById('notifyInlineFeedback');
+
+      function syncNotifyLinkage() {
+        const enabled = swDesktop.checked;
+        swSound.disabled = !enabled;
+        testNotifyBtn.disabled = !enabled;
+        soundRow.classList.toggle('is-disabled', !enabled);
+        soundRowDesc.textContent = enabled
+          ? '每条桌面通知播放短提示音。'
+          : '需先开启「桌面通知」后才能播放提示音。';
+      }
+      swDesktop.addEventListener('change', () => {
+        syncNotifyLinkage();
+        notifyFeedback.hidden = true;
+      });
+      testNotifyBtn.addEventListener('click', () => {
+        notifyFeedback.textContent = '已发送测试通知。若未看到横幅，请检查系统「通知」设置。';
+        notifyFeedback.hidden = false;
+        setTimeout(() => { notifyFeedback.hidden = true; }, 3500);
+      });
+
+      document.querySelectorAll('.copy-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          navigator.clipboard?.writeText(btn.dataset.copy).catch(() => {});
+          const orig = btn.textContent;
+          btn.textContent = '已复制';
+          setTimeout(() => { btn.textContent = orig; }, 1600);
+        });
+      });
+
+      const backupPane = document.getElementById('backupFormPane');
+      const toggleBackupBtn = document.getElementById('toggleBackupFormBtn');
+      toggleBackupBtn.addEventListener('click', () => {
+        const nextOpen = backupPane.hidden;
+        backupPane.hidden = !nextOpen;
+        toggleBackupBtn.textContent = nextOpen ? '收起' : '配置导出';
+      });
+
+      const pass1 = document.getElementById('backupPass1');
+      const pass2 = document.getElementById('backupPass2');
+      const exportBtn = document.getElementById('exportBackupBtn');
+      const backupHint = document.getElementById('backupHint');
+      function validateBackup() {
+        const p1 = pass1.value;
+        const p2 = pass2.value;
+        if (p1.length > 0 && p1.length < 12) {
+          backupHint.textContent = `口令还差 ${12 - p1.length} 位（至少 12 位）。`;
+          exportBtn.disabled = true;
+        } else if (p2.length > 0 && p1 !== p2) {
+          backupHint.textContent = '两次输入的加密口令不一致。';
+          exportBtn.disabled = true;
+        } else if (p1.length >= 12 && p1 === p2) {
+          backupHint.textContent = '口令校验通过，可开始本地加密打包。';
+          exportBtn.disabled = false;
+        } else {
+          backupHint.textContent = '口令仅用于本次本地加密，不会被记录。';
+          exportBtn.disabled = true;
+        }
+      }
+      pass1.addEventListener('input', validateBackup);
+      pass2.addEventListener('input', validateBackup);
+      exportBtn.addEventListener('click', () => {
+        showSnack('已开始下载加密备份：xopc-backup-2026-12-31.tar.gz');
+        pass1.value = '';
+        pass2.value = '';
+        validateBackup();
+      });
+
+      const COMP_CAPS = {
+        auto: { pill: '当前生效：auto · 平台区域识别', caps: ['inherit', 'ON', 'OFF', 'off'] },
+        minimal: { pill: '当前生效：minimal · 默认精简', caps: ['inherit', 'ON', 'OFF', 'off'] },
+        'cn-gb45438': { pill: '当前生效：cn-gb45438 · 完整标识', caps: ['required', 'ON', 'ON', 'morse-ai'] },
+        off: { pill: '当前生效：off · 本地调试', caps: ['none', 'OFF', 'OFF', 'off'] },
+      };
+      document.getElementById('complianceSelect').addEventListener('change', (e) => {
+        const cfg = COMP_CAPS[e.target.value];
+        const [m, s, b, v] = cfg.caps;
+        document.getElementById('complianceEffectivePill').textContent = cfg.pill;
+        document.getElementById('complianceCaps').innerHTML = `
+          <span class="cap-tag">媒体元数据：<strong>${m}</strong></span>
+          <span class="cap-tag">分享声明：<strong>${s}</strong></span>
+          <span class="cap-tag">后台通知标：<strong>${b}</strong></span>
+          <span class="cap-tag">纯语音提示：<strong>${v}</strong></span>
+        `;
+        showSnack('合规配置档已保存并热生效');
+      });
+
+      document.getElementById('clearDataBtn').addEventListener('click', () => {
+        showSnack('将弹出二次确认弹窗（需勾选并输入确认短语）');
+      });
+      document.getElementById('uninstallBtn').addEventListener('click', () => {
+        showSnack('将弹出卸载确认弹窗（可选是否保留共享数据）');
+      });
+
+      document.querySelectorAll('[data-scenario]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sc = btn.dataset.scenario;
+          state.scenario = sc;
+          document.querySelectorAll('[data-scenario]').forEach((b) => b.classList.toggle('is-active', b === btn));
+          const preset = SCENARIOS[sc];
+          state.perms = { ...preset.perms };
+          state.inlineNotes = {};
+          state.filterPending = false;
+          state.lidEnabled = preset.lidEnabled;
+          state.lidHelperInstalled = preset.lidHelperInstalled;
+          state.lidPowerState = preset.lidPowerState;
+          renderPermissions();
+          renderLidAwake();
+        });
+      });
+
+      document.getElementById('themeToggle').addEventListener('click', () => {
+        const isDark = root.dataset.theme === 'dark';
+        root.dataset.theme = isDark ? 'light' : 'dark';
+        document.getElementById('themeLabel').textContent = isDark ? '深色' : '浅色';
+      });
+
+      renderPermissions();
+      renderLidAwake();
+      syncNotifyLinkage();
+      requestAnimationFrame(() => positionIndicator(false));
+    })();
+  </script>
+</body>
+</html>

@@ -1,12 +1,12 @@
-import { Copy, LoaderCircle, Package } from 'lucide-react';
-import { useCallback, useEffect, useReducer } from 'react';
+import { Copy, LoaderCircle } from 'lucide-react';
+import { useCallback, useEffect, useReducer, type ReactNode } from 'react';
 
 import { uiPatchReducer } from '@/lib/settings-form-draft';
 import * as Dialog from '@radix-ui/react-dialog';
 
 import { Button } from '@/components/ui/button';
+import { SettingsGroup } from '@/features/settings/settings-group';
 import { SettingsPanelSkeleton } from '@/features/settings/settings-loading-skeleton';
-import { SettingsFormSection } from '@/features/settings/settings-form-section';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
@@ -67,6 +67,7 @@ function resolveUninstallDescription(
 
 type AppManagementMessages = {
   title: string;
+  dangerZoneTitle?: string;
   loading: string;
   devOnlyTitle: string;
   devOnlyBody: string;
@@ -113,6 +114,8 @@ type AppManagementSectionProps = {
   messages: AppManagementMessages;
   /** When false, page title is rendered by the parent panel. */
   embedded?: boolean;
+  /** Optional sections inserted between data paths and the bottom danger zone. */
+  children?: ReactNode;
 };
 
 type AppManagementUi = {
@@ -145,6 +148,7 @@ export function AppManagementSection({
   api,
   messages: m,
   embedded = true,
+  children,
 }: AppManagementSectionProps) {
   const [ui, dispatch] = useReducer(uiPatchReducer<AppManagementUi>, initialAppManagementUi);
   const {
@@ -226,14 +230,22 @@ export function AppManagementSection({
 
   if (loadError) {
     return (
-      <p className="text-sm text-amber-600 dark:text-amber-400" role="alert">
-        {loadError}
-      </p>
+      <div className="flex flex-col gap-6">
+        <p className="rounded-xl bg-warning-soft px-4 py-2.5 text-xs text-warning-fg" role="alert">
+          {loadError}
+        </p>
+        {children}
+      </div>
     );
   }
 
   if (!info) {
-    return <SettingsPanelSkeleton rows={2} />;
+    return (
+      <div className="flex flex-col gap-6">
+        <SettingsPanelSkeleton rows={2} />
+        {children}
+      </div>
+    );
   }
 
   const isDevBuild = !info.packaged;
@@ -252,87 +264,87 @@ export function AppManagementSection({
 
   return (
     <>
-      <SettingsFormSection>
-        {embedded ? (
-          <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-fg">
-            <Package className="size-4 text-accent" strokeWidth={1.75} />
-            {m.title}
-          </div>
-        ) : null}
-
+      <div className="flex flex-col gap-6">
         {actionError ? (
-          <p className="mb-3 text-sm text-amber-600 dark:text-amber-400" role="alert">
+          <p className="rounded-xl bg-warning-soft px-4 py-2.5 text-xs text-warning-fg" role="alert">
             {actionError}
           </p>
         ) : null}
 
         {isDevBuild ? (
-          <div className="mb-4 rounded-xl bg-surface-panel/70 px-3 py-2.5 shadow-surface">
+          <div className="rounded-xl bg-surface-hover/25 px-4 py-3">
             <p className="text-sm font-medium text-fg">{m.devOnlyTitle}</p>
-            <p className="mt-1 text-xs text-fg-muted">{m.devOnlyBody}</p>
+            <p className="mt-0.5 text-xs leading-5 text-fg-muted">{m.devOnlyBody}</p>
           </div>
         ) : null}
 
         {info.pendingUpdate ? (
-          <p className="mb-3 rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+          <p className="rounded-xl bg-warning-soft px-4 py-2.5 text-xs text-warning-fg">
             {m.pendingUpdateBlocked}
           </p>
         ) : null}
 
-        <dl className="space-y-3 text-sm">
-          <div className="rounded-xl bg-surface-panel/70 p-3 shadow-surface">
-            <dt className="text-xs font-medium text-fg-muted">{m.appPath}</dt>
-            <dd className="mt-1 flex items-start justify-between gap-2">
-              <code className="break-all text-xs text-fg">{info.appPath}</code>
-              <button
-                type="button"
-                className={cn(
-                  'inline-flex shrink-0 items-center gap-1 rounded-lg border border-edge px-2 py-1 text-xs text-fg hover:bg-surface-hover',
-                  interaction.press,
-                )}
-                onClick={() => void copyPath(info.appPath, 'app')}
-              >
-                <Copy className="size-3" aria-hidden />
-                {copiedField === 'app' ? m.copied : m.copyPath}
-              </button>
-            </dd>
+        <SettingsGroup
+          title={embedded ? m.title : undefined}
+          headerTrailing={`${m.dataSize}: ${formatBytes(info.dataSizeBytes, m.dataSizeUnknown)}`}
+        >
+          <div className="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium text-fg">{m.appPath}</div>
+              <code className="mt-1 inline-block break-all rounded-md bg-surface-panel px-2 py-0.5 font-mono text-xs text-fg-muted">
+                {info.appPath}
+              </code>
+            </div>
+            <button
+              type="button"
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1 self-start rounded-lg border border-edge bg-surface-panel px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:bg-surface-hover sm:self-center',
+                interaction.press,
+              )}
+              onClick={() => void copyPath(info.appPath, 'app')}
+            >
+              <Copy className="size-3" aria-hidden />
+              {copiedField === 'app' ? m.copied : m.copyPath}
+            </button>
           </div>
-          <div className="rounded-xl bg-surface-panel/70 p-3 shadow-surface">
-            <dt className="text-xs font-medium text-fg-muted">{m.dataPath}</dt>
-            <dd className="mt-1 flex items-start justify-between gap-2">
-              <code className="break-all text-xs text-fg">{info.dataPath}</code>
-              <button
-                type="button"
-                className={cn(
-                  'inline-flex shrink-0 items-center gap-1 rounded-lg border border-edge px-2 py-1 text-xs text-fg hover:bg-surface-hover',
-                  interaction.press,
-                )}
-                onClick={() => void copyPath(info.dataPath, 'data')}
-              >
-                <Copy className="size-3" aria-hidden />
-                {copiedField === 'data' ? m.copied : m.copyPath}
-              </button>
-            </dd>
-            <p className="mt-2 text-xs text-fg-muted">
-              {m.dataSize}: {formatBytes(info.dataSizeBytes, m.dataSizeUnknown)}
-            </p>
-            <p className="mt-2 text-xs leading-relaxed text-amber-800 dark:text-amber-200">
-              {m.sharedDataWarning}
-            </p>
-          </div>
-        </dl>
 
-        <div className="mt-4 space-y-3">
-          <div className="flex flex-col gap-2 rounded-xl bg-surface-panel/70 p-3 shadow-surface sm:flex-row sm:items-center sm:justify-between">
-            <div>
+          <div className="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium text-fg">{m.dataPath}</div>
+              <code className="mt-1 inline-block break-all rounded-md bg-surface-panel px-2 py-0.5 font-mono text-xs text-fg-muted">
+                {info.dataPath}
+              </code>
+              <p className="mt-1.5 text-xs leading-5 text-fg-muted">
+                {m.sharedDataWarning}
+              </p>
+            </div>
+            <button
+              type="button"
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1 self-start rounded-lg border border-edge bg-surface-panel px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:bg-surface-hover sm:self-center',
+                interaction.press,
+              )}
+              onClick={() => void copyPath(info.dataPath, 'data')}
+            >
+              <Copy className="size-3" aria-hidden />
+              {copiedField === 'data' ? m.copied : m.copyPath}
+            </button>
+          </div>
+        </SettingsGroup>
+
+        {children}
+
+        <SettingsGroup title={m.dangerZoneTitle ?? m.clearData} danger>
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5">
+            <div className="min-w-0 flex-1">
               <div className="text-sm font-medium text-fg">{m.clearData}</div>
-              <p className="mt-0.5 text-xs text-fg-muted">{m.clearDataDesc}</p>
+              <p className="mt-0.5 text-xs leading-5 text-fg-muted">{m.clearDataDesc}</p>
             </div>
             <button
               type="button"
               disabled={actionsDisabled}
               className={cn(
-                'inline-flex shrink-0 items-center justify-center rounded-lg border border-danger/40 bg-danger px-3 py-1.5 text-sm font-medium text-white hover:bg-danger/90 disabled:opacity-50',
+                'inline-flex shrink-0 items-center justify-center self-start rounded-lg border border-danger-fg/30 bg-danger-soft px-3 py-1.5 text-xs font-medium text-danger-fg transition-colors hover:bg-danger-solid hover:text-white disabled:opacity-50 sm:self-center',
                 interaction.press,
               )}
               onClick={openClearDialog}
@@ -342,16 +354,16 @@ export function AppManagementSection({
           </div>
 
           {showUninstall ? (
-            <div className="flex flex-col gap-2 rounded-xl bg-surface-panel/70 p-3 shadow-surface sm:flex-row sm:items-center sm:justify-between">
-              <div>
+            <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5">
+              <div className="min-w-0 flex-1">
                 <div className="text-sm font-medium text-fg">{m.uninstall}</div>
-                <p className="mt-0.5 text-xs text-fg-muted">{uninstallDescription}</p>
+                <p className="mt-0.5 text-xs leading-5 text-fg-muted">{uninstallDescription}</p>
               </div>
               <button
                 type="button"
                 disabled={actionsDisabled}
                 className={cn(
-                  'inline-flex shrink-0 items-center justify-center rounded-lg border border-edge bg-surface-base px-3 py-1.5 text-sm font-medium text-fg hover:bg-surface-hover disabled:opacity-50',
+                  'inline-flex shrink-0 items-center justify-center self-start rounded-lg border border-edge bg-surface-panel px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50 sm:self-center',
                   interaction.press,
                 )}
                 onClick={() => {
@@ -365,8 +377,8 @@ export function AppManagementSection({
               </button>
             </div>
           ) : null}
-        </div>
-      </SettingsFormSection>
+        </SettingsGroup>
+      </div>
 
       <Dialog.Root
         open={clearDialogOpen}
@@ -472,7 +484,7 @@ export function AppManagementSection({
               <Button
                 type="button"
                 variant="secondary"
-                className="border-danger/40 bg-danger text-white hover:bg-danger/90 dark:border-danger/40"
+                className="border-danger-solid bg-danger-solid text-white hover:bg-danger-solid/90 dark:border-danger-solid"
                 disabled={busy || !clearConfirmReady}
                 onClick={() => void handleClearData()}
               >
@@ -540,7 +552,7 @@ export function AppManagementSection({
                 <Button
                   type="button"
                   variant="secondary"
-                  className="border-danger/40 bg-danger text-white hover:bg-danger/90 dark:border-danger/40"
+                  className="border-danger-solid bg-danger-solid text-white hover:bg-danger-solid/90 dark:border-danger-solid"
                   disabled={busy}
                   onClick={() => void handleUninstall()}
                 >

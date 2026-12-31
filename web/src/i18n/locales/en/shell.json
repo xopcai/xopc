@@ -34,7 +34,7 @@
     "settingsAgentBrowser": "Browser",
     "settingsAgentDefaults": "Default settings",
     "settingsAssistant": "Ada",
-    "settingsSystem": "Local permissions",
+    "settingsSystem": "Local permissions & system",
     "settingsImports": "Import",
     "tracing": "Runtime tracing"
   },
