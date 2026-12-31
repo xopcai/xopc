@@ -28,7 +28,7 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
   const { service, strictRateLimitMiddleware } = deps;
   const drafts = service.mcpDrafts ?? new McpConnectionDrafts({ readConfig: () => service.currentConfig,
     saveConfig: (next, expected) => service.saveConfig(next, expected) });
-  const selections = new Map<string, { principal: string; name: string; expiresAt: number }>();
+  const selections = new Map<string, { principal: string; name: string; title: string; description: string; version?: string; expiresAt: number }>();
   const guard = (fn: (c: Context) => unknown | Promise<unknown>) => async (c: Context) => {
     if (!getAssistantOwnerId(c)) return c.json({ ok: false, error: 'A paired owner device is required.' }, 403);
     c.header('Cache-Control', 'no-store');
@@ -39,33 +39,45 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
     }
   };
 
-  const searchSkills = async (c: Context, input: string) => {
-    const query = z.string().trim().min(2).max(160).parse(input);
-    const result = await searchSkillMarketplaces({ config: service.currentConfig, query, limit: 15 });
-    const installed = new Set(service.marketplace.getSkillsApi().catalog.map(skill => skill.directoryId.toLowerCase()));
+  const searchSkills = async (c: Context, input: string, browse?: { category?: string; page: number; locale: 'zh-CN' | 'en' }) => {
+    const query = z.string().trim().min(browse ? 0 : 2).max(160).parse(input);
+    const result = await searchSkillMarketplaces({
+      config: service.currentConfig, query, limit: browse ? 20 : 15, ...browse,
+    });
+    const installed = new Map(service.marketplace.getSkillsApi().catalog.map(skill => [skill.directoryId.toLowerCase(), skill.directoryId]));
     const now = Date.now(), principal = getGatewayPrincipal(c).principalId;
     for (const [key, value] of selections) if (value.expiresAt <= now) selections.delete(key);
-    return { items: result.results.map(row => {
-      const alreadyInstalled = installed.has(row.id.toLowerCase()) || installed.has(row.name.toLowerCase())
-        || installed.has(row.install.reference.split('/').at(-1)?.toLowerCase() ?? '');
+    return { totalPages: result.totalPages, items: result.results.map(row => {
+      const installedId = installed.get(row.id.toLowerCase()) ?? installed.get(row.install.reference.toLowerCase())
+        ?? installed.get(row.install.reference.split('/').at(-1)?.toLowerCase() ?? '');
+      const alreadyInstalled = Boolean(installedId);
       const selection = alreadyInstalled || row.security.status === 'fail' ? undefined : randomUUID();
       if (selection) {
         if (selections.size >= 600) selections.delete(selections.keys().next().value!);
-        selections.set(selection, { principal, name: row.install.reference, expiresAt: now + 10 * 60_000 });
+        selections.set(selection, {
+          principal, name: row.install.reference, title: row.name, description: row.description,
+          version: browse ? row.install.version : undefined, expiresAt: now + 10 * 60_000,
+        });
       }
       return { id: row.install.reference, name: row.name, description: row.description, provider: 'store' as const,
-        author: row.author, security: row.security.status, installed: alreadyInstalled, selection, iconUrl: row.iconUrl };
+        author: row.author, security: row.security.status, installed: alreadyInstalled, ...(browse ? { installedId } : {}), selection, iconUrl: row.iconUrl };
     }),
     incomplete: result.sources.some(source => !source.ok) };
   };
-  const installSkill = async (c: Context, selection: string) => {
+  const readSelection = (c: Context, selection: string) => {
     const item = selections.get(selection);
     if (!item || item.expiresAt <= Date.now() || item.principal !== getGatewayPrincipal(c).principalId) {
       throw new McpDraftError(409, 'Search again before installing this skill.');
     }
+    return item;
+  };
+  const installSkill = async (c: Context, selection: string) => {
+    const item = readSelection(c, selection);
     selections.delete(selection);
     try {
-      const result = await service.marketplace.installSkill({ name: item.name, target: 'global', overwrite: false });
+      const result = await service.marketplace.installSkill({
+        name: item.name, target: 'global', overwrite: false, ...(item.version ? { version: item.version } : {}),
+      });
       return { installed: true, name: result.skillId };
     } catch (error) {
       selections.set(selection, item);
@@ -77,7 +89,7 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
     const body = install.parse(await c.req.json());
     return installSkill(c, body.selection);
   }));
-  registerMobileCapabilityPanels(app, deps, drafts, { search: searchSkills, install: installSkill });
+  registerMobileCapabilityPanels(app, deps, drafts, { search: searchSkills, install: installSkill, readSelection });
 
   function editableAgent(c: Context) {
     const id = c.req.param('id') ?? '';

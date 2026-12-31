@@ -2250,6 +2250,10 @@ class MainScreenTest {
           onCapabilitySetupChat = { prompt, agentSetup -> chatSetups += prompt to agentSetup },
           onCapabilityPanel = { category, id, input ->
           when {
+            id == "marketplace:browse" -> JSONObject()
+              .put("categories", JSONArray().put(JSONObject().put("id", "meetings").put("label", "Meetings")))
+              .put("items", JSONArray().put(JSONObject().put("id", "sample").put("name", "Meeting Summary")
+                .put("group", "available").put("targetId", "marketplace:install:sample")))
             id == "marketplace:search" -> form("query", "Search skills", "search")
             id == "mcp:setup" -> mcpPanel(input)
             category == "connections" -> form("account", "Account", "authorize")
@@ -2319,8 +2323,10 @@ class MainScreenTest {
           composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.capability_skills))
             .fetchSemanticsNode().boundsInRoot.right)
         setup.performClick()
-        composeTestRule.onNodeWithTag("capability-field-query").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("capability-panel-close").performClick()
+        composeTestRule.onNodeWithText("Meetings").performClick()
+        composeTestRule.onNodeWithTag("capability-row-sample").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("skill-mine").performClick()
+        composeTestRule.onNodeWithTag("skill-toggle-skills").assertIsDisplayed()
       }
       if (kind == "connections") {
         composeTestRule.onNodeWithTag("capability-add-mcp").performClick()

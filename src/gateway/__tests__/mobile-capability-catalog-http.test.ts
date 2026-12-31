@@ -59,9 +59,11 @@ vi.mock('../../agent/mcp/connection-setup.js', async importActual => ({
 }));
 
 vi.mock('../../agent/skills/marketplace/search.js', () => ({
-  searchSkillMarketplaces: async () => ({ sources: [{ ok: true }], results: [{ id: 'safe-test-skill', name: 'Sample skill',
+  searchSkillMarketplaces: async ({ query }: { query: string }) => query === 'offline'
+    ? { sources: [{ ok: false }], results: [] }
+    : ({ sources: [{ ok: true }], results: [{ id: 'safe-test-skill', name: 'Sample skill',
     provider: 'store', description: 'A test fixture', author: 'owner', iconUrl: 'https://example.com/skill.svg',
-    install: { reference: 'safe-test-skill' }, security: { status: 'pass' } }] }),
+    install: { reference: 'safe-test-skill', version: '1.2.3' }, security: { status: 'pass' } }] }),
 }));
 
 vi.mock('../../capabilities/store-connector.js', async (importActual) => {
@@ -133,6 +135,9 @@ it('serves only category metadata to a signed mobile device through the authenti
     channels: { telegram: { enabled: true, defaultAccount: 'default',
       accounts: { default: { botToken: 'fixture-bot-secret', groupPolicy: 'allowlist' } } } },
   }), [makeStoreComposioDefinition('gmail', 'gmail', { displayName: 'Gmail' })]);
+  const fetchSkillsCategories = vi.fn(async (_locale: string) => ({
+    items: [{ id: 'from-store', label: 'Live category' }, { id: '', label: 'Empty' }],
+  }));
   const installSkill = vi.fn(async () => ({ skillId: 'safe-test-skill' }));
   const enabledSkills = new Map<string, boolean>();
   const patchSkillEnabled = vi.fn((id: string, enabled: boolean) => { enabledSkills.set(id, enabled); });
@@ -200,7 +205,7 @@ it('serves only category metadata to a signed mobile device through the authenti
       return { ok: false, message: 'Invalid verification code' };
     } } }),
     marketplace: {
-      installSkill, patchSkillEnabled, reloadSkills: vi.fn(),
+      installSkill, patchSkillEnabled, fetchSkillsCategories, reloadSkills: vi.fn(),
       getSkillsApi: () => ({ catalog: [{ directoryId: 'meeting-skill', name: 'Meeting Skill',
         description: 'Summarize meetings', enabled: true, path: '/private/workspace/SKILL.md' },
       { directoryId: 'retired-skill', name: 'Retired Skill', enabled: false },
@@ -324,11 +329,24 @@ it('serves only category metadata to a signed mobile device through the authenti
     const skillPanel = panel('skills', 'meeting-skill');
     expect((await signed(skillPanel)).status).toBe(200);
     expect((await signed(skillPanel, 'POST', { action: 'save', values: { enabled: 'false' } })).status).toBe(200);
+    expect((await signed(skillPanel, 'POST', { action: 'save', values: {} })).status).toBe(400);
+    expect((await signed(skillPanel, 'POST', { action: 'save', values: { enabled: 'no' } })).status).toBe(400);
     expect(patchSkillEnabled).toHaveBeenCalledExactlyOnceWith('meeting-skill', false);
     const localizedSkill = panel('skills', '阅读清单');
     expect((await (await signed(localizedSkill)).json()).payload.chatPrompt).toBe('Use “阅读清单” to help me with:');
     expect((await signed(localizedSkill, 'POST', { action: 'save', values: { enabled: 'false' } })).status).toBe(200);
     expect((await (await signed(localizedSkill)).json()).payload.chatPrompt).toBeUndefined();
+    const browse = panel('skills', 'marketplace:browse');
+    expect((await signed(browse, 'POST', { action: 'browse', values: { query: 'offline' } })).status).toBe(500);
+    const page = (await (await signed(browse, 'POST', {
+      action: 'browse', values: { category: 'from-store', page: '1' },
+    })).json()).payload;
+    expect(page.categories).toEqual([{ id: 'from-store', label: 'Live category' }]);
+    const skillPreview = panel('skills', page.items[0].targetId);
+    expect((await (await signed(skillPreview)).json()).payload.actions[0]).toMatchObject({
+      id: 'install', confirmation: expect.stringContaining('Sample skill\nXOPC Store · safe-test-skill · 1.2.3'),
+    });
+    expect((await signed(browse, 'POST', { action: 'browse', values: { page: '-1' } })).status).toBe(400);
     const market = panel('skills', 'marketplace:search');
     const marketResult = await signed(market, 'POST', { action: 'search', values: { query: 'sample' } });
     const marketplace = (await marketResult.json()).payload;
@@ -340,6 +358,16 @@ it('serves only category metadata to a signed mobile device through the authenti
     expect((await (await signed(market, 'POST', { action: installation.id, values: { query: 'sample' } })).json()).payload)
       .toMatchObject({ fields: [{ id: 'query', value: 'sample' }], message: 'Skill installed', chatPrompt: '/skill:safe-test-skill ' });
     expect((await signed(market, 'POST', { action: installation.id })).status).toBe(409);
+    expect((await (await signed(skillPreview, 'POST', { action: 'install' })).json()).payload)
+      .toMatchObject({ message: 'Skill installed', chatPrompt: '/skill:safe-test-skill ' });
+    expect(installSkill).toHaveBeenLastCalledWith({
+      name: 'safe-test-skill', version: '1.2.3', target: 'global', overwrite: false,
+    });
+    expect((await signed(skillPreview, 'POST', { action: 'install' })).status).toBe(409);
+    fetchSkillsCategories.mockRejectedValueOnce(new Error('Offline'));
+    const installedPage = (await (await signed(browse, 'POST', { action: 'browse' })).json()).payload;
+    expect(installedPage).toMatchObject({ incomplete: true, categories: [] });
+    expect(installedPage.items[0]).toMatchObject({ group: 'installed', targetId: 'safe-test-skill' });
     const builtInPanel = panel('agents', 'coder');
     const builtInPayload = (await (await signed(builtInPanel)).json()).payload;
     expect(builtInPayload).toMatchObject({ fields: [], actions: [] });

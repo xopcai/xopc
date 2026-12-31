@@ -340,6 +340,13 @@ class Handler(BaseHTTPRequestHandler):
      space_item=None; data={'ok':True}
     else: status=400; data={'error':'Invalid operation'}
   elif path=='/api/agents': data=envelope({'defaultId':'main','agents':[{'id':'main','name':'Main','isDefault':True},{'id':'other','name':'Research'},{'id':'coder','name':'Coder','description':'Software development, debugging, refactoring, and tests.'}]})
+  elif path=='/api/capabilities/mobile-actions/panel/skills' and query.get('id')==['marketplace:browse']:
+   data=envelope({'items':[{'id':'sample','name':'Meeting Summary','description':'整理会议纪要与待办',
+                    'iconUrl':capability_skill_icon,'group':'available','targetId':'marketplace:install:sample'}],
+                  'categories':[{'id':'meetings','label':'会议'}], 'incomplete':False, 'totalPages':1})
+  elif path=='/api/capabilities/mobile-actions/panel/skills' and query.get('id')==['marketplace:install:sample']:
+   data=envelope({'message':'技能已安装','chatPrompt':'/skill:meeting-summary '} if self.command=='POST' else
+                 {'actions':[{'id':'install','label':'安装','confirmation':'Meeting Summary'}]})
   elif path=='/api/capabilities/mobile-actions/panel/skills' and query.get('id')==['marketplace:search']:
    request=json.loads(body) if body else {}
    action=request.get('action')
@@ -459,7 +466,7 @@ class Handler(BaseHTTPRequestHandler):
    data=envelope({'deviceName':'工作 MacBook','deviceState':'ready'})
   elif path=='/api/capabilities/mobile-catalog':
    catalog = {
-    'skills': [{'id':'meeting-skill','name':'Meeting Skill','group':'installed','iconUrl':capability_skill_icon},
+    'skills': [{'id':'meeting-skill','name':'Meeting Skill','group':'installed' if capability_skill_enabled else 'disabled','iconUrl':capability_skill_icon},
                {'id':'document-skill','name':'Document Skill','group':'installed'}],
     'connections': [{'id':'drive-connection','name':'Drive Connection','group':'connected','iconUrl':'/connector-icons/gmail.svg'}],
     'agents': [{'id':'coder','name':'Coding Expert','group':'expert'}],

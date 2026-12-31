@@ -3704,8 +3704,9 @@ final class MobileLayoutParityUITests: XCTestCase {
                 XCTAssertTrue(add.exists)
                 XCTAssertGreaterThan(add.frame.midX, header.frame.midX)
                 add.tap()
-                XCTAssertTrue(app.textFields["capability-field-query"].waitForExistence(timeout: 5))
-                close.tap()
+                XCTAssertTrue(app.buttons["capability-row-sample"].waitForExistence(timeout: 5))
+                app.buttons["skill-mine"].tap()
+                XCTAssertTrue(app.switches["skill-toggle-meeting-skill"].waitForExistence(timeout: 5))
             }
             XCTAssertEqual(app.buttons["capability-chat-setup-\(category)"].exists, category == "skills" || category == "agents")
             XCTAssertEqual(app.buttons["capability-add-mcp"].exists, category == "connections")
@@ -3877,13 +3878,12 @@ final class MobileLayoutParityUITests: XCTestCase {
     func testCapabilityMarketplaceShowsOnlyTheNextStep() {
         tab("capabilities")
         app.buttons["capability-add-skills"].tap()
-        let query = app.textFields["例如：会议纪要、PDF"]
-        XCTAssertTrue(query.waitForExistence(timeout: 5))
-        query.tap()
-        query.typeText("Meeting")
-        app.buttons["capability-panel-search"].tap()
-        XCTAssertTrue(app.staticTexts["Meeting Summary"].waitForExistence(timeout: 5))
-        app.buttons["capability-panel-install:sample"].tap()
+        XCTAssertTrue(app.buttons["会议"].waitForExistence(timeout: 5))
+        app.buttons["会议"].tap()
+        let row = app.buttons["capability-row-sample"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        app.buttons["capability-panel-install"].tap()
         app.alerts.buttons["确认"].tap()
         XCTAssertTrue(app.staticTexts["技能已安装"].waitForExistence(timeout: 5))
         capture("capability-skill-installed")

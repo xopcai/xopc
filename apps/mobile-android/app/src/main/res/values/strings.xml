@@ -1160,6 +1160,15 @@
     <string name="capability_assistant_description">Your personal assistant</string>
     <string name="capability_search">Search %1$s</string>
     <string name="capability_create_agent">Create an assistant</string>
+    <string name="skill_mine">My skills</string>
+    <string name="skill_market_tab">Skill store</string>
+    <string name="skill_create">New skill</string>
+    <string name="skill_enabled">Enabled</string>
+    <string name="skill_search_store">Search skill store</string>
+    <string name="skill_save_failed">Could not save. Previous state kept.</string>
+    <string name="skill_prev">Previous</string>
+    <string name="skill_next">Next</string>
+    <string name="skill_undo">Undo</string>
     <string name="capability_create_skill">Create a skill</string>
     <string name="capability_add_mcp">Add custom service connection</string>
     <string name="capability_state_ready">Ready</string>

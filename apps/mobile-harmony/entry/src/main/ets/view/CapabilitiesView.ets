@@ -1,7 +1,8 @@
 import { agentDisplayDescription, agentDisplayName } from '../common/agentPresentation';
 import { nameCapabilityPrompt } from '../common/capabilityText';
 import { XOPC_PAGE_PADDING_X, xopcMoreIcon } from '../common/designTokens';
-import { xopcSheetOptions } from '../common/dialogActions';
+import { ROOT_DOCK_CONTROL_HEIGHT_VP } from '../common/composerLayout';
+import { xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import {
   XOPC_MOTION_MICRO_MS,
   xopcClickEffect,
@@ -27,6 +28,9 @@ import {
   XopcPageBottomSearchBar,
   XopcPageHeader,
 } from './MobileComponents';
+import { loadSkillStore, setSkillEnabled, SkillCategory, SkillStorePage } from '../repository/skillLibrary';
+import { XopcSegmentedTabs } from './SegmentedTabs';
+import { XopcActiveSearchChip, XopcBottomActionSearchBar, XopcDockCreateButton, XopcUndoBar } from './MobileComponents';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 
 const categories: string[] = ['skills', 'connections', 'devices', 'agents', 'channels'];
@@ -54,6 +58,18 @@ export struct XopcCapabilitiesView {
   @Local detailExpanded: boolean = false;
   @Local hoveredItemId: string = '';
   @Local searchOpen: boolean = false;
+  @Local market: boolean = false;
+  @Local marketFilter: string = '';
+  @Local marketPage: number = 1;
+  @Local marketResult?: SkillStorePage;
+  @Local marketLoading: boolean = false;
+  @Local marketFailed: boolean = false;
+  @Local savingSkill: boolean = false;
+  @Local undoSkill?: XopcCapabilityItem;
+  private undoTimer: number = -1;
+  @Local skillRowRevision: number = 0;
+  private searchTimer: number = -1;
+  private marketRevision: number = 0;
   private pendingChatPrompt: string = '';
   private scroller: Scroller = new Scroller();
   private active: boolean = false;
@@ -68,10 +84,16 @@ export struct XopcCapabilitiesView {
     const requested = this.initialCategory && categories.includes(this.initialCategory) ? this.initialCategory : '';
     this.category = requested || 'skills';
     void this.load();
+    if (this.market) this.scheduleMarket();
   }
 
   aboutToDisappear(): void {
     this.active = false;
+    clearTimeout(this.undoTimer);
+    clearTimeout(this.searchTimer);
+    this.undoSkill = undefined;
+    this.marketRevision++;
+    this.savingSkill = false;
     this.generation++;
     this.loading = false;
   }
@@ -107,6 +129,7 @@ export struct XopcCapabilitiesView {
   private updateQuery(value: string): void {
     if (this.query === value) return;
     this.query = value;
+    if (this.market) this.scheduleMarket(1, 350);
     this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
   }
 
@@ -197,6 +220,10 @@ export struct XopcCapabilitiesView {
 
   private showDetail(item: XopcCapabilityItem): void {
     this.getUIContext().getFocusController().clearFocus();
+    if (this.category === 'skills') {
+      this.undoSkill = undefined;
+      this.searchOpen = false;
+    }
     this.detail = item;
     this.detailExpanded = false;
     this.detailOpen = true;
@@ -309,6 +336,8 @@ export struct XopcCapabilitiesView {
         onClose: (): void => { this.detailOpen = false; },
         onExpandedChange: (expanded: boolean): void => { this.detailExpanded = expanded; },
         onChanged: (): void => {
+          if (this.market && this.detail?.group === 'available') this.selectMarket(false);
+          else if (this.market) this.scheduleMarket(this.marketPage);
           void this.load(true);
           if (this.detail?.id && this.detail.id === this.assistant?.agentId) this.onAssistantChanged();
         },
@@ -330,12 +359,7 @@ export struct XopcCapabilitiesView {
         if (this.supportsSearch && (this.searchOpen || this.query.trim().length > 0)) this.closeSearch();
         else this.onExit();
       },
-      secondaryActionLabel: this.category === 'skills' ? $r('app.string.cap_native_skill') : '',
-      secondaryActionIcon: $r('sys.symbol.square_grid_2x2'),
-      secondaryActionId: 'cap-native-open-skills',
-      secondaryActionTone: 'accent',
-      onSecondaryAction: (): void => { this.openSkillMarket(); },
-      actionLabel: this.category === 'skills' || this.category === 'agents' || this.category === 'connections' ? this.setupLabel() : '',
+      actionLabel: this.category === 'agents' || this.category === 'connections' ? this.setupLabel() : '',
       actionIcon: $r('sys.symbol.plus'),
       actionId: this.category === 'connections' ? 'capability-add-mcp' : 'capability-chat-setup-' + this.category,
       actionTone: 'accent',
@@ -362,6 +386,8 @@ export struct XopcCapabilitiesView {
                 this.onSetupChat(this.getLabel(prompt), false);
               } })
           }.layoutWeight(1).width('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
+        } else if (this.category === 'skills') {
+          this.skillLibrary()
         } else {
           this.catalogList()
         }
@@ -370,11 +396,10 @@ export struct XopcCapabilitiesView {
       Column() {
         this.header()
       }.width('100%').backgroundColor(Color.Transparent).hitTestBehavior(HitTestMode.None)
-      if (this.supportsSearch) {
+      if (this.supportsSearch && this.category !== 'skills') {
         Column() {
           XopcPageBottomSearchBar({
-            searchLabel: this.category === 'skills' ? $r('app.string.capability_search_installed_skills')
-              : $r('app.string.capability_search', this.getLabel(this.title(this.category))),
+            searchLabel: $r('app.string.capability_search', this.getLabel(this.title(this.category))),
             expanded: this.searchOpen,
             query: this.query,
             openId: 'capability-open-search',
@@ -399,6 +424,231 @@ export struct XopcCapabilitiesView {
           if (prompt) this.onSetupChat(prompt, false);
         },
       }))
+  }
+
+  private selectMarket(market: boolean, keepQuery: boolean = false): void {
+    if (market === this.market) return;
+    this.collapseSearch();
+    this.market = market;
+    if (!keepQuery) this.query = '';
+    this.marketFilter = '';
+    this.marketResult = undefined;
+    this.marketFailed = false;
+    this.marketRevision++;
+    clearTimeout(this.searchTimer);
+    this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
+    if (market) this.scheduleMarket();
+  }
+
+  private scheduleMarket(page: number = 1, delay: number = 0): void {
+    const revision = ++this.marketRevision;
+    clearTimeout(this.searchTimer);
+    this.marketPage = page;
+    this.marketLoading = true;
+    this.marketFailed = false;
+    this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
+    this.searchTimer = setTimeout((): void => { void this.fetchMarket(revision); }, delay);
+  }
+
+  private async fetchMarket(revision: number): Promise<void> {
+    try {
+      const result = await loadSkillStore(this.marketFilter, this.query.trim(), this.marketPage);
+      if (revision === this.marketRevision) this.marketResult = result;
+    } catch (_) {
+      if (revision === this.marketRevision) this.marketFailed = true;
+    } finally {
+      if (revision === this.marketRevision) this.marketLoading = false;
+    }
+  }
+
+  private async saveSkill(item: XopcCapabilityItem, revert: boolean = false): Promise<void> {
+    if (this.savingSkill || !this.active) return;
+    const generation = this.generation;
+    this.savingSkill = true;
+    this.undoSkill = undefined;
+    clearTimeout(this.undoTimer);
+    try {
+      await setSkillEnabled(item.id, (item.group === 'disabled') !== revert);
+      if (generation !== this.generation) return;
+      if (!revert) this.undoSkill = item;
+    } catch (_) {
+      if (generation === this.generation) xopcToast(this.getUIContext(), $r('app.string.skill_save_failed'));
+    } finally {
+      if (generation === this.generation) {
+        await this.load(true);
+        if (generation === this.generation) {
+          this.savingSkill = false;
+          this.skillRowRevision++;
+          if (this.undoSkill) {
+            this.undoTimer = setTimeout((): void => { this.undoSkill = undefined; }, 5000);
+          }
+        }
+      }
+    }
+  }
+
+  @Builder
+  private skillRow(item: XopcCapabilityItem) {
+    Row() {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: CAPABILITY_CARD_GAP }) {
+          this.icon(item)
+          XopcCapabilityCardText({ title: item.name, description: item.description ?? '' }).layoutWeight(1)
+          if (this.market) {
+            Text(item.group === 'available' ? $r('app.string.capability_action_install') : $r('app.string.capability_installed'))
+              .fontSize(14).fontColor(this.colors.chat.action)
+          }
+        }.width('100%').constraintSize({ minHeight: CAPABILITY_CARD_HEIGHT }).padding(CAPABILITY_CARD_PADDING)
+      }.layoutWeight(1).padding(0).backgroundColor(Color.Transparent).enabled(!this.savingSkill)
+        .id('capability-row-' + item.id).onClick((): void => { this.showDetail(item); })
+      if (!this.market) {
+        Toggle({ type: ToggleType.Switch, isOn: item.group !== 'disabled' })
+          .id('skill-toggle-' + item.id).accessibilityText(item.name).margin({ right: 12 })
+          .enabled(!this.loading && !this.savingSkill).selectedColor(this.colors.chat.action)
+          .onChange((value: boolean): void => {
+            if (value !== (item.group !== 'disabled')) void this.saveSkill(item);
+          })
+      }
+    }.width('100%').backgroundColor(this.colors.panel).borderRadius(this.colors.corner(CAPABILITY_CARD_CORNER))
+  }
+
+  @Builder
+  private skillChip(id: string, label: ResourceStr) {
+    Button(label).height(36).padding({ left: 14, right: 14 }).fontSize(14)
+      .backgroundColor(id === this.marketFilter ? this.colors.foreground : this.colors.grouped)
+      .fontColor(id === this.marketFilter ? this.colors.panel : this.colors.foreground)
+      .onClick((): void => {
+        if (id !== this.marketFilter) { this.marketFilter = id; this.scheduleMarket(); }
+      })
+  }
+
+  @Builder
+  private createSkillAction() {
+    Row() {
+      XopcDockCreateButton({
+        label: $r('app.string.skill_create'), accessibleLabel: $r('app.string.skill_create'),
+        onCreate: (): void => { this.startSetup(); },
+      }).id('capability-chat-setup-skills')
+    }.height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(4)
+      .borderRadius(ROOT_DOCK_CONTROL_HEIGHT_VP / 2).backgroundColor(this.colors.panel)
+  }
+
+  @Computed get skillItems(): XopcCapabilityItem[] {
+    return this.market ? (this.marketResult?.items ?? []) : this.matches();
+  }
+
+  @Computed get skillBusy(): boolean {
+    return this.market ? this.marketLoading : !this.catalog && !this.failed;
+  }
+
+  @Computed get skillError(): boolean {
+    return this.market ? this.marketFailed : this.failed;
+  }
+
+  @Computed get enabledCount(): number {
+    return this.skillItems.filter((item: XopcCapabilityItem): boolean => item.group !== 'disabled').length;
+  }
+
+  @Builder
+  private skillLibrary() {
+    Column({ space: 8 }) {
+      XopcSegmentedTabs({
+        options: [
+          { key: 'mine', label: $r('app.string.skill_mine'), testId: 'skill-mine' },
+          { key: 'market', label: $r('app.string.skill_market_tab'), testId: 'cap-native-open-skills' },
+        ],
+        selectedKey: this.market ? 'market' : 'mine',
+        onSelect: (key: string): void => { this.selectMarket(key === 'market'); },
+      })
+      if (!this.searchOpen && this.query.trim()) {
+        XopcActiveSearchChip({
+          query: this.query.trim(), onEdit: (): void => { this.searchOpen = true; },
+          onClear: (): void => { this.closeSearch(); },
+        })
+      }
+      if (this.market && this.marketResult) {
+        Scroll() {
+          Row({ space: 8 }) {
+            this.skillChip('', $r('app.string.connect_apps_cat_all'))
+            ForEach(this.marketResult.categories, (category: SkillCategory): void => {
+              this.skillChip(category.id, category.label)
+            }, (category: SkillCategory): string => category.id + ':' + category.label)
+          }
+        }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
+      }
+      List({ space: 8, scroller: this.scroller }) {
+        if (this.skillBusy) {
+          ListItem() { XopcListSkeleton() }.id('skill-library-loading')
+        } else {
+          if (this.skillError || (this.market && this.marketResult?.incomplete)) {
+            ListItem() {
+              XopcInlineBanner({
+                message: this.skillError ? $r('app.string.capability_load_failed') : $r('app.string.capability_partial'),
+                actionLabel: $r('app.string.capability_retry'),
+                onAction: (): void => {
+                  if (this.market) this.scheduleMarket(this.marketPage);
+                  else void this.load(true);
+                },
+              })
+            }
+          }
+          if (this.market && this.skillError) {
+            ListItem() {
+              Button($r('app.string.skill_search_store')).onClick((): void => { this.openSkillMarket(); })
+            }
+          } else {
+            if (!this.market && this.skillItems.length > 0) {
+              ListItem() {
+                Text(this.getLabel($r('app.string.skill_enabled')) + ' ' + this.enabledCount + ' / ' + this.skillItems.length)
+                  .fontSize(14).fontColor(this.colors.secondary)
+              }
+            }
+            if (!this.skillItems.length && !this.skillError) {
+              ListItem() {
+                XopcEmptyHint({ message: this.query.trim() ? $r('app.string.capability_no_matches') : $r('app.string.capability_empty'),
+                  centered: true }).id('skill-library-empty')
+              }
+            }
+            ForEach(this.skillItems, (item: XopcCapabilityItem): void => {
+              ListItem() { this.skillRow(item) }
+            }, (item: XopcCapabilityItem): string => item.id + ':' + item.group + ':' + (item.targetId ?? '') + ':' + item.name + ':' + this.skillRowRevision)
+            if (!this.market && (this.query.trim() || !this.skillItems.length)) {
+              ListItem() {
+                Button($r('app.string.skill_search_store')).backgroundColor(Color.Transparent).fontColor(this.colors.chat.action)
+                  .onClick((): void => { this.selectMarket(true, true); })
+              }
+            }
+            if (this.market && this.marketResult && (this.marketPage > 1 || this.marketResult.totalPages > 1)) {
+              ListItem() {
+                Row() {
+                  Button($r('app.string.skill_prev')).enabled(this.marketPage > 1)
+                    .onClick((): void => { this.scheduleMarket(this.marketPage - 1); })
+                  Button($r('app.string.skill_next')).enabled(this.marketPage < this.marketResult.totalPages)
+                    .onClick((): void => { this.scheduleMarket(this.marketPage + 1); })
+                }.width('100%').justifyContent(FlexAlign.SpaceBetween)
+              }
+            }
+          }
+        }
+      }.width('100%').layoutWeight(1)
+      if (this.undoSkill) {
+        XopcUndoBar({
+          message: this.undoSkill.name + ' · ' + this.getLabel(this.undoSkill.group === 'disabled'
+            ? $r('app.string.skill_enabled') : $r('app.string.capability_disabled')),
+          actionLabel: $r('app.string.skill_undo'), busy: this.loading || this.savingSkill,
+          onUndo: (): void => { if (this.undoSkill) void this.saveSkill(this.undoSkill, true); },
+        })
+      }
+      XopcBottomActionSearchBar({
+        searchLabel: this.market ? $r('app.string.skill_search_store') : $r('app.string.capability_search_installed_skills'),
+        expanded: this.searchOpen, query: this.query, searchButtonId: 'capability-open-search',
+        inputId: 'capability-search', closeButtonId: 'capability-open-search-close',
+        onOpen: (): void => { this.searchOpen = true; },
+        onChange: (value: string): void => { this.updateQuery(value); },
+        onSubmit: (): void => { this.collapseSearch(); }, onCollapse: (): void => { this.collapseSearch(); },
+        onClose: (): void => { this.closeSearch(); }, actions: (): void => { this.createSkillAction(); },
+      })
+    }.width('100%').layoutWeight(1).padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
   }
 
   @Builder

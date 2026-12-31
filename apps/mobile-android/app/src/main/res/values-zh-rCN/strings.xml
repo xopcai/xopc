@@ -1154,6 +1154,15 @@
     <string name="capability_assistant_description">你的个人助手</string>
     <string name="capability_search">搜索%1$s</string>
     <string name="capability_create_agent">创建助手</string>
+    <string name="skill_mine">我的技能</string>
+    <string name="skill_market_tab">技能市场</string>
+    <string name="skill_create">新建技能</string>
+    <string name="skill_enabled">已启用</string>
+    <string name="skill_search_store">在技能市场搜索</string>
+    <string name="skill_save_failed">未能保存，已保留原状态</string>
+    <string name="skill_prev">上一页</string>
+    <string name="skill_next">下一页</string>
+    <string name="skill_undo">撤销</string>
     <string name="capability_create_skill">创建技能</string>
     <string name="capability_add_mcp">添加自定义服务连接</string>
     <string name="capability_state_ready">已就绪</string>

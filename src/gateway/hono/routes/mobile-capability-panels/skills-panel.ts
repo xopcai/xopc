@@ -1,6 +1,8 @@
 import type { Context } from 'hono';
+import { z } from 'zod';
 
 import { McpDraftError } from '../../../../agent/mcp/connection-drafts.js';
+import type { MobileCapabilityRow } from '../../../../capabilities/capability-catalog.js';
 import type { GatewayService } from '../../../service.js';
 import {
   skillChatPrompt,
@@ -13,7 +15,59 @@ import {
 } from './types.js';
 
 export function createSkillsPanelHandler(service: GatewayService, skillMarket: SkillMarket) {
-  return async function skill(c: Context, id: string, t: Translator, command?: Command): Promise<Panel> {
+  return async function skill(c: Context, id: string, t: Translator, command?: Command): Promise<Panel | {
+    items: MobileCapabilityRow[]; categories: { id: string; label: string }[]; incomplete: boolean; totalPages: number;
+  }> {
+    if (id === 'marketplace:browse' && command?.action === 'browse') {
+      const category = z.string().trim().max(160).parse(command.values.category ?? '') || undefined;
+      const page = z.coerce.number().int().min(1).max(10000).parse(command.values.page ?? '1');
+      const locale = c.req.query('locale')?.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+      const [categories, result] = await Promise.all([
+        service.marketplace.fetchSkillsCategories(locale).then(({ items }) => {
+          const labels = new Map<string, string>();
+          for (const entry of items) {
+            if (typeof entry?.id === 'string' && entry.id.trim() && entry.id.length <= 160 &&
+              typeof entry.label === 'string' && entry.label.trim()) labels.set(entry.id, entry.label);
+          }
+          return Array.from(labels, ([id, label]) => ({ id, label }));
+        }).catch(() => null),
+        skillMarket.search(c, command.values.query ?? '', { category, page, locale }),
+      ]);
+      if (result.incomplete && !result.items.length) {
+        throw new McpDraftError(500, t('技能市场暂时不可用，请重试。', 'Skill store unavailable. Try again.'));
+      }
+      const items = result.items.flatMap((row): MobileCapabilityRow[] => {
+        if (!row.installedId && !row.selection) return [];
+        return [{
+          id: row.id, name: row.name, description: row.description, iconUrl: row.iconUrl,
+          group: row.installedId ? 'installed' : 'available',
+          targetId: row.installedId ?? 'marketplace:install:' + row.selection,
+        }];
+      });
+      return {
+        items, categories: categories ?? [], incomplete: !categories || result.incomplete,
+        totalPages: result.totalPages ?? 1,
+      };
+    }
+    if (id.startsWith('marketplace:install:')) {
+      const selection = z.uuid().parse(id.slice('marketplace:install:'.length));
+      const item = skillMarket.readSelection(c, selection);
+      if (!command) {
+        return {
+          message: t('来源：技能市场', 'Source: Skill store'),
+          actions: [{ id: 'install', label: t('安装', 'Install'),
+            confirmation: [item.title, ['XOPC Store', item.name, item.version].filter(Boolean).join(' · '), item.description].filter(Boolean).join('\n') }],
+        };
+      }
+      if (command.action !== 'install') throw new McpDraftError(400, 'Invalid skill action.');
+      const installed = await skillMarket.install(c, selection);
+      const entry = service.marketplace.getSkillsApi().catalog.find(row => row.directoryId === installed.name);
+      return {
+        message: t('技能已安装', 'Skill installed'),
+        chatPrompt: entry && skillChatPrompt(entry, t),
+        actions: [{ id: 'done', label: t('完成', 'Done'), dismiss: true }],
+      };
+    }
     if (id === 'marketplace:search') {
       const installing = command?.action.startsWith('install:');
       const installed = installing ? await skillMarket.install(c, command!.action.slice('install:'.length)) : undefined;
@@ -60,7 +114,8 @@ export function createSkillsPanelHandler(service: GatewayService, skillMarket: S
     let item = read();
     if (!item) throw new McpDraftError(404, 'Skill not found.');
     if (command?.action === 'save') {
-      service.marketplace.patchSkillEnabled(id, command.values.enabled === 'true');
+      const enabled = z.enum(['true', 'false']).parse(command.values.enabled);
+      service.marketplace.patchSkillEnabled(id, enabled === 'true');
       item = read() ?? item;
     }
     return {

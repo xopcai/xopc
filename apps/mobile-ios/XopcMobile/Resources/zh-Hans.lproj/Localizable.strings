@@ -234,6 +234,15 @@
 "library_scope_favorites" = "收藏";
 "library_scope_trash" = "回收站";
 "capability_create_agent" = "创建助手";
+"skill_mine" = "我的技能";
+"skill_market_tab" = "技能市场";
+"skill_create" = "新建技能";
+"skill_enabled" = "已启用";
+"skill_search_store" = "在技能市场搜索";
+"skill_save_failed" = "未能保存，已保留原状态";
+"skill_prev" = "上一页";
+"skill_next" = "下一页";
+"skill_undo" = "撤销";
 "capability_create_skill" = "创建技能";
 "capability_add_mcp" = "添加自定义服务连接";
 "capability_connect" = "去连接";

@@ -45,7 +45,7 @@ export function registerMobileCapabilityPanels(
       const id = stableId.parse(c.req.query('id'));
       const command = write ? schema.parse(await c.req.json()) : undefined;
       const category = c.req.param('category');
-      let payload: Panel;
+      let payload: Panel | Awaited<ReturnType<typeof skill>>;
       switch (category) {
         case 'skills':
           payload = await skill(c, id, t, command);

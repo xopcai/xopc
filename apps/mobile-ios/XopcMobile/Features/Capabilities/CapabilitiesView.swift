@@ -157,6 +157,16 @@ struct CapabilitiesView: View {
     @State private var request: Task<Void, Never>?
     @State private var detail: CapabilityCatalogItem?
     @State private var pendingChatPrompt: String?
+    @State private var market = false
+    @State private var marketCategory = ""
+    @State private var marketPage = 1
+    @State private var marketResult: SkillStorePage?
+    @State private var marketLoading = false
+    @State private var marketFailed = false
+    @State private var marketRevision = 0
+    @State private var savingSkill = false
+    @State private var saveFailed = false
+    @State private var undoSkill: CapabilityCatalogItem?
 
     init(
         configuration: GatewayConfiguration,
@@ -189,12 +199,14 @@ struct CapabilitiesView: View {
                                       onLocalTool: openDeviceTool, onPair: onPairDevice)
                     .id(ComposerDraftStore.accountScope(configuration))
             } else {
-                catalogPage
+                if category == .skills { skillLibrary } else { catalogPage }
             }
         }
         .background(mobileTheme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if category != .devices {
+            if category == .skills {
+                skillDock
+            } else if category != .devices {
                 PageBottomSearchBar(
                     verbatim: searchPlaceholder,
                     expanded: $searchOpen,
@@ -214,11 +226,7 @@ struct CapabilitiesView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 8) {
-                    if category == .skills {
-                        MobileHeaderIconButton("capability_skill_market", systemImage: "square.grid.2x2", tone: .accent) { openSkillMarket() }
-                            .accessibilityIdentifier("capability-add-skills")
-                    }
-                    if category == .skills || category == .agents || category == .connections {
+                    if category == .agents || category == .connections {
                         MobileHeaderIconButton(setupLabel, systemImage: "plus", tone: .accent) { startSetup() }
                             .accessibilityIdentifier(category == .connections ? "capability-add-mcp" : "capability-chat-setup-\(category.id)")
                     }
@@ -442,6 +450,8 @@ struct CapabilitiesView: View {
         CapabilitySettingsPanel(configuration: configuration, category: category.id,
                                 itemID: category == .connections ? item.id : item.targetId ?? item.id, name: item.name,
                                 summary: item.description ?? "", onChanged: {
+                                    if market && item.group == "available" { selectSkills(false) }
+                                    marketRevision += 1
                                     load(refresh: true)
                                     if item.id == assistant?.agentId {
                                         onAssistantChanged()
@@ -543,6 +553,224 @@ struct CapabilitiesView: View {
                 request = nil
             }
         }
+    }
+}
+
+private struct SkillStorePage: Decodable {
+    struct Category: Decodable, Identifiable {
+        let id: String
+        let label: String
+    }
+    let items: [CapabilityCatalogItem]
+    let categories: [Category]
+    let totalPages: Int
+    let incomplete: Bool
+}
+
+private extension CapabilitiesView {
+    var skillDock: some View {
+        VStack(spacing: 0) {
+            if let undoSkill {
+                MobileUndoBar(
+                    message: undoSkill.name + " · " + AppLocalization.string(
+                        undoSkill.group == "disabled" ? "skill_enabled" : "capability_disabled", locale: locale
+                    ),
+                    undoLabel: AppLocalization.string("skill_undo", locale: locale),
+                    disabled: savingSkill || request != nil
+                ) { saveSkill(undoSkill, reverting: true) }
+                .padding(.horizontal, 16)
+                .id(undoSkill.id)
+                .task(id: savingSkill || request != nil) {
+                    guard !savingSkill, request == nil else { return }
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    self.undoSkill = nil
+                }
+            }
+            BottomActionSearchBar(
+                title: market ? "skill_search_store" : "capability_search_installed_skills",
+                expanded: $searchOpen, query: $query, searchButtonID: "capability-open-search",
+                inputID: "capability-search", closeButtonID: "capability-search-close",
+                onSubmit: { searchOpen = false }, onCollapse: { searchOpen = false },
+                onClose: { searchOpen = false; query = "" }
+            ) {
+                DockCreateButton(title: "skill_create", action: startSetup)
+                    .padding(4).accessibilityIdentifier("capability-chat-setup-skills")
+            }
+        }
+    }
+
+    func selectSkills(_ store: Bool, keepQuery: Bool = false) {
+        guard market != store else { return }
+        searchOpen = false
+        if !keepQuery { query = "" }
+        marketCategory = ""
+        marketPage = 1
+        marketResult = nil
+        marketFailed = false
+        market = store
+    }
+
+    var marketKey: [String] {
+        [String(market), query, marketCategory, String(marketPage), String(marketRevision), locale.identifier]
+    }
+
+    var skillLibrary: some View {
+        VStack(spacing: 8) {
+            SegmentedTabs(options: [
+                SegmentOption(id: false, title: "skill_mine", accessibilityID: "skill-mine"),
+                SegmentOption(id: true, title: "skill_market_tab", accessibilityID: "capability-add-skills")
+            ], selected: market, label: "capability_skills") { selectSkills($0) }
+            .padding(.horizontal, 18)
+            if !searchOpen && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ActiveSearchChip(query: query, onEdit: { searchOpen = true }, onClear: { query = "" })
+            }
+            if market, let result = marketResult {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        skillChip("", AppLocalization.string("connect_apps_tab_all", locale: locale))
+                        ForEach(result.categories) { skillChip($0.id, $0.label) }
+                    }.padding(.horizontal, 18)
+                }
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    if saveFailed {
+                        MobileInlineBanner(message: AppLocalization.string("skill_save_failed", locale: locale), tone: .danger)
+                    }
+                    skillContent
+                }.padding(.horizontal, 18)
+            }
+            .id(marketKey)
+            .accessibilityIdentifier("capability-catalog-skills")
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .onChange(of: query) { _, _ in marketPage = 1 }
+        .task(id: marketKey) {
+            guard market else { return }
+            marketLoading = true
+            marketFailed = false
+            do {
+                if !query.isEmpty { try await Task.sleep(for: .milliseconds(350)) }
+                let result: SkillStorePage = try await skillCommand("marketplace:browse", "browse", [
+                    "category": marketCategory, "query": query, "page": String(marketPage)
+                ])
+                try Task.checkCancellation()
+                marketResult = result
+            } catch {
+                if Task.isCancelled { return }
+                marketFailed = true
+            }
+            marketLoading = false
+        }
+    }
+
+    func skillChip(_ id: String, _ title: String) -> some View {
+        Button {
+            marketCategory = id
+            marketPage = 1
+        } label: {
+            Text(verbatim: title).font(.subheadline.weight(.medium)).lineLimit(1)
+                .foregroundStyle(marketCategory == id ? mobileTheme.panel : mobileTheme.foreground)
+                .padding(.horizontal, 14).frame(minHeight: 36)
+                .background(marketCategory == id ? mobileTheme.foreground : mobileTheme.grouped, in: Capsule())
+        }
+        .accessibilityAddTraits(marketCategory == id ? .isSelected : [])
+    }
+
+    @ViewBuilder var skillContent: some View {
+        let rows = market ? marketResult?.items ?? [] : matches
+        let error = market ? marketFailed : failed
+        if market ? (marketLoading || (marketResult == nil && !marketFailed)) : (page == nil && !failed) {
+            ProgressListSkeleton()
+        } else {
+            if error || (market && marketResult?.incomplete == true) {
+                MobileInlineBanner(message: AppLocalization.string(error ? "capability_load_failed" : "capability_partial", locale: locale),
+                                   tone: .warning, actionLabel: AppLocalization.string("capability_retry", locale: locale)) {
+                    if market { marketRevision += 1 } else { load(refresh: true) }
+                }
+            }
+            if market && error {
+                Button("skill_search_store", action: openSkillMarket)
+            } else {
+                if !market && !rows.isEmpty {
+                    HStack {
+                        Text("skill_enabled")
+                        Text("\(rows.filter { $0.group != "disabled" }.count) / \(rows.count)")
+                    }.font(.subheadline.weight(.medium)).foregroundStyle(mobileTheme.secondary)
+                }
+                if rows.isEmpty && !error {
+                    Text(LocalizedStringKey(query.isEmpty ? "capability_empty" : "capability_no_matches"))
+                        .foregroundStyle(mobileTheme.secondary).padding(.vertical, 16)
+                }
+                ForEach(rows) { item in skillRow(item) }
+                if !market && (!query.isEmpty || rows.isEmpty) {
+                    Button("skill_search_store") { selectSkills(true, keepQuery: true) }
+                }
+                if market, let total = marketResult?.totalPages, total > 1 || marketPage > 1 {
+                    HStack {
+                        Button("skill_prev") { marketPage -= 1 }.disabled(marketPage == 1)
+                        Spacer()
+                        Button("skill_next") { marketPage += 1 }.disabled(marketPage >= total)
+                    }.frame(minHeight: 44)
+                }
+            }
+        }
+    }
+
+    func skillRow(_ item: CapabilityCatalogItem) -> some View {
+        HStack(spacing: 0) {
+            Button {
+                undoSkill = nil
+                openDetails(item)
+            } label: {
+                CapabilityCardLabel(title: item.name, description: item.description, statusBadge: nil, hoverEnabled: true) {
+                    icon(item, extent: 42)
+                } trailing: {
+                    if market {
+                        Text(LocalizedStringKey(item.group == "available" ? "capability_action_install" : "capability_installed"))
+                            .font(.subheadline.weight(.medium)).foregroundStyle(mobileTheme.action)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("capability-row-\(item.id)")
+            if !market {
+                Toggle(item.name, isOn: Binding(get: { item.group != "disabled" }, set: { _ in saveSkill(item) }))
+                    .labelsHidden().tint(mobileTheme.action).padding(.trailing, 12)
+                    .accessibilityIdentifier("skill-toggle-\(item.id)").disabled(request != nil)
+            }
+        }
+        .disabled(savingSkill)
+        .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
+    }
+
+    func saveSkill(_ item: CapabilityCatalogItem, reverting: Bool = false) {
+        guard !savingSkill else { return }
+        undoSkill = nil
+        saveFailed = false
+        savingSkill = true
+        let enable = (item.group == "disabled") != reverting
+        Task { @MainActor in
+            do {
+                let _: CapabilityPanelPayload = try await skillCommand(item.id, "save", ["enabled": String(enable)])
+                if !reverting { undoSkill = item }
+            } catch { saveFailed = true }
+            savingSkill = false
+            cancelRequest()
+            load(refresh: true)
+        }
+    }
+
+    func skillCommand<T: Decodable & Sendable>(_ id: String, _ action: String, _ values: [String: String]) async throws -> T {
+        let client = GatewayClient(configuration: configuration)
+        let command = CapabilityPanelCommand(action: action, values: values, flow: nil, revision: nil)
+        let response: GatewayEnvelope<T> = try await client.request(
+            path: "/api/capabilities/mobile-actions/panel/skills",
+            queryItems: [URLQueryItem(name: "id", value: id), URLQueryItem(name: "locale", value: locale.identifier)],
+            method: "POST", body: try client.encoder.encode(command)
+        )
+        guard response.isSuccessful, let payload = response.payload else { throw GatewayClientError.invalidResponse }
+        return payload
     }
 }
 

@@ -74,6 +74,26 @@ describe('searchSkillMarketplaces', () => {
     });
   });
 
+  it('passes Store category IDs and pagination through when browsing without a query', async () => {
+    const fetch = vi.fn(async (_url: string) => Response.json({
+      items: [{
+        id: 'id', name: 'sample', latestVersion: '1.2.3', description: 'English', author: { username: 'demo' },
+        localizations: { 'zh-CN': { displayName: '示例', description: '说明' } },
+      }], meta: { page: 2, pageSize: 20, total: 55, totalPages: 3 },
+    }));
+    vi.stubGlobal('fetch', fetch);
+    const config = ConfigSchema.parse(undefined);
+    config.gateway.skillsStoreBaseUrl = 'https://store.test';
+    const result = await searchSkillMarketplaces({ config, query: '', category: 'store-defined', page: 2, limit: 20, locale: 'zh-CN' });
+    const params = new URL(fetch.mock.calls[0]![0]).searchParams;
+    expect(params.get('type')).toBe('skill');
+    expect(params.get('category')).toBe('store-defined');
+    expect(params.get('page')).toBe('2');
+    expect(params.has('q')).toBe(false);
+    expect(result.totalPages).toBe(3);
+    expect(result.results[0]).toMatchObject({ name: '示例', description: '说明', install: { reference: 'sample', version: '1.2.3' } });
+  });
+
   it('downloads and SHA-256 verifies a skill zip from XOPC Store', async () => {
     const zipBytes = new Uint8Array([80, 75, 3, 4, 1, 2, 3, 4]);
     const sha256 = createHash('sha256').update(zipBytes).digest('hex');

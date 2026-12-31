@@ -796,6 +796,15 @@
 "color_scheme_emerald" = "Emerald";
 "color_scheme_clay" = "Clay";
 "capability_create_agent" = "Create an assistant";
+"skill_mine" = "My skills";
+"skill_market_tab" = "Skill store";
+"skill_create" = "New skill";
+"skill_enabled" = "Enabled";
+"skill_search_store" = "Search skill store";
+"skill_save_failed" = "Could not save. Previous state kept.";
+"skill_prev" = "Previous";
+"skill_next" = "Next";
+"skill_undo" = "Undo";
 "capability_create_skill" = "Create a skill";
 "capability_add_mcp" = "Add custom service connection";
 "capability_connect" = "Connect";

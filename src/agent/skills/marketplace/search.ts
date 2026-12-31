@@ -21,6 +21,7 @@ export interface SkillsMarketplaceSearchResult {
   install: {
     kind: 'store';
     reference: string;
+    version?: string;
     sourceUrl: string | null;
   };
   security: {
@@ -95,7 +96,9 @@ function valueScore(query: string, result: SkillsMarketplaceSearchResult): numbe
 
 function fromStorePackage(
   item: Awaited<ReturnType<typeof listMarketplacePackages>>['items'][number],
+  locale?: 'zh-CN' | 'en',
 ): SkillsMarketplaceSearchResult {
+  const labels = locale ? item.localizations?.[locale] : undefined;
   const sourceRepo = item.publisher?.sourceRepository ?? null;
   const securityStatus = item.origin === 'xopc_official' || item.publisher?.verification === 'verified'
     ? 'pass' as const
@@ -104,8 +107,8 @@ function fromStorePackage(
     id: item.id,
     provider: 'store',
     source: 'store',
-    name: item.name,
-    description: item.description,
+    name: labels?.displayName?.trim() || item.name,
+    description: labels?.description?.trim() || item.description,
     ...(item.branding?.iconUrl ? { iconUrl: item.branding.iconUrl } : {}),
     author: item.author.username,
     downloads: boundedNumber(item.downloads),
@@ -115,6 +118,8 @@ function fromStorePackage(
     install: {
       kind: 'store',
       reference: item.name,
+      ...(typeof item.latestVersion === 'string' && item.latestVersion.trim()
+        ? { version: item.latestVersion.trim() } : {}),
       sourceUrl: sourceRepo,
     },
     security: { status: securityStatus, scanners: [] },
@@ -141,19 +146,25 @@ export async function searchSkillMarketplaces(params: {
   config: Config;
   query: string;
   limit?: number;
-}): Promise<{ results: SkillsMarketplaceSearchResult[]; sources: SkillMarketplaceSourceStatus[] }> {
+  category?: string;
+  page?: number;
+  locale?: 'zh-CN' | 'en';
+}): Promise<{ results: SkillsMarketplaceSearchResult[]; sources: SkillMarketplaceSourceStatus[]; totalPages?: number }> {
   const fetchLimit = Math.min(100, Math.max(params.limit ?? 10, 20));
+  let totalPages: number | undefined;
   const rows: SkillsMarketplaceSearchResult[] = [];
   const statuses: SkillMarketplaceSourceStatus[] = [];
 
   try {
     const response = await listMarketplacePackages(params.config, {
       q: params.query,
-      page: 1,
+      page: params.page ?? 1,
+      ...(params.category ? { category: params.category } : {}),
       pageSize: fetchLimit,
       sort: 'downloads',
     });
-    for (const item of response.items) rows.push(fromStorePackage(item));
+    totalPages = response.meta?.totalPages;
+    for (const item of response.items) rows.push(fromStorePackage(item, params.locale));
     statuses.push({ source: 'store', ok: true, count: response.items.length });
   } catch (error) {
     statuses.push({ source: 'store', ok: false, count: 0, error: String(error) });
@@ -163,5 +174,6 @@ export async function searchSkillMarketplaces(params: {
   return {
     results: dedupeAndRank(params.query, rows).slice(0, limit),
     sources: statuses,
+    ...(params.page !== undefined ? { totalPages } : {}),
   };
 }
