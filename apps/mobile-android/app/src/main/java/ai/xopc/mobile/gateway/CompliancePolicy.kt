@@ -34,40 +34,40 @@ internal data class ComplianceIdentityPolicy(
 
 @Immutable
 internal data class ComplianceMediaPolicy(
-  val preferUpstreamWatermark: Boolean = true,
-  val preserveUpstreamMetadata: Boolean = true,
-  val embedImplicitMetadata: String = "cloud-only",
-  val explicitPreviewBadge: Boolean = true,
+  val preferUpstreamWatermark: Boolean = false,
+  val preserveUpstreamMetadata: Boolean = false,
+  val embedImplicitMetadata: String = "off",
+  val explicitPreviewBadge: Boolean = false,
   val explicitDownloadWatermark: Boolean = false,
-  val distinguishSynthesisFromGeneration: Boolean = true,
+  val distinguishSynthesisFromGeneration: Boolean = false,
 )
 
 @Immutable
 internal data class ComplianceSharePolicy(
-  val explicitBanner: Boolean = true,
+  val explicitBanner: Boolean = false,
   val propagatorMetadataOnDownload: Boolean = false,
   val unmodifiedExportImplicitMetadata: Boolean = false,
 )
 
 @Immutable
 internal data class ComplianceChatPolicy(
-  val persistentNotice: String = "subtle",
+  val persistentNotice: String = "off",
   val backgroundNotificationTag: Boolean = false,
-  val preserveOnCancelled: Boolean = true,
-  val distinguishVerbatimQuotes: Boolean = true,
+  val preserveOnCancelled: Boolean = false,
+  val distinguishVerbatimQuotes: Boolean = false,
   val minContrastRatio: Double = 4.5,
 )
 
 @Immutable
 internal data class ComplianceOfficePolicy(
-  val fullGenerationBadge: Boolean = true,
-  val partialAssistIndicator: Boolean = true,
+  val fullGenerationBadge: Boolean = false,
+  val partialAssistIndicator: Boolean = false,
   val exemptMechanicalActions: Boolean = true,
 )
 
 @Immutable
 internal data class ComplianceVoicePolicy(
-  val screenBadge: Boolean = true,
+  val screenBadge: Boolean = false,
   val audioOnlyCue: String = "off",
   val audioCueFrequencyHz: Double = 800.0,
   val audioCueUnitMs: Double = 120.0,
@@ -76,14 +76,14 @@ internal data class ComplianceVoicePolicy(
 
 @Immutable
 internal data class ComplianceInboundPolicy(
-  val inspectAigcMetadata: Boolean = true,
+  val inspectAigcMetadata: Boolean = false,
   val surfaceProvenanceHint: Boolean = false,
 )
 
 @Immutable
 internal data class CompliancePolicySnapshot(
   val configuredProfile: String = "auto",
-  val profile: String = "minimal",
+  val profile: String = "off",
   val source: String = "default",
   val locked: Boolean = false,
   val identity: ComplianceIdentityPolicy = ComplianceIdentityPolicy(),
@@ -124,7 +124,7 @@ internal data class ComplianceConfigState(
 )
 
 internal val DEFAULT_COMPLIANCE_PROFILES = listOf(
-  ComplianceProfileOption("auto", "Auto", "Select compliance profile automatically from platform region."),
+  ComplianceProfileOption("auto", "Auto", "Off by default for local installs; xopc Cloud deployments auto-select by region (GB 45438 in China, Minimal elsewhere)."),
   ComplianceProfileOption("cn-gb45438", "China GB 45438", "Full explicit labels, implicit GB 45438 metadata, and lockscreen cues."),
   ComplianceProfileOption("minimal", "Minimal", "Subtle chat disclosure and preview badges without noisy notifications."),
   ComplianceProfileOption("off", "Off", "Disable compliance disclosures and implicit metadata embedding."),
@@ -152,40 +152,40 @@ internal object ComplianceConfigParser {
 
     val mediaObj = eff.optJSONObject("media")
     val media = ComplianceMediaPolicy(
-      preferUpstreamWatermark = mediaObj?.optBoolean("preferUpstreamWatermark", true) ?: true,
-      preserveUpstreamMetadata = mediaObj?.optBoolean("preserveUpstreamMetadata", true) ?: true,
-      embedImplicitMetadata = mediaObj?.optString("embedImplicitMetadata")?.ifBlank { null } ?: "cloud-only",
-      explicitPreviewBadge = mediaObj?.optBoolean("explicitPreviewBadge", true) ?: true,
+      preferUpstreamWatermark = mediaObj?.optBoolean("preferUpstreamWatermark", false) ?: false,
+      preserveUpstreamMetadata = mediaObj?.optBoolean("preserveUpstreamMetadata", false) ?: false,
+      embedImplicitMetadata = mediaObj?.optString("embedImplicitMetadata")?.ifBlank { null } ?: "off",
+      explicitPreviewBadge = mediaObj?.optBoolean("explicitPreviewBadge", false) ?: false,
       explicitDownloadWatermark = mediaObj?.optBoolean("explicitDownloadWatermark", false) ?: false,
-      distinguishSynthesisFromGeneration = mediaObj?.optBoolean("distinguishSynthesisFromGeneration", true) ?: true,
+      distinguishSynthesisFromGeneration = mediaObj?.optBoolean("distinguishSynthesisFromGeneration", false) ?: false,
     )
 
     val shareObj = eff.optJSONObject("share")
     val share = ComplianceSharePolicy(
-      explicitBanner = shareObj?.optBoolean("explicitBanner", true) ?: true,
+      explicitBanner = shareObj?.optBoolean("explicitBanner", false) ?: false,
       propagatorMetadataOnDownload = shareObj?.optBoolean("propagatorMetadataOnDownload", false) ?: false,
       unmodifiedExportImplicitMetadata = shareObj?.optBoolean("unmodifiedExportImplicitMetadata", false) ?: false,
     )
 
     val chatObj = eff.optJSONObject("chat")
     val chat = ComplianceChatPolicy(
-      persistentNotice = chatObj?.optString("persistentNotice")?.ifBlank { null } ?: "subtle",
+      persistentNotice = chatObj?.optString("persistentNotice")?.ifBlank { null } ?: "off",
       backgroundNotificationTag = chatObj?.optBoolean("backgroundNotificationTag", false) ?: false,
-      preserveOnCancelled = chatObj?.optBoolean("preserveOnCancelled", true) ?: true,
-      distinguishVerbatimQuotes = chatObj?.optBoolean("distinguishVerbatimQuotes", true) ?: true,
+      preserveOnCancelled = chatObj?.optBoolean("preserveOnCancelled", false) ?: false,
+      distinguishVerbatimQuotes = chatObj?.optBoolean("distinguishVerbatimQuotes", false) ?: false,
       minContrastRatio = chatObj?.optDouble("minContrastRatio", 4.5) ?: 4.5,
     )
 
     val officeObj = eff.optJSONObject("office")
     val office = ComplianceOfficePolicy(
-      fullGenerationBadge = officeObj?.optBoolean("fullGenerationBadge", true) ?: true,
-      partialAssistIndicator = officeObj?.optBoolean("partialAssistIndicator", true) ?: true,
+      fullGenerationBadge = officeObj?.optBoolean("fullGenerationBadge", false) ?: false,
+      partialAssistIndicator = officeObj?.optBoolean("partialAssistIndicator", false) ?: false,
       exemptMechanicalActions = officeObj?.optBoolean("exemptMechanicalActions", true) ?: true,
     )
 
     val voiceObj = eff.optJSONObject("voice")
     val voice = ComplianceVoicePolicy(
-      screenBadge = voiceObj?.optBoolean("screenBadge", true) ?: true,
+      screenBadge = voiceObj?.optBoolean("screenBadge", false) ?: false,
       audioOnlyCue = voiceObj?.optString("audioOnlyCue")?.ifBlank { null } ?: "off",
       audioCueFrequencyHz = voiceObj?.optDouble("audioCueFrequencyHz", 800.0) ?: 800.0,
       audioCueUnitMs = voiceObj?.optDouble("audioCueUnitMs", 120.0) ?: 120.0,
@@ -194,7 +194,7 @@ internal object ComplianceConfigParser {
 
     val inboundObj = eff.optJSONObject("inbound")
     val inbound = ComplianceInboundPolicy(
-      inspectAigcMetadata = inboundObj?.optBoolean("inspectAigcMetadata", true) ?: true,
+      inspectAigcMetadata = inboundObj?.optBoolean("inspectAigcMetadata", false) ?: false,
       surfaceProvenanceHint = inboundObj?.optBoolean("surfaceProvenanceHint", false) ?: false,
     )
 

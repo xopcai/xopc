@@ -34,7 +34,7 @@ export struct XopcComplianceSettingsView {
   private optionDescription(opt: XopcComplianceProfileOption): string {
     const zh = this.isZh();
     if (!zh) return opt.description;
-    if (opt.id === 'auto') return '根据所连云端区域自动匹配（中国区启用国标合规，其余使用基础透明）。';
+    if (opt.id === 'auto') return '本地安装默认关闭；xopc Cloud 部署按区域自动匹配（中国区启用国标合规，海外区启用基础透明）。';
     if (opt.id === 'cn-gb45438') return '全场景显式标识、全量文件隐式元数据与锁屏 800Hz 语音提示音。';
     if (opt.id === 'minimal') return '柔和对话提示与媒体预览徽章，不打扰推送与语音。';
     if (opt.id === 'off') return '关闭全部显式与隐式合规标识（仅限私有开发自用）。';

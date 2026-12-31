@@ -76,4 +76,11 @@ final class CompliancePolicyTests: XCTestCase {
         XCTAssertEqual(String(data: wav.subdata(in: 8 ..< 12), encoding: .ascii), "WAVE")
         XCTAssertEqual(String(data: wav.subdata(in: 36 ..< 40), encoding: .ascii), "data")
     }
+
+    func testColdStartDefaultIsOff() {
+        XCTAssertEqual(CompliancePolicySnapshot.default.profile, "off")
+        XCTAssertEqual(CompliancePolicySnapshot.default.chat.persistentNotice, "off")
+        XCTAssertFalse(CompliancePolicySnapshot.default.media.explicitPreviewBadge)
+        XCTAssertEqual(CompliancePolicySnapshot.default.media.embedImplicitMetadata, "off")
+    }
 }

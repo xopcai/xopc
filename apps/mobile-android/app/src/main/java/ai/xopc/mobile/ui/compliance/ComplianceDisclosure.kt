@@ -246,7 +246,7 @@ internal fun ComplianceSettingsSection(
           else -> opt.label
         }
         val desc = when (opt.id) {
-          "auto" -> if (isZh) "根据所连云端区域自动匹配（中国区启用国标合规，其余使用基础透明）。" else opt.description
+          "auto" -> if (isZh) "本地安装默认关闭；xopc Cloud 部署按区域自动匹配（中国区启用国标合规，海外区启用基础透明）。" else opt.description
           "cn-gb45438" -> if (isZh) "全场景显式标识、全量文件隐式元数据与锁屏 800Hz 语音提示音。" else opt.description
           "minimal" -> if (isZh) "柔和对话提示与媒体预览徽章，不打扰推送与语音。" else opt.description
           "off" -> if (isZh) "关闭全部显式与隐式合规标识（仅限私有开发自用）。" else opt.description

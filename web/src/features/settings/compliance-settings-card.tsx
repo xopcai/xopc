@@ -27,8 +27,8 @@ const PROFILE_COPY = {
     saving: '保存中…',
     saved: '已保存并热生效',
     options: {
-      auto: '自动（按环境 / 平台区域解析）',
-      off: '关闭（仅用于本地调试）',
+      auto: '自动（本地默认关闭；Cloud 按区域匹配）',
+      off: '关闭（不显示提醒与隐式元数据）',
       minimal: '精简（保留上游水印与轻量提示）',
       'cn-gb45438': '中国 GB 45438—2025（完整显隐式标识）',
     } as Record<ComplianceProfileId, string>,
@@ -36,8 +36,8 @@ const PROFILE_COPY = {
       env_locked: '环境变量锁定',
       env: '环境变量覆盖',
       config: '配置文件',
-      platform_region: '平台区域自动识别',
-      default: '默认精简',
+      platform_region: '云端区域自动识别',
+      default: '默认策略',
     },
     capabilities: {
       mediaMeta: '媒体隐式元数据',
@@ -61,8 +61,8 @@ const PROFILE_COPY = {
     saving: 'Saving…',
     saved: 'Saved and applied live',
     options: {
-      auto: 'Auto (env lock or connected platform region)',
-      off: 'Off (local development)',
+      auto: 'Auto (off locally; Cloud selects by region)',
+      off: 'Off (disable notices and implicit metadata)',
       minimal: 'Minimal (upstream watermarks + subtle hints)',
       'cn-gb45438': 'China GB 45438-2025 (full explicit + implicit labeling)',
     } as Record<ComplianceProfileId, string>,
@@ -70,8 +70,8 @@ const PROFILE_COPY = {
       env_locked: 'Environment locked',
       env: 'Environment override',
       config: 'xopc.json',
-      platform_region: 'Platform region',
-      default: 'Default fallback',
+      platform_region: 'Cloud region',
+      default: 'Default policy',
     },
     capabilities: {
       mediaMeta: 'Media metadata',

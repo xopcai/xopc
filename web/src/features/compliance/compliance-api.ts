@@ -82,7 +82,7 @@ export interface WebComplianceConfigState {
 
 export const DEFAULT_COMPLIANCE_POLICY: CompliancePolicySnapshot = {
   configuredProfile: 'auto',
-  profile: 'minimal',
+  profile: 'off',
   source: 'default',
   locked: false,
   identity: {
@@ -90,39 +90,39 @@ export const DEFAULT_COMPLIANCE_POLICY: CompliancePolicySnapshot = {
     contentPropagator: 'xopc-share',
   },
   media: {
-    preferUpstreamWatermark: true,
-    preserveUpstreamMetadata: true,
-    embedImplicitMetadata: 'cloud-only',
-    explicitPreviewBadge: true,
+    preferUpstreamWatermark: false,
+    preserveUpstreamMetadata: false,
+    embedImplicitMetadata: 'off',
+    explicitPreviewBadge: false,
     explicitDownloadWatermark: false,
-    distinguishSynthesisFromGeneration: true,
+    distinguishSynthesisFromGeneration: false,
   },
   share: {
-    explicitBanner: true,
+    explicitBanner: false,
     propagatorMetadataOnDownload: false,
     unmodifiedExportImplicitMetadata: false,
   },
   chat: {
-    persistentNotice: 'subtle',
+    persistentNotice: 'off',
     backgroundNotificationTag: false,
-    preserveOnCancelled: true,
-    distinguishVerbatimQuotes: true,
+    preserveOnCancelled: false,
+    distinguishVerbatimQuotes: false,
     minContrastRatio: 4.5,
   },
   office: {
-    fullGenerationBadge: true,
-    partialAssistIndicator: true,
+    fullGenerationBadge: false,
+    partialAssistIndicator: false,
     exemptMechanicalActions: true,
   },
   voice: {
-    screenBadge: true,
+    screenBadge: false,
     audioOnlyCue: 'off',
     audioCueFrequencyHz: 800,
     audioCueUnitMs: 120,
     audioCueRelativeDb: -1.5,
   },
   inbound: {
-    inspectAigcMetadata: true,
+    inspectAigcMetadata: false,
     surfaceProvenanceHint: false,
   },
 };

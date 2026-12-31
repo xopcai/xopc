@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ConfigSchema } from '../../config/schema.js';
 import {
+  COMPLIANCE_CLOUD_REGION_ENV,
   COMPLIANCE_CONTENT_PRODUCER_ENV,
   COMPLIANCE_CONTENT_PROPAGATOR_ENV,
   COMPLIANCE_LOCKED_ENV,
@@ -50,19 +51,21 @@ describe('ComplianceConfigSchema & ConfigSchema integration', () => {
 });
 
 describe('resolveCompliancePolicy', () => {
-  it('falls back to minimal preset when profile is auto on standalone config', () => {
+  it('defaults to off when profile is auto on local / self-hosted installs', () => {
     const config = ConfigSchema.parse({});
     const policy = resolveCompliancePolicy(config, { env: {} });
 
     expect(policy.configuredProfile).toBe('auto');
-    expect(policy.profile).toBe('minimal');
+    expect(policy.profile).toBe('off');
     expect(policy.source).toBe('default');
     expect(policy.locked).toBe(false);
-    expect(policy.media.preferUpstreamWatermark).toBe(true);
-    expect(policy.media.embedImplicitMetadata).toBe('cloud-only');
+    expect(policy.media.preferUpstreamWatermark).toBe(false);
+    expect(policy.media.embedImplicitMetadata).toBe('off');
+    expect(policy.media.explicitPreviewBadge).toBe(false);
     expect(policy.media.explicitDownloadWatermark).toBe(false);
-    expect(policy.share.explicitBanner).toBe(true);
-    expect(policy.chat.persistentNotice).toBe('subtle');
+    expect(policy.share.explicitBanner).toBe(false);
+    expect(policy.chat.persistentNotice).toBe('off');
+    expect(policy.voice.screenBadge).toBe(false);
     expect(policy.voice.audioOnlyCue).toBe('off');
     expect(policy.identity).toEqual({
       contentProducer: 'xopc',
@@ -70,7 +73,7 @@ describe('resolveCompliancePolicy', () => {
     });
   });
 
-  it('auto-resolves to cn-gb45438 when connected platform region is cn*', () => {
+  it('stays off for local installs even when platform discovery region is cn*', () => {
     const config = ConfigSchema.parse({
       platform: {
         mode: 'connected',
@@ -100,19 +103,49 @@ describe('resolveCompliancePolicy', () => {
       },
     });
 
-    const policy = resolveCompliancePolicy(config, { env: {} });
-    expect(policy.profile).toBe('cn-gb45438');
-    expect(policy.source).toBe('platform_region');
-    expect(policy.media.embedImplicitMetadata).toBe('all');
-    expect(policy.media.explicitDownloadWatermark).toBe(true);
-    expect(policy.share.propagatorMetadataOnDownload).toBe(true);
-    expect(policy.share.unmodifiedExportImplicitMetadata).toBe(true);
-    expect(policy.chat.persistentNotice).toBe('prominent');
-    expect(policy.chat.backgroundNotificationTag).toBe(true);
-    expect(policy.voice.audioOnlyCue).toBe('morse-ai');
-    expect(policy.voice.audioCueFrequencyHz).toBe(800);
-    expect(policy.voice.audioCueUnitMs).toBe(120);
-    expect(policy.inbound.surfaceProvenanceHint).toBe(true);
+    const localPolicy = resolveCompliancePolicy(config, { env: {} });
+    expect(localPolicy.profile).toBe('off');
+    expect(localPolicy.source).toBe('default');
+    expect(localPolicy.chat.persistentNotice).toBe('off');
+    expect(localPolicy.media.embedImplicitMetadata).toBe('off');
+
+    const cloudCnPolicy = resolveCompliancePolicy(config, { env: { XOPC_CLOUD_CELL: 'true' } });
+    expect(cloudCnPolicy.profile).toBe('cn-gb45438');
+    expect(cloudCnPolicy.source).toBe('platform_region');
+    expect(cloudCnPolicy.media.embedImplicitMetadata).toBe('all');
+    expect(cloudCnPolicy.media.explicitDownloadWatermark).toBe(true);
+    expect(cloudCnPolicy.share.propagatorMetadataOnDownload).toBe(true);
+    expect(cloudCnPolicy.share.unmodifiedExportImplicitMetadata).toBe(true);
+    expect(cloudCnPolicy.chat.persistentNotice).toBe('prominent');
+    expect(cloudCnPolicy.chat.backgroundNotificationTag).toBe(true);
+    expect(cloudCnPolicy.voice.audioOnlyCue).toBe('morse-ai');
+    expect(cloudCnPolicy.voice.audioCueFrequencyHz).toBe(800);
+    expect(cloudCnPolicy.voice.audioCueUnitMs).toBe(120);
+    expect(cloudCnPolicy.inbound.surfaceProvenanceHint).toBe(true);
+  });
+
+  it('auto-resolves hosted Cloud Cell by XOPC_CLOUD_REGION (cn* -> cn-gb45438, non-cn / unset -> minimal)', () => {
+    const config = ConfigSchema.parse({});
+
+    const cloudCn = resolveCompliancePolicy(config, {
+      env: { XOPC_CLOUD_CELL: 'true', [COMPLIANCE_CLOUD_REGION_ENV]: 'cn-shanghai' },
+    });
+    expect(cloudCn.profile).toBe('cn-gb45438');
+    expect(cloudCn.source).toBe('platform_region');
+
+    const cloudUs = resolveCompliancePolicy(config, {
+      env: { XOPC_CLOUD_CELL: 'true', [COMPLIANCE_CLOUD_REGION_ENV]: 'us-west-2' },
+    });
+    expect(cloudUs.profile).toBe('minimal');
+    expect(cloudUs.source).toBe('platform_region');
+    expect(cloudUs.chat.persistentNotice).toBe('subtle');
+    expect(cloudUs.media.embedImplicitMetadata).toBe('cloud-only');
+
+    const cloudDefault = resolveCompliancePolicy(config, {
+      env: { XOPC_CLOUD_CELL: 'true' },
+    });
+    expect(cloudDefault.profile).toBe('minimal');
+    expect(cloudDefault.source).toBe('default');
   });
 
   it('applies user overrides on top of configured profile when unlocked', () => {
@@ -170,6 +203,30 @@ describe('resolveCompliancePolicy', () => {
     expect(policy.chat.persistentNotice).toBe('prominent');
     expect(policy.identity.contentProducer).toBe('ENTERPRISE-001');
     expect(policy.identity.contentPropagator).toBe('ENTERPRISE-SHARE');
+  });
+
+  it('locks Cloud Cell region-resolved policy with XOPC_COMPLIANCE_LOCKED alone (without XOPC_COMPLIANCE_PROFILE)', () => {
+    const config = ConfigSchema.parse({
+      compliance: {
+        profile: 'off',
+        overrides: { chat: { persistentNotice: 'off' } },
+      },
+    });
+    const env = {
+      XOPC_CLOUD_CELL: 'true',
+      [COMPLIANCE_CLOUD_REGION_ENV]: 'cn-hangzhou',
+      [COMPLIANCE_LOCKED_ENV]: 'true',
+    };
+
+    const policy = resolveCompliancePolicy(config, { env });
+    expect(policy.profile).toBe('cn-gb45438');
+    expect(policy.source).toBe('env_locked');
+    expect(policy.locked).toBe(true);
+    expect(policy.chat.persistentNotice).toBe('prominent');
+    expect(policy.media.embedImplicitMetadata).toBe('all');
+
+    const patchResult = mergeComplianceConfigPatch(config, { profile: 'off' }, { env });
+    expect(patchResult).toMatchObject({ ok: false, status: 403 });
   });
 });
 

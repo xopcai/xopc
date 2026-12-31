@@ -26,12 +26,12 @@ struct ComplianceMediaPolicy: Codable, Sendable, Equatable {
     var distinguishSynthesisFromGeneration: Bool
 
     static let `default` = ComplianceMediaPolicy(
-        preferUpstreamWatermark: true,
-        preserveUpstreamMetadata: true,
-        embedImplicitMetadata: "cloud-only",
-        explicitPreviewBadge: true,
+        preferUpstreamWatermark: false,
+        preserveUpstreamMetadata: false,
+        embedImplicitMetadata: "off",
+        explicitPreviewBadge: false,
         explicitDownloadWatermark: false,
-        distinguishSynthesisFromGeneration: true
+        distinguishSynthesisFromGeneration: false
     )
 }
 
@@ -41,7 +41,7 @@ struct ComplianceSharePolicy: Codable, Sendable, Equatable {
     var unmodifiedExportImplicitMetadata: Bool
 
     static let `default` = ComplianceSharePolicy(
-        explicitBanner: true,
+        explicitBanner: false,
         propagatorMetadataOnDownload: false,
         unmodifiedExportImplicitMetadata: false
     )
@@ -55,10 +55,10 @@ struct ComplianceChatPolicy: Codable, Sendable, Equatable {
     var minContrastRatio: Double
 
     static let `default` = ComplianceChatPolicy(
-        persistentNotice: "subtle",
+        persistentNotice: "off",
         backgroundNotificationTag: false,
-        preserveOnCancelled: true,
-        distinguishVerbatimQuotes: true,
+        preserveOnCancelled: false,
+        distinguishVerbatimQuotes: false,
         minContrastRatio: 4.5
     )
 }
@@ -69,8 +69,8 @@ struct ComplianceOfficePolicy: Codable, Sendable, Equatable {
     var exemptMechanicalActions: Bool
 
     static let `default` = ComplianceOfficePolicy(
-        fullGenerationBadge: true,
-        partialAssistIndicator: true,
+        fullGenerationBadge: false,
+        partialAssistIndicator: false,
         exemptMechanicalActions: true
     )
 }
@@ -83,7 +83,7 @@ struct ComplianceVoicePolicy: Codable, Sendable, Equatable {
     var audioCueRelativeDb: Double
 
     static let `default` = ComplianceVoicePolicy(
-        screenBadge: true,
+        screenBadge: false,
         audioOnlyCue: "off",
         audioCueFrequencyHz: 800,
         audioCueUnitMs: 120,
@@ -96,7 +96,7 @@ struct ComplianceInboundPolicy: Codable, Sendable, Equatable {
     var surfaceProvenanceHint: Bool
 
     static let `default` = ComplianceInboundPolicy(
-        inspectAigcMetadata: true,
+        inspectAigcMetadata: false,
         surfaceProvenanceHint: false
     )
 }
@@ -116,7 +116,7 @@ struct CompliancePolicySnapshot: Codable, Sendable, Equatable {
 
     static let `default` = CompliancePolicySnapshot(
         configuredProfile: "auto",
-        profile: "minimal",
+        profile: "off",
         source: "default",
         locked: false,
         identity: .default,
@@ -161,7 +161,7 @@ struct ComplianceConfigState: Codable, Sendable, Equatable {
             ComplianceProfileOption(
                 id: "auto",
                 label: "Auto",
-                description: "Select compliance level automatically from the connected platform region."
+                description: "Off by default for local installs; xopc Cloud deployments auto-select by region (GB 45438 in China, Minimal elsewhere)."
             ),
             ComplianceProfileOption(
                 id: "cn-gb45438",

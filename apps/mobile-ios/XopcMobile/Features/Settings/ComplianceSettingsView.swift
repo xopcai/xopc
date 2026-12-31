@@ -268,7 +268,7 @@ private extension ComplianceSettingsView {
     func profileOptionDescription(_ option: ComplianceProfileOption) -> String {
         switch option.id {
         case "auto":
-            isChinese ? "根据已连接的云端区域自动匹配（中国区启用国标合规，其余使用基础透明）。" : option.description
+            isChinese ? "本地安装默认关闭；xopc Cloud 部署按区域自动匹配（中国区启用国标合规，海外区启用基础透明）。" : option.description
         case "cn-gb45438":
             isChinese ? "全场景显式标识、全量文件隐式元数据与锁屏 800Hz 语音提示音。" : option.description
         case "minimal":

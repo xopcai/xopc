@@ -62,6 +62,7 @@ describe('HarmonyOS compliance policy model', () => {
     expect(String.fromCharCode(...bytes.slice(0, 4))).toBe('RIFF');
     expect(String.fromCharCode(...bytes.slice(8, 12))).toBe('WAVE');
     expect(String.fromCharCode(...bytes.slice(36, 40))).toBe('data');
-    expect(defaultComplianceConfigState().effective.profile).toBe('minimal');
+    expect(defaultComplianceConfigState().effective.profile).toBe('off');
+    expect(defaultComplianceConfigState().effective.chat.persistentNotice).toBe('off');
   });
 });

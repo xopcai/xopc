@@ -37,15 +37,31 @@ describe('web compliance config & label helpers', () => {
     expect(parsed?.effective.chat.backgroundNotificationTag).toBe(true);
   });
 
-  it('formats generation vs synthesis labels cleanly by locale and policy', () => {
-    expect(formatAigcMediaLabel('generate', DEFAULT_COMPLIANCE_POLICY, 'zh')).toBe('AI 生成');
-    expect(formatAigcMediaLabel('synthesize', DEFAULT_COMPLIANCE_POLICY, 'zh')).toBe('AI 合成');
-    expect(formatAigcMediaLabel('synthesize', DEFAULT_COMPLIANCE_POLICY, 'en')).toBe('AI-synthesized');
+  it('defaults cold-start fallback policy to off to avoid flashing notices on local installs', () => {
+    expect(DEFAULT_COMPLIANCE_POLICY.profile).toBe('off');
+    expect(DEFAULT_COMPLIANCE_POLICY.chat.persistentNotice).toBe('off');
+    expect(DEFAULT_COMPLIANCE_POLICY.media.explicitPreviewBadge).toBe(false);
+    expect(DEFAULT_COMPLIANCE_POLICY.media.embedImplicitMetadata).toBe('off');
+  });
 
-    const collapsedPolicy = {
+  it('formats generation vs synthesis labels cleanly by locale and policy', () => {
+    const distinctPolicy = {
       ...DEFAULT_COMPLIANCE_POLICY,
+      profile: 'minimal' as const,
       media: {
         ...DEFAULT_COMPLIANCE_POLICY.media,
+        explicitPreviewBadge: true,
+        distinguishSynthesisFromGeneration: true,
+      },
+    };
+    expect(formatAigcMediaLabel('generate', distinctPolicy, 'zh')).toBe('AI 生成');
+    expect(formatAigcMediaLabel('synthesize', distinctPolicy, 'zh')).toBe('AI 合成');
+    expect(formatAigcMediaLabel('synthesize', distinctPolicy, 'en')).toBe('AI-synthesized');
+
+    const collapsedPolicy = {
+      ...distinctPolicy,
+      media: {
+        ...distinctPolicy.media,
         distinguishSynthesisFromGeneration: false,
       },
     };

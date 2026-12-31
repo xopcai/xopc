@@ -1,3 +1,4 @@
+import { isCloudCellMode } from '../infra/cloud-cell-mode.js';
 import type { PlatformConfig } from '../platform/contracts.js';
 import {
   ResolvedComplianceProfileSchema,
@@ -12,6 +13,7 @@ import {
 
 export const COMPLIANCE_PROFILE_ENV = 'XOPC_COMPLIANCE_PROFILE';
 export const COMPLIANCE_LOCKED_ENV = 'XOPC_COMPLIANCE_LOCKED';
+export const COMPLIANCE_CLOUD_REGION_ENV = 'XOPC_CLOUD_REGION';
 export const COMPLIANCE_CONTENT_PRODUCER_ENV = 'XOPC_COMPLIANCE_CONTENT_PRODUCER';
 export const COMPLIANCE_CONTENT_PROPAGATOR_ENV = 'XOPC_COMPLIANCE_CONTENT_PROPAGATOR';
 
@@ -224,7 +226,7 @@ export const COMPLIANCE_PROFILE_DESCRIPTORS: readonly ComplianceProfileDescripto
   {
     id: 'auto',
     label: 'Auto',
-    description: 'Resolves from environment lock/override or connected platform region, falling back to minimal.',
+    description: 'Off by default for local installs; xopc Cloud deployments auto-select by region (GB 45438 in China, Minimal elsewhere).',
   },
   {
     id: 'off',
@@ -256,9 +258,18 @@ function isTruthyEnvFlag(value: string | undefined): boolean {
   return normalized === '1' || normalized === 'true' || normalized === 'yes';
 }
 
-function isChinaPlatformRegion(platform?: PlatformConfig): boolean {
-  if (!platform || platform.mode !== 'connected') return false;
-  return /^cn(?:[-_]|$)/i.test(platform.discovery.region.trim());
+function resolveCloudRegion(platform?: PlatformConfig, env?: NodeJS.ProcessEnv): string | undefined {
+  const fromEnv = env?.[COMPLIANCE_CLOUD_REGION_ENV]?.trim();
+  if (fromEnv) return fromEnv;
+  if (platform?.mode === 'connected') {
+    const fromPlatform = platform.discovery.region.trim();
+    if (fromPlatform) return fromPlatform;
+  }
+  return undefined;
+}
+
+function isChinaRegion(region?: string): boolean {
+  return Boolean(region && /^cn(?:[-_]|$)/i.test(region.trim()));
 }
 
 function mergeDefined<T extends object>(base: T, patch?: Partial<T>): T {
@@ -298,7 +309,7 @@ function applyOverrides(preset: CompliancePolicyPreset, overrides?: ComplianceOv
  * (used by managed enterprise deployments and app-store distribution builds).
  */
 export function isComplianceLocked(env: NodeJS.ProcessEnv = process.env): boolean {
-  return Boolean(parseEnvProfile(env)) && isTruthyEnvFlag(env[COMPLIANCE_LOCKED_ENV]);
+  return isTruthyEnvFlag(env[COMPLIANCE_LOCKED_ENV]) && (Boolean(parseEnvProfile(env)) || isCloudCellMode(env));
 }
 
 export function listComplianceProfiles(): readonly ComplianceProfileDescriptor[] {
@@ -310,11 +321,11 @@ export function listComplianceProfiles(): readonly ComplianceProfileDescriptor[]
  * chat, office, voice, and inbound inspection).
  *
  * Precedence:
- * 1. Locked environment profile (`XOPC_COMPLIANCE_PROFILE` + `XOPC_COMPLIANCE_LOCKED=1`) — ignores user overrides.
+ * 1. Locked environment policy (`XOPC_COMPLIANCE_LOCKED=1` with `XOPC_COMPLIANCE_PROFILE` or inside a hosted Cloud Cell) — ignores user profile & overrides.
  * 2. Environment profile (`XOPC_COMPLIANCE_PROFILE`) — applies preset, still respects explicit user overrides.
  * 3. Configured non-`auto` `compliance.profile` in `xopc.json`.
- * 4. Connected platform region (`cn*` -> `cn-gb45438`).
- * 5. Fallback default (`minimal`).
+ * 4. Hosted xopc Cloud Cell (`XOPC_CLOUD_CELL=true`) — selects `cn-gb45438` for `cn*` regions and `minimal` elsewhere.
+ * 5. Local / self-hosted installs — defaults to `off`.
  */
 export function resolveCompliancePolicy(
   config?: { compliance?: ComplianceConfig; platform?: PlatformConfig },
@@ -324,13 +335,18 @@ export function resolveCompliancePolicy(
   const configured = config?.compliance;
   const configuredProfile: ComplianceProfile = configured?.profile ?? 'auto';
   const envProfile = parseEnvProfile(env);
-  const locked = Boolean(envProfile) && isTruthyEnvFlag(env[COMPLIANCE_LOCKED_ENV]);
+  const cloudCell = isCloudCellMode(env);
+  const locked = isComplianceLocked(env);
 
   let profile: ResolvedComplianceProfile;
   let source: ComplianceResolutionSource;
 
-  if (envProfile && locked) {
+  if (locked && envProfile) {
     profile = envProfile;
+    source = 'env_locked';
+  } else if (locked && cloudCell) {
+    const region = resolveCloudRegion(config?.platform, env);
+    profile = isChinaRegion(region) ? 'cn-gb45438' : 'minimal';
     source = 'env_locked';
   } else if (envProfile) {
     profile = envProfile;
@@ -338,11 +354,12 @@ export function resolveCompliancePolicy(
   } else if (configuredProfile !== 'auto') {
     profile = configuredProfile;
     source = 'config';
-  } else if (isChinaPlatformRegion(config?.platform)) {
-    profile = 'cn-gb45438';
-    source = 'platform_region';
+  } else if (cloudCell) {
+    const region = resolveCloudRegion(config?.platform, env);
+    profile = isChinaRegion(region) ? 'cn-gb45438' : 'minimal';
+    source = region ? 'platform_region' : 'default';
   } else {
-    profile = 'minimal';
+    profile = 'off';
     source = 'default';
   }
 

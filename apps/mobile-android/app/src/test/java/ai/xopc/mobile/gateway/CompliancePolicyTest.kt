@@ -64,4 +64,13 @@ class CompliancePolicyTest {
     assertTrue(pcm.size > 16_000)
     assertTrue(pcm.any { it != 0.toShort() })
   }
+
+  @Test
+  fun coldStartDefaultIsOff() {
+    val defaults = ComplianceConfigState().effective
+    assertEquals("off", defaults.profile)
+    assertEquals("off", defaults.chat.persistentNotice)
+    assertEquals("off", defaults.media.embedImplicitMetadata)
+    assertEquals(false, defaults.media.explicitPreviewBadge)
+  }
 }
