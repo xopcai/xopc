@@ -24,57 +24,34 @@ export interface OpenedSharedFile {
   name: string;
 }
 
-function isAppPrivateSandboxPath(candidate: string, directory: string): boolean {
-  const normalized = candidate.replace(/\\/g, '/');
-  if (!normalized || normalized.includes('\0')) return true;
-  if (normalized.split('/').some((seg: string): boolean => seg === '..')) return true;
-  const normalizedDir = directory.replace(/\/+$/, '');
-  const sandboxBase = normalizedDir.replace(/\/files$/, '');
-  return (
-    normalized === normalizedDir
-    || normalized.startsWith(normalizedDir + '/')
-    || (sandboxBase.length > 0 && (normalized === sandboxBase || normalized.startsWith(sandboxBase + '/')))
-    || normalized.startsWith('/data/storage/el1/base/')
-    || normalized.startsWith('/data/storage/el2/base/')
-    || normalized.startsWith('/data/app/')
-  );
-}
-
 export async function openSafeSharedFile(uri: string, directory: string): Promise<OpenedSharedFile> {
   if (!uri.startsWith('file://')) {
     throw new Error('Shared attachment must use a file:// URI');
   }
   const parsedUri = new fileUri.FileUri(uri);
-  const rawPath = parsedUri.path || '';
-  if (!rawPath || isAppPrivateSandboxPath(rawPath, directory)) {
+  const authority = parsedUri.authority;
+  const ownAuthority = new fileUri.FileUri(fileUri.getUriFromPath(directory)).authority;
+  const path = parsedUri.path;
+  if (!ownAuthority || (authority && authority.toLowerCase() === ownAuthority.toLowerCase())) {
     throw new Error('Blocked access to app-private sandbox file');
   }
-  let openTarget = uri;
-  try {
-    const canonical = await fs.realpath(rawPath);
-    if (isAppPrivateSandboxPath(canonical, directory)) {
-      throw new Error('Blocked access to app-private sandbox file');
-    }
-    const preStat = await fs.stat(canonical);
-    if (!preStat.isFile()) {
-      throw new Error('Shared URI must reference a regular file');
-    }
-    openTarget = canonical;
-  } catch (err) {
-    const message = (err as Error).message || '';
-    if (message.includes('Blocked access') || message.includes('regular file')) {
-      throw err as Error;
-    }
-    // System-shared file://media or file://docs URIs may grant URI-scoped access without direct POSIX realpath.
-    openTarget = uri;
-  }
-  const file = await fs.open(openTarget, fs.OpenMode.READ_ONLY);
-  const fileStat = await fs.stat(file.fd);
-  if (!fileStat.isFile()) {
-    await fs.close(file);
-    throw new Error('Shared URI must reference a regular file');
+  if (authority !== parsedUri.encodedAuthority ||
+    (authority !== 'docs' && authority !== 'media' && !/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i.test(authority)) ||
+    !path || !path.startsWith('/') || path.startsWith('//') || path.includes('\0') || path.includes('\\') ||
+    path.split('/').some((segment: string): boolean => segment === '.' || segment === '..')) {
+    throw new Error('Shared attachment must use a system file URI');
   }
   const name = (parsedUri.name || 'attachment').replace(/[\\/]/g, '_');
+  // The original URI keeps the OS grant and the sender's sandbox identity.
+  const file = await fs.open(uri, fs.OpenMode.READ_ONLY);
+  try {
+    if (!(await fs.stat(file.fd)).isFile()) {
+      throw new Error('Shared URI must reference a regular file');
+    }
+  } catch (error) {
+    await fs.close(file);
+    throw error as Error;
+  }
   return { file, name };
 }
 
