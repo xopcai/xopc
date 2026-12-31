@@ -243,6 +243,15 @@ export struct XopcSideChatSheet {
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? this.activeAgentId();
   }
 
+  private userBubbleWidth(row: XopcChatRow): string {
+    const context = this.getUIContext();
+    return chatStandardUserBubbleWidth(
+      row,
+      row.text,
+      (line: string): number => context.px2vp(context.getMeasureUtils().measureText({ textContent: line, fontSize: 16 })),
+    );
+  }
+
   private assistantBubbleWidth(row: XopcChatRow): string {
     const context = this.getUIContext();
     return chatAssistantBubbleWidth(
@@ -620,7 +629,7 @@ export struct XopcSideChatSheet {
                       textSelectable: false,
                     })
                   }.id('side-chat-user-bubble-' + row.id)
-                    .width(chatStandardUserBubbleWidth(row))
+                    .width(this.userBubbleWidth(row))
                     .constraintSize({ minWidth: 44, maxWidth: CHAT_MESSAGE_MAX_WIDTH })
                     .padding(chatUserHasImages(row) ? 0 : { left: 14, right: 14, top: 11, bottom: 11 })
                     .alignItems(HorizontalAlign.Start)

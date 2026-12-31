@@ -1595,17 +1595,23 @@ export struct XopcChatView {
     return chatUserImageOnly(row);
   }
 
+  private measureChatTextLineVp(line: string): number {
+    const context = this.getUIContext();
+    return context.px2vp(context.getMeasureUtils().measureText({ textContent: line, fontSize: 16 }));
+  }
+
   private userBubbleWidth(row: XopcChatRow): string {
     if (this.userVoiceOnly(row)) return '132vp';
     const displayText = capabilityText(row.text, this.skillLabels).text;
+    const measureLineVp = (line: string): number => this.measureChatTextLineVp(line);
     const imageCount = this.userImageCount(row);
-    if (imageCount > 0) return chatUserPhotoBubbleWidth(displayText, imageCount, this.userImageOnly(row));
+    if (imageCount > 0) return chatUserPhotoBubbleWidth(displayText, imageCount, this.userImageOnly(row), measureLineVp);
     const payloadCount = (row.media?.length || 0) + (row.refs?.length || 0);
-    if (row.replyTo) return chatUserReplyBubbleWidth(displayText, payloadCount);
-    if (this.userVoiceMessage(row)) return chatTextBubbleWidth(displayText, 180);
-    if (payloadCount > 1) return chatTextBubbleWidth(displayText, 264);
-    if (payloadCount === 1) return chatTextBubbleWidth(displayText, 220);
-    return chatTextBubbleWidth(displayText, 44);
+    if (row.replyTo) return chatUserReplyBubbleWidth(displayText, payloadCount, measureLineVp);
+    if (this.userVoiceMessage(row)) return chatTextBubbleWidth(displayText, 180, measureLineVp);
+    if (payloadCount > 1) return chatTextBubbleWidth(displayText, 264, measureLineVp);
+    if (payloadCount === 1) return chatTextBubbleWidth(displayText, 220, measureLineVp);
+    return chatTextBubbleWidth(displayText, 44, measureLineVp);
   }
 
   private assistantAuthorNameForReply(): string {

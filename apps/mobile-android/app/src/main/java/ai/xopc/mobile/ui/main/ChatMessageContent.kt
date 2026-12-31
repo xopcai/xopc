@@ -254,7 +254,24 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     } else {
       (maxWidth * ASSISTANT_MESSAGE_WIDTH).coerceIn(0.dp, 640.dp)
     }
-    val textWidthAllowance = horizontalPadding * 2 + 2.dp
+    val textWidthAllowance = horizontalPadding * 2 + CHAT_BUBBLE_TEXT_SLACK_DP.dp
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val bodyTextStyle = MaterialTheme.typography.bodyLarge
+    val quoteTextStyle = MaterialTheme.typography.bodySmall
+    val measureBodyLineDp: (String) -> Float = { line ->
+      with(density) {
+        textMeasurer.measure(line, bodyTextStyle, maxLines = 1, softWrap = false).size.width.toDp().value
+      }
+    }
+    val measureQuoteLineDp: (String) -> Float = { line ->
+      with(density) {
+        textMeasurer.measure(line, quoteTextStyle, maxLines = 1, softWrap = false).size.width.toDp().value
+      }
+    }
+    val userReplyPreview = message.replyTo?.let { reply ->
+      reply.preview.ifBlank { reply.mediaSummary.orEmpty() }
+    }
     val contentCount = message.media.size + message.references.size + message.targets.size +
       message.scheduleProposals.size + message.a2uiSurfaces.size +
       message.chatPreviews.size + message.mcpAppSurfaces.size +
@@ -271,41 +288,43 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       else -> 44.dp
     } else 44.dp
     val rawBubbleWidth = when {
+      detailMode -> maxWidth
       wideAssistant -> maxBubbleWidth
       hasUserImages -> {
-        val textLongest = message.text.lineSequence().maxOfOrNull { line ->
-          line.sumOf { if (it.code > 255) 16.0 else 8.8 }
-        } ?: 0.0
-        val quoteLongest = message.replyTo?.let { reply ->
-          val previewLine = reply.preview.ifBlank { reply.mediaSummary.orEmpty() }.take(32)
-          previewLine.sumOf { if (it.code > 255) 13.5 else 7.6 } + 34.0
-        } ?: 0.0
-        val estimatedWidth = maxOf(textLongest, quoteLongest).toFloat() + textWidthAllowance.value
+        val measuredTextWidth = computeMeasuredUserTextBubbleWidth(
+          text = message.text,
+          replyPreview = userReplyPreview,
+          horizontalAllowanceDp = textWidthAllowance.value,
+          minimumWidthDp = 0f,
+          maxBubbleWidthDp = maxBubbleWidth.value,
+          measureBodyLineDp = measureBodyLineDp,
+          measureQuoteLineDp = measureQuoteLineDp,
+        )
         computeUserPhotoBubbleWidth(
           maxBubbleWidth = maxBubbleWidth.value,
-          textWidth = estimatedWidth,
+          textWidth = measuredTextWidth,
           imageCount = userImageMedia.size,
           imageOnly = userImageOnly,
         ).dp
       }
       isUser -> {
-        val textLongest = message.text.lineSequence().maxOfOrNull { line ->
-          line.sumOf { if (it.code > 255) 16.0 else 8.8 }
-        } ?: 0.0
-        val quoteLongest = message.replyTo?.let { reply ->
-          val previewLine = reply.preview.ifBlank { reply.mediaSummary.orEmpty() }.take(32)
-          previewLine.sumOf { if (it.code > 255) 13.5 else 7.6 } + 34.0
-        } ?: 0.0
-        val longestLine = maxOf(textLongest, quoteLongest)
-        (longestLine.dp + textWidthAllowance).coerceIn(minimumWidth, 360.dp)
+        computeMeasuredUserTextBubbleWidth(
+          text = message.text,
+          replyPreview = userReplyPreview,
+          horizontalAllowanceDp = textWidthAllowance.value,
+          minimumWidthDp = minimumWidth.value,
+          maxBubbleWidthDp = minOf(maxBubbleWidth.value, CHAT_USER_BUBBLE_MAX_WIDTH_DP),
+          measureBodyLineDp = measureBodyLineDp,
+          measureQuoteLineDp = measureQuoteLineDp,
+        ).dp
       }
       else -> {
         if (displayText.length > 80) {
           maxBubbleWidth
         } else {
-          val measured = rememberTextMeasurer().measure(displayText, MaterialTheme.typography.bodyLarge,
+          val measured = textMeasurer.measure(displayText, bodyTextStyle,
             maxLines = 1, softWrap = false).size.width
-          (with(LocalDensity.current) { measured.toDp() } + textWidthAllowance).coerceAtLeast(minimumWidth)
+          (with(density) { measured.toDp() } + textWidthAllowance).coerceAtLeast(minimumWidth)
         }
       }
     }.coerceAtMost(maxBubbleWidth)

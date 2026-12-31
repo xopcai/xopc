@@ -11,49 +11,80 @@ import { filePreviewKind } from './filePreview';
 
 export const CHAT_MESSAGE_MAX_WIDTH = '84%';
 export const CHAT_REPLY_USER_BUBBLE_MIN_WIDTH_VP: number = 220;
+export const CHAT_USER_BUBBLE_MAX_WIDTH_VP: number = 360;
+export const CHAT_BUBBLE_HORIZONTAL_ALLOWANCE_VP: number = 36;
 
-export function chatUserReplyBubbleWidth(text: string, payloadCount: number): string {
-  return chatTextBubbleWidth(text, payloadCount > 1 ? 264 : CHAT_REPLY_USER_BUBBLE_MIN_WIDTH_VP);
+const USER_WIDE_MARKDOWN_PATTERN = /(?:^|\n)\s*(?:#{1,6}\s|[-+*]\s|\d+[.)]\s|>\s|```)|\|.*\||\$\$/;
+
+export function chatHasWideUserMarkdown(text: string): boolean {
+  return USER_WIDE_MARKDOWN_PATTERN.test(text);
 }
 
-export function chatUserPhotoBubbleWidth(text: string, imageCount: number, imageOnly: boolean): string {
+function estimateLineWidthVp(line: string): number {
+  let units = 0;
+  for (let index = 0; index < line.length; index++) {
+    const code = line.charCodeAt(index);
+    units += code > 255 ? 1.05 : 0.65;
+  }
+  return units * 16;
+}
+
+export function measureUserBubbleTextWidthVp(
+  text: string,
+  measureLineVp?: (line: string) => number,
+): number {
+  if (!text) return 0;
+  if (chatHasWideUserMarkdown(text)) return CHAT_USER_BUBBLE_MAX_WIDTH_VP;
+  let widestLineVp = 0;
+  const lines = text.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (!line.length) continue;
+    if (line.length > 80) return CHAT_USER_BUBBLE_MAX_WIDTH_VP;
+    const measuredVp = measureLineVp ? measureLineVp(line) : 0;
+    const baseVp = Number.isFinite(measuredVp) && measuredVp > 0 ? measuredVp : estimateLineWidthVp(line);
+    const widthVp = line.includes('`') ? baseVp * 1.2 : baseVp;
+    if (widthVp > widestLineVp) widestLineVp = widthVp;
+    if (Math.ceil(widestLineVp) + CHAT_BUBBLE_HORIZONTAL_ALLOWANCE_VP >= CHAT_USER_BUBBLE_MAX_WIDTH_VP) {
+      return CHAT_USER_BUBBLE_MAX_WIDTH_VP;
+    }
+  }
+  if (widestLineVp <= 0) return 0;
+  return Math.min(CHAT_USER_BUBBLE_MAX_WIDTH_VP, Math.ceil(widestLineVp) + CHAT_BUBBLE_HORIZONTAL_ALLOWANCE_VP);
+}
+
+export function chatUserReplyBubbleWidth(
+  text: string,
+  payloadCount: number,
+  measureLineVp?: (line: string) => number,
+): string {
+  return chatTextBubbleWidth(text, payloadCount > 1 ? 264 : CHAT_REPLY_USER_BUBBLE_MIN_WIDTH_VP, measureLineVp);
+}
+
+export function chatUserPhotoBubbleWidth(
+  text: string,
+  imageCount: number,
+  imageOnly: boolean,
+  measureLineVp?: (line: string) => number,
+): string {
   if (imageOnly && imageCount <= 1) {
     return CHAT_STANDALONE_PHOTO_WIDTH_VP + 'vp';
   }
   if (imageOnly) {
     return CHAT_USER_PHOTO_MAX_WIDTH_VP + 'vp';
   }
-  let lineUnits = 0;
-  let widestLineUnits = 0;
-  for (let index = 0; index < text.length; index++) {
-    const code = text.charCodeAt(index);
-    if (code === 10) {
-      widestLineUnits = Math.max(widestLineUnits, lineUnits);
-      lineUnits = 0;
-    } else if (code !== 13) {
-      lineUnits += code > 255 ? 1 : 0.55;
-    }
-  }
-  widestLineUnits = Math.max(widestLineUnits, lineUnits);
   const minimum = imageCount > 1 ? CHAT_USER_MULTI_PHOTO_MIN_WIDTH_VP : CHAT_USER_SINGLE_PHOTO_MIN_WIDTH_VP;
-  const estimated = Math.ceil(widestLineUnits * 16) + 30;
+  const estimated = measureUserBubbleTextWidthVp(text, measureLineVp);
   return Math.max(minimum, Math.min(CHAT_USER_PHOTO_MAX_WIDTH_VP, estimated)) + 'vp';
 }
 
-export function chatTextBubbleWidth(text: string, minimum: number): string {
-  let lineUnits = 0;
-  let widestLineUnits = 0;
-  for (let index = 0; index < text.length; index++) {
-    const code = text.charCodeAt(index);
-    if (code === 10) {
-      widestLineUnits = Math.max(widestLineUnits, lineUnits);
-      lineUnits = 0;
-    } else if (code !== 13) {
-      lineUnits += code > 255 ? 1 : 0.55;
-    }
-  }
-  widestLineUnits = Math.max(widestLineUnits, lineUnits);
-  return Math.max(minimum, Math.min(360, Math.ceil(widestLineUnits * 16) + 30)) + 'vp';
+export function chatTextBubbleWidth(
+  text: string,
+  minimum: number,
+  measureLineVp?: (line: string) => number,
+): string {
+  const estimated = measureUserBubbleTextWidthVp(text, measureLineVp);
+  return Math.max(minimum, Math.min(CHAT_USER_BUBBLE_MAX_WIDTH_VP, estimated)) + 'vp';
 }
 
 export function chatPlainAssistantBubbleText(row: XopcChatRow): string {
@@ -80,14 +111,18 @@ export function chatUserImageOnly(row: XopcChatRow): boolean {
   return imageCount > 0 && imageCount === media.length && !row.text && !row.replyTo && !(row.refs?.length || 0);
 }
 
-export function chatStandardUserBubbleWidth(row: XopcChatRow, displayText: string = row.text): string {
+export function chatStandardUserBubbleWidth(
+  row: XopcChatRow,
+  displayText: string = row.text,
+  measureLineVp?: (line: string) => number,
+): string {
   const imageCount = chatUserImageCount(row);
-  if (imageCount > 0) return chatUserPhotoBubbleWidth(displayText, imageCount, chatUserImageOnly(row));
+  if (imageCount > 0) return chatUserPhotoBubbleWidth(displayText, imageCount, chatUserImageOnly(row), measureLineVp);
   const payloadCount = (row.media?.length || 0) + (row.refs?.length || 0);
-  if (row.replyTo) return chatUserReplyBubbleWidth(displayText, payloadCount);
-  if (payloadCount > 1) return chatTextBubbleWidth(displayText, 264);
-  if (payloadCount === 1) return chatTextBubbleWidth(displayText, 220);
-  return chatTextBubbleWidth(displayText, 44);
+  if (row.replyTo) return chatUserReplyBubbleWidth(displayText, payloadCount, measureLineVp);
+  if (payloadCount > 1) return chatTextBubbleWidth(displayText, 264, measureLineVp);
+  if (payloadCount === 1) return chatTextBubbleWidth(displayText, 220, measureLineVp);
+  return chatTextBubbleWidth(displayText, 44, measureLineVp);
 }
 
 export function chatHasAssistantCardContent(row: XopcChatRow, showFailure: boolean): boolean {
@@ -108,5 +143,5 @@ export function chatAssistantBubbleWidth(
   const text = chatPlainAssistantBubbleText(row);
   if (!text) return '100%';
   const measured = measurePx(text);
-  return Math.max(44, Math.ceil(px2vp(measured)) + 30) + 'vp';
+  return Math.max(44, Math.ceil(px2vp(measured)) + CHAT_BUBBLE_HORIZONTAL_ALLOWANCE_VP) + 'vp';
 }

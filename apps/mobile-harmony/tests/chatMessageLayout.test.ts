@@ -30,11 +30,11 @@ describe('chat message layout parity', () => {
     expect(userLayout).toContain('.position({ x: -16, y: -16 }).hitTestBehavior(HitTestMode.None)');
     expect(chat).toContain("if (this.userVoiceOnly(row)) return '132vp'");
     expect(chat).toContain('const displayText = capabilityText(row.text, this.skillLabels).text;');
-    expect(chat).toContain('if (imageCount > 0) return chatUserPhotoBubbleWidth(displayText, imageCount, this.userImageOnly(row));');
-    expect(chat).toContain('if (this.userVoiceMessage(row)) return chatTextBubbleWidth(displayText, 180)');
-    expect(chat).toContain('if (payloadCount > 1) return chatTextBubbleWidth(displayText, 264)');
-    expect(chat).toContain('if (payloadCount === 1) return chatTextBubbleWidth(displayText, 220)');
-    expect(chat).toContain('return chatTextBubbleWidth(displayText, 44)');
+    expect(chat).toContain('if (imageCount > 0) return chatUserPhotoBubbleWidth(displayText, imageCount, this.userImageOnly(row), measureLineVp);');
+    expect(chat).toContain('if (this.userVoiceMessage(row)) return chatTextBubbleWidth(displayText, 180, measureLineVp)');
+    expect(chat).toContain('if (payloadCount > 1) return chatTextBubbleWidth(displayText, 264, measureLineVp)');
+    expect(chat).toContain('if (payloadCount === 1) return chatTextBubbleWidth(displayText, 220, measureLineVp)');
+    expect(chat).toContain('return chatTextBubbleWidth(displayText, 44, measureLineVp)');
     expect(content).toContain(".width(this.row.text ? 148 : '100%')");
     expect(chat).toContain("this.userVoiceOnly(item.item) ? { left: 4, right: 4, top: 0, bottom: 0 }");
     expect(content).toContain('userPhotoMode: true');

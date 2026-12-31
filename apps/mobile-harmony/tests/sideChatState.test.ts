@@ -166,7 +166,8 @@ describe('HarmonyOS sideChatState helpers', () => {
       expect(source).toContain('chatAssistantBubbleWidth(');
     }
     expect(sideChatSheet).toContain("shellId: 'side-chat-composer-shell'");
-    expect(sideChatSheet).toContain('chatStandardUserBubbleWidth(row)');
+    expect(sideChatSheet).toContain('chatStandardUserBubbleWidth(');
+    expect(sideChatSheet).toContain('.width(this.userBubbleWidth(row))');
     expect(sideChatSheet).toContain('XopcChatStepsView({');
     expect(sideChatSheet).toContain('XopcChatMessageContent({');
     expect(sideChatSheet).toContain('XopcClarificationCard({');

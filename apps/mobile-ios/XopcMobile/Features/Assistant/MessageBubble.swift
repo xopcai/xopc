@@ -8,6 +8,10 @@ enum ChatAppearance {
     static let messageWidthRatio: CGFloat = 0.84
     static let timelineHorizontalPadding: CGFloat = 16
     static let bubbleHorizontalPadding: CGFloat = 14
+    static let bubbleTextHorizontalSlack: CGFloat = 8
+    static var bubbleTextHorizontalAllowance: CGFloat {
+        bubbleHorizontalPadding * 2 + bubbleTextHorizontalSlack
+    }
     static let messageSpacing: CGFloat = 16
     static let reactionTopClearance: CGFloat = 14
     static let collapseLongMessagesKey = "app.collapseLongMessages"
@@ -19,6 +23,61 @@ enum ChatAppearance {
 
     static func maximumMessageWidth(in viewportWidth: CGFloat) -> CGFloat {
         max(0, min(viewportWidth, 720) - timelineHorizontalPadding * 2) * messageWidthRatio
+    }
+
+    static func hasWideUserMarkdown(_ text: String) -> Bool {
+        text.range(
+            of: #"(?:^|\n)\s*(?:#{1,6}\s|[-+*]\s|\d+[.)]\s|>\s|```)|\|.*\||\$\$"#,
+            options: .regularExpression
+        ) != nil
+    }
+
+    static func measuredUserBubbleWidth(
+        text: String,
+        replySummary: String?,
+        maxBubbleWidth: CGFloat,
+        minimumWidth: CGFloat = 44,
+        measureBodyLine: (String) -> CGFloat,
+        measureQuoteLine: (String) -> CGFloat
+    ) -> CGFloat {
+        let safeMax = max(minimumWidth, maxBubbleWidth)
+        if !text.isEmpty, hasWideUserMarkdown(text) {
+            return safeMax
+        }
+        var widestBody: CGFloat = 0
+        if !text.isEmpty {
+            for rawLine in text.split(omittingEmptySubsequences: true, whereSeparator: \.isNewline) {
+                if rawLine.count > 80 {
+                    return safeMax
+                }
+                let line = String(rawLine)
+                let rawMeasured = measureBodyLine(line)
+                let measured = line.contains("`") ? rawMeasured * 1.2 : rawMeasured
+                if measured > widestBody {
+                    widestBody = measured
+                }
+                if ceil(widestBody) + bubbleTextHorizontalAllowance >= safeMax {
+                    return safeMax
+                }
+            }
+        }
+        var computedWidth: CGFloat = widestBody > 0 ? ceil(widestBody) + bubbleTextHorizontalAllowance : 0
+        if let replySummary {
+            let normalizedSummary = replySummary
+                .replacingOccurrences(of: "\r", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespaces)
+            if !normalizedSummary.isEmpty {
+                let clampedSummary = String(normalizedSummary.prefix(32))
+                let quoteMeasured = measureQuoteLine(clampedSummary)
+                let quoteWidth = max(168, ceil(quoteMeasured) + bubbleTextHorizontalAllowance + 28)
+                computedWidth = max(computedWidth, quoteWidth)
+            }
+        }
+        if computedWidth <= 0 {
+            return minimumWidth
+        }
+        return min(safeMax, max(minimumWidth, computedWidth))
     }
 }
 
@@ -271,10 +330,10 @@ struct MessageBubble: View {
             return min(availableWidth, 132)
         }
         if hasUserImages {
-            let estimatedTextWidth = estimatedUserTextWidth()
+            let measuredTextWidth = measuredUserTextWidth(maxBubbleWidth: min(availableWidth, 360), minimumWidth: 0)
             return ChatImageLayout.userPhotoBubbleWidth(
                 maxBubbleWidth: availableWidth,
-                textWidth: estimatedTextWidth,
+                textWidth: measuredTextWidth,
                 imageCount: imageAttachments.count,
                 imageOnly: isUserImageOnlyBubble
             )
@@ -296,21 +355,27 @@ struct MessageBubble: View {
             let activelyStreaming = message.isPending || (displayedAssistantText != nil && displayedAssistantText != message.text)
             return activelyStreaming ? min(maximumWidth, max(computed, peakStreamingBubbleWidth)) : computed
         }
-        return min(maximumWidth, max(44, estimatedUserTextWidth()))
+        return measuredUserTextWidth(maxBubbleWidth: maximumWidth, minimumWidth: 44)
     }
 
-    private func estimatedUserTextWidth() -> CGFloat {
-        let longest = message.text.split(separator: "\n").map { line in
-            line.reduce(0.0) { $0 + ($1.isASCII ? 8.8 : 16) }
-        }.max() ?? 0
-        var computedWidth = ceil(longest) + 2 * ChatAppearance.bubbleHorizontalPadding + 2
-        if let replyTo = message.replyTo {
-            let quoteSummary = replyTo.preview.isEmpty ? (replyTo.mediaSummary ?? "") : replyTo.preview
-            let quoteUnits = quoteSummary.reduce(0.0) { $0 + ($1.isASCII ? 7.2 : 13.0) }
-            let quoteWidth = max(168, ceil(quoteUnits) + 2 * ChatAppearance.bubbleHorizontalPadding + 28)
-            computedWidth = max(computedWidth, quoteWidth)
+    private func measuredUserTextWidth(maxBubbleWidth: CGFloat, minimumWidth: CGFloat) -> CGFloat {
+        let bodyFont = UIFont.systemFont(ofSize: assistantTextSize)
+        let quoteFont = UIFont.preferredFont(forTextStyle: .caption1)
+        let replySummary = message.replyTo.map { replyTo in
+            replyTo.preview.isEmpty ? (replyTo.mediaSummary ?? "") : replyTo.preview
         }
-        return computedWidth
+        return ChatAppearance.measuredUserBubbleWidth(
+            text: message.text,
+            replySummary: replySummary,
+            maxBubbleWidth: maxBubbleWidth,
+            minimumWidth: minimumWidth,
+            measureBodyLine: { line in
+                (line as NSString).size(withAttributes: [.font: bodyFont]).width
+            },
+            measureQuoteLine: { line in
+                (line as NSString).size(withAttributes: [.font: quoteFont]).width
+            }
+        )
     }
 
     private func measuredAssistantBubbleWidth(for text: String) -> CGFloat? {
@@ -319,7 +384,7 @@ struct MessageBubble: View {
             return availableWidth
         }
         let width = (text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: assistantTextSize)]).width
-        return min(availableWidth, max(44, ceil(width) + 2 * ChatAppearance.bubbleHorizontalPadding + 2))
+        return min(availableWidth, max(44, ceil(width) + ChatAppearance.bubbleTextHorizontalAllowance))
     }
 
     private var hasMessageActions: Bool {
