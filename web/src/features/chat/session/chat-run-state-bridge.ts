@@ -92,9 +92,14 @@ export function startChatRunStateBridge(): () => void {
     if (preserveSuccessor(conversationId, runId)) return;
     const handled = chatRunManager.reconcileInactive(conversationId, runId, recoverTerminal);
     const cleared = clearPendingAgentRunIfMatches(conversationId, runId);
-    if (!handled && cleared && !chatRunManager.isSubmittingFor(conversationId)) useChatSessionStore.getState().clearStreamingState(conversationId);
+    if ((!handled || !recoverTerminal) && (cleared || handled) && !chatRunManager.isSubmittingFor(conversationId)) {
+      useChatSessionStore.getState().clearStreamingState(conversationId);
+    }
     if (handled || (cleared && !chatRunManager.isSubmittingFor(conversationId))) {
       clearChatRunPresence(conversationId);
+      if (useChatSessionStore.getState().focusedConversationId !== conversationId) {
+        useChatSessionStore.getState().markSessionHistoryStale(conversationId);
+      }
       dispatchTranscriptRefresh(conversationId);
     }
   };
@@ -102,11 +107,12 @@ export function startChatRunStateBridge(): () => void {
   const recordCompleted = ({ conversationId, runId, status }: CompletedSessionRun) => {
     terminalRuns.set(runKey({ conversationId, runId }), Date.now());
     if (preserveSuccessor(conversationId, runId)) return;
+    const visible = useChatSessionStore.getState().focusedConversationId === conversationId;
+    if (!visible) useChatSessionStore.getState().markSessionHistoryStale(conversationId);
     const handled = chatRunManager.reconcileTerminal(conversationId, runId, status);
     const cleared = clearPendingAgentRunIfMatches(conversationId, runId);
     if (!handled && cleared && !chatRunManager.isSubmittingFor(conversationId)) {
       useChatSessionStore.getState().clearStreamingState(conversationId);
-      const visible = useChatSessionStore.getState().focusedConversationId === conversationId;
       if (status === 'error') markChatRunFailed(conversationId, !visible);
       else if (status === 'suspended') markChatRunWaiting(conversationId);
       else if (status === 'success') markChatRunCompleted(conversationId, !visible);
@@ -204,13 +210,25 @@ export function startChatRunStateBridge(): () => void {
       useChatRunPresenceStore.getState().markViewed(cid);
     }
   };
-  const onConnected = () => void reconcile();
+  const onTranscriptUpdated = (event: Event) => {
+    const detail = (event as CustomEvent<{ key?: string; conversationId?: string }>).detail;
+    const cid = (detail?.key ?? detail?.conversationId ?? '').trim();
+    if (!cid) return;
+    if (useChatSessionStore.getState().focusedConversationId !== cid) {
+      useChatSessionStore.getState().markSessionHistoryStale(cid);
+    }
+  };
+  const onConnected = () => {
+    useChatSessionStore.getState().markNonFocusedSessionsStale();
+    void reconcile();
+  };
 
   window.addEventListener('session-input-interrupt', onInterrupted);
   window.addEventListener('run-started', onStarted);
   window.addEventListener('run-completed', onCompleted);
   window.addEventListener('agent-run-ended', onCompleted);
   window.addEventListener('session-unread-updated', onUnreadUpdated);
+  window.addEventListener('session-transcript-updated', onTranscriptUpdated);
   window.addEventListener('gateway-realtime-connected', onConnected);
   void reconcile();
 
@@ -222,6 +240,7 @@ export function startChatRunStateBridge(): () => void {
     window.removeEventListener('run-completed', onCompleted);
     window.removeEventListener('agent-run-ended', onCompleted);
     window.removeEventListener('session-unread-updated', onUnreadUpdated);
+    window.removeEventListener('session-transcript-updated', onTranscriptUpdated);
     window.removeEventListener('gateway-realtime-connected', onConnected);
   };
 }

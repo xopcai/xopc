@@ -59,4 +59,23 @@ describe('obsolete stream callbacks', () => {
     vi.advanceTimersByTime(200);
     expect(useChatSessionStore.getState().sessions[id].streamingMsg).toBe(before);
   });
+
+  it('preserves renderable content and marks historyStale when a run finishes in the background', async () => {
+    load.mockRejectedValueOnce(new Error('offline'));
+    useChatSessionStore.getState().mutateSessionStreaming(id, (msg) => {
+      msg.content = [{ type: 'text', text: 'Completed while viewing another tab' }];
+    });
+
+    const handlers = callbacks(false);
+    handlers.onResult({ runId: 'new-run', conversationId: id, status: 'success' });
+
+    const state = useChatSessionStore.getState().sessions[id];
+    expect(state.streamingMsg).toBeNull();
+    expect(state.sending).toBe(false);
+    expect(state.streaming).toBe(false);
+    expect(state.historyStale).toBe(true);
+    expect(state.messages).toHaveLength(1);
+    expect(state.messages[0]?.content).toEqual([{ type: 'text', text: 'Completed while viewing another tab' }]);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  });
 });

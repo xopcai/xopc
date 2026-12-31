@@ -186,3 +186,41 @@ it('lets control messages pass replay without reordering replay events', () => {
     .toEqual(['event-1', 'pong', 'event-2', 'event-3']);
   writer.close();
 });
+
+it('drops unsent queued normal events for a topic before a rewind replay is enqueued', () => {
+  const callbacks: Array<(error?: Error) => void> = [];
+  const socket = {
+    readyState: 1,
+    bufferedAmount: 0,
+    close: vi.fn(),
+    send: vi.fn((_data, callback) => callbacks.push(callback)),
+  } as unknown as WebSocket;
+  const writer = new RealtimeSocketWriter(socket);
+  // First frame is actively sending; subsequent normal frames wait in the queue.
+  writer.enqueue(event(1));
+  writer.enqueue({
+    protocolVersion: 1,
+    messageId: 'other-topic',
+    sentAt: Date.now(),
+    kind: 'realtime.event',
+    payload: { topic: 'sessions', seq: 1, event: 'run.started', data: {} },
+  });
+  writer.enqueue(event(2));
+  writer.enqueue(event(3));
+
+  writer.dropQueuedTopic('run:burst');
+  writer.enqueue({
+    protocolVersion: 1,
+    messageId: 'sub-ack',
+    sentAt: Date.now(),
+    kind: 'realtime.subscribed',
+    payload: { topic: 'run:burst', cursor: 0 },
+  }, 'critical');
+  writer.enqueueReplay([event(1), event(2), event(3)]);
+
+  while (callbacks.length) callbacks.shift()!();
+
+  expect(vi.mocked(socket.send).mock.calls.map(([data]) => JSON.parse(String(data)).messageId))
+    .toEqual(['event-1', 'sub-ack', 'other-topic', 'event-1', 'event-2', 'event-3']);
+  writer.close();
+});

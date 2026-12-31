@@ -56,6 +56,7 @@ export type ChatSessionSlice = {
   interactionMode?: 'default' | 'plan';
   serviceTier?: string;
   historyStatus: SessionHistoryStatus;
+  historyStale?: boolean;
   beforeCursor?: string;
   tailPage?: { key: string; cursor: string };
   messages: Message[];
@@ -82,6 +83,8 @@ type ChatSessionStoreActions = {
   setLoadingMore: (key: string, loading: boolean) => void;
   setShellError: (error: string | null) => void;
   setSessionHistoryStatus: (conversationId: string, status: SessionHistoryStatus) => void;
+  markSessionHistoryStale: (conversationId: string) => void;
+  markNonFocusedSessionsStale: () => void;
   patchSessionMeta: (
     conversationId: string,
     partial: Partial<
@@ -424,6 +427,7 @@ function cloneSlice(slice: ChatSessionSlice, previous?: Message[]): ChatSessionS
     interactionMode: slice.interactionMode,
     serviceTier: slice.serviceTier,
     historyStatus: slice.historyStatus,
+    historyStale: slice.historyStale,
     localDraft: slice.localDraft,
     beforeCursor: slice.beforeCursor,
     tailPage: slice.tailPage && { ...slice.tailPage },
@@ -524,6 +528,34 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
       });
     },
 
+    markSessionHistoryStale: (conversationId) => {
+      const key = normalizeKey(conversationId);
+      if (!key) return;
+      set((state) => {
+        const current = state.sessions[key];
+        if (!current || current.historyStatus !== 'ready' || current.historyStale) return state;
+        return {
+          sessions: {
+            ...state.sessions,
+            [key]: { ...current, historyStale: true },
+          },
+        };
+      });
+    },
+
+    markNonFocusedSessionsStale: () => {
+      set((state) => {
+        let changed = false;
+        const nextSessions: Record<string, ChatSessionSlice> = { ...state.sessions };
+        for (const [key, slice] of Object.entries(state.sessions)) {
+          if (key === state.focusedConversationId || slice.historyStatus !== 'ready' || slice.historyStale) continue;
+          nextSessions[key] = { ...slice, historyStale: true };
+          changed = true;
+        }
+        return changed ? { sessions: nextSessions } : state;
+      });
+    },
+
     patchSessionMeta: (conversationId, partial) => {
       const key = normalizeKey(conversationId);
       if (!key) return;
@@ -563,7 +595,7 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
           return {
             sessions: {
               ...state.sessions,
-              [key]: { ...meta, historyStatus: 'ready', messages, hasMore, ...IDLE_STREAM },
+              [key]: { ...meta, historyStatus: 'ready', historyStale: false, messages, hasMore, ...IDLE_STREAM },
             },
           };
         }
@@ -583,7 +615,7 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
         return {
           sessions: {
             ...state.sessions,
-            [key]: { ...current, ...meta, historyStatus: 'ready', messages, hasMore, beforeCursor: undefined, tailPage: undefined, ...IDLE_STREAM },
+            [key]: { ...current, ...meta, historyStatus: 'ready', historyStale: false, messages, hasMore, beforeCursor: undefined, tailPage: undefined, ...IDLE_STREAM },
           },
         };
       });
@@ -980,6 +1012,7 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
               [key]: {
                 ...meta,
                 historyStatus: 'ready',
+                historyStale: false,
                 messages, beforeCursor, tailPage: bookmark(messages[0]),
                 hasMore: nextHasMore,
                 ...IDLE_STREAM,
@@ -990,7 +1023,7 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
         const retained = retainLoadedHistory(current.messages, serverMessages, nextHasMore);
         const mergedHasMore = retained !== serverMessages ? current.hasMore : nextHasMore;
         const bubble = current.streamingMsg;
-        const recoveredIndex = completedRunId && (bubble?.turnId === completedRunId || (bubble && !bubble.turnId && bubble.pendingResponseStatus))
+        const recoveredIndex = completedRunId && (bubble?.turnId === completedRunId || (bubble && !bubble.turnId))
           ? retained.findLastIndex(message => message.role === 'assistant' && message.turnId === completedRunId) : -1;
         if (!isSessionSliceLive(current) || recoveredIndex >= 0) {
           // Install the durable answer and retire its placeholder in the same store update.
@@ -1001,7 +1034,7 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
           return {
             sessions: {
               ...state.sessions,
-              [key]: { ...current, ...meta, historyStatus: 'ready', messages,
+              [key]: { ...current, ...meta, historyStatus: 'ready', historyStale: false, messages,
                 beforeCursor: retained === serverMessages ? beforeCursor : current.beforeCursor,
                 tailPage: bookmark(messages[retained.length - serverMessages.length]),
                 hasMore: mergedHasMore, ...IDLE_STREAM },

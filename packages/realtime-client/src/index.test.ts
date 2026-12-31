@@ -2093,4 +2093,60 @@ describe('RealtimeClient M3 unified state machine', () => {
 
     client.disconnect();
   });
+
+  it('fences stale in-flight live events during a rewind subscribe so replayed events are not dropped', async () => {
+    const sockets: FakeSocket[] = [];
+    const receivedSeqs: number[] = [];
+    const client = new RealtimeClient({
+      clientId: 'c-rewind-race',
+      clientKind: 'web',
+      getWebSocketUrl: () => 'ws://gateway/realtime',
+      issueTicket: async () => issuedTicket(),
+      createWebSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+      onEvent: (ev) => {
+        receivedSeqs.push(ev.seq);
+      },
+    });
+
+    client.connect();
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    sockets[0]!.open();
+    sockets[0]!.onmessage?.({ data: serverMessage('realtime.ready', readyPayload()) });
+
+    const topic = 'run:rewind-race';
+    client.subscribe(topic, 0);
+    sockets[0]!.onmessage?.({ data: serverMessage('realtime.subscribed', { topic, cursor: 0 }) });
+    sockets[0]!.onmessage?.({ data: serverMessage('realtime.event', { topic, seq: 1, event: 'run_start', data: {} }) });
+    sockets[0]!.onmessage?.({ data: serverMessage('realtime.event', { topic, seq: 2, event: 'assistant_delta', data: {} }) });
+    expect(receivedSeqs).toEqual([1, 2]);
+    expect(client.getCursor(topic)).toBe(2);
+
+    // Late consumer joins and rewinds topic back to 0 while seq 3 (run_end) is already in flight.
+    // A second overlapping rewind to 0 before the first ack must keep fencing stale live frames.
+    receivedSeqs.length = 0;
+    client.subscribe(topic, 0);
+    client.subscribe(topic, 0);
+    sockets[0]!.onmessage?.({ data: serverMessage('realtime.event', { topic, seq: 3, event: 'run_end', data: {} }) });
+    expect(receivedSeqs).toEqual([]);
+    expect(client.getCursor(topic)).toBe(0);
+
+    // Stale ack for first rewind is ignored; current rewind ack releases the fence and replays 1..3.
+    sockets[0]!.onmessage?.({ data: serverMessage('realtime.subscribed', { topic, cursor: 0 }) });
+    sockets[0]!.onmessage?.({ data: serverMessage('realtime.event', { topic, seq: 3, event: 'run_end', data: {} }) });
+    expect(receivedSeqs).toEqual([]);
+    sockets[0]!.onmessage?.({ data: serverMessage('realtime.subscribed', { topic, cursor: 0 }) });
+    sockets[0]!.onmessage?.({ data: serverMessage('realtime.event', { topic, seq: 1, event: 'run_start', data: {} }) });
+    sockets[0]!.onmessage?.({ data: serverMessage('realtime.event', { topic, seq: 2, event: 'assistant_delta', data: {} }) });
+    sockets[0]!.onmessage?.({ data: serverMessage('realtime.event', { topic, seq: 3, event: 'run_end', data: {} }) });
+
+    expect(receivedSeqs).toEqual([1, 2, 3]);
+    expect(client.getCursor(topic)).toBe(3);
+    expect(client.getSubscriptionState(topic)?.status).toBe('live');
+
+    client.disconnect();
+  });
 });

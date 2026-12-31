@@ -194,13 +194,19 @@ export function useChatSessionLoad(deps: {
             .then(config => { mark('config_received'); return { config }; }, error => ({ error }))
           : undefined;
         try {
-          const request = { messages: store().sessions[k]?.messages };
+          const slice = store().sessions[k];
+          const request = { messages: slice?.messages };
+          const liveLoadOptions = initialLoad && isSessionSliceLive(slice)
+            ? { sessionLiveAtRequest: true }
+            : undefined;
           const {
             messages: loaded,
             hasMore: more,
             name,
             nextBeforeCursor,
-          } = await sessionMgrRef.current.loadSession(k, o, cursor, taskId, request.messages);
+          } = liveLoadOptions
+            ? await sessionMgrRef.current.loadSession(k, o, cursor, taskId, request.messages, liveLoadOptions)
+            : await sessionMgrRef.current.loadSession(k, o, cursor, taskId, request.messages);
           mark('history_received');
           if (initialLoad) {
             if (!applyLoadedSessionSnapshot(k, { messages: loaded, hasMore: more, name, nextBeforeCursor }, request)) {

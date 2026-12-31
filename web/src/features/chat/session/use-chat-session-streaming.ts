@@ -34,6 +34,7 @@ import {
 import { chatRunManager } from '@/features/chat/session/chat-run-manager';
 import {
   getSessionMessages,
+  isSessionSliceLive,
   useChatSessionStore,
   type SessionSnapshotRequest,
 } from '@/features/chat/session/chat-session-store';
@@ -190,8 +191,18 @@ export function useChatSessionStreaming(deps: {
         ) return;
         const staleRunId = chatRunManager.getResumeRunId(chatId);
         if (staleRunId) chatRunManager.reconcileInactive(chatId, staleRunId);
+        const currentSlice = store().sessions[chatId];
+        const hadLiveOrStaleState = Boolean(
+          staleRunId
+          || responseAtLookup
+          || currentSlice?.historyStale
+          || isSessionSliceLive(currentSlice),
+        );
         store().clearStreamingState(chatId, { preservePendingResponse: true });
         clearChatRunPresence(chatId);
+        if (hadLiveOrStaleState) {
+          void loadSessionById(chatId, 0);
+        }
         return;
       }
       const resumeSuperseded = () => {
@@ -214,7 +225,13 @@ export function useChatSessionStreaming(deps: {
       let seedMessages = loadedMessages ?? getSessionMessages(chatId);
       let seedHasMore = useChatSessionStore.getState().sessions[chatId]?.hasMore ?? false;
       try {
-        const fresh = await sessionMgrRef.current.loadSession(chatId, 0, undefined, taskId, store().sessions[chatId]?.messages);
+        const currentSlice = store().sessions[chatId];
+        const liveLoadOptions = isSessionSliceLive(currentSlice)
+          ? { sessionLiveAtRequest: true }
+          : undefined;
+        const fresh = liveLoadOptions
+          ? await sessionMgrRef.current.loadSession(chatId, 0, undefined, taskId, currentSlice?.messages, liveLoadOptions)
+          : await sessionMgrRef.current.loadSession(chatId, 0, undefined, taskId, currentSlice?.messages);
         if (resumeSuperseded() || chatRunManager.isTrackingRun(chatId, runId)) return;
         retirePredecessorBubble();
         store().mergeCommittedFromServer(chatId, fresh.messages, fresh.hasMore, undefined, undefined, fresh.nextBeforeCursor);
@@ -486,6 +503,7 @@ export function useChatSessionStreaming(deps: {
 
       return trackInputAcceptance(async (onInputAccepted) => {
         let inputAccepted = false;
+        let caughtError = false;
         try {
 
           const sendStreamCallbacks = createAgentStreamMessagingCallbacks({
@@ -532,6 +550,7 @@ export function useChatSessionStreaming(deps: {
             wireReplyTo,
           );
         } catch (err) {
+          caughtError = true;
           if (!isCurrentSubmission()) return;
           if ((err as Error).name !== 'AbortError') {
             if (snapshotApplied) {
@@ -558,7 +577,35 @@ export function useChatSessionStreaming(deps: {
               sendingRef.current = false;
               streamingRef.current = false;
             }
-            if (snapshotApplied) store().setSessionFlags(chatId, { sending: false });
+            if (snapshotApplied) {
+              const liveSlice = store().sessions[chatId];
+              if (isSessionSliceLive(liveSlice) && !chatRunManager.isStreamingFor(chatId)) {
+                // Settle any placeholder left behind when send() returns without a terminal callback
+                // so future server history snapshots are never blocked by isSessionSliceLive().
+                const existingBubble = liveSlice?.streamingMsg;
+                if (existingBubble) {
+                  const msg = cloneMessageForRender(existingBubble);
+                  finalizeStreamingThinking(msg.content);
+                  finalizeRunningTools(msg.content, !caughtError);
+                  finalizeRunningReviews(msg.content);
+                  msg.completedAt = Date.now();
+                  if (hasRenderableAssistantContent(msg)) {
+                    store().finalizeStreamingTurn(chatId, msg);
+                  } else {
+                    store().clearStreamingState(chatId);
+                  }
+                } else {
+                  store().clearStreamingState(chatId);
+                }
+                clearChatRunPresence(chatId);
+                if (inputAccepted) {
+                  if (shouldApplyStreamUpdate(chatId)) void loadSessionById(chatId, 0);
+                  else store().markSessionHistoryStale(chatId);
+                }
+              } else {
+                store().setSessionFlags(chatId, { sending: false });
+              }
+            }
             chatRunManager.releaseIdleSender(chatId);
           }
         }

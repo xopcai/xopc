@@ -824,6 +824,65 @@ describe('useChatSessionStore', () => {
     expect(isSessionSliceLive(idleSlice)).toBe(false);
     expect(isSessionSliceLive({ ...idleSlice, sending: true })).toBe(true);
   });
+
+  it('marks ready sessions stale and clears historyStale on authoritative server snapshot commit', () => {
+    const otherId = 'agent:main:webchat:default:direct:other-stale';
+    const store = useChatSessionStore.getState();
+    store.setFocusedConversationId(conversationId);
+    store.initSessionSnapshot(conversationId, { ...idleSlice, messages: [userMsg] });
+    store.initSessionSnapshot(otherId, { ...idleSlice, messages: [userMsg] });
+
+    store.markNonFocusedSessionsStale();
+    expect(getChatSessionSnapshot(conversationId)?.historyStale).toBeFalsy();
+    expect(getChatSessionSnapshot(otherId)?.historyStale).toBe(true);
+
+    store.markSessionHistoryStale(conversationId);
+    expect(getChatSessionSnapshot(conversationId)?.historyStale).toBe(true);
+
+    store.mergeCommittedFromServer(otherId, [userMsg, { role: 'assistant', content: [{ type: 'text', text: 'Reply' }], timestamp: 2 }], false);
+    expect(getChatSessionSnapshot(otherId)?.historyStale).toBe(false);
+
+    store.setCommittedSnapshot(conversationId, { messages: [userMsg], hasMore: false });
+    expect(getChatSessionSnapshot(conversationId)?.historyStale).toBe(false);
+  });
+
+  it('recovers completedRunId from server snapshot when streaming bubble lacks turnId and pendingResponseStatus', () => {
+    const store = useChatSessionStore.getState();
+    store.initSessionSnapshot(conversationId, {
+      ...idleSlice,
+      messages: [userMsg],
+      sending: true,
+      streaming: false,
+      streamingMsg: {
+        role: 'assistant',
+        content: [],
+        timestamp: 2,
+        renderKey: 'assistant-stream:bubble-1',
+        textSurface: 'conversation',
+      },
+    });
+
+    store.mergeCommittedFromServer(
+      conversationId,
+      [
+        userMsg,
+        { role: 'assistant', content: [{ type: 'text', text: 'Committed reply' }], turnId: 'run-completed-1', timestamp: 3 },
+      ],
+      false,
+      'run-completed-1',
+    );
+
+    const updated = getChatSessionSnapshot(conversationId);
+    expect(updated?.streamingMsg).toBeNull();
+    expect(updated?.sending).toBe(false);
+    expect(updated?.streaming).toBe(false);
+    expect(updated?.messages).toHaveLength(2);
+    expect(updated?.messages[1]).toMatchObject({
+      role: 'assistant',
+      turnId: 'run-completed-1',
+      renderKey: 'assistant-stream:bubble-1',
+    });
+  });
 });
 
 describe('isSessionAgentRunActive', () => {

@@ -7,6 +7,7 @@ import { dedupeTaskTriggerMessages } from '@/features/chat/messages/task-trigger
 import { claimLatestUnassignedUserTurn } from '@/features/chat/messages/user-message-from-stream';
 import { chatRunManager } from '@/features/chat/session/chat-run-manager';
 import {
+  isSessionSliceLive,
   useChatSessionStore,
   type SessionSnapshotRequest,
 } from '@/features/chat/session/chat-session-store';
@@ -27,7 +28,10 @@ import {
   appendToolStart,
   completeTool,
   finishTextSegment,
+  finalizeRunningReviews,
+  finalizeRunningTools,
   finalizeStreamingThinking,
+  hasRenderableAssistantContent,
   startThinkingSegment,
   startReview,
   finishReview,
@@ -95,10 +99,15 @@ export function createAgentStreamMessagingCallbacks(opts: {
 
   const reloadSessionSnapshot: NonNullable<MessagingCallbacks['onReplayGap']> = (recovery) => {
     const runId = recovery?.runId;
-    const request = { messages: store().sessions[chatId]?.messages, completedRunId: recovery?.terminal ? runId : undefined,
+    const slice = store().sessions[chatId];
+    const request = { messages: slice?.messages, completedRunId: recovery?.terminal ? runId : undefined,
       recoveringRunId: recovery?.terminal ? undefined : runId };
-    return sessionMgrRef.current
-      .loadSession(chatId, 0, undefined, undefined, request.messages)
+    const liveLoadOptions = !recovery?.terminal && isSessionSliceLive(slice)
+      ? { sessionLiveAtRequest: true }
+      : undefined;
+    return (liveLoadOptions
+      ? sessionMgrRef.current.loadSession(chatId, 0, undefined, undefined, request.messages, liveLoadOptions)
+      : sessionMgrRef.current.loadSession(chatId, 0, undefined, undefined, request.messages))
       .then(data => {
         if (!isCurrentRun() || recovery?.signal.aborted || applyLoadedSessionSnapshot(chatId, data, request) === false) return;
         if (runId && store().sessions[chatId]?.messages.some(message => message.role === 'assistant' && message.turnId === runId
@@ -138,17 +147,32 @@ export function createAgentStreamMessagingCallbacks(opts: {
   };
 
   const onBackgroundTerminal = (status: AgentStreamRunStatus) => {
-    store().clearStreamingState(chatId);
+    const existing = store().sessions[chatId]?.streamingMsg;
+    if (existing) {
+      const msg = cloneMessageForRender(existing);
+      finalizeStreamingThinking(msg.content);
+      if (status !== 'suspended') finalizeRunningTools(msg.content, status === 'success');
+      finalizeRunningReviews(msg.content);
+      msg.completedAt = status !== 'suspended' ? Date.now() : undefined;
+      if (hasRenderableAssistantContent(msg)) {
+        store().finalizeStreamingTurn(chatId, msg);
+      } else {
+        store().clearStreamingState(chatId);
+      }
+    } else {
+      store().clearStreamingState(chatId);
+    }
     if (clearResumeRunIdOnBackgroundTerminal) {
       chatRunManager.setResumeRunId(chatId, null);
     }
     store().setSessionFlags(chatId, { sending: false, streaming: false });
     store().setSessionProgress(chatId, null);
+    store().markSessionHistoryStale(chatId);
     if (shouldDismissClarificationForTerminal(status)) {
       fq.dismissClarifyForSession(chatId);
       fq.refreshSecretRequestsForSession?.(chatId);
     }
-    reloadSessionSnapshot();
+    void reloadSessionSnapshot();
   };
 
   const callbacks: MessagingCallbacks = {

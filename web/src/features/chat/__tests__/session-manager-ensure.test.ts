@@ -202,6 +202,32 @@ describe('SessionManager.loadSession', () => {
     expect(mockedApiFetchWithStartupRetry).toHaveBeenCalledTimes(2);
   });
 
+  it('does not reuse an in-flight mid-run load for a post-completion idle reload on the same message base', async () => {
+    const key = 'd674f219-ec7c-4f1d-ae4e-955a20b6a8ad';
+    const base: Message[] = [{ role: 'user', content: [{ type: 'text', text: 'commit' }], timestamp: 1 }];
+    const persisted: Message[] = [
+      ...base,
+      { role: 'assistant', content: [{ type: 'text', text: 'Committed' }], timestamp: 2 },
+    ];
+    const resolvers: Array<(response: Response) => void> = [];
+    mockedApiFetchWithStartupRetry.mockImplementation(() => new Promise(resolve => resolvers.push(resolve)));
+    const manager = new SessionManager();
+
+    const midRunLoad = manager.loadSession(key, 0, undefined, undefined, base, { sessionLiveAtRequest: true });
+    await vi.waitFor(() => expect(resolvers).toHaveLength(1));
+
+    const postRunLoad = manager.loadSession(key, 0, undefined, undefined, base);
+    await vi.waitFor(() => expect(resolvers).toHaveLength(2));
+
+    resolvers[0](jsonResponse({ session: { key, messages: base }, pagination: { total: 1, limit: 50, offset: 0, hasMore: false } }));
+    resolvers[1](jsonResponse({ session: { key, messages: persisted }, pagination: { total: 2, limit: 50, offset: 0, hasMore: false } }));
+
+    const [mid, post] = await Promise.all([midRunLoad, postRunLoad]);
+    expect(mid.messages).toHaveLength(1);
+    expect(post.messages).toHaveLength(2);
+    expect(mockedApiFetchWithStartupRetry).toHaveBeenCalledTimes(2);
+  });
+
   it('deduplicates an initial prefetch (undefined) with a newly loading empty slice ([])', async () => {
     const key = 'e674f219-ec7c-4f1d-ae4e-955a20b6a8ac';
     const resolvers: Array<(response: Response) => void> = [];

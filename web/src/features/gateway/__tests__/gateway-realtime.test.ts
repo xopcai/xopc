@@ -173,6 +173,18 @@ describe('gateway realtime topic multiplexing', () => {
     expect(second.mock.calls.map(([value]) => value.seq)).toEqual([1, 2, 3]);
   });
 
+  it('rewinds topicCursors when a late listener joins from an earlier seq so reconnect replays from the lower cursor', () => {
+    cleanups.push(subscribeRealtimeTopic('run:r1', { onEvent: vi.fn() }, 0));
+    emit(event(1));
+    emit(event(2));
+
+    cleanups.push(subscribeRealtimeTopic('run:r1', { onEvent: vi.fn() }, 0));
+    startGatewayRealtime();
+
+    const restarted = realtimeMock.instances.at(-1);
+    expect(restarted?.subscriptions).toContainEqual({ topic: 'run:r1', afterSeq: 0 });
+  });
+
   it('reuses the latest delivered cursor when the shared client restarts', () => {
     cleanups.push(subscribeRealtimeTopic('run:r1', { onEvent: vi.fn() }, 0));
     emit(event(7));

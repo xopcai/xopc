@@ -162,4 +162,57 @@ describe('chat run state bridge', () => {
     expect(useChatRunPresenceStore.getState().runs[conversationId]).toBe(presenceBefore);
   });
 
+  it('marks non-focused cached sessions stale on transcript update, background completion, and reconnect', async () => {
+    const backgroundId = 'agent:main:webchat:default:direct:background-stale';
+    useChatSessionStore.getState().setCommittedSnapshot(conversationId, { messages: [], hasMore: false });
+    useChatSessionStore.getState().setCommittedSnapshot(backgroundId, { messages: [], hasMore: false });
+    useChatSessionStore.getState().setFocusedConversationId(conversationId);
+    const cleanup = startChatRunStateBridge();
+    cleanups.push(cleanup);
+    await vi.waitFor(() => expect(apiFetch).toHaveBeenCalled());
+
+    window.dispatchEvent(new CustomEvent('session-transcript-updated', { detail: { key: backgroundId } }));
+    expect(useChatSessionStore.getState().sessions[backgroundId]?.historyStale).toBe(true);
+    expect(useChatSessionStore.getState().sessions[conversationId]?.historyStale).toBe(false);
+
+    // Clear stale flag and verify reconnect marks non-focused sessions stale again.
+    useChatSessionStore.getState().setCommittedSnapshot(backgroundId, { messages: [], hasMore: false });
+    expect(useChatSessionStore.getState().sessions[backgroundId]?.historyStale).toBe(false);
+
+    window.dispatchEvent(new CustomEvent('gateway-realtime-connected'));
+    expect(useChatSessionStore.getState().sessions[backgroundId]?.historyStale).toBe(true);
+    expect(useChatSessionStore.getState().sessions[conversationId]?.historyStale).toBe(false);
+
+    // A background run completion from another client (without local pendingAgentRun) also marks stale.
+    useChatSessionStore.getState().setCommittedSnapshot(backgroundId, { messages: [], hasMore: false });
+    window.dispatchEvent(new CustomEvent('run-completed', {
+      detail: { conversationId: backgroundId, runId: 'remote-run', status: 'success' },
+    }));
+    expect(useChatSessionStore.getState().sessions[backgroundId]?.historyStale).toBe(true);
+  });
+
+  it('clears streaming state when session-input-interrupt detaches an active tracked run', async () => {
+    useChatSessionStore.getState().seedSessionIfEmpty(conversationId, [], true, true);
+    useChatSessionStore.getState().mutateSessionStreaming(conversationId, (msg) => {
+      msg.turnId = 'run-interrupt-tracked';
+    });
+    setPendingAgentRun(conversationId, 'run-interrupt-tracked');
+    vi.spyOn(chatRunManager, 'reconcileInactive').mockReturnValue(true);
+    vi.spyOn(chatRunManager, 'isSubmittingFor').mockReturnValue(false);
+
+    const cleanup = startChatRunStateBridge();
+    cleanups.push(cleanup);
+    await vi.waitFor(() => expect(apiFetch).toHaveBeenCalled());
+
+    window.dispatchEvent(new CustomEvent('session-input-interrupt', {
+      detail: { conversationId, runId: 'run-interrupt-tracked' },
+    }));
+
+    expect(useChatSessionStore.getState().sessions[conversationId]).toMatchObject({
+      sending: false,
+      streaming: false,
+      streamingMsg: null,
+    });
+  });
+
 });

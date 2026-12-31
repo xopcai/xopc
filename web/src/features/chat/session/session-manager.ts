@@ -146,7 +146,10 @@ type SessionLoadResult = {
   nextBeforeCursor?: string;
 };
 
-const _sessionLoadInflight = new Map<string, { pending: Promise<SessionLoadResult>; messagesAtRequest?: Message[] }>();
+const _sessionLoadInflight = new Map<
+  string,
+  { pending: Promise<SessionLoadResult>; messagesAtRequest?: Message[]; sessionLiveAtRequest?: boolean }
+>();
 const INITIAL_HISTORY_PAGE_LIMIT = 50;
 const INITIAL_HISTORY_MAX_RAW_ROWS = 500;
 
@@ -646,6 +649,7 @@ export class SessionManager {
     beforeCursor?: string | null,
     taskId?: string,
     messagesAtRequest?: Message[],
+    options?: { sessionLiveAtRequest?: boolean },
   ): Promise<SessionLoadResult> {
     const assertScope = captureScope();
     if (!taskId) await this.reconcileDraft(conversationId);
@@ -653,13 +657,16 @@ export class SessionManager {
     assertScope();
     const dedupeKey = `${sessionRequestKey(conversationId, taskId)}\0${offset}\0${beforeCursor ?? ''}`;
     const existing = _sessionLoadInflight.get(dedupeKey);
-    // A completion refresh must not share a request begun against an older local transcript,
-    // while an initial prefetch (undefined) and a newly marked loading slice ([]) share the same empty base.
+    // A completion refresh must not share a request begun against an older local transcript
+    // or while the run was still live, while an initial prefetch (undefined) and a newly
+    // marked loading slice ([]) share the same idle empty base.
     const sameMessageBase = existing !== undefined && (
       existing.messagesAtRequest === messagesAtRequest
       || (!existing.messagesAtRequest?.length && !messagesAtRequest?.length)
     );
-    if (existing && sameMessageBase) return existing.pending;
+    const sameLivePhase = existing !== undefined
+      && existing.sessionLiveAtRequest === options?.sessionLiveAtRequest;
+    if (existing && sameMessageBase && sameLivePhase) return existing.pending;
 
     const pending = (async () => {
       const loadPage = async (pageOffset: number, pageBeforeCursor?: string | null) => {
@@ -738,7 +745,11 @@ export class SessionManager {
       if (_sessionLoadInflight.get(dedupeKey)?.pending === pending) _sessionLoadInflight.delete(dedupeKey);
     });
 
-    _sessionLoadInflight.set(dedupeKey, { pending, messagesAtRequest });
+    _sessionLoadInflight.set(dedupeKey, {
+      pending,
+      messagesAtRequest,
+      sessionLiveAtRequest: options?.sessionLiveAtRequest,
+    });
     return pending;
   }
 

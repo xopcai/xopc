@@ -317,6 +317,7 @@ export class RealtimeClient {
     string,
     { subGen: number; afterSeq: number; expectedEarliestSeq: number }
   >();
+  private readonly pendingRewindSubGens = new Map<string, number>();
   private readonly helloSubscriptionGenerations = new Map<string, number>();
   private recentSubscribeBatch: string[] = [];
 
@@ -593,6 +594,9 @@ export class RealtimeClient {
 
   subscribe(topic: string, afterSeq?: number): void {
     this.promotePendingPostAckGap(topic);
+    const hadActiveSubscription = this.desiredSubscriptions.has(topic);
+    const prevCursor = this.cursors.get(topic);
+    const hadPendingRewind = this.pendingRewindSubGens.has(topic);
     const nextSubGen = (this.subscriptionGenerations.get(topic) ?? 0) + 1;
     this.subscriptionGenerations.set(topic, nextSubGen);
     this.desiredSubscriptions.set(topic, afterSeq);
@@ -607,12 +611,23 @@ export class RealtimeClient {
     });
 
     if (this.ready && this.socket?.readyState === 1) {
+      const isRewind = hadActiveSubscription && afterSeq !== undefined && prevCursor !== undefined && afterSeq < prevCursor;
+      const continuesRewind = hadPendingRewind && afterSeq !== undefined && (prevCursor === undefined || afterSeq <= prevCursor);
+      if (isRewind || continuesRewind) {
+        // Fence stale in-flight live events until the server acks the rewind so they cannot
+        // advance the cursor ahead of the incoming replay stream.
+        this.pendingRewindSubGens.set(topic, nextSubGen);
+      } else {
+        this.pendingRewindSubGens.delete(topic);
+      }
       const requestedAfterSeq = this.cursors.get(topic) ?? afterSeq;
       this.recentSubscribeBatch = [topic];
       this.sendSubscriptions([{ topic, afterSeq: requestedAfterSeq }]);
       const queue = this.pendingSubscribeAcks.get(topic) ?? [];
       queue.push({ subGen: nextSubGen, afterSeq: requestedAfterSeq });
       this.pendingSubscribeAcks.set(topic, queue);
+    } else {
+      this.pendingRewindSubGens.delete(topic);
     }
   }
 
@@ -620,6 +635,7 @@ export class RealtimeClient {
     this.promotePendingPostAckGap(topic);
     const nextSubGen = (this.subscriptionGenerations.get(topic) ?? 0) + 1;
     this.subscriptionGenerations.set(topic, nextSubGen);
+    this.pendingRewindSubGens.delete(topic);
     this.desiredSubscriptions.delete(topic);
     this.subscriptionStates.delete(topic);
     this.cursors.delete(topic);
@@ -1248,9 +1264,12 @@ export class RealtimeClient {
 
     if (message.kind === 'realtime.event') {
       const { topic, seq } = message.payload;
+      const expectedSubGen = this.subscriptionGenerations.get(topic);
+      if (expectedSubGen !== undefined && this.pendingRewindSubGens.get(topic) === expectedSubGen) {
+        return;
+      }
       const cursor = this.cursors.get(topic);
       if (cursor !== undefined && seq <= cursor) return;
-      const expectedSubGen = this.subscriptionGenerations.get(topic);
       const commit = (applied: boolean | void) => {
         if (applied === false) return;
         if (
@@ -1359,6 +1378,9 @@ export class RealtimeClient {
         }
       }
       this.pendingPostAckGaps.delete(topic);
+      if (this.pendingRewindSubGens.get(topic) === currentSubGen) {
+        this.pendingRewindSubGens.delete(topic);
+      }
       if (
         acked !== undefined
         && acked.afterSeq !== undefined
@@ -1437,6 +1459,10 @@ export class RealtimeClient {
       }
 
       if (!isDesired) return;
+
+      if (this.pendingRewindSubGens.get(topic) === expectedSubGen) {
+        this.pendingRewindSubGens.delete(topic);
+      }
 
       const prev = this.subscriptionStates.get(topic);
       this.setSubscriptionState(topic, {
@@ -1523,6 +1549,7 @@ export class RealtimeClient {
           .map(([t]) => t);
       for (const targetTopic of targets) {
         this.pendingPostAckGaps.delete(targetTopic);
+        this.pendingRewindSubGens.delete(targetTopic);
         const queue = this.pendingSubscribeAcks.get(targetTopic);
         if (queue && queue.length > 0) {
           queue.shift();
@@ -1613,6 +1640,7 @@ export class RealtimeClient {
     this.pendingSubscribeAcks.clear();
     this.supersededSubscribeAcks.clear();
     this.pendingPostAckGaps.clear();
+    this.pendingRewindSubGens.clear();
     this.helloSubscriptionGenerations.clear();
   }
 

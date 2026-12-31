@@ -419,6 +419,7 @@ export function subscribeRealtimeTopic(topic: string, listener: TopicListener, a
   ) {
     // A second consumer may join after another listener already replayed the topic.
     // Rewind the shared transport; per-listener cursors suppress duplicates for incumbents.
+    topicCursors.set(topic, afterSeq);
     activeClient?.subscribe(topic, afterSeq);
   }
   return () => {

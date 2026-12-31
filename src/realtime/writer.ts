@@ -9,7 +9,7 @@ const MAX_EVENT_BYTES = 2 * 1024 * 1024;
 const MAX_QUEUED_BYTES = 16 * 1024 * 1024;
 const DELIVERY_STALL_MS = 15_000;
 
-type QueueItem = { data: string; bytes: number };
+type QueueItem = { data: string; bytes: number; topic?: string };
 type ReplayItem = { iterator: Iterator<ServerRealtimeMessage> };
 
 export class RealtimeSocketWriter {
@@ -38,6 +38,21 @@ export class RealtimeSocketWriter {
     (priority === 'critical' ? this.critical : this.normal).push(item);
     this.flush();
     return !this.closed;
+  }
+
+  /** Drop unsent queued normal-priority events for a topic before replacing or closing its subscription. */
+  dropQueuedTopic(topic: string): void {
+    if (this.closed || this.normal.length === 0) return;
+    let writeIndex = 0;
+    for (let i = 0; i < this.normal.length; i += 1) {
+      const entry = this.normal[i]!;
+      if (!('iterator' in entry) && entry.topic === topic) {
+        this.queuedBytes = Math.max(0, this.queuedBytes - entry.bytes);
+        continue;
+      }
+      this.normal[writeIndex++] = entry;
+    }
+    this.normal.length = writeIndex;
   }
 
   /** Serialize replay only as the socket drains; live messages stay behind the replay. */
@@ -87,7 +102,11 @@ export class RealtimeSocketWriter {
         ...(message.kind === 'realtime.event' ? { topic: message.payload.topic, event: message.payload.event } : {}) });
       return;
     }
-    return { data, bytes };
+    return {
+      data,
+      bytes,
+      ...(message.kind === 'realtime.event' ? { topic: message.payload.topic } : {}),
+    };
   }
 
   private watchForStall(): void {

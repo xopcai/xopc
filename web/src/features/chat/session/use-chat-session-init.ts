@@ -20,6 +20,7 @@ import type { Message } from '@/features/chat/messages/messages.types';
 import {
   useChatSessionStore,
   getSessionMessages,
+  isSessionSliceLive,
 } from '@/features/chat/session/chat-session-store';
 import {
   projectIntentForNewChatHandoff,
@@ -245,6 +246,12 @@ export function useChatSessionInit(opts: {
         void hydrateConversationUiSurfaces(key);
         if (existing.configVersion === undefined) {
           applyResolvedSessionConfig(key);
+        }
+        if (existing.historyStale && !isSessionSliceLive(existing)) {
+          return runtime.loadSessionById(key, 0).then((loaded) => {
+            if (!isLive()) return;
+            return resumeSessionRun(key, loaded ?? getSessionMessages(key));
+          });
         }
         return resumeSessionRun(key, getSessionMessages(key));
       }

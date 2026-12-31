@@ -461,6 +461,7 @@ export class RealtimeRuntime {
         const toolTarget = parseToolOutputTopic(item.topic);
         if (toolTarget) {
           subscriptions.get(item.topic)?.unsubscribe();
+          writer.dropQueuedTopic(item.topic);
           const requestedAfterSeq =
             typeof item.afterSeq === 'number' && Number.isFinite(item.afterSeq)
               ? Math.max(0, Math.trunc(item.afterSeq))
@@ -498,6 +499,7 @@ export class RealtimeRuntime {
           continue;
         }
         subscriptions.get(item.topic)?.unsubscribe();
+        writer.dropQueuedTopic(item.topic);
         const handle = this.broker.subscribe(item.topic, item.afterSeq, (event) => {
           if (!canReceive(event)) return;
           const output = item.view === 'compact' ? compactRunEvent(event) : event;
@@ -817,6 +819,7 @@ export class RealtimeRuntime {
       } else if (message.kind === 'realtime.unsubscribe') {
         for (const topic of message.payload.topics) {
           subscriptions.get(topic)?.unsubscribe();
+          writer.dropQueuedTopic(topic);
           subscriptions.delete(topic);
           toolOutputSequences.delete(topic);
         }
