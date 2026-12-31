@@ -6,20 +6,26 @@ on:
     paths:
       - 'electron/update-preferences.ts'
       - 'electron/auto-updater.ts'
-      - 'electron/main.ts'
       - 'electron/installer-quit.ts'
-      - 'electron/gateway-process.ts'
-      - 'electron/resources/**'
-      - 'scripts/*inventory*'
-      - 'scripts/*windows*readiness*'
+      - 'electron/resources/desktop-privacy.txt'
+      - 'electron/resources/*.nsh'
+      - 'electron/resources/installer-*.ps1'
+      - 'electron/resources/icon.ico'
+      - 'electron/resources/tray-icon-win.png'
+      - 'scripts/electron-dependency-inventory.mjs'
+      - 'scripts/verify-desktop-inventory.mjs'
+      - 'scripts/verify-windows-signpath-readiness.mjs'
       - 'scripts/lib/windows-pe-version-info.mjs'
       - 'scripts/verify-windows-installer-ui.ps1'
       - 'scripts/verify-windows-installer-upgrade.mjs'
       - 'scripts/__tests__/windows-installer-processes.test.ts'
-      - 'patches/app-builder-lib@26.15.3.patch'
+      - 'patches/app-builder-lib@*.patch'
       - 'scripts/build-voice-hotkey-helper*'
       - 'scripts/electron-builder*'
       - '.github/workflows/windows-signpath-readiness.yml'
+concurrency:
+  group: windows-signpath-readiness-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 permissions:
   contents: read
 jobs:

@@ -56,4 +56,20 @@ describe('node-version-guard', () => {
     expect(writeError).toHaveBeenCalledTimes(1);
     expect(writeError.mock.calls[0]?.[0]).toContain('brew install --cask xopcai/tap/xopc');
   });
+
+  it('accepts the Node.js shipped with Electron 45 and keeps the standalone CLI minimum', () => {
+    const writeError = vi.fn();
+    const exit = vi.fn((code: number): never => {
+      throw new Error(`EXIT:${code}`);
+    });
+
+    expect(() => ensureSupportedNodeVersion('24.22.0', writeError, exit, '45.0.0')).not.toThrow();
+    expect(writeError).not.toHaveBeenCalled();
+
+    expect(() => ensureSupportedNodeVersion('24.21.0', writeError, exit, '44.0.0')).toThrow('EXIT:1');
+    expect(writeError).toHaveBeenLastCalledWith(expect.stringContaining('Update xopc Desktop'));
+
+    expect(() => ensureSupportedNodeVersion('24.22.0', writeError, exit, '')).toThrow('EXIT:1');
+    expect(writeError).toHaveBeenLastCalledWith(expect.stringContaining('Node.js >= 26.12.1'));
+  });
 });

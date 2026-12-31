@@ -9,6 +9,10 @@ on:
         required: true
   workflow_dispatch:
     inputs:
+      check_agc_access:
+        description: Check AppGallery Connect access without building or submitting an app
+        type: boolean
+        default: false
       native_runner:
         description: Select Linux or macOS for a toolchain verification run
         type: choice
@@ -66,31 +70,6 @@ on:
       - "scripts/encrypted-release-file.mjs"
       - "scripts/apps/mobile-native/native-ci-scope.mjs"
       - ".github/workflows/mobile-harmony-ci.yml"
-  pull_request:
-    branches: [main, master]
-    paths:
-      - "apps/mobile-harmony/**"
-      - "native/xopc-link/**"
-      - "packages/gateway-contract/**"
-      - "packages/realtime-protocol/**"
-      - "packages/endpoint-tools-protocol/**"
-      - "scripts/generate-brand-assets.mjs"
-      - "src/gateway/**"
-      - "src/realtime/**"
-      - "src/storage/**"
-      - "src/notifications/**"
-      - "package.json"
-      - "web/package.json"
-      - "patches/**"
-      - "packages/markdown-math/**"
-      - "packages/chart-spec/**"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - ".npmrc"
-      - ".pnpmfile.cjs"
-      - "scripts/encrypted-release-file.mjs"
-      - "scripts/apps/mobile-native/native-ci-scope.mjs"
-      - ".github/workflows/mobile-harmony-ci.yml"
 
 permissions:
   contents: read
@@ -99,14 +78,34 @@ permissions:
 concurrency:
   group: >-
     ${{ inputs.prepare_only && 'mobile-harmony-candidate' ||
-        (github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none' && 'mobile-harmony-release') ||
+        (github.event_name == 'workflow_dispatch' && !inputs.check_agc_access && inputs.release_channel != 'none' && 'mobile-harmony-release') ||
         ((github.event_name == 'push' || github.event_name == 'pull_request') && format('mobile-harmony-ci-{0}-{1}', github.event_name, github.event.pull_request.number || github.ref)) ||
         format('mobile-harmony-ci-{0}', github.run_id) }}
   cancel-in-progress: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && !inputs.prepare_only }}
 
 jobs:
+  agc-access:
+    name: Check AppGallery Connect access
+    if: github.event_name == 'workflow_dispatch' && inputs.check_agc_access && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: harmony-testing
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.12.1
+      - name: Read xopc version metadata from Huawei
+        env:
+          HUAWEI_AGC_APP_ID: ${{ vars.HUAWEI_AGC_APP_ID }}
+          HUAWEI_AGC_SERVICE_ACCOUNT_JSON: ${{ secrets.HUAWEI_AGC_SERVICE_ACCOUNT_JSON }}
+        run: node apps/mobile-harmony/scripts/check-agc-access.mjs
+
   host-checks:
     name: Contracts, tests and types
+    if: ${{ !inputs.check_agc_access }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:

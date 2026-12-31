@@ -90,7 +90,7 @@ Use **one** status label at a time:
 
 | Label | Meaning |
 |-------|---------|
-| `status:needs-triage` | New; not yet reviewed (added automatically on open) |
+| `status:needs-triage` | New and awaiting review (applied by the bug and feature forms) |
 | `status:needs-info` | Waiting on the reporter |
 | `status:confirmed` | Validated; ready to schedule |
 | `status:in-progress` | Someone is actively working on it |
@@ -132,7 +132,7 @@ Requires the [GitHub CLI](https://cli.github.com/) (`gh`) and write access to th
 | P1 | Within 48 hours | Scheduled fix or clear next step |
 | P2 / P3 | Within 1 week | Backlog or `wontfix` with reason |
 
-Issues labeled `status:needs-info` with no activity may be marked stale after **14 days** and closed after **7 more days** (see [stale workflow](./.github/workflows/stale-issues.yml)). Comment to keep them open.
+Maintainers follow up on issues labeled `status:needs-info` and close them when appropriate.
 
 ### GitHub Projects (optional)
 
@@ -147,6 +147,8 @@ We recommend a single project board with columns: **Backlog → Ready → In Pro
 3. Reference issues in the PR body: `Fixes #123` or `Closes #123`.
 4. Keep PRs focused; mention breaking changes and config updates in the description.
 5. Follow **[AGENTS.md](./AGENTS.md)** for code style, logging, and session/transcript rules.
+
+The **PR checks** job in CI summarizes core, mobile, and Cloud checks based on the files changed. A PR that changes dependency inputs must first pass a frozen pnpm install on Linux. After GitHub reports **PR checks** on a PR, maintainers can select that check from GitHub Actions as a required status check in the `protect-main` ruleset.
 
 ### Install & build mirrors
 

@@ -63,3 +63,5 @@ The Windows helper now receives the release product/version metadata. Builds cap
 The signing boundary identifies the project helper separately from upstream executables/DLLs/addons. Electron launcher and generated NSIS installer/uninstaller signing still require explicit Foundation approval. Requesting `XOPC_WINDOWS_SIGNING_PROVIDER=signpath` fails closed before packaging; no token, guessed publisher name or PFX fallback activates Foundation signing.
 
 Windows readiness checks are run by `.github/workflows/windows-signpath-readiness.yml`: real native privacy page, fresh/silent-upgrade consent, helper metadata, installed dependency reports, local Gateway startup with background updates off, explicit manual update checks and uninstallation. This preparation is not a signed Windows release or a two-signed-version update acceptance.
+
+The workflow runs automatically for Windows installer, updater, and packaging input changes on `main`. To verify changes to the application startup code with the installed app, run `gh workflow run windows-signpath-readiness.yml --ref main`.

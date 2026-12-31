@@ -1,6 +1,7 @@
 name: Mobile iOS CI
 
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       verify_archive:
@@ -8,26 +9,6 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main, master]
-    paths:
-      - "apps/mobile-ios/**"
-      - "scripts/apps/mobile-native/native-ci-scope.mjs"
-      - "scripts/apps/mobile-native/native-ci-scope.test.mjs"
-      - "scripts/apps/mobile-native/find-ios-test-evidence.mjs"
-      - "scripts/apps/mobile-native/find-ios-test-evidence.test.mjs"
-      - "native/xopc-link/**"
-      - "package.json"
-      - "web/package.json"
-      - "patches/**"
-      - "packages/markdown-math/**"
-      - "packages/chart-spec/**"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - ".npmrc"
-      - ".pnpmfile.cjs"
-      - ".github/workflows/mobile-ios-ci.yml"
-      - ".github/actions/ios-simulator-tests/**"
-  pull_request:
     branches: [main, master]
     paths:
       - "apps/mobile-ios/**"

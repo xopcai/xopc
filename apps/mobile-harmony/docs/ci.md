@@ -2,7 +2,9 @@
 
 ## 自动构建
 
-`Mobile HarmonyOS CI` 在相关代码推送到 `main` 后运行，也支持手动运行。PR 仅运行不需要凭据的契约、单元测试和类型检查；原生构建仅在受信任的 `main` 上执行。
+`Mobile HarmonyOS CI` 在相关代码推送到 `main` 后运行，也支持手动运行。相关 PR 由 `CI` 调用不需要凭据的鸿蒙契约、单元测试和类型检查。原生构建仅在受信任的 `main` 上执行。
+
+单独检查 AppGallery Connect 访问权限时，运行 `gh workflow run mobile-harmony-ci.yml --ref main -f check_agc_access=true`。该模式只读取 AGC 版本元数据。
 
 原生构建使用 GitHub 托管的 macOS ARM64 runner、华为官方 command-line-tools `26.0.0.821`、SDK 26。最低运行版本为 `6.1.0(23)`，目标版本为 `26.0.0`；构建脚本会解开 HAP，检查实际清单中的最低 API、目标 API、包名和 Release SDK 标记。下载包的 SHA-256 固定在 workflow 中，不使用非官方 SDK 镜像。
 

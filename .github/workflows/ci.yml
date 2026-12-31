@@ -2,15 +2,19 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      cloud_smoke_only:
+        description: Run only the Cloud Cell persistence and disaster-recovery smoke test
+        type: boolean
+        default: false
   push:
     branches: [main, master]
     paths-ignore: ['docs/design/**', 'docs/adr/**', 'docs/articles/**', 'docs/mobile-reference/**', 'reports/**']
   pull_request:
     branches: [main, master]
-    paths-ignore: ['docs/design/**', 'docs/adr/**', 'docs/articles/**', 'docs/mobile-reference/**', 'reports/**']
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ inputs.cloud_smoke_only && 'cloud-smoke-' || '' }}${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -20,8 +24,42 @@ permissions:
   contents: read
 
 jobs:
+  pr-preflight:
+    name: PR scope and dependency preflight
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITHUB_TOKEN: ''
+    outputs:
+      core: ${{ steps.scope.outputs.core }}
+      android: ${{ steps.scope.outputs.android }}
+      ios: ${{ steps.scope.outputs.ios }}
+      harmony: ${{ steps.scope.outputs.harmony }}
+      cloud: ${{ steps.scope.outputs.cloud }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.12.1
+      - name: Select checks from the PR merge diff
+        id: scope
+        run: node scripts/plan-pr-checks.mjs
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+        if: steps.scope.outputs.dependencies == 'true'
+      - name: Validate the frozen lockfile and dependency policies
+        if: steps.scope.outputs.dependencies == 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
   lint-and-typecheck:
     name: Lint & Type Check
+    needs: pr-preflight
+    if: &run_core >-
+      ${{ !cancelled() && !inputs.cloud_smoke_only && (github.event_name != 'pull_request' ||
+        (needs.pr-preflight.result == 'success' && needs.pr-preflight.outputs.core == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -54,6 +92,8 @@ jobs:
 
   react-doctor:
     name: React Doctor (web)
+    needs: pr-preflight
+    if: *run_core
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -88,12 +128,14 @@ jobs:
         run: pnpm -C web run react-doctor:ci
 
   test_shards:
+    needs: pr-preflight
+    if: *run_core
     uses: ./.github/workflows/test-suite.yml
 
   test:
     name: Test
-    if: ${{ !cancelled() }}
-    needs: [test_shards]
+    if: *run_core
+    needs: [pr-preflight, test_shards]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -104,6 +146,8 @@ jobs:
 
   build:
     name: Build
+    needs: pr-preflight
+    if: *run_core
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -135,3 +179,75 @@ jobs:
 
       - name: Gateway startup benchmark
         run: pnpm run test:startup:gateway:check
+
+  mobile-android:
+    needs: pr-preflight
+    if: needs.pr-preflight.outputs.android == 'true'
+    uses: ./.github/workflows/mobile-android-ci.yml
+
+  mobile-ios:
+    needs: pr-preflight
+    if: needs.pr-preflight.outputs.ios == 'true'
+    uses: ./.github/workflows/mobile-ios-ci.yml
+
+  mobile-harmony:
+    needs: pr-preflight
+    if: needs.pr-preflight.outputs.harmony == 'true'
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/mobile-harmony-ci.yml
+    with:
+      prepare_only: false
+
+  cloud-smoke:
+    name: Cloud Cell Persistence Smoke
+    needs: pr-preflight
+    if: >-
+      ${{ !cancelled() && (inputs.cloud_smoke_only ||
+        (needs.pr-preflight.result == 'success' && needs.pr-preflight.outputs.cloud == 'true')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/cloud-cell-smoke
+        with:
+          image: xopc-cloud-cell:pr-smoke
+
+  pr-checks:
+    name: PR checks
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs: [pr-preflight, lint-and-typecheck, react-doctor, test, build, mobile-android, mobile-ios, mobile-harmony, cloud-smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Verify all applicable PR jobs
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node <<'NODE'
+          const jobs = JSON.parse(process.env.RESULTS);
+          const preflight = jobs['pr-preflight'];
+          if (preflight.result !== 'success') {
+            throw new Error(`PR preflight must succeed. Result: ${preflight.result}`);
+          }
+          const scopes = {
+            'lint-and-typecheck': 'core', 'react-doctor': 'core', test: 'core', build: 'core',
+            'mobile-android': 'android', 'mobile-ios': 'ios', 'mobile-harmony': 'harmony', 'cloud-smoke': 'cloud',
+          };
+          for (const [job, scope] of Object.entries(scopes)) {
+            const enabled = preflight.outputs[scope];
+            if (enabled !== 'true' && enabled !== 'false') {
+              throw new Error(`Missing PR scope for ${scope}`);
+            }
+            const expected = enabled === 'true' ? 'success' : 'skipped';
+            const result = jobs[job].result;
+            if (result !== expected) {
+              console.error(`${job} reported ${result}, expected ${expected}`);
+              process.exitCode = 1;
+            }
+          }
+          NODE

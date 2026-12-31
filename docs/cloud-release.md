@@ -2,6 +2,8 @@
 
 The [Cloud Web and Cell Release workflow](../.github/workflows/cloud-cell-image.yml) builds the Cloud Edge Web bundle and the Cloud Cell image from the same `main` commit. It runs automatically for Gateway, Web, shared package, and build input changes when production deployment is enabled. A manual run with `deploy` cleared builds and tests the candidate pair.
 
+Relevant pull requests into `main` run the Cell persistence and disaster-recovery test in CI. To run that test by itself, run `gh workflow run ci.yml --ref main -f cloud_smoke_only=true`.
+
 The workflow runs the existing Cell persistence smoke test and sends a message to Ada through Chromium using the candidate Web and Cell. Before promoting the candidate, it repeats the browser smoke with the current Web and candidate Cell, then the candidate Web and current Cell. Each smoke requires a successful realtime ticket, a message accepted with an endpoint claim, and a completed Ada reply. The preflight uses isolated data and controlled model responses.
 
 Cloud Edge discovers the promoted `latest` digest and rolls out Cells through its existing policy. The workflow switches Cloud Edge's Web directory and checks the public HTML and entry script against the same Web artifact on both the first browser load and refresh. With a dedicated Ada canary configured, it also upgrades that Cell, checks its reported build commit, and runs the browser smoke against its real model. Existing browser tabs and active Cells can remain on earlier builds during the rollout. Use additive protocol changes with a transition period. Remove old behavior in a later release once it is out of use.

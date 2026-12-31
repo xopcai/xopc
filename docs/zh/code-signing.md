@@ -52,3 +52,5 @@ Windows 自有语音辅助程序现已携带当前发布的产品名与版本。
 签名边界区分自有辅助程序与第三方程序、DLL、原生模块。Electron launcher 和 NSIS 生成的安装/卸载程序须经基金会明确批准。设置 `XOPC_WINDOWS_SIGNING_PROVIDER=signpath` 会在尚未接入时直接拒绝打包，不会回退到 PFX 或猜测发布者身份。
 
 `.github/workflows/windows-signpath-readiness.yml` 验证真实安装器隐私页、新安装与静默升级选择、PE 元数据、安装后的清单、关闭更新时的本地 Gateway 启动、手动更新入口及卸载。这些技术准备不等于已完成签名发布或两个签名版本之间的升级验收。
+
+`main` 上的 Windows 安装器、更新器和打包输入变更会自动触发验收。应用启动代码变更后可用 `gh workflow run windows-signpath-readiness.yml --ref main` 手动验收安装后的应用。

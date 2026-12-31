@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CLI entry: verify Node.js version before evaluating any Node 26+ imports,
+ * CLI entry: verify the Node.js version before loading CLI and Gateway modules,
  * and apply the log-level preset before any module initializes the logger.
  * (Bundlers may reorder imports in `index.ts`; this file stays dependency-minimal.)
  */

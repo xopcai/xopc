@@ -1,24 +1,9 @@
 name: Mobile Android CI
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
-    branches: [main, master]
-    paths:
-      - "apps/mobile-android/**"
-      - "scripts/apps/mobile-native/**"
-      - "native/xopc-link/**"
-      - "package.json"
-      - "web/package.json"
-      - "pnpm-workspace.yaml"
-      - ".npmrc"
-      - ".pnpmfile.cjs"
-      - "patches/**"
-      - "packages/markdown-math/**"
-      - "packages/chart-spec/**"
-      - "pnpm-lock.yaml"
-      - ".github/workflows/mobile-android-ci.yml"
-  pull_request:
     branches: [main, master]
     paths:
       - "apps/mobile-android/**"

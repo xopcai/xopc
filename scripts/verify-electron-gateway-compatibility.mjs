@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Exercise the built desktop preflight against the built Gateway before packaging. */
+/** Exercise the built desktop preflight against the Gateway on Electron's bundled Node. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+
+import electron from 'electron';
 
 import { assertGatewayCompatibility } from '../out/main/compatibility.js';
 
@@ -33,11 +35,13 @@ try {
   const configPath = join(stateDir, 'xopc.json');
   writeFileSync(configPath, JSON.stringify({ gateway: { mode: 'local', bind: 'loopback', port,
     auth: { mode: 'token', token } }, browser: { enabled: false } }), { mode: 0o600 });
-  child = spawn(process.execPath, [join(repoRoot, 'out/server/index.js'), 'gateway', '--port', String(port), '--bind', 'loopback', '--no-hot-reload'], {
+  child = spawn(electron, [join(repoRoot, 'out/server/index.js'), 'gateway', '--foreground', '--port', String(port), '--bind', 'loopback', '--no-hot-reload'], {
     cwd: repoRoot,
-    env: { ...process.env, XOPC_CONFIG_PATH: configPath, XOPC_CONFIG: configPath, XOPC_STATE_DIR: stateDir,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', XOPC_CONFIG_PATH: configPath, XOPC_CONFIG: configPath, XOPC_STATE_DIR: stateDir,
       XOPC_WORKSPACE: workspace, XOPC_HOME: stateDir, XOPC_GATEWAY_TOKEN: token, XOPC_GATEWAY_PASSWORD: '',
-      XOPC_SKIP_CHANNELS: '1', XOPC_LOG_CONSOLE: 'false', XOPC_LOG_FILE: 'false', XOPC_NO_RESPAWN: '1' },
+      XOPC_DISABLE_DOTENV: '1', XOPC_SKIP_CHANNELS: '1', XOPC_DISABLE_AUTOMATIONS: '1', XOPC_DISABLE_EXTERNAL_PUSH: '1',
+      XOPC_DISABLE_AUTO_TUNNEL: '1', XOPC_SKIP_BROWSER_NATIVE_HOST_INSTALL: '1',
+      XOPC_LOG_CONSOLE: 'false', XOPC_LOG_FILE: 'false', XOPC_NO_RESPAWN: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const append = (chunk) => { output = (output + chunk).slice(-6000); };
@@ -71,7 +75,7 @@ try {
   assert.equal(upload.status, 400, 'Built Gateway must admit >1MB uploads to grant validation');
   assert.equal((await upload.json()).error.code, 'INVALID_UPLOAD_GRANT');
   probe.fill(0);
-  console.log('[electron-compatibility] PASS: built desktop + built Gateway, authenticated preflight, >1MB upload admission, isolated clean state');
+  console.log('[electron-compatibility] PASS: Gateway on Electron, authenticated preflight, >1MB upload admission, isolated clean state');
 } catch (error) {
   console.error(output.replaceAll(token, '[REDACTED]'));
   throw error;
