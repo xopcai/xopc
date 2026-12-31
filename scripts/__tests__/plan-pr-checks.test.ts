@@ -22,6 +22,24 @@ describe('planPrChecks', () => {
     });
   });
 
+  it.each(['.swiftlint.yml', '.swiftformat', '.swift-version', '.ci/config.yml'])(
+    'runs iOS checks for hidden build input %s',
+    (path) => {
+      expect(planPrChecks([`apps/mobile-ios/${path}`], 'main')).toMatchObject({
+        core: true, android: false, ios: true, harmony: false,
+      });
+    },
+  );
+
+  it('matches hidden paths within the selected directories only', () => {
+    expect(planPrChecks(['apps/mobile-ios-old/.swiftformat'], 'main').ios).toBe(false);
+    expect(planPrChecks(['docs/design/.draft/notes.md'], 'main').core).toBe(false);
+    expect(planPrChecks(['packages/.internal/package.json'], 'main').dependencies).toBe(true);
+    expect(planPrChecks(['patches/.hidden.patch'], 'main')).toMatchObject({
+      dependencies: true, android: true, ios: true, harmony: true,
+    });
+  });
+
   it('routes platform-specific paths independently', () => {
     expect(planPrChecks(['apps/mobile-android/app/build.gradle.kts'], 'main')).toMatchObject({
       android: true, ios: false, harmony: false,

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+
+import { load } from 'js-yaml';
 import { describe, expect, it, vi } from 'vitest';
 
 import { classifyReleaseTestJobs, hasReleaseTestEvidence, isReleaseTestRun } from '../find-release-test-evidence.mjs';
@@ -14,6 +17,25 @@ import { canRetryUnassignedCandidate } from '../watch-release-candidate.mjs';
 
 const candidate = '1'.repeat(40);
 const newer = '2'.repeat(40);
+
+describe('HarmonyOS dispatch modes', () => {
+  const workflow = load(readFileSync(new URL('../../.github/workflows/mobile-harmony-ci.yml', import.meta.url), 'utf8')) as {
+    'run-name': string;
+    jobs: { 'agc-access': { steps: { if?: string; run?: string }[] } };
+  };
+
+  it('gives access checks precedence over the batch title used for release deduplication', () => {
+    expect(workflow['run-name']).toMatch(/^\$\{\{ inputs\.check_agc_access && 'Check AppGallery Connect access' \|\|/);
+    expect(workflow['run-name']).toContain("inputs.batch_candidate && format('HarmonyOS batch {0}', inputs.batch_candidate)");
+  });
+
+  it('rejects mixed access and release inputs before contacting Huawei', () => {
+    const guard = workflow.jobs['agc-access'].steps[0];
+    expect(guard.if).toContain("inputs.release_channel != 'none'");
+    expect(guard.if).toContain("inputs.batch_candidate != ''");
+    expect(guard.run).toContain('exit 1');
+  });
+});
 
 function gitAt(main: string, options: { fetched?: string; changes?: string; unrelated?: boolean } = {}) {
   return vi.fn((command: string, ...args: string[]) => {

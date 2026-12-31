@@ -17,13 +17,17 @@ const mobileShared = [
 ];
 
 export function planPrChecks(paths, baseRef) {
-  const matches = (path, patterns) => patterns.some((pattern) => posix.matchesGlob(path, pattern));
+  const matches = (path, patterns) => patterns.some((pattern) => {
+    // Node's globstar skips dotfiles and hidden directories in the Git diff.
+    if (pattern.endsWith('/**')) return path.startsWith(pattern.slice(0, -2));
+    return posix.matchesGlob(path, pattern);
+  });
   const touches = (patterns) => paths.some((path) => matches(path, patterns));
 
   return {
     core: paths.some((path) => !matches(path, coreIgnored)),
-    dependencies: touches([
-      ...dependencyConfig, '**/package.json', '.pnpmfile.mjs', '.github/workflows/ci.yml',
+    dependencies: paths.some((path) => posix.basename(path) === 'package.json') || touches([
+      ...dependencyConfig, '.pnpmfile.mjs', '.github/workflows/ci.yml',
     ]),
     android: touches([
       ...mobileShared, 'apps/mobile-android/**', 'scripts/apps/mobile-native/**',
