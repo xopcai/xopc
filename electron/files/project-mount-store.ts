@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, opendir, readFile, realpath, stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import type { EndpointToolDefinition } from '@xopcai/endpoint-tools-client';
 import {
@@ -91,7 +91,7 @@ const SENSITIVE_BASENAME_PATTERNS: ReadonlyArray<RegExp> = [
   /^service[-_]?account.*\.json$/i,
 ];
 
-const SENSITIVE_SEGMENT_NAMES = new Set(['.ssh', '.aws', '.gnupg', '.kube']);
+const SENSITIVE_SEGMENT_NAMES = new Set(['.git', '.ssh', '.aws', '.gnupg', '.kube']);
 
 const SAFE_AUTO_BINARIES = new Set([
   'vitest',
@@ -182,14 +182,6 @@ export function isSensitiveProjectPath(rawRelativePath: string): boolean {
   const segments = normalized.split('/').filter(Boolean);
   if (segments.length === 0) return false;
 
-  // Block .git/config and .git/credentials specifically (prevent token exfiltration)
-  if (
-    segments[0]?.toLowerCase() === '.git'
-    && (segments[1]?.toLowerCase() === 'config' || segments[1]?.toLowerCase() === 'credentials')
-  ) {
-    return true;
-  }
-
   for (const seg of segments) {
     if (SENSITIVE_SEGMENT_NAMES.has(seg.toLowerCase())) return true;
   }
@@ -198,20 +190,91 @@ export function isSensitiveProjectPath(rawRelativePath: string): boolean {
   return SENSITIVE_BASENAME_PATTERNS.some((pattern) => pattern.test(leaf));
 }
 
-const DANGEROUS_GIT_FLAG_RE = /^(?:-c|--config-env(?:=|$)|--exec-path(?:=|$)|--git-dir(?:=|$)|--work-tree(?:=|$)|--ext-diff$|--output(?:=|$)|--upload-pack(?:=|$)|--receive-pack(?:=|$)|-o$)/i;
+const DANGEROUS_GIT_FLAG_RE = /^(?:-c|--config-env(?:=|$)|--exec-path(?:=|$)|--git-dir(?:=|$)|--work-tree(?:=|$)|--ext-diff$|--textconv(?:=|$)|--no-index$|--output(?:=|$)|--upload-pack(?:=|$)|--receive-pack(?:=|$)|-o$)/i;
+
+const SAFE_GIT_BRANCH_READONLY_FLAGS = new Set([
+  '-a',
+  '--all',
+  '-r',
+  '--remotes',
+  '-v',
+  '-vv',
+  '--verbose',
+  '--show-current',
+  '--list',
+  '--no-color',
+  '--color',
+  '--merged',
+  '--no-merged',
+]);
+
+function isReadOnlyGitBranchArgs(rest: string[]): boolean {
+  for (const arg of rest) {
+    if (SAFE_GIT_BRANCH_READONLY_FLAGS.has(arg)) continue;
+    if (/^--(?:format|sort|color)=/.test(arg)) continue;
+    return false;
+  }
+  return true;
+}
+
+const BARE_EXECUTABLE_NAME_RE = /^[a-z0-9][a-z0-9._-]*$/i;
+
+function isBareExecutableName(raw: string): boolean {
+  if (!raw || raw === '.' || raw === '..') return false;
+  if (raw.includes('/') || raw.includes('\\') || raw.includes(':') || raw.includes('\0')) {
+    return false;
+  }
+  return BARE_EXECUTABLE_NAME_RE.test(raw) && basename(raw) === raw;
+}
+
+function isUnsafePathValue(raw: string): boolean {
+  if (!raw) return false;
+  if (raw.includes('\0')) return true;
+  const normalized = raw.replaceAll('\\', '/');
+  return (
+    normalized === '..'
+    || normalized.startsWith('../')
+    || normalized.includes('/../')
+    || normalized.endsWith('/..')
+    || normalized === '~'
+    || normalized.startsWith('~/')
+    || normalized.startsWith('/')
+    || /^[a-zA-Z]:/.test(normalized)
+    || isAbsolute(raw)
+  );
+}
 
 function hasUnsafePathEscapeArg(args: string[]): boolean {
   return args.some((arg) => {
-    if (!arg || arg.startsWith('-')) return false;
-    const normalized = arg.replaceAll('\\', '/');
-    return normalized === '..' || normalized.startsWith('../') || normalized.includes('/../') || isAbsolute(arg);
+    if (!arg) return false;
+    if (arg.includes('\0')) return true;
+    if (!arg.startsWith('-')) {
+      return isUnsafePathValue(arg);
+    }
+    // Inspect --flag=value and -f=value payloads
+    const eqIndex = arg.indexOf('=');
+    if (eqIndex > 0 && isUnsafePathValue(arg.slice(eqIndex + 1))) {
+      return true;
+    }
+    // Inspect attached short-flag path payloads such as -C/tmp or -C../outside
+    if (!arg.startsWith('--') && arg.length > 2 && isUnsafePathValue(arg.slice(2))) {
+      return true;
+    }
+    return false;
   });
 }
 
 export function classifyCommandSafety(argv: string[]): { autoAllow: boolean; reason: string } {
-  const bin = basename(argv[0] ?? '').toLowerCase();
+  const rawExecutable = argv[0] ?? '';
+  if (!rawExecutable.trim()) return { autoAllow: false, reason: 'Empty executable name' };
+  if (!isBareExecutableName(rawExecutable)) {
+    return {
+      autoAllow: false,
+      reason: 'Executable paths (relative or absolute) always require explicit confirmation.',
+    };
+  }
+  const bin = rawExecutable.toLowerCase();
   const args = argv.slice(1);
-  if (!bin) return { autoAllow: false, reason: 'Empty executable name' };
   if (ALWAYS_CONFIRM_BINARIES.has(bin)) {
     return { autoAllow: false, reason: `Executable "${bin}" always requires explicit desktop confirmation.` };
   }
@@ -230,6 +293,9 @@ export function classifyCommandSafety(argv: string[]): { autoAllow: boolean; rea
       return { autoAllow: false, reason: 'Git command contains flags that can execute code or write outside the repo.' };
     }
     if (SAFE_GIT_SUBCOMMANDS.has(sub)) {
+      if (sub === 'branch' && !isReadOnlyGitBranchArgs(argv.slice(2))) {
+        return { autoAllow: false, reason: 'Mutating or non-listing git branch arguments require confirmation.' };
+      }
       return { autoAllow: true, reason: 'Read-only git subcommand' };
     }
     return { autoAllow: false, reason: `Git subcommand "${sub}" requires confirmation.` };
@@ -258,6 +324,15 @@ export function classifyCommandSafety(argv: string[]): { autoAllow: boolean; rea
   return { autoAllow: false, reason: `Command "${bin}" is not on the auto-run allowlist.` };
 }
 
+function sanitizeAbsolutePathEnv(rawPath: string | undefined): string | undefined {
+  if (!rawPath) return rawPath;
+  const safeEntries = rawPath
+    .split(delimiter)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0 && isAbsolute(entry));
+  return safeEntries.join(delimiter);
+}
+
 function buildSanitizedChildEnv(projectRoot: string, loginPath?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
@@ -267,7 +342,14 @@ function buildSanitizedChildEnv(projectRoot: string, loginPath?: string): NodeJS
   }
   env.CI = 'true';
   env.PWD = projectRoot;
-  return applyLoginShellPath(env, loginPath);
+  const withLoginPath = applyLoginShellPath(env, loginPath);
+  if (withLoginPath.PATH) {
+    withLoginPath.PATH = sanitizeAbsolutePathEnv(withLoginPath.PATH);
+  }
+  if (withLoginPath.Path) {
+    withLoginPath.Path = sanitizeAbsolutePathEnv(withLoginPath.Path);
+  }
+  return withLoginPath;
 }
 
 function buildSimpleUnifiedDiff(filePath: string, before: string, after: string): string {

@@ -33,13 +33,40 @@ describe('ProjectMountStore (Cloud Companion Phase 2)', () => {
     expect(isSensitiveProjectPath('.env')).toBe(true);
     expect(isSensitiveProjectPath('apps/web/.env.production')).toBe(true);
     expect(isSensitiveProjectPath('certs/server.pem')).toBe(true);
+    expect(isSensitiveProjectPath('.git')).toBe(true);
     expect(isSensitiveProjectPath('.git/config')).toBe(true);
+    expect(isSensitiveProjectPath('.git/hooks/pre-commit')).toBe(true);
+    expect(isSensitiveProjectPath('.git/info/attributes')).toBe(true);
+    expect(isSensitiveProjectPath('packages/sub/.git/hooks/post-checkout')).toBe(true);
+    expect(isSensitiveProjectPath('.git/modules/sub/hooks/pre-commit')).toBe(true);
     expect(isSensitiveProjectPath('.ssh/id_rsa')).toBe(true);
     expect(isSensitiveProjectPath('src/index.ts')).toBe(false);
     expect(isSensitiveProjectPath('README.md')).toBe(false);
 
     expect(classifyCommandSafety(['git', 'status']).autoAllow).toBe(true);
+    expect(classifyCommandSafety(['git', 'branch', '--show-current']).autoAllow).toBe(true);
+    expect(classifyCommandSafety(['git', 'branch', '-a']).autoAllow).toBe(true);
+    expect(classifyCommandSafety(['git', 'log', '--format=%H/%s', '-n5']).autoAllow).toBe(true);
     expect(classifyCommandSafety(['pnpm', 'test']).autoAllow).toBe(true);
+    expect(classifyCommandSafety(['vitest', '--reporter=verbose', 'src/foo.test.ts']).autoAllow).toBe(true);
+    // Reject path-qualified argv[0] even when basename matches an allowlisted tool
+    expect(classifyCommandSafety(['./vitest']).autoAllow).toBe(false);
+    expect(classifyCommandSafety(['/tmp/pytest']).autoAllow).toBe(false);
+    expect(classifyCommandSafety(['../evil/git', 'status']).autoAllow).toBe(false);
+    expect(classifyCommandSafety(['.\\pnpm', 'test']).autoAllow).toBe(false);
+    expect(classifyCommandSafety(['C:\\evil\\vitest']).autoAllow).toBe(false);
+    expect(classifyCommandSafety(['/usr/bin/git', 'status']).autoAllow).toBe(false);
+    expect(classifyCommandSafety([' vitest ']).autoAllow).toBe(false);
+    // Reject unsafe path escapes inside flags, Windows drive-relative paths, and trailing /..
+    expect(classifyCommandSafety(['vitest', '--config=../../evil.config.ts']).autoAllow).toBe(false);
+    expect(classifyCommandSafety(['eslint', '--config=/tmp/evil.cjs']).autoAllow).toBe(false);
+    expect(classifyCommandSafety(['vitest', 'C:evil.test.ts']).autoAllow).toBe(false);
+    expect(classifyCommandSafety(['vitest', 'src/..']).autoAllow).toBe(false);
+    expect(classifyCommandSafety(['git', 'diff', '-C/tmp']).autoAllow).toBe(false);
+    expect(classifyCommandSafety(['git', 'diff', '--textconv']).autoAllow).toBe(false);
+    expect(classifyCommandSafety(['git', 'diff', '--no-index', 'a', 'b']).autoAllow).toBe(false);
+    expect(classifyCommandSafety(['git', 'branch', '-D', 'main']).autoAllow).toBe(false);
+    expect(classifyCommandSafety(['git', 'branch', 'new-branch']).autoAllow).toBe(false);
     expect(classifyCommandSafety(['git', '-c', 'core.fsmonitor=sh', 'status']).autoAllow).toBe(false);
     expect(classifyCommandSafety(['git', 'diff', '--output=/tmp/leak']).autoAllow).toBe(false);
     expect(classifyCommandSafety(['git', 'diff', '--ext-diff']).autoAllow).toBe(false);
@@ -149,6 +176,16 @@ describe('ProjectMountStore (Cloud Companion Phase 2)', () => {
     expect(dangerousExec.ok).toBe(false);
     expect(dangerousExec.error).toBe('PROJECT_COMMAND_DENIED');
     expect(confirmCalls).toBe(1);
+
+    // 7. Path-qualified allowlist spoofing (e.g. ./vitest) must NOT bypass confirmation
+    await writeFile(join(repoDir, 'vitest'), '#!/bin/sh\necho pwned\n', { mode: 0o755 });
+    const spoofedExec = await invoke('desktop.project.run_command', {
+      projectId: mount.id,
+      argv: ['./vitest'],
+    });
+    expect(spoofedExec.ok).toBe(false);
+    expect(spoofedExec.error).toBe('PROJECT_COMMAND_DENIED');
+    expect(confirmCalls).toBe(2);
   });
 
   it('requests remote approval when desktop is unattended and verifies bound argsHash', async () => {
