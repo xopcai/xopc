@@ -243,7 +243,9 @@ struct UIArchitectureGuardTests {
         #expect(spaceLibrary.contains("MobileListSkeleton("), "SpaceLibraryView must use MobileListSkeleton")
         #expect(!spaceLibrary.contains(".sensoryFeedback("), "SpaceLibraryView must stay haptic-free on routine scope switches")
     }
+}
 
+extension UIArchitectureGuardTests {
     @Test func auxiliaryViewsAdoptSkeletonsSheetHeadersDynamicTypeAndHaptics() throws {
         for rel in [
             "Features/Profile/ProfileView.swift",
@@ -285,9 +287,7 @@ struct UIArchitectureGuardTests {
         )
         #expect(!bubble.contains(".sensoryFeedback("), "MessageBubble must stay haptic-free on routine tap actions like copy")
     }
-}
 
-extension UIArchitectureGuardTests {
     @Test func transparentHeadersWithCapsuleChromeAcrossPages() throws {
         let theme = try String(
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Core/Views/MobileTheme.swift"),
@@ -320,7 +320,9 @@ extension UIArchitectureGuardTests {
         ].map { try String(contentsOf: Self.iosSourceRoot.appendingPathComponent($0), encoding: .utf8) }.joined(separator: "\n")
         #expect(taskDetail.contains("mobileTheme.canvas.ignoresSafeArea(edges: .top)"), "TaskDetailView chat header must use an opaque canvas bar")
         #expect(taskDetail.contains("ChatComposerContextDock("), "TaskDetailView must dock task details above the composer")
+    }
 
+    @Test func collectionHeadersUsePageTitleFilters() throws {
         let progress = try [
             "Features/Progress/ProgressView.swift",
             "Features/Progress/ProjectsView.swift"

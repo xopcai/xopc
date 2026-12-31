@@ -334,31 +334,6 @@ actor XopcLinkTransport {
         #endif
     }
 
-    /// Opens a Voice Protocol v4 QUIC-Opus media session against the active `XopcLinkHandle` for `peer`,
-    /// keeping the raw link handle confined to the synchronous FFI closure inside `XopcLinkTransport`.
-    func openVoiceMediaBridge(
-        for peer: P2pLinkInvitation,
-        config: XopcVoiceMediaConfig
-    ) async throws -> XopcVoiceMediaBridge {
-        let key = RuntimeKey(for: peer)
-        let entry = try await startRuntime(for: key)
-        #if canImport(XopcLinkFFI)
-            let startGeneration = generation
-            let bridge = try await Self.runOnQueue(peerQueue) {
-                try entry.handle.withPointer { linkPointer in
-                    try XopcVoiceMediaBridge.open(linkHandle: linkPointer, config: config)
-                }
-            }
-            guard generation == startGeneration, runtimes[key] != nil else {
-                bridge.close()
-                throw CancellationError()
-            }
-            return bridge
-        #else
-            throw XopcVoiceMediaBridgeError.ffiUnavailable
-        #endif
-    }
-
     func stop() async {
         generation &+= 1
         pathMonitor?.cancel()
@@ -440,6 +415,31 @@ actor XopcLinkTransport {
 }
 
 extension XopcLinkTransport {
+    /// Opens a Voice Protocol v4 QUIC-Opus media session against the active `XopcLinkHandle` for `peer`,
+    /// keeping the raw link handle confined to the synchronous FFI closure inside `XopcLinkTransport`.
+    func openVoiceMediaBridge(
+        for peer: P2pLinkInvitation,
+        config: XopcVoiceMediaConfig
+    ) async throws -> XopcVoiceMediaBridge {
+        let key = RuntimeKey(for: peer)
+        let entry = try await startRuntime(for: key)
+        #if canImport(XopcLinkFFI)
+            let startGeneration = generation
+            let bridge = try await Self.runOnQueue(peerQueue) {
+                try entry.handle.withPointer { linkPointer in
+                    try XopcVoiceMediaBridge.open(linkHandle: linkPointer, config: config)
+                }
+            }
+            guard generation == startGeneration, runtimes[key] != nil else {
+                bridge.close()
+                throw CancellationError()
+            }
+            return bridge
+        #else
+            throw XopcVoiceMediaBridgeError.ffiUnavailable
+        #endif
+    }
+
     /// Clears a cached loopback proxy entry and its guard so the next resolve recreates it cleanly.
     func invalidatePeerProxy(endpointId: String) {
         let matchingPending = pendingProxies.keys.filter { $0.endpointId == endpointId }

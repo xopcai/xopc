@@ -165,7 +165,7 @@ actor XopcNetBridge {
     private let upgradeStableMs: Int64 = 10000
     private let routeCircuitFailureThreshold = 2
     private let routeCircuitOpenMs: Int64 = 15000
-    private static let promotionBackoffMs: [Int64] = [30_000, 60_000, 180_000, 300_000]
+    private static let promotionBackoffMs: [Int64] = [30000, 60000, 180_000, 300_000]
 
     private var environment: NetworkEnvironment = .other
     private var offline = false

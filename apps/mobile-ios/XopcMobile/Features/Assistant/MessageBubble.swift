@@ -12,6 +12,7 @@ enum ChatAppearance {
     static var bubbleTextHorizontalAllowance: CGFloat {
         bubbleHorizontalPadding * 2 + bubbleTextHorizontalSlack
     }
+
     static let messageSpacing: CGFloat = 16
     static let reactionTopClearance: CGFloat = 14
     static let collapseLongMessagesKey = "app.collapseLongMessages"

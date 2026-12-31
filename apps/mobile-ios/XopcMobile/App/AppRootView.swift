@@ -1050,7 +1050,7 @@ struct AppRootView: View {
     private enum MoreGroup: Hashable {
         case workspace
         case capabilities
-        case me
+        case account
     }
 
     private enum MoreEntry: String, CaseIterable {
@@ -1100,7 +1100,7 @@ struct AppRootView: View {
             switch self {
             case .workshop, .tasks, .projects, .automations, .notes, .library: .workspace
             case .skills, .connections, .devices, .agents, .channels: .capabilities
-            case .about, .share: .me
+            case .about, .share: .account
             }
         }
     }
@@ -1239,7 +1239,7 @@ struct AppRootView: View {
         let moreEditing = moreEditingPage == page
         let workspace = moreVisibleEntries(group: .workspace, query: query)
         let capabilities = moreVisibleEntries(group: .capabilities, query: query)
-        let profile = moreVisibleEntries(group: .me, query: query)
+        let profile = moreVisibleEntries(group: .account, query: query)
         let columns = Array(repeating: GridItem(.flexible(), spacing: 12),
                             count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
         return AnyView(

@@ -98,7 +98,6 @@ extension BottomTabEditorSheet {
         .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 22))
     }
 
-    @ViewBuilder
     private var stageFooter: some View {
         ZStack {
             if canShowRemoveZone(for: dragSource) {
@@ -425,44 +424,48 @@ extension BottomTabEditorSheet {
 
             HStack(spacing: 8) {
                 ForEach(activePinnedEntries, id: \.extensionId) { entry in
-                    let existingSpace = self.space(forExtensionID: entry.extensionId)
-                    let existingName = existingSpace?.name ?? spaceLabels[entry.extensionId] ?? entry.extensionId
-                    Button {
-                        let next = BottomTabLayoutEditor.dropSpaceIntoBottomBar(
-                            layout: layout,
-                            extensionID: space.extensionId,
-                            targetTab: .pinnedSpace(entry.extensionId),
-                            installedExtensionIDs: installedIDs
-                        ) ?? BottomTabLayoutEditor.pinSpace(layout: layout, extensionID: space.extensionId, targetSlot: entry.slot)
-                        pendingPinSpaceID = nil
-                        selectedTab = .pinnedSpace(space.extensionId)
-                        commit(next, summary: isZh ? "已替换为「\(space.name)」" : "Replaced with \(space.name)")
-                    } label: {
-                        HStack(spacing: 6) {
-                            SpaceAppIconView(
-                                iconUrl: existingSpace?.iconUrl,
-                                icon: existingSpace?.icon,
-                                title: existingName,
-                                seed: entry.extensionId,
-                                size: 18,
-                                cornerRadius: 5
-                            )
-                            Text(existingName)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(mobileTheme.foreground)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .padding(.horizontal, 10)
-                        .background(mobileTheme.panel, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(saving)
+                    replaceSlotButton(for: space, entry: entry)
                 }
             }
         }
         .padding(12)
         .background(mobileTheme.accentSoft.opacity(0.7), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func replaceSlotButton(for space: SpaceSummary, entry: SpaceMobilePinEntry) -> some View {
+        let existingSpace = self.space(forExtensionID: entry.extensionId)
+        let existingName = existingSpace?.name ?? spaceLabels[entry.extensionId] ?? entry.extensionId
+        return Button {
+            let next = BottomTabLayoutEditor.dropSpaceIntoBottomBar(
+                layout: layout,
+                extensionID: space.extensionId,
+                targetTab: .pinnedSpace(entry.extensionId),
+                installedExtensionIDs: installedIDs
+            ) ?? BottomTabLayoutEditor.pinSpace(layout: layout, extensionID: space.extensionId, targetSlot: entry.slot)
+            pendingPinSpaceID = nil
+            selectedTab = .pinnedSpace(space.extensionId)
+            commit(next, summary: isZh ? "已替换为「\(space.name)」" : "Replaced with \(space.name)")
+        } label: {
+            HStack(spacing: 6) {
+                SpaceAppIconView(
+                    iconUrl: existingSpace?.iconUrl,
+                    icon: existingSpace?.icon,
+                    title: existingName,
+                    seed: entry.extensionId,
+                    size: 18,
+                    cornerRadius: 5
+                )
+                Text(existingName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .padding(.horizontal, 10)
+            .background(mobileTheme.panel, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(saving)
     }
 }

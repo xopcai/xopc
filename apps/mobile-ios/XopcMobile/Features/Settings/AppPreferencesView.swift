@@ -12,7 +12,7 @@ struct AppSettingsView: View {
     let assistantError: String?
     let onOpenAssistant: () -> Void
     let onAssistantSaved: (AssistantRecord) -> Void
-    var onOpenBottomBar: (() -> Void)? = nil
+    var onOpenBottomBar: (() -> Void)?
     var onCacheCleared: (MobileCacheClearResult) -> Void = { _ in }
     @Environment(\.locale) private var locale
     @Environment(\.mobileTheme) private var mobileTheme

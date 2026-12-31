@@ -263,7 +263,9 @@ actor DeviceEndpointHost {
             acknowledgedSequence = environmentSequence
         }
     }
+}
 
+extension DeviceEndpointHost {
     func sendPing(foreground: Bool) async throws {
         let active = foreground && backgroundedAtMs == nil
         var payload: [String: Any] = ["availability": active ? "foreground" : "background"]
