@@ -12,7 +12,7 @@ import { appSettings } from '../service/settings';
 import { XopcHttpError } from '../service/transport';
 import { XopcCapabilityLogo } from './CapabilityLogo';
 import { XopcAssistantAvatar } from './AssistantAvatar';
-import { XopcListSkeleton } from './MobileComponents';
+import { XopcPanelFooterSkeleton, XopcPanelSkeleton, XopcPulsingDot } from './MobileComponents';
 
 interface CapabilityChoice { id: string; label: string; }
 interface CapabilityFieldVisibility { field: string; value: string; }
@@ -65,6 +65,7 @@ export struct XopcCapabilityPanelView {
   @Local panel?: CapabilityPanelPayload;
   @Local values: Map<string, string> = new Map<string, string>();
   @Local busy: boolean = false;
+  @Local activeActionId: string = '';
   @Local errorMessage: string = '';
   @Local advanced: boolean = false;
   @Local detailsOpen: boolean = false;
@@ -172,6 +173,7 @@ export struct XopcCapabilityPanelView {
       (action === 'approve' || action === 'token' || action === 'advance');
     if (!polling) {
       this.busy = true;
+      this.activeActionId = action;
       this.errorMessage = '';
       if (action.startsWith('authorize') || action.startsWith('status:') || action.startsWith('status-server:')) {
         this.openWhenReady = true;
@@ -249,6 +251,7 @@ export struct XopcCapabilityPanelView {
       if (polling) this.pollingNow = false;
       if (generation === this.generation) {
         this.busy = false;
+        this.activeActionId = '';
         this.schedulePoll();
       }
     }
@@ -580,11 +583,29 @@ export struct XopcCapabilityPanelView {
       (action.advanced === true) === advanced && this.isVisible(action.visibleWhen));
   }
 
+  private isActionSubmitting(action: CapabilityAction, primary: boolean): boolean {
+    if (!this.busy || !this.panel) return false;
+    return this.activeActionId === action.id || (primary && !this.activeActionId);
+  }
+
   @Builder
   actionButton(action: CapabilityAction, primary: boolean) {
-    Button(action.label).id('capability-panel-' + action.id).width('100%').height(46)
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 8 }) {
+        if (this.isActionSubmitting(action, primary)) {
+          LoadingProgress()
+            .width(16)
+            .height(16)
+            .color(primary ? this.colors.onAccent : this.colors.chat.action)
+        }
+        Text(action.label)
+          .fontSize(primary ? 16 : 15)
+          .fontWeight(primary ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(primary ? this.colors.onAccent : action.id === 'pair-cancel' ? this.colors.secondary : this.colors.chat.action)
+      }.justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
+    }.id('capability-panel-' + action.id).width('100%').height(primary ? 48 : 44)
       .backgroundColor(primary ? this.colors.accent : Color.Transparent)
-      .fontColor(primary ? this.colors.onAccent : action.id === 'pair-cancel' ? this.colors.secondary : this.colors.chat.action)
+      .opacity(this.busy && !this.isActionSubmitting(action, primary) ? 0.45 : (this.isActionSubmitting(action, primary) ? 0.88 : 1))
       .enabled(!this.busy)
       .onClick((): void => { void this.perform(action); })
   }
@@ -601,8 +622,15 @@ export struct XopcCapabilityPanelView {
         Text(result.source).fontSize(12).fontColor(this.colors.secondary)
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if (result.action) {
-        Button(result.action.label).id('capability-panel-' + result.action.id).height(44)
-          .backgroundColor(this.colors.accentSoft).fontColor(this.colors.chat.action).enabled(!this.busy)
+        Button({ type: ButtonType.Capsule }) {
+          Row({ space: 6 }) {
+            if (this.busy && this.panel && this.activeActionId === result.action.id) {
+              LoadingProgress().width(14).height(14).color(this.colors.chat.action)
+            }
+            Text(result.action.label).fontSize(14).fontColor(this.colors.chat.action)
+          }.justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
+        }.id('capability-panel-' + result.action.id).height(40).padding({ left: 14, right: 14 })
+          .backgroundColor(this.colors.accentSoft).enabled(!this.busy)
           .onClick((): void => { if (result.action) void this.perform(result.action); })
       } else {
         Text(this.t('已安装', 'Installed')).fontSize(13).fontColor(this.colors.secondary)
@@ -646,35 +674,60 @@ export struct XopcCapabilityPanelView {
     return this.actions(false).find((action: CapabilityAction): boolean => action.id === 'pair-cancel');
   }
 
+  private hasFooter(): boolean {
+    return Boolean(this.readyPrompt() || this.primaryAction() || this.panel?.authorizationUrl ||
+      this.panel?.qrUrl || this.cancelPairing());
+  }
+
+  @Builder
+  private submittingHairline() {
+    Progress({ value: 100, total: 100, type: ProgressType.Linear })
+      .width('100%')
+      .height(2)
+      .color(this.colors.accent)
+      .backgroundColor(this.colors.border)
+      .opacity(this.layout.reduceMotion ? 0.65 : 0.85)
+      .style({ strokeWidth: 2, enableScanEffect: !this.layout.reduceMotion })
+  }
+
   @Builder
   private panelFooter() {
-    if (this.readyPrompt() || this.primaryAction() || this.panel?.authorizationUrl || this.panel?.qrUrl || this.cancelPairing()) {
-      Column({ space: 4 }) {
-        if (this.readyPrompt()) {
-          Button(this.itemId.startsWith('conversation:') ? this.t('返回对话', 'Back to chat') : this.t('通过对话使用', 'Use in chat'))
-            .id('capability-use-in-chat').width('100%').height(48).fontSize(16)
-            .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent).enabled(!this.busy)
-            .onClick((): void => {
-              const prompt = this.readyPrompt();
-              if (!prompt) return;
-              if (this.itemId.startsWith('conversation:')) this.onClose();
-              else this.onUseInChat(prompt);
-            })
-        } else if (this.panel?.authorizationUrl) {
-          Button(this.authorizationLabel()).id('capability-panel-open-authorization').width('100%').height(48)
-            .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent).enabled(!this.busy)
-            .onClick((): void => { void this.authorize(this.panel?.authorizationUrl ?? ''); })
-        } else if (this.panel?.qrUrl) {
-          this.qrSaveAction(true)
-        } else if (this.primaryAction()) {
-          ForEach(this.actions(false).slice(0, 1),
-            (action: CapabilityAction) => { this.actionButton(action, true) },
-            (action: CapabilityAction): string => action.id)
+    if (!this.panel && !this.errorMessage) {
+      XopcPanelFooterSkeleton()
+    } else if (this.hasFooter()) {
+      Column() {
+        if (this.busy && this.panel) {
+          this.submittingHairline()
+        } else {
+          Divider().color(this.colors.border).strokeWidth(0.5)
         }
-        if (this.cancelPairing() && this.cancelPairing()?.id !== this.primaryAction()?.id) {
-          this.actionButton(this.cancelPairing()!, false)
-        }
-      }.width('100%').padding({ left: 20, right: 20, top: 10, bottom: 12 }).backgroundColor(this.colors.surface)
+        Column({ space: 4 }) {
+          if (this.readyPrompt()) {
+            Button(this.itemId.startsWith('conversation:') ? this.t('返回对话', 'Back to chat') : this.t('通过对话使用', 'Use in chat'))
+              .id('capability-use-in-chat').width('100%').height(48).fontSize(16)
+              .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent).enabled(!this.busy)
+              .onClick((): void => {
+                const prompt = this.readyPrompt();
+                if (!prompt) return;
+                if (this.itemId.startsWith('conversation:')) this.onClose();
+                else this.onUseInChat(prompt);
+              })
+          } else if (this.panel?.authorizationUrl) {
+            Button(this.authorizationLabel()).id('capability-panel-open-authorization').width('100%').height(48)
+              .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent).enabled(!this.busy)
+              .onClick((): void => { void this.authorize(this.panel?.authorizationUrl ?? ''); })
+          } else if (this.panel?.qrUrl) {
+            this.qrSaveAction(true)
+          } else if (this.primaryAction()) {
+            ForEach(this.actions(false).slice(0, 1),
+              (action: CapabilityAction) => { this.actionButton(action, true) },
+              (action: CapabilityAction): string => action.id)
+          }
+          if (this.cancelPairing() && this.cancelPairing()?.id !== this.primaryAction()?.id) {
+            this.actionButton(this.cancelPairing()!, false)
+          }
+        }.width('100%').padding({ left: 20, right: 20, top: 10, bottom: 12 }).backgroundColor(this.colors.surface)
+      }.width('100%')
     }
   }
 
@@ -803,7 +856,7 @@ export struct XopcCapabilityPanelView {
         if (this.panel?.message || this.readyPrompt() || this.panel?.pollAction) {
           Row({ space: 10 }) {
             if (this.panel?.pollAction) {
-              Text('').width(8).height(8).borderRadius(4).backgroundColor(this.colors.accent).accessibilityLevel('no')
+              XopcPulsingDot()
             } else if (this.readyPrompt() || this.panel?.tone === 'success') {
               SymbolGlyph($r('sys.symbol.checkmark_circle')).fontSize(20).fontColor([this.colors.success])
             }
@@ -811,59 +864,66 @@ export struct XopcCapabilityPanelView {
               .fontColor(this.colors.foreground).layoutWeight(1)
           }.id('capability-panel-status').width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 })
             .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16))
-        } else if (this.panel && this.description && this.category !== 'agents') {
+        } else if (this.description && this.category !== 'agents') {
           Text(this.description).fontSize(14).fontColor(this.colors.secondary).width('100%')
         }
-        this.panelSteps()
-        this.panelCopyable()
-        this.panelLinks()
-        if (this.panel?.reviewText) {
-          Text(this.panel.reviewText).id('capability-panel-review-text').width('100%').padding(14)
-            .fontSize(13).fontFamily('monospace').fontColor(this.colors.foreground)
-            .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16))
-        }
-        if (this.busy && this.panel) LoadingProgress().width(22).height(22).color(this.colors.accent)
-        if (!this.panel && !this.errorMessage) { XopcListSkeleton() }
+        if (!this.panel && !this.errorMessage) { XopcPanelSkeleton() }
         if (this.errorMessage) {
           Text(this.errorMessage).fontSize(14).fontColor(this.colors.danger).width('100%')
           if (!this.panel) Button(this.t('重试', 'Retry')).enabled(!this.busy).onClick((): void => { void this.request(); })
           if (this.panel?.pollAction) Button(this.t('刷新状态', 'Refresh status')).enabled(!this.busy)
             .onClick((): void => { if (this.panel?.pollAction) void this.request(this.panel.pollAction); })
         }
-        this.setupOptions()
-        if (this.itemId !== 'mcp:setup') this.panelDetails()
-        if (this.fields(false).length) {
-          Column({ space: 14 }) {
-            ForEach(this.fields(false), (entry: CapabilityField) => { this.field(entry) },
-              (entry: CapabilityField): string => entry.id)
-          }.width('100%').padding(14).backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16))
-        }
-        if (this.itemId === 'mcp:setup') this.panelDetails()
-        ForEach(this.actions(false).filter((action: CapabilityAction): boolean =>
-          action.id !== this.primaryAction()?.id && action.id !== this.cancelPairing()?.id),
-          (action: CapabilityAction) => { this.actionButton(action, false) }, (action: CapabilityAction): string => action.id)
-        ForEach(this.panel?.results ?? [], (entry: CapabilitySearchResult) => { this.resultRow(entry) },
-          (entry: CapabilitySearchResult): string => entry.id)
-        if (this.fields(true).length || this.actions(true).length) {
-          Column({ space: 10 }) {
-            if (this.itemId === 'mcp:setup') {
-              this.mcpDisclosure(true)
-            } else {
-              Button(this.advanced ? this.t('收起选项', 'Fewer options') : this.disclosureLabel(true))
-                .id('capability-panel-more').height(44).backgroundColor(Color.Transparent).fontColor(this.colors.chat.action)
-                .accessibilitySelected(this.advanced).onClick((): void => { this.advanced = !this.advanced; })
+        if (this.panel) {
+          Column({ space: 12 }) {
+            this.panelSteps()
+            this.panelCopyable()
+            this.panelLinks()
+            if (this.panel?.reviewText) {
+              Text(this.panel.reviewText).id('capability-panel-review-text').width('100%').padding(14)
+                .fontSize(13).fontFamily('monospace').fontColor(this.colors.foreground)
+                .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16))
             }
-            if (this.advanced) {
+            this.setupOptions()
+            if (this.itemId !== 'mcp:setup') this.panelDetails()
+            if (this.fields(false).length) {
+              Column({ space: 14 }) {
+                ForEach(this.fields(false), (entry: CapabilityField) => { this.field(entry) },
+                  (entry: CapabilityField): string => entry.id)
+              }.width('100%').padding(14).backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16))
+            }
+            if (this.itemId === 'mcp:setup') this.panelDetails()
+            ForEach(this.actions(false).filter((action: CapabilityAction): boolean =>
+              action.id !== this.primaryAction()?.id && action.id !== this.cancelPairing()?.id),
+              (action: CapabilityAction) => { this.actionButton(action, false) }, (action: CapabilityAction): string => action.id)
+            ForEach(this.panel?.results ?? [], (entry: CapabilitySearchResult) => { this.resultRow(entry) },
+              (entry: CapabilitySearchResult): string => entry.id)
+            if (this.fields(true).length || this.actions(true).length) {
               Column({ space: 10 }) {
-                ForEach(this.fields(true), (field: CapabilityField) => { this.field(field) },
-                  (field: CapabilityField): string => field.id)
-                ForEach(this.actions(true), (action: CapabilityAction) => { this.actionButton(action, false) },
-                  (action: CapabilityAction): string => action.id)
-              }.width('100%').alignItems(HorizontalAlign.Start).padding(this.itemId === 'mcp:setup' ? { left: 14, right: 14, bottom: 14 } : 0)
+                if (this.itemId === 'mcp:setup') {
+                  this.mcpDisclosure(true)
+                } else {
+                  Button(this.advanced ? this.t('收起选项', 'Fewer options') : this.disclosureLabel(true))
+                    .id('capability-panel-more').height(44).backgroundColor(Color.Transparent).fontColor(this.colors.chat.action)
+                    .accessibilitySelected(this.advanced).onClick((): void => { this.advanced = !this.advanced; })
+                }
+                if (this.advanced) {
+                  Column({ space: 10 }) {
+                    ForEach(this.fields(true), (field: CapabilityField) => { this.field(field) },
+                      (field: CapabilityField): string => field.id)
+                    ForEach(this.actions(true), (action: CapabilityAction) => { this.actionButton(action, false) },
+                      (action: CapabilityAction): string => action.id)
+                  }.width('100%').alignItems(HorizontalAlign.Start).padding(this.itemId === 'mcp:setup' ? { left: 14, right: 14, bottom: 14 } : 0)
+                }
+              }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: this.itemId === 'mcp:setup' ? 0 : 12,
+                right: this.itemId === 'mcp:setup' ? 0 : 12 })
+                .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(14))
             }
-          }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: this.itemId === 'mcp:setup' ? 0 : 12,
-            right: this.itemId === 'mcp:setup' ? 0 : 12 })
-            .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(14))
+          }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .opacity(this.busy ? 0.58 : 1)
+            .animation({ duration: this.layout.reduceMotion ? 0 : 140, curve: Curve.EaseInOut })
         }
       }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 20, right: 20, top: 4, bottom: 12 })
     }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Auto)
@@ -872,6 +932,9 @@ export struct XopcCapabilityPanelView {
   build() {
     Column() {
       this.panelHeader()
+      if (this.busy && this.panel && !this.hasFooter()) {
+        this.submittingHairline()
+      }
       this.panelBody()
       this.panelFooter()
     }.width('100%').height('100%').backgroundColor(this.colors.surface)

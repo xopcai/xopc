@@ -565,4 +565,18 @@ extension UIArchitectureGuardTests {
         #expect(moreOverlay.contains("MobileFloatingMenuScrim("), "moreMenuOverlay must use MobileFloatingMenuScrim")
         #expect(moreOverlay.contains(".mobileFloatingMenuSurface()"), "moreMenuOverlay must use mobileFloatingMenuSurface()")
     }
+
+    @Test func capabilityPanelUsesStructuredSkeletonAndInlineLoading() throws {
+        let capabilities = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Capabilities/CapabilitiesView.swift"),
+            encoding: .utf8
+        )
+        let panelSection = try String(capabilities[#require(capabilities.range(of: "struct CapabilitySettingsPanel")).lowerBound...])
+        #expect(panelSection.contains("MobilePanelSkeleton()"), "CapabilitySettingsPanel must use MobilePanelSkeleton")
+        #expect(panelSection.contains("MobilePanelFooterSkeleton()"), "CapabilitySettingsPanel must use MobilePanelFooterSkeleton")
+        #expect(panelSection.contains("MobilePulsingDot("), "CapabilitySettingsPanel must use MobilePulsingDot for polling")
+        #expect(panelSection.contains("MobileSubmittingHairline()"), "CapabilitySettingsPanel must show submitting hairline")
+        #expect(!panelSection.contains("ProgressListSkeleton()"), "CapabilitySettingsPanel must not use generic ProgressListSkeleton")
+        #expect(!panelSection.contains("LoopiIcon("), "CapabilitySettingsPanel must not render LoopiIcon")
+    }
 }

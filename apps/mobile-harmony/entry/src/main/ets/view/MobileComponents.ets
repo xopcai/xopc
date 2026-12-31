@@ -999,6 +999,157 @@ export function XopcListSkeleton() {
 }
 
 @ComponentV2
+struct XopcAnimatedPanelSkeleton {
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Local pulsed: boolean = false;
+
+  @Computed get shouldAnimate(): boolean {
+    return this.layout.foreground && !this.layout.reduceMotion;
+  }
+
+  @Monitor('layout.foreground', 'layout.reduceMotion')
+  onMotionChanged(): void {
+    this.pulsed = this.shouldAnimate;
+  }
+
+  build() {
+    Column({ space: 12 }) {
+      Column({ space: 10 }) {
+        Column() {}.width('36%').height(12).borderRadius(this.colors.corner(6)).backgroundColor(this.colors.input)
+        Column() {}.width('92%').height(12).borderRadius(this.colors.corner(6)).backgroundColor(this.colors.input)
+        Column() {}.width('72%').height(12).borderRadius(this.colors.corner(6)).backgroundColor(this.colors.input)
+      }
+        .width('100%')
+        .padding(14)
+        .alignItems(HorizontalAlign.Start)
+        .backgroundColor(this.colors.panel)
+        .borderRadius(this.colors.corner(16))
+      Column({ space: 10 }) {
+        Column() {}.width('30%').height(12).borderRadius(this.colors.corner(6)).backgroundColor(this.colors.input)
+        Column() {}.width('100%').height(42).borderRadius(this.colors.corner(12)).backgroundColor(this.colors.input)
+        Column() {}.width('58%').height(10).borderRadius(this.colors.corner(5)).backgroundColor(this.colors.input)
+      }
+        .width('100%')
+        .padding(14)
+        .alignItems(HorizontalAlign.Start)
+        .backgroundColor(this.colors.panel)
+        .borderRadius(this.colors.corner(16))
+    }
+      .id('capability-panel-loading')
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .onAppear((): void => {
+        if (this.shouldAnimate) this.pulsed = true;
+      })
+      .opacity(this.shouldAnimate && this.pulsed ? 0.5 : 0.92)
+      .animation({
+        duration: this.shouldAnimate ? XOPC_MOTION_SKELETON_MS : 0,
+        curve: Curve.EaseInOut,
+        iterations: this.shouldAnimate ? -1 : 1,
+        playMode: PlayMode.Alternate,
+      })
+      .accessibilityText($r('app.string.loading'))
+  }
+}
+
+@Builder
+export function XopcPanelSkeleton() {
+  XopcAnimatedPanelSkeleton()
+}
+
+@ComponentV2
+struct XopcAnimatedPanelFooterSkeleton {
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Local pulsed: boolean = false;
+
+  @Computed get shouldAnimate(): boolean {
+    return this.layout.foreground && !this.layout.reduceMotion;
+  }
+
+  @Monitor('layout.foreground', 'layout.reduceMotion')
+  onMotionChanged(): void {
+    this.pulsed = this.shouldAnimate;
+  }
+
+  build() {
+    Column() {
+      Divider().color(this.colors.border).strokeWidth(0.5)
+      Column() {
+        Column() {}
+          .width('100%')
+          .height(48)
+          .borderRadius(24)
+          .backgroundColor(this.colors.input)
+          .opacity(this.shouldAnimate && this.pulsed ? 0.5 : 0.92)
+          .animation({
+            duration: this.shouldAnimate ? XOPC_MOTION_SKELETON_MS : 0,
+            curve: Curve.EaseInOut,
+            iterations: this.shouldAnimate ? -1 : 1,
+            playMode: PlayMode.Alternate,
+          })
+      }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 10, bottom: 12 })
+        .backgroundColor(this.colors.surface)
+    }
+      .width('100%')
+      .onAppear((): void => {
+        if (this.shouldAnimate) this.pulsed = true;
+      })
+  }
+}
+
+@Builder
+export function XopcPanelFooterSkeleton() {
+  XopcAnimatedPanelFooterSkeleton()
+}
+
+@ComponentV2
+export struct XopcPulsingDot {
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Local expanded: boolean = false;
+
+  @Computed get shouldAnimate(): boolean {
+    return this.layout.foreground && !this.layout.reduceMotion;
+  }
+
+  @Monitor('layout.foreground', 'layout.reduceMotion')
+  onMotionChanged(): void {
+    this.expanded = this.shouldAnimate;
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      if (this.shouldAnimate) {
+        Column() {}
+          .width(8)
+          .height(8)
+          .borderRadius(4)
+          .border({ width: 1.5, color: this.colors.accent })
+          .scale({ x: this.expanded ? 1.85 : 1, y: this.expanded ? 1.85 : 1 })
+          .opacity(this.expanded ? 0 : 0.55)
+          .animation({
+            duration: 1500,
+            curve: Curve.EaseOut,
+            iterations: -1,
+            playMode: PlayMode.Normal,
+          })
+      }
+      Column() {}.width(8).height(8).borderRadius(4).backgroundColor(this.colors.accent)
+    }
+      .width(14)
+      .height(14)
+      .accessibilityLevel('no')
+      .onAppear((): void => {
+        if (this.shouldAnimate) this.expanded = true;
+      })
+  }
+}
+
+@ComponentV2
 export struct XopcAnimatedChatSkeleton {
   @Param topClearance: number = 0;
   @Local colors: XopcThemeColors = appThemeColors;

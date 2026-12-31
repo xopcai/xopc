@@ -22,6 +22,8 @@ import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
@@ -53,11 +55,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.TextField
@@ -73,6 +78,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
@@ -870,6 +876,7 @@ internal fun CapabilitySettingsPanel(name: String, summary: String, origin: Stri
   var retainedValues by remember { mutableStateOf(emptyMap<String, String>()) }
   var requestRevision by remember { mutableStateOf(0) }
   var busy by remember { mutableStateOf(false) }
+  var activeActionId by remember { mutableStateOf<String?>(null) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
   var advanced by remember { mutableStateOf(false) }
   var detailsOpen by remember { mutableStateOf(false) }
@@ -888,6 +895,7 @@ internal fun CapabilitySettingsPanel(name: String, summary: String, origin: Stri
     if (polling) pollingNow = true
     if (!polling) {
       busy = true
+      activeActionId = action
       errorMessage = null
       if (action?.startsWith("authorize") == true || action?.startsWith("status:") == true || action?.startsWith("status-server:") == true) {
         openWhenReady = true
@@ -939,7 +947,13 @@ internal fun CapabilitySettingsPanel(name: String, summary: String, origin: Stri
     catch (error: Exception) {
       if (!polling) errorMessage = (error as? GatewayHttpException)?.detail ?: requestFailure
     }
-    finally { if (polling) pollingNow = false else busy = false }
+    finally {
+      if (polling) pollingNow = false
+      else {
+        busy = false
+        activeActionId = null
+      }
+    }
   }
 
   LaunchedEffect(Unit) { load() }
@@ -1002,6 +1016,15 @@ internal fun CapabilitySettingsPanel(name: String, summary: String, origin: Stri
   val expiresAt = panel?.optLong("expiresAt") ?: 0L
   val primary = mainActions.firstOrNull()?.takeIf { readyPrompt == null && authUrl == null && qrOnly == null && pollAction == null }
   val cancel = mainActions.find { it.value("id") == "pair-cancel" }
+  val initialLoading = panel == null && errorMessage == null
+  val submitting = panel != null && busy
+  val hasFooter = readyPrompt != null || authUrl != null || qrOnly != null || primary != null || cancel != null
+  val motionAllowed = rememberMotionAllowed()
+  val formAlpha by animateFloatAsState(
+    targetValue = if (submitting) 0.58f else 1f,
+    animationSpec = tween(durationMillis = if (motionAllowed) XopcMotionTokens.MicroMs else 0),
+    label = "capability-panel-submitting-alpha",
+  )
   val colors = MaterialTheme.colorScheme
   Column(Modifier.fillMaxWidth().then(drawerHeight)) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
@@ -1018,6 +1041,9 @@ internal fun CapabilitySettingsPanel(name: String, summary: String, origin: Stri
         .testTag("capability-panel-close")) {
         ActionIcon(R.drawable.action_close, contentDescription = stringResource(R.string.assistant_close))
       }
+    }
+    if (submitting && !hasFooter) {
+      CapabilitySubmittingHairline(motionAllowed = motionAllowed)
     }
     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
       .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
@@ -1042,23 +1068,15 @@ internal fun CapabilitySettingsPanel(name: String, summary: String, origin: Stri
             size = 18.dp,
           )
         } else if (pollAction != null) {
-          Box(Modifier.size(8.dp).background(colors.primary, CircleShape))
+          XopcPulsingDot(colors.primary)
         }
         Text(status ?: capabilityLabel("可在对话中使用", "Ready to use in chat"),
           style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
       }
       else if (summary.isNotEmpty()) Text(summary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      if (steps.isNotEmpty()) CapabilityPanelSteps(steps)
-      visibleCopyable?.let { CapabilityCopyableCard(it, busy) }
-      if (visibleLinks.isNotEmpty()) CapabilityPanelLinks(visibleLinks, busy) { url ->
-        runCatching { browser.openUri(url) }.onFailure { errorMessage = requestFailure }
+      if (initialLoading) {
+        XopcPanelSkeleton(modifier = Modifier.testTag("capability-panel-loading"))
       }
-      panel?.value("reviewText")?.let { review ->
-        Text(review, Modifier.fillMaxWidth().background(colors.surfaceContainerLow, themedCorners(16))
-          .padding(14.dp).testTag("capability-panel-review-text"),
-          style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-      }
-      if (busy) BrandLoadingIndicator(extent = 24.dp)
       errorMessage?.let {
         Text(it, color = MaterialTheme.colorScheme.error)
         if (panel == null) TextButton(onClick = { scope.launch { load() } }, enabled = !busy) {
@@ -1068,66 +1086,111 @@ internal fun CapabilitySettingsPanel(name: String, summary: String, origin: Stri
           Text(capabilityLabel("刷新状态", "Refresh status"))
         }
       }
-      CapabilitySetupOptions(authUrl, panel?.value("deviceVerificationCode"), qrValue, expiresAt, busy,
-        showQr, onToggleQr = { showQr = !showQr })
-      if (!isMcpSetup) CapabilityPanelDetails(panel, detailsOpen) { detailsOpen = !detailsOpen }
-      for (field in allFields.filter { !it.optBoolean("advanced") }) {
-        CapabilityInput(field, values, busy, { id, text -> updateField(field, id, text) },
-          onSearch = { keyboard?.hide(); scope.launch { load("search") } })
-      }
-      if (isMcpSetup) {
-        panel?.value("details")?.let { details ->
-          CapabilityDisclosure(
-            label = panel?.value("detailsLabel") ?: capabilityLabel("查看详情", "View details"),
-            expanded = detailsOpen,
-            testTag = "capability-panel-review-details",
-            enabled = !busy,
-            onToggle = { detailsOpen = !detailsOpen },
-          ) {
-            Text(details, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+      if (panel != null) {
+        Column(
+          modifier = Modifier.fillMaxWidth().alpha(formAlpha),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          if (steps.isNotEmpty()) CapabilityPanelSteps(steps)
+          visibleCopyable?.let { CapabilityCopyableCard(it, busy) }
+          if (visibleLinks.isNotEmpty()) CapabilityPanelLinks(visibleLinks, busy) { url ->
+            runCatching { browser.openUri(url) }.onFailure { errorMessage = requestFailure }
           }
-        }
-      }
-      for (action in mainActions.filter { it != primary && it != cancel }) {
-        CapabilityActionButton(action, false, busy) { perform(action) }
-      }
-      for (result in results) {
-        Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, themedCorners(14)).padding(12.dp),
-          verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          CapabilityLogo(result.value("iconUrl"), origin, result.optString("name"), R.drawable.action_task_list, 40.dp)
-          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(result.optString("name"), style = MaterialTheme.typography.titleSmall)
-            result.value("summary")?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-            Text(result.optString("source"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          panel?.value("reviewText")?.let { review ->
+            Text(review, Modifier.fillMaxWidth().background(colors.surfaceContainerLow, themedCorners(16))
+              .padding(14.dp).testTag("capability-panel-review-text"),
+              style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
           }
-          val action = result.optJSONObject("action")
-          if (action != null) TextButton(onClick = { perform(action) }, enabled = !busy,
-            modifier = Modifier.testTag("capability-panel-" + action.optString("id"))) { Text(action.optString("label")) }
-          else Text(capabilityLabel("已安装", "Installed"), style = MaterialTheme.typography.labelSmall)
-        }
-      }
-      if (hasAdvanced) {
-        val label = panel?.value("advancedLabel") ?: capabilityLabel("更多选项", "More options")
-        val options: @Composable () -> Unit = {
-          for (field in allFields.filter { it.optBoolean("advanced") }) {
-            CapabilityInput(field, values, busy, { id, text -> updateField(field, id, text) })
+          CapabilitySetupOptions(authUrl, panel?.value("deviceVerificationCode"), qrValue, expiresAt, busy,
+            showQr, onToggleQr = { showQr = !showQr })
+          if (!isMcpSetup) CapabilityPanelDetails(panel, detailsOpen) { detailsOpen = !detailsOpen }
+          for (field in allFields.filter { !it.optBoolean("advanced") }) {
+            CapabilityInput(field, values, busy, { id, text -> updateField(field, id, text) },
+              onSearch = { keyboard?.hide(); scope.launch { load("search") } })
           }
-          for (action in allActions.filter { it.optBoolean("advanced") }) {
-            CapabilityActionButton(action, false, busy) { perform(action) }
+          if (isMcpSetup) {
+            panel?.value("details")?.let { details ->
+              CapabilityDisclosure(
+                label = panel?.value("detailsLabel") ?: capabilityLabel("查看详情", "View details"),
+                expanded = detailsOpen,
+                testTag = "capability-panel-review-details",
+                enabled = !busy,
+                onToggle = { detailsOpen = !detailsOpen },
+              ) {
+                Text(details, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+              }
+            }
           }
-        }
-        if (isMcpSetup) {
-          CapabilityDisclosure(label, advanced, "capability-panel-more", !busy, { advanced = !advanced }, options)
-        } else {
-          TextButton(onClick = { advanced = !advanced }, modifier = Modifier.testTag("capability-panel-more")) {
-            Text(if (advanced) capabilityLabel("收起选项", "Fewer options") else label)
+          for (action in mainActions.filter { it != primary && it != cancel }) {
+            CapabilityActionButton(
+              action = action,
+              primary = false,
+              busy = busy,
+              loading = submitting && activeActionId == action.getString("id"),
+            ) { perform(action) }
           }
-          if (advanced) options()
+          for (result in results) {
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, themedCorners(14)).padding(12.dp),
+              verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+              CapabilityLogo(result.value("iconUrl"), origin, result.optString("name"), R.drawable.action_task_list, 40.dp)
+              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(result.optString("name"), style = MaterialTheme.typography.titleSmall)
+                result.value("summary")?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                Text(result.optString("source"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              val action = result.optJSONObject("action")
+              if (action != null) {
+                val actionLoading = submitting && activeActionId == action.optString("id")
+                TextButton(onClick = { perform(action) }, enabled = !busy,
+                  modifier = Modifier.testTag("capability-panel-" + action.optString("id"))) {
+                  if (actionLoading) {
+                    CircularProgressIndicator(
+                      modifier = Modifier.size(14.dp),
+                      strokeWidth = 2.dp,
+                      color = colors.primary,
+                    )
+                    Spacer(Modifier.size(6.dp))
+                  }
+                  Text(action.optString("label"))
+                }
+              } else Text(capabilityLabel("已安装", "Installed"), style = MaterialTheme.typography.labelSmall)
+            }
+          }
+          if (hasAdvanced) {
+            val label = panel?.value("advancedLabel") ?: capabilityLabel("更多选项", "More options")
+            val options: @Composable () -> Unit = {
+              for (field in allFields.filter { it.optBoolean("advanced") }) {
+                CapabilityInput(field, values, busy, { id, text -> updateField(field, id, text) })
+              }
+              for (action in allActions.filter { it.optBoolean("advanced") }) {
+                CapabilityActionButton(
+                  action = action,
+                  primary = false,
+                  busy = busy,
+                  loading = submitting && activeActionId == action.getString("id"),
+                ) { perform(action) }
+              }
+            }
+            if (isMcpSetup) {
+              CapabilityDisclosure(label, advanced, "capability-panel-more", !busy, { advanced = !advanced }, options)
+            } else {
+              TextButton(onClick = { advanced = !advanced }, modifier = Modifier.testTag("capability-panel-more")) {
+                Text(if (advanced) capabilityLabel("收起选项", "Fewer options") else label)
+              }
+              if (advanced) options()
+            }
+          }
         }
       }
     }
-    if (readyPrompt != null || authUrl != null || qrOnly != null || primary != null || cancel != null) {
-      HorizontalDivider(color = colors.outlineVariant.copy(alpha = .5f))
+    if (initialLoading) {
+      XopcPanelFooterSkeleton()
+    } else if (hasFooter) {
+      if (submitting) {
+        CapabilitySubmittingHairline(motionAllowed = motionAllowed)
+      } else {
+        HorizontalDivider(color = colors.outlineVariant.copy(alpha = .5f))
+      }
       Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 8.dp)) {
         when {
           readyPrompt != null -> Button(onClick = {
@@ -1150,9 +1213,21 @@ internal fun CapabilitySettingsPanel(name: String, summary: String, origin: Stri
             })
           }
           qrOnly != null -> CapabilityQrSaveButton(qrOnly, expiresAt, busy, primary = true)
-          primary != null -> CapabilityActionButton(primary, true, busy) { perform(primary) }
+          primary != null -> CapabilityActionButton(
+            action = primary,
+            primary = true,
+            busy = busy,
+            loading = submitting && (activeActionId == null || activeActionId == primary.getString("id")),
+          ) { perform(primary) }
         }
-        if (cancel != null && cancel != primary) CapabilityActionButton(cancel, false, busy) { perform(cancel) }
+        if (cancel != null && cancel != primary) {
+          CapabilityActionButton(
+            action = cancel,
+            primary = false,
+            busy = busy,
+            loading = submitting && activeActionId == cancel.getString("id"),
+          ) { perform(cancel) }
+        }
       }
     }
   }
@@ -1332,12 +1407,69 @@ private fun saveCapabilityQr(context: Context, qr: Bitmap) {
 }
 
 @Composable
-private fun CapabilityActionButton(action: JSONObject, primary: Boolean, busy: Boolean, onClick: () -> Unit) {
-  val modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("capability-panel-" + action.getString("id"))
-  if (primary) Button(onClick = onClick, modifier = modifier, enabled = !busy) { Text(action.getString("label")) }
-  else TextButton(onClick = onClick, modifier = modifier, enabled = !busy) {
-    Text(action.getString("label"),
-      color = if (action.value("id") == "pair-cancel") MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified)
+private fun CapabilitySubmittingHairline(motionAllowed: Boolean) {
+  val colors = MaterialTheme.colorScheme
+  val modifier = Modifier.fillMaxWidth().height(2.dp)
+  if (motionAllowed) {
+    LinearProgressIndicator(
+      modifier = modifier,
+      color = colors.primary,
+      trackColor = colors.outlineVariant.copy(alpha = 0.25f),
+    )
+  } else {
+    LinearProgressIndicator(
+      progress = { 1f },
+      modifier = modifier,
+      color = colors.primary.copy(alpha = 0.65f),
+      trackColor = colors.outlineVariant.copy(alpha = 0.25f),
+    )
+  }
+}
+
+@Composable
+private fun CapabilityActionButton(
+  action: JSONObject,
+  primary: Boolean,
+  busy: Boolean,
+  loading: Boolean = false,
+  onClick: () -> Unit,
+) {
+  val colors = MaterialTheme.colorScheme
+  val modifier = Modifier.fillMaxWidth().heightIn(min = if (primary) 48.dp else 44.dp)
+    .testTag("capability-panel-" + action.getString("id"))
+  if (primary) {
+    val buttonColors = if (loading) {
+      ButtonDefaults.buttonColors(
+        disabledContainerColor = colors.primary.copy(alpha = 0.84f),
+        disabledContentColor = colors.onPrimary,
+      )
+    } else {
+      ButtonDefaults.buttonColors()
+    }
+    Button(onClick = onClick, modifier = modifier, enabled = !busy, colors = buttonColors) {
+      if (loading) {
+        CircularProgressIndicator(
+          modifier = Modifier.size(16.dp),
+          strokeWidth = 2.dp,
+          color = colors.onPrimary,
+        )
+        Spacer(Modifier.size(8.dp))
+      }
+      Text(action.getString("label"))
+    }
+  } else {
+    TextButton(onClick = onClick, modifier = modifier, enabled = !busy) {
+      if (loading) {
+        CircularProgressIndicator(
+          modifier = Modifier.size(15.dp),
+          strokeWidth = 2.dp,
+          color = colors.primary,
+        )
+        Spacer(Modifier.size(8.dp))
+      }
+      Text(action.getString("label"),
+        color = if (action.value("id") == "pair-cancel") colors.onSurfaceVariant else Color.Unspecified)
+    }
   }
 }
 

@@ -168,6 +168,149 @@ struct MobileListSkeleton: View {
     }
 }
 
+/// Structure-matched shimmering skeleton for connector and capability detail sheets.
+struct MobilePanelSkeleton: View {
+    @Environment(\.mobileTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                RoundedRectangle(cornerRadius: theme.corner(6))
+                    .fill(theme.input)
+                    .frame(height: 12)
+                    .frame(maxWidth: 120, alignment: .leading)
+                RoundedRectangle(cornerRadius: theme.corner(6))
+                    .fill(theme.input)
+                    .frame(height: 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                RoundedRectangle(cornerRadius: theme.corner(6))
+                    .fill(theme.input)
+                    .frame(height: 12)
+                    .frame(maxWidth: 220, alignment: .leading)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.panel, in: .rect(cornerRadius: theme.corner(16)))
+
+            VStack(alignment: .leading, spacing: 10) {
+                RoundedRectangle(cornerRadius: theme.corner(6))
+                    .fill(theme.input)
+                    .frame(height: 12)
+                    .frame(maxWidth: 96, alignment: .leading)
+                RoundedRectangle(cornerRadius: theme.corner(12))
+                    .fill(theme.input)
+                    .frame(height: 42)
+                    .frame(maxWidth: .infinity)
+                RoundedRectangle(cornerRadius: theme.corner(5))
+                    .fill(theme.input)
+                    .frame(height: 10)
+                    .frame(maxWidth: 180, alignment: .leading)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.panel, in: .rect(cornerRadius: theme.corner(16)))
+        }
+        .mobileShimmer()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("加载中")
+        .accessibilityIdentifier("capability-panel-loading")
+    }
+}
+
+/// Sticky footer CTA pill placeholder paired with `MobilePanelSkeleton` to prevent layout jump.
+struct MobilePanelFooterSkeleton: View {
+    @Environment(\.mobileTheme) private var theme
+
+    var body: some View {
+        Capsule()
+            .fill(theme.input)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .mobileShimmer()
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
+            .background(theme.canvas)
+            .overlay(alignment: .top) { Divider().accessibilityHidden(true) }
+            .accessibilityHidden(true)
+    }
+}
+
+/// Calm breathing status dot for live polling / authorization waiting states.
+struct MobilePulsingDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let color: Color
+    @State private var expanded = false
+
+    var body: some View {
+        ZStack {
+            if !reduceMotion {
+                Circle()
+                    .stroke(color, lineWidth: 1.5)
+                    .frame(width: 8, height: 8)
+                    .scaleEffect(expanded ? 1.85 : 1.0)
+                    .opacity(expanded ? 0 : 0.55)
+                    .animation(.easeOut(duration: 1.5).repeatForever(autoreverses: false), value: expanded)
+            }
+            Circle()
+                .fill(color)
+                .frame(width: 8, height: 8)
+        }
+        .frame(width: 14, height: 14)
+        .accessibilityHidden(true)
+        .onAppear {
+            if !reduceMotion {
+                expanded = true
+            }
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            expanded = !reduced
+        }
+    }
+}
+
+/// Subtle 2pt indeterminate accent hairline shown along a sheet footer border while submitting.
+struct MobileSubmittingHairline: View {
+    @Environment(\.mobileTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var offset: CGFloat = -0.4
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = max(proxy.size.width, 1)
+            let barWidth = width * 0.35
+            ZStack(alignment: .leading) {
+                Rectangle()
+                    .fill(theme.action.opacity(0.16))
+                if reduceMotion {
+                    Rectangle()
+                        .fill(theme.action.opacity(0.65))
+                } else {
+                    LinearGradient(
+                        colors: [.clear, theme.action, .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: barWidth)
+                    .offset(x: offset * width)
+                    .animation(.linear(duration: 1.15).repeatForever(autoreverses: false), value: offset)
+                }
+            }
+        }
+        .frame(height: 2)
+        .clipped()
+        .accessibilityHidden(true)
+        .onAppear {
+            if !reduceMotion {
+                offset = 1.05
+            }
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            offset = reduced ? -0.4 : 1.05
+        }
+    }
+}
+
 enum MobileButtonVariant: Sendable {
     case primary, secondary, tonal, danger, ghost
 }

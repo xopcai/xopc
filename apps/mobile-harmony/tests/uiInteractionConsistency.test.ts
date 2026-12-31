@@ -333,4 +333,13 @@ describe('HarmonyOS UI & interaction unification guard', () => {
     const home = readFileSync(join(etsRoot, 'view', 'HomeView.ets'), 'utf8');
     expect(home).not.toContain('private moreMenuTransition(');
   });
+
+  it('uses structured panel skeleton, inline button loading, and pulsing dot in CapabilityPanelView', () => {
+    const panel = readFileSync(join(etsRoot, 'view', 'CapabilityPanelView.ets'), 'utf8');
+    expect(panel, 'CapabilityPanelView must use XopcPanelSkeleton').toContain('XopcPanelSkeleton()');
+    expect(panel, 'CapabilityPanelView must use XopcPanelFooterSkeleton').toContain('XopcPanelFooterSkeleton()');
+    expect(panel, 'CapabilityPanelView must use XopcPulsingDot for polling state').toContain('XopcPulsingDot()');
+    expect(panel, 'CapabilityPanelView must not fall back to generic XopcListSkeleton').not.toContain('XopcListSkeleton');
+    expect(panel, 'CapabilityPanelView must not render XopcBrandLoading').not.toContain('XopcBrandLoading');
+  });
 });

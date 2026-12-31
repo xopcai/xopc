@@ -1,0 +1,1178 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>xopc 移动端 · 连接应用加载态优化原型（iOS / Android / HarmonyOS）</title>
+  <style>
+    :root {
+      --studio-bg: #ECEEF2;
+      --studio-panel: #FFFFFF;
+      --studio-border: #DCDFE6;
+      --canvas: #FFFFFF;
+      --backdrop: #B5B7BC;
+      --sheet-bg: #FFFFFF;
+      --panel: #F5F6F9;
+      --panel-strong: #ECEEF3;
+      --skeleton-base: #EAECEF;
+      --skeleton-hi: #F6F7FA;
+      --fg: #141518;
+      --fg-muted: #52555E;
+      --fg-subtle: #787D89;
+      --edge: rgba(20, 21, 24, 0.08);
+      --accent: #2C5FE8;
+      --accent-soft: #E9EFFD;
+      --accent-fg: #FFFFFF;
+      --success: #176141;
+      --success-soft: #E6F5EC;
+      --danger: #A12632;
+      --pill-active-bg: #141518;
+      --pill-active-fg: #FFFFFF;
+      --pill-bg: #E3E5EA;
+      --phone-shadow: 0 24px 60px rgba(20, 21, 24, 0.16), 0 4px 16px rgba(20, 21, 24, 0.08);
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC", sans-serif;
+    }
+
+    [data-theme="dark"] {
+      --studio-bg: #0E0F12;
+      --studio-panel: #17191F;
+      --studio-border: #282B34;
+      --canvas: #16171C;
+      --backdrop: #090A0D;
+      --sheet-bg: #1D1F25;
+      --panel: #262932;
+      --panel-strong: #313540;
+      --skeleton-base: #2B2E38;
+      --skeleton-hi: #383C49;
+      --fg: #F3F4F6;
+      --fg-muted: #A6AAB5;
+      --fg-subtle: #848996;
+      --edge: rgba(255, 255, 255, 0.08);
+      --accent: #6E9BFF;
+      --accent-soft: #1E2C4D;
+      --accent-fg: #0D1426;
+      --success: #66D89A;
+      --success-soft: #1A2F24;
+      --danger: #FF8383;
+      --pill-active-bg: #F3F4F6;
+      --pill-active-fg: #141518;
+      --pill-bg: #2B2E37;
+      --phone-shadow: 0 28px 70px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--studio-bg);
+      color: var(--fg);
+      min-height: 100vh;
+      line-height: 1.5;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    button { font-family: inherit; border: none; background: transparent; color: inherit; cursor: pointer; }
+
+    /* Top bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: var(--studio-panel);
+      border-bottom: 1px solid var(--studio-border);
+      padding: 12px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-dot {
+      width: 30px; height: 30px; border-radius: 9px;
+      background: var(--accent-soft); color: var(--accent);
+      display: grid; place-items: center; font-weight: 700; font-size: 13px;
+    }
+    .brand-title { font-size: 14px; font-weight: 650; }
+    .brand-sub { font-size: 11.5px; color: var(--fg-subtle); }
+
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .seg {
+      display: inline-flex;
+      background: var(--panel);
+      border: 1px solid var(--studio-border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 2px;
+    }
+    .seg button {
+      font-size: 12px;
+      font-weight: 550;
+      padding: 5px 11px;
+      border-radius: 7px;
+      color: var(--fg-muted);
+      transition: all 0.16s ease;
+      white-space: nowrap;
+    }
+    .seg button.active {
+      background: var(--studio-panel);
+      color: var(--fg);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+    .theme-btn {
+      font-size: 12px;
+      font-weight: 550;
+      padding: 6px 12px;
+      border-radius: 9px;
+      background: var(--panel);
+      border: 1px solid var(--studio-border);
+      color: var(--fg);
+    }
+
+    /* Main workspace */
+    .workspace {
+      max-width: 1140px;
+      margin: 0 auto;
+      padding: 24px 20px 44px;
+      display: grid;
+      grid-template-columns: 372px minmax(300px, 1fr);
+      gap: 28px;
+      align-items: start;
+    }
+
+    @media (max-width: 860px) {
+      .workspace {
+        grid-template-columns: 1fr;
+        justify-items: center;
+      }
+      .inspector { width: 100%; max-width: 560px; }
+    }
+
+    /* Phone Frame */
+    .phone {
+      width: 360px;
+      height: 730px;
+      border-radius: 40px;
+      background: var(--backdrop);
+      box-shadow: var(--phone-shadow);
+      border: 8px solid #1C1E24;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      user-select: none;
+    }
+
+    .statusbar {
+      height: 36px;
+      padding: 10px 22px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: rgba(20, 21, 24, 0.72);
+      z-index: 2;
+    }
+    [data-theme="dark"] .statusbar { color: rgba(243, 244, 246, 0.72); }
+
+    /* Dimmed underlying Connect Apps sheet */
+    .under-sheet {
+      margin-top: 6px;
+      background: rgba(255, 255, 255, 0.62);
+      border-radius: 26px 26px 0 0;
+      padding: 14px 16px 28px;
+      color: var(--fg);
+      opacity: 0.52;
+      pointer-events: none;
+    }
+    [data-theme="dark"] .under-sheet { background: rgba(30, 32, 38, 0.72); }
+    .under-head {
+      display: flex; align-items: center; gap: 10px; margin-bottom: 14px;
+    }
+    .under-x {
+      width: 34px; height: 34px; border-radius: 50%;
+      background: rgba(0, 0, 0, 0.08);
+      display: grid; place-items: center; font-size: 14px;
+    }
+    [data-theme="dark"] .under-x { background: rgba(255, 255, 255, 0.1); }
+    .under-title { font-size: 17px; font-weight: 700; flex: 1; }
+    .under-pill {
+      font-size: 11px; padding: 5px 10px; border-radius: 99px;
+      background: rgba(0, 0, 0, 0.08);
+    }
+    .under-chips { display: flex; gap: 8px; }
+    .under-chip {
+      font-size: 12px; padding: 5px 13px; border-radius: 99px;
+      background: rgba(0, 0, 0, 0.08);
+    }
+    .under-chip.active { background: #141518; color: #fff; }
+    [data-theme="dark"] .under-chip.active { background: #F3F4F6; color: #141518; }
+
+    /* Foreground Connector Detail Bottom Sheet */
+    .sheet {
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      height: 80%;
+      background: var(--sheet-bg);
+      border-radius: 26px 26px 0 0;
+      box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.12);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      z-index: 5;
+      transition: background 0.2s ease;
+    }
+
+    .handle-wrap {
+      padding: 10px 0 4px;
+      display: flex; justify-content: center;
+      flex-shrink: 0;
+    }
+    .handle {
+      width: 34px; height: 4px; border-radius: 99px;
+      background: var(--fg-subtle); opacity: 0.45;
+    }
+
+    .sheet-header {
+      padding: 10px 20px 12px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .ftshare-icon {
+      width: 42px; height: 42px; border-radius: 12px;
+      background: #F6F7FA;
+      border: 1px solid var(--edge);
+      display: grid; place-items: center;
+      flex-shrink: 0;
+    }
+    [data-theme="dark"] .ftshare-icon { background: #262A34; }
+    .sheet-title {
+      flex: 1;
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--fg);
+    }
+    .sheet-close {
+      width: 40px; height: 40px; border-radius: 50%;
+      background: var(--panel);
+      color: var(--fg);
+      display: grid; place-items: center;
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+
+    .sheet-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 20px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .desc {
+      font-size: 14px;
+      line-height: 1.58;
+      color: var(--fg-muted);
+    }
+
+    /* Footer */
+    .sheet-footer {
+      position: relative;
+      border-top: 1px solid var(--edge);
+      padding: 12px 20px 22px;
+      background: var(--sheet-bg);
+      flex-shrink: 0;
+    }
+
+    /* Indeterminate subtle top hairline on footer during submit */
+    .submit-hairline {
+      position: absolute;
+      top: -1px; left: 0; right: 0;
+      height: 2px;
+      overflow: hidden;
+      background: transparent;
+    }
+    .submit-hairline::after {
+      content: "";
+      position: absolute;
+      top: 0; left: -35%;
+      width: 35%; height: 100%;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+      animation: hairline-glide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    @keyframes hairline-glide {
+      0% { left: -35%; }
+      100% { left: 100%; }
+    }
+
+    /* Primary Button */
+    .cta-btn {
+      width: 100%;
+      height: 48px;
+      border-radius: 24px;
+      background: var(--accent);
+      color: var(--accent-fg);
+      font-size: 15px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: opacity 0.2s ease, transform 0.15s ease, background 0.2s ease;
+    }
+    .cta-btn:active { transform: scale(0.985); }
+    .cta-btn.busy {
+      opacity: 0.88;
+      cursor: default;
+    }
+    .cta-btn.success-cta {
+      background: var(--accent);
+    }
+
+    /* Shimmer animation */
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    .shimmer {
+      background: linear-gradient(
+        105deg,
+        var(--skeleton-base) 25%,
+        var(--skeleton-hi) 50%,
+        var(--skeleton-base) 75%
+      );
+      background-size: 220% 100%;
+      animation: shimmer 1.45s ease-in-out infinite;
+    }
+
+    /* Structure-matched Panel Skeleton (Option A) */
+    .skel-card {
+      background: var(--panel);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .skel-line {
+      height: 12px;
+      border-radius: 6px;
+    }
+    .skel-input {
+      height: 42px;
+      border-radius: 12px;
+      margin-top: 2px;
+    }
+    .skel-cta {
+      width: 100%;
+      height: 48px;
+      border-radius: 24px;
+    }
+
+    /* Thin modern spinner */
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    .ring-spinner {
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      border-top-color: transparent;
+      animation: spin 0.78s linear infinite;
+      flex-shrink: 0;
+    }
+    .ring-spinner.accent {
+      color: var(--accent);
+      border-color: var(--accent-soft);
+      border-top-color: var(--accent);
+      border-right-color: var(--accent);
+    }
+    .ring-spinner.on-accent {
+      border-color: rgba(255, 255, 255, 0.28);
+      border-top-color: #FFFFFF;
+      border-right-color: #FFFFFF;
+    }
+    [data-theme="dark"] .ring-spinner.on-accent {
+      border-color: rgba(13, 20, 38, 0.25);
+      border-top-color: #0D1426;
+      border-right-color: #0D1426;
+    }
+
+    /* Option B status pill */
+    .loading-pill-card {
+      background: var(--panel);
+      border-radius: 16px;
+      padding: 13px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13.5px;
+      color: var(--fg-muted);
+    }
+
+    /* Loaded Content */
+    .fade-in {
+      animation: fadeUp 0.22s ease-out both;
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .status-card {
+      background: var(--panel);
+      border-radius: 16px;
+      padding: 13px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13.5px;
+      color: var(--fg);
+      line-height: 1.45;
+    }
+    .status-card.success {
+      background: var(--success-soft);
+      color: var(--success);
+    }
+
+    /* Pulsing dot for OAuth Polling */
+    .pulse-dot {
+      position: relative;
+      width: 10px; height: 10px;
+      flex-shrink: 0;
+    }
+    .pulse-dot::before {
+      content: "";
+      position: absolute; inset: 0;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+    .pulse-dot::after {
+      content: "";
+      position: absolute; inset: -4px;
+      border-radius: 50%;
+      border: 2px solid var(--accent);
+      opacity: 0;
+      animation: pulse-ring 1.6s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.6); opacity: 0.7; }
+      100% { transform: scale(1.65); opacity: 0; }
+    }
+
+    .form-card {
+      background: var(--panel);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: opacity 0.2s ease;
+    }
+    .form-card.dimmed { opacity: 0.56; pointer-events: none; }
+    .field-label { font-size: 12.5px; font-weight: 600; color: var(--fg); margin-bottom: 5px; display: flex; justify-content: space-between; }
+    .field-req { font-size: 11px; color: var(--fg-subtle); font-weight: 400; }
+    .field-input {
+      width: 100%;
+      height: 42px;
+      border-radius: 12px;
+      background: var(--sheet-bg);
+      border: 1px solid var(--edge);
+      padding: 0 12px;
+      font-size: 13.5px;
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .field-placeholder { color: var(--fg-subtle); }
+    .field-paste { font-size: 12px; color: var(--accent); font-weight: 550; }
+    .field-hint { font-size: 11.5px; color: var(--fg-subtle); margin-top: 4px; }
+
+    .guide-list {
+      background: var(--panel);
+      border-radius: 16px;
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--fg-muted);
+    }
+    .guide-row { display: flex; gap: 8px; align-items: flex-start; }
+    .guide-num {
+      width: 18px; height: 18px; border-radius: 50%;
+      background: var(--accent-soft); color: var(--accent);
+      font-size: 11px; font-weight: 700;
+      display: grid; place-items: center;
+      flex-shrink: 0; margin-top: 2px;
+    }
+
+    /* Current buggy Loopi mark reproduction */
+    .current-loopi-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 2px 0;
+    }
+    .current-callout {
+      margin-top: 18px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      border: 1px dashed var(--danger);
+      background: rgba(161, 38, 50, 0.06);
+      font-size: 12px;
+      color: var(--danger);
+      line-height: 1.55;
+    }
+
+    /* Home indicator */
+    .home-bar {
+      position: absolute;
+      bottom: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 116px;
+      height: 4px;
+      border-radius: 99px;
+      background: var(--fg);
+      opacity: 0.2;
+      z-index: 10;
+    }
+
+    /* Right side inspector */
+    .inspector {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--studio-panel);
+      border: 1px solid var(--studio-border);
+      border-radius: 16px;
+      padding: 18px;
+    }
+    .card h2 {
+      font-size: 14.5px;
+      font-weight: 650;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .badge.warn {
+      background: rgba(161, 38, 50, 0.12);
+      color: var(--danger);
+    }
+
+    .stage-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .stage-btn {
+      padding: 9px 10px;
+      border-radius: 11px;
+      border: 1px solid var(--studio-border);
+      background: var(--panel);
+      font-size: 12px;
+      font-weight: 550;
+      color: var(--fg-muted);
+      text-align: left;
+      transition: all 0.15s ease;
+    }
+    .stage-btn small {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 400;
+      color: var(--fg-subtle);
+      margin-top: 2px;
+    }
+    .stage-btn.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .stage-btn.active small { color: var(--accent); opacity: 0.85; }
+
+    .auto-btn {
+      margin-top: 10px;
+      width: 100%;
+      padding: 9px 14px;
+      border-radius: 11px;
+      background: var(--accent);
+      color: var(--accent-fg);
+      font-size: 12.5px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .auto-btn.playing {
+      background: var(--panel-strong);
+      color: var(--fg);
+    }
+
+    .bullets {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--fg-muted);
+    }
+    .bullets li {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+    }
+    .bullets li::before {
+      content: "•";
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    /* 3-Tier Loading Spec cards */
+    .tier-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 6px;
+    }
+    .tier-item {
+      background: var(--panel);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .tier-demo {
+      width: 58px;
+      height: 48px;
+      border-radius: 10px;
+      background: var(--sheet-bg);
+      border: 1px solid var(--edge);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .tier-info h3 { font-size: 13px; font-weight: 650; color: var(--fg); }
+    .tier-info p { font-size: 12px; color: var(--fg-muted); margin-top: 2px; line-height: 1.4; }
+
+    /* Branded Loopi halo demo */
+    @keyframes breathe {
+      0%, 100% { transform: scale(1); opacity: 0.92; }
+      50% { transform: scale(1.06); opacity: 1; }
+    }
+    .loopi-halo {
+      width: 38px; height: 38px;
+      border-radius: 50%;
+      background: radial-gradient(circle, var(--accent-soft) 0%, transparent 72%);
+      display: grid; place-items: center;
+      animation: breathe 2.2s ease-in-out infinite;
+    }
+
+    .matrix {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      margin-top: 8px;
+    }
+    .matrix th, .matrix td {
+      text-align: left;
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--edge);
+      vertical-align: top;
+    }
+    .matrix th { color: var(--fg-subtle); font-weight: 600; }
+    .matrix td { color: var(--fg-muted); }
+    .matrix tr:last-child td { border-bottom: none; }
+    .tag-bad { color: var(--danger); font-weight: 600; }
+    .tag-ok { color: var(--success); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-dot">UI</div>
+      <div>
+        <div class="brand-title">连接应用 · 详情面板加载态优化原型</div>
+        <div class="brand-sub">iOS / Android / HarmonyOS 三端一致 · Calm Intelligence</div>
+      </div>
+    </div>
+    <div class="controls">
+      <div class="seg" id="modeSeg" role="tablist">
+        <button data-mode="current">现状（问题）</button>
+        <button data-mode="optionA" class="active">方案 A · 结构骨架（推荐）</button>
+        <button data-mode="optionB">方案 B · 胶囊提示 + 骨架</button>
+      </div>
+      <button class="theme-btn" id="themeBtn">🌙 深色</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Phone Preview -->
+    <section class="phone" aria-label="手机交互原型">
+      <div class="statusbar">
+        <span>06:33</span>
+        <span>5A · VPN · 79%</span>
+      </div>
+
+      <div class="under-sheet">
+        <div class="under-head">
+          <div class="under-x">✕</div>
+          <div class="under-title">连接应用</div>
+          <div class="under-pill">已连接 0 项 ›</div>
+        </div>
+        <div class="under-chips">
+          <span class="under-chip active">全部</span>
+          <span class="under-chip">此设备</span>
+          <span class="under-chip">连接器</span>
+        </div>
+      </div>
+
+      <div class="sheet">
+        <div class="handle-wrap"><div class="handle"></div></div>
+
+        <div class="sheet-header">
+          <div class="ftshare-icon" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <path d="M4 11h3v6h10v-6h3v9H4v-9z" fill="#0A7EC2"/>
+              <path d="M8 6h8v9H8V6z" fill="#D9DCE3"/>
+              <path d="M11 6h2v5h-2V6z" fill="#FFFFFF"/>
+            </svg>
+          </div>
+          <div class="sheet-title">FTShare 金融数据</div>
+          <button class="sheet-close" title="关闭">✕</button>
+        </div>
+
+        <div class="sheet-body" id="sheetBody"></div>
+        <div id="sheetFooterWrap"></div>
+      </div>
+
+      <div class="home-bar"></div>
+    </section>
+
+    <!-- Right Inspector -->
+    <aside class="inspector">
+      <div class="card">
+        <h2>
+          交互阶段演示
+          <span class="badge" id="modeBadge">方案 A · 推荐</span>
+        </h2>
+        <p style="font-size: 12.5px; color: var(--fg-muted);" id="modeSummary"></p>
+        <div class="stage-grid" id="stageGrid">
+          <button class="stage-btn active" data-stage="initial">1. 打开加载中<small>GET 面板配置</small></button>
+          <button class="stage-btn" data-stage="loaded">2. 加载完成<small>表单与说明就绪</small></button>
+          <button class="stage-btn" data-stage="submitting">3. 点击连接<small>POST 验证提交中</small></button>
+          <button class="stage-btn" data-stage="polling">4. 等待授权<small>浏览器授权轮询</small></button>
+          <button class="stage-btn" data-stage="ready">5. 已连接<small>可在对话中使用</small></button>
+        </div>
+        <button class="auto-btn" id="autoPlayBtn">▶ 自动演示完整加载生命周期</button>
+      </div>
+
+      <div class="card">
+        <h2>设计要点与对比</h2>
+        <ul class="bullets" id="designPoints"></ul>
+      </div>
+
+      <div class="card">
+        <h2>三端现状差异诊断</h2>
+        <table class="matrix">
+          <thead>
+            <tr>
+              <th>平台</th>
+              <th>初始加载（panel == null）</th>
+              <th>操作提交（panel != null）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Android</strong></td>
+              <td><span class="tag-bad">24dp Loopi Logo 左对齐</span>，下方大片空白</td>
+              <td><span class="tag-bad">正文插入 24dp Loopi</span>，底部按钮仅置灰</td>
+            </tr>
+            <tr>
+              <td><strong>HarmonyOS</strong></td>
+              <td>通用列表骨架（图标+两行×3），隐藏描述且布局错位</td>
+              <td>正文左对齐裸露 22vp 旋转环，按钮仅置灰</td>
+            </tr>
+            <tr>
+              <td><strong>iOS</strong></td>
+              <td>通用列表骨架（4 行），内容到达后明显跳动</td>
+              <td>正文居中系统菊花，整体禁用无按钮内联态</td>
+            </tr>
+            <tr>
+              <td><strong>统一目标</strong></td>
+              <td><span class="tag-ok">保留头部与简介 + 结构匹配面板骨架</span>（含底部 CTA 占位）</td>
+              <td><span class="tag-ok">按钮内联细线圆环 + 顶部流光细线</span>，不挤动正文</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>建议同步梳理：三层加载体系（不再乱用小 Logo）</h2>
+        <div class="tier-list">
+          <div class="tier-item">
+            <div class="tier-demo">
+              <div style="width: 36px; display: flex; flex-direction: column; gap: 5px;">
+                <div class="shimmer" style="height: 7px; border-radius: 4px; width: 100%;"></div>
+                <div class="shimmer" style="height: 7px; border-radius: 4px; width: 68%;"></div>
+              </div>
+            </div>
+            <div class="tier-info">
+              <h3>Tier 1 · 结构化骨架屏</h3>
+              <p>连接器详情、列表、对话历史初次加载。零品牌冲突、无布局跳动。</p>
+            </div>
+          </div>
+
+          <div class="tier-item">
+            <div class="tier-demo">
+              <div class="ring-spinner accent" style="width: 18px; height: 18px;"></div>
+            </div>
+            <div class="tier-info">
+              <h3>Tier 2 · 轻量细线圆环（内联）</h3>
+              <p>按钮提交、分页加载、刷新等局部动作。替代 Android 上模糊局促的 20–24dp 小 Loopi。</p>
+            </div>
+          </div>
+
+          <div class="tier-item">
+            <div class="tier-demo">
+              <div class="loopi-halo">
+                <svg width="26" height="26" viewBox="0 0 100 100">
+                  <path d="M84 68 A38 38 0 1 1 42 14" fill="none" stroke="#394247" stroke-width="11" stroke-linecap="round"/>
+                  <path d="M58 14 A38 38 0 0 1 85 45" fill="none" stroke="#4D8AF0" stroke-width="11" stroke-linecap="round"/>
+                  <ellipse cx="50" cy="54" rx="22" ry="19" fill="#F8F5EE" stroke="#E5E1D8" stroke-width="1.5"/>
+                  <circle cx="42" cy="52" r="2.2" fill="#293438"/>
+                  <circle cx="58" cy="52" r="2.2" fill="#293438"/>
+                </svg>
+              </div>
+            </div>
+            <div class="tier-info">
+              <h3>Tier 3 · 品牌 AI 加载态（仅限 AI 场景）</h3>
+              <p>仅用于 Ada/Loopi 首屏启动、AI 思考/生成等品牌归属场景，尺寸 ≥40dp 搭配柔和光晕。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    const DESC = 'FTShare 金融数据与特色因子查询 MCP。根据用户关于股票、ETF、指数、基金、可转债、期货、港股、美股、资金流、财务、宏观经济或特色因子的需求，匹配并调用对应数据工具';
+
+    const LOOPI_24_SVG = `
+      <svg width="24" height="24" viewBox="0 0 100 100" aria-label="Loopi 24dp">
+        <path d="M84 68 A38 38 0 1 1 42 14" fill="none" stroke="#394247" stroke-width="13" stroke-linecap="round"/>
+        <path d="M58 14 A38 38 0 0 1 85 45" fill="none" stroke="#4C8AF0" stroke-width="13" stroke-linecap="round"/>
+        <ellipse cx="50" cy="54" rx="21" ry="18" fill="#F6F3EC"/>
+        <circle cx="42" cy="52" r="2.2" fill="#293438"/>
+        <circle cx="58" cy="52" r="2.2" fill="#293438"/>
+      </svg>
+    `;
+
+    const CHECK_SVG = `
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>
+      </svg>
+    `;
+
+    let state = { mode: 'optionA', stage: 'initial', autoTimer: null };
+
+    const MODE_META = {
+      current: {
+        badge: '现状 · 问题复现',
+        badgeWarn: true,
+        summary: '还原截图中的 Android 现状：在第三方连接器说明下方直接左对齐放置 24dp Loopi Logo，下方 60% 留白；提交时依然在正文中插入小 Logo。',
+        points: [
+          '品牌冲突：打开第三方连接器「FTShare」，下方却冒出我们的 Loopi 头像。',
+          '尺寸失真：Loopi 是三层细节吉祥物，缩到 24dp 时五官糊成小点、外环偏重，显得像错位图标。',
+          '空间失衡：82% 高度的抽屉里下方大片纯白，数据到达后表单和底部按钮瞬间撑开，跳动明显。',
+          '提交反馈割裂：点击按钮后正文中间突然多出一个小 Logo，把下方表单顶下去。',
+        ],
+      },
+      optionA: {
+        badge: '方案 A · 推荐',
+        badgeWarn: false,
+        summary: 'Calm Intelligence 极简骨架方案：立即可见头部与简介，下方以结构匹配的面板骨架（引导卡 + 表单卡 + 底部按钮占位）平滑过渡；提交态内联进按钮本身。',
+        points: [
+          '信息先出：标题、Logo、简介零延迟呈现，用户边读简介边等待配置返回。',
+          '结构对齐：骨架由「引导卡片 + 输入框卡片 + 底部 CTA 药丸」构成，加载完成后 220ms 淡入，零布局跳动。',
+          '操作内联：点击「连接」后，按钮内部平滑切换为细线圆环 +「正在连接…」，表单轻度降透明，底部顶边加 2px 流光细线。',
+          '授权轮询更灵动：等待浏览器授权时，静态蓝点升级为呼吸脉冲点，明确传达后台仍在监听。',
+        ],
+      },
+      optionB: {
+        badge: '方案 B · 显式提示',
+        badgeWarn: false,
+        summary: '在方案 A 基础上，于简介下方增加一行轻量状态胶囊（「正在获取配置与权限说明…」+ 16px 细线环），更强调慢网下的明确进度告知。',
+        points: [
+          '慢网更安心：若市场接口耗时 >500ms，用户明确知道正在拉取什么（而非误以为页面卡住）。',
+          '克制不喧宾夺主：采用 16px 品牌蓝细线圆环，完全去除小号 Loopi 头像，保持界面冷静克制。',
+          '下方保留精简骨架卡 + 底部 CTA 占位，依然维持 82% 抽屉的完整视觉重心与低跳动。',
+          '提交与轮询阶段与方案 A 保持一致的按钮内联加载与脉冲状态卡。',
+        ],
+      },
+    };
+
+    function render() {
+      const { mode, stage } = state;
+      const body = document.getElementById('sheetBody');
+      const footerWrap = document.getElementById('sheetFooterWrap');
+
+      // Update inspector text
+      const meta = MODE_META[mode];
+      const badgeEl = document.getElementById('modeBadge');
+      badgeEl.textContent = meta.badge;
+      badgeEl.className = 'badge' + (meta.badgeWarn ? ' warn' : '');
+      document.getElementById('modeSummary').textContent = meta.summary;
+      document.getElementById('designPoints').innerHTML = meta.points.map(p => `<li>${p}</li>`).join('');
+
+      // Sync buttons
+      document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+      document.querySelectorAll('#stageGrid button').forEach(b => b.classList.toggle('active', b.dataset.stage === stage));
+
+      // Render sheet body + footer
+      if (stage === 'initial') {
+        if (mode === 'current') {
+          body.innerHTML = `
+            <p class="desc">${DESC}</p>
+            <div class="current-loopi-wrap">${LOOPI_24_SVG}</div>
+            <div class="current-callout">
+              <strong>当前问题：</strong><br/>
+              1. 24dp Loopi 左对齐孤立漂浮，与第三方 FTShare 图标违和<br/>
+              2. 下方 60% 区域空白，加载完后突然整页跳动
+            </div>
+          `;
+          footerWrap.innerHTML = '';
+        } else if (mode === 'optionA') {
+          body.innerHTML = `
+            <p class="desc">${DESC}</p>
+            <div class="skel-card" aria-label="正在加载配置">
+              <div class="shimmer skel-line" style="width: 34%;"></div>
+              <div class="shimmer skel-line" style="width: 92%;"></div>
+              <div class="shimmer skel-line" style="width: 72%;"></div>
+            </div>
+            <div class="skel-card">
+              <div class="shimmer skel-line" style="width: 28%;"></div>
+              <div class="shimmer skel-input"></div>
+              <div class="shimmer skel-line" style="width: 58%; height: 10px;"></div>
+            </div>
+          `;
+          footerWrap.innerHTML = `
+            <div class="sheet-footer">
+              <div class="shimmer skel-cta"></div>
+            </div>
+          `;
+        } else {
+          body.innerHTML = `
+            <p class="desc">${DESC}</p>
+            <div class="loading-pill-card">
+              <div class="ring-spinner accent"></div>
+              <span>正在获取配置与权限说明…</span>
+            </div>
+            <div class="skel-card">
+              <div class="shimmer skel-line" style="width: 30%;"></div>
+              <div class="shimmer skel-input"></div>
+              <div class="shimmer skel-line" style="width: 64%; height: 10px;"></div>
+            </div>
+          `;
+          footerWrap.innerHTML = `
+            <div class="sheet-footer">
+              <div class="shimmer skel-cta"></div>
+            </div>
+          `;
+        }
+        return;
+      }
+
+      if (stage === 'loaded') {
+        body.innerHTML = `
+          <p class="desc">${DESC}</p>
+          <div class="guide-list fade-in">
+            <div class="guide-row">
+              <span class="guide-num">1</span>
+              <span>在 FTShare 控制台创建 API Token，并复制至下方。</span>
+            </div>
+            <div class="guide-row">
+              <span class="guide-num">2</span>
+              <span>保存后凭据将加密存储在 Gateway，不会明文回传。</span>
+            </div>
+          </div>
+          <div class="form-card fade-in">
+            <div>
+              <div class="field-label"><span>API Token</span><span class="field-req">必填</span></div>
+              <div class="field-input">
+                <span class="field-placeholder">粘贴 FTShare 访问令牌</span>
+                <span class="field-paste">粘贴</span>
+              </div>
+              <div class="field-hint">用于调用股票、ETF、资金流与特色因子工具</div>
+            </div>
+          </div>
+        `;
+        footerWrap.innerHTML = `
+          <div class="sheet-footer">
+            <button class="cta-btn" onclick="setStage('submitting')">连接</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (stage === 'submitting') {
+        const inlineBusyCurrent = mode === 'current'
+          ? `<div class="current-loopi-wrap">${LOOPI_24_SVG}</div>`
+          : '';
+        body.innerHTML = `
+          <p class="desc">${DESC}</p>
+          ${inlineBusyCurrent}
+          <div class="guide-list" style="opacity: ${mode === 'current' ? 1 : 0.65}; transition: opacity 0.2s;">
+            <div class="guide-row">
+              <span class="guide-num">1</span>
+              <span>在 FTShare 控制台创建 API Token，并复制至下方。</span>
+            </div>
+            <div class="guide-row">
+              <span class="guide-num">2</span>
+              <span>保存后凭据将加密存储在 Gateway，不会明文回传。</span>
+            </div>
+          </div>
+          <div class="form-card ${mode === 'current' ? '' : 'dimmed'}">
+            <div>
+              <div class="field-label"><span>API Token</span><span class="field-req">必填</span></div>
+              <div class="field-input">
+                <span>••••••••••••••••••••</span>
+              </div>
+              <div class="field-hint">用于调用股票、ETF、资金流与特色因子工具</div>
+            </div>
+          </div>
+        `;
+        footerWrap.innerHTML = `
+          <div class="sheet-footer">
+            ${mode === 'current' ? '' : '<div class="submit-hairline"></div>'}
+            <button class="cta-btn busy" style="${mode === 'current' ? 'opacity: 0.42;' : ''}">
+              ${mode === 'current'
+                ? '连接'
+                : '<span class="ring-spinner on-accent"></span><span>正在验证并连接…</span>'}
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      if (stage === 'polling') {
+        body.innerHTML = `
+          <div class="status-card fade-in">
+            ${mode === 'current'
+              ? '<span style="width:8px;height:8px;border-radius:50%;background:var(--accent);flex-shrink:0;"></span>'
+              : '<span class="pulse-dot"></span>'}
+            <span>正在等待浏览器完成授权，完成后此页面将自动更新…</span>
+          </div>
+          <p class="desc">${DESC}</p>
+        `;
+        footerWrap.innerHTML = `
+          <div class="sheet-footer">
+            <button class="cta-btn" onclick="setStage('ready')">重新打开授权页</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (stage === 'ready') {
+        body.innerHTML = `
+          <div class="status-card success fade-in">
+            ${CHECK_SVG}
+            <span>已连接 · 可直接在对话中使用 FTShare 金融数据</span>
+          </div>
+          <p class="desc">${DESC}</p>
+        `;
+        footerWrap.innerHTML = `
+          <div class="sheet-footer">
+            <button class="cta-btn success-cta" onclick="setStage('initial')">通过对话使用</button>
+          </div>
+        `;
+      }
+    }
+
+    function setStage(stage) {
+      stopAuto();
+      state.stage = stage;
+      render();
+    }
+
+    function stopAuto() {
+      if (state.autoTimer) {
+        clearTimeout(state.autoTimer);
+        state.autoTimer = null;
+      }
+      const btn = document.getElementById('autoPlayBtn');
+      btn.textContent = '▶ 自动演示完整加载生命周期';
+      btn.classList.remove('playing');
+    }
+
+    function startAuto() {
+      if (state.autoTimer) { stopAuto(); return; }
+      const steps = [
+        { stage: 'initial', ms: 1900 },
+        { stage: 'loaded', ms: 1600 },
+        { stage: 'submitting', ms: 1900 },
+        { stage: 'polling', ms: 2000 },
+        { stage: 'ready', ms: 1800 },
+      ];
+      let idx = 0;
+      const btn = document.getElementById('autoPlayBtn');
+      btn.textContent = '■ 停止自动演示';
+      btn.classList.add('playing');
+      function next() {
+        state.stage = steps[idx].stage;
+        render();
+        const wait = steps[idx].ms;
+        idx = (idx + 1) % steps.length;
+        state.autoTimer = setTimeout(next, wait);
+      }
+      next();
+    }
+
+    document.querySelectorAll('#modeSeg button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.mode = btn.dataset.mode;
+        render();
+      });
+    });
+
+    document.querySelectorAll('#stageGrid button').forEach(btn => {
+      btn.addEventListener('click', () => setStage(btn.dataset.stage));
+    });
+
+    document.getElementById('autoPlayBtn').addEventListener('click', startAuto);
+
+    document.getElementById('themeBtn').addEventListener('click', () => {
+      const root = document.documentElement;
+      const dark = root.getAttribute('data-theme') === 'dark';
+      root.setAttribute('data-theme', dark ? 'light' : 'dark');
+      document.getElementById('themeBtn').textContent = dark ? '🌙 深色' : '☀️ 浅色';
+    });
+
+    render();
+  </script>
+</body>
+</html>

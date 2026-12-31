@@ -1092,10 +1092,12 @@ struct CapabilitySettingsPanel<Icon: View>: View {
     @Environment(\.locale) private var locale
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var panel: CapabilityPanelPayload?
     @State private var values: [String: String] = [:]
     @State private var retainedValues: [String: String] = [:]
     @State private var busy = false
+    @State private var activeActionID: String?
     @State private var errorMessage: String?
     @State private var advanced = false
     @State private var detailsOpen = false
@@ -1127,6 +1129,11 @@ struct CapabilitySettingsPanel<Icon: View>: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .background(theme.canvas)
+        .overlay(alignment: .bottom) {
+            if isSubmitting && !hasFooter {
+                MobileSubmittingHairline()
+            }
+        }
     }
 
     private func panelHeaderButton(_ label: LocalizedStringKey, symbol: String, tint: Color, fill: Color,
@@ -1145,23 +1152,8 @@ struct CapabilitySettingsPanel<Icon: View>: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     panelStatus
-                    panelSteps
-                    panelCopyable
-                    panelLinks
-                    if let review = panel?.reviewText {
-                        Text(verbatim: review)
-                            .font(.system(.footnote, design: .monospaced))
-                            .foregroundStyle(theme.foreground)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14)
-                            .background(theme.panel, in: .rect(cornerRadius: theme.corner(16)))
-                            .accessibilityIdentifier("capability-panel-review-text")
-                    }
-                    if panel == nil, errorMessage == nil {
-                        ProgressListSkeleton()
-                    } else if busy {
-                        ProgressView().frame(maxWidth: .infinity)
+                    if isInitialLoading {
+                        MobilePanelSkeleton()
                     }
                     if let errorMessage {
                         Text(verbatim: errorMessage).font(.subheadline).foregroundStyle(theme.danger)
@@ -1172,60 +1164,87 @@ struct CapabilitySettingsPanel<Icon: View>: View {
                             Button(t("刷新状态", "Refresh status")) { Task { await load(action) } }
                         }
                     }
-                    setupOptions
-                    if itemID != "mcp:setup" {
-                        panelDetails
-                    }
-                    if !mainFields.isEmpty {
-                        VStack(spacing: 14) {
-                            ForEach(mainFields) { field in input(field) }
-                        }
-                        .padding(14)
-                        .background(theme.panel, in: .rect(cornerRadius: theme.corner(16)))
-                    }
-                    if itemID == "mcp:setup" {
-                        panelDetails
-                    }
-                    ForEach(mainActions.filter { $0.id != primaryAction?.id && $0.id != cancelPairing?.id }) { action in
-                        actionButton(action, prominent: false)
-                    }
-                    ForEach(panel?.results ?? []) { result in
-                        HStack(spacing: 12) {
-                            CapabilityLogo(reference: result.iconUrl, origin: configuration.baseURL, label: result.name,
-                                           symbol: "checklist", extent: 40)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(verbatim: result.name).font(.subheadline.weight(.semibold))
-                                if let summary = result.summary {
-                                    Text(verbatim: summary).font(.caption).lineLimit(2)
+                    if panel != nil {
+                        VStack(alignment: .leading, spacing: 14) {
+                            panelSteps
+                            panelCopyable
+                            panelLinks
+                            if let review = panel?.reviewText {
+                                Text(verbatim: review)
+                                    .font(.system(.footnote, design: .monospaced))
+                                    .foregroundStyle(theme.foreground)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(14)
+                                    .background(theme.panel, in: .rect(cornerRadius: theme.corner(16)))
+                                    .accessibilityIdentifier("capability-panel-review-text")
+                            }
+                            setupOptions
+                            if itemID != "mcp:setup" {
+                                panelDetails
+                            }
+                            if !mainFields.isEmpty {
+                                VStack(spacing: 14) {
+                                    ForEach(mainFields) { field in input(field) }
                                 }
-                                Text(verbatim: result.source).font(.caption2)
+                                .padding(14)
+                                .background(theme.panel, in: .rect(cornerRadius: theme.corner(16)))
                             }
-                            .foregroundStyle(theme.foreground)
-                            Spacer(minLength: 0)
-                            if let action = result.action {
-                                Button { perform(action) } label: { Text(verbatim: action.label) }
-                                    .buttonStyle(.bordered).accessibilityIdentifier("capability-panel-\(action.id)")
-                            } else {
-                                Text(t("已安装", "Installed")).font(.caption).foregroundStyle(theme.secondary)
-                            }
-                        }
-                        .padding(12).background(theme.panel, in: .rect(cornerRadius: theme.corner(14)))
-                    }
-                    if !extraFields.isEmpty || !extraActions.isEmpty {
-                        DisclosureGroup(isExpanded: $advanced) {
-                            VStack(spacing: 10) {
-                                ForEach(extraFields) { field in input(field) }
-                                ForEach(extraActions) { action in actionButton(action, prominent: false) }
-                            }.padding(.top, 8)
-                        } label: {
-                            Text(verbatim: panel?.advancedLabel ?? t("更多选项", "More options"))
-                        }
-                        .padding(12).background(theme.panel, in: .rect(cornerRadius: theme.corner(14)))
-                        .onChange(of: advanced) {
                             if itemID == "mcp:setup" {
-                                dismissPanelKeyboard()
+                                panelDetails
+                            }
+                            ForEach(mainActions.filter { $0.id != primaryAction?.id && $0.id != cancelPairing?.id }) { action in
+                                actionButton(action, prominent: false)
+                            }
+                            ForEach(panel?.results ?? []) { result in
+                                HStack(spacing: 12) {
+                                    CapabilityLogo(reference: result.iconUrl, origin: configuration.baseURL, label: result.name,
+                                                   symbol: "checklist", extent: 40)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(verbatim: result.name).font(.subheadline.weight(.semibold))
+                                        if let summary = result.summary {
+                                            Text(verbatim: summary).font(.caption).lineLimit(2)
+                                        }
+                                        Text(verbatim: result.source).font(.caption2)
+                                    }
+                                    .foregroundStyle(theme.foreground)
+                                    Spacer(minLength: 0)
+                                    if let action = result.action {
+                                        let actionLoading = isSubmitting && activeActionID == action.id
+                                        Button { perform(action) } label: {
+                                            HStack(spacing: 6) {
+                                                if actionLoading {
+                                                    ProgressView().controlSize(.small)
+                                                }
+                                                Text(verbatim: action.label)
+                                            }
+                                        }
+                                        .buttonStyle(.bordered).accessibilityIdentifier("capability-panel-\(action.id)")
+                                    } else {
+                                        Text(t("已安装", "Installed")).font(.caption).foregroundStyle(theme.secondary)
+                                    }
+                                }
+                                .padding(12).background(theme.panel, in: .rect(cornerRadius: theme.corner(14)))
+                            }
+                            if !extraFields.isEmpty || !extraActions.isEmpty {
+                                DisclosureGroup(isExpanded: $advanced) {
+                                    VStack(spacing: 10) {
+                                        ForEach(extraFields) { field in input(field) }
+                                        ForEach(extraActions) { action in actionButton(action, prominent: false) }
+                                    }.padding(.top, 8)
+                                } label: {
+                                    Text(verbatim: panel?.advancedLabel ?? t("更多选项", "More options"))
+                                }
+                                .padding(12).background(theme.panel, in: .rect(cornerRadius: theme.corner(14)))
+                                .onChange(of: advanced) {
+                                    if itemID == "mcp:setup" {
+                                        dismissPanelKeyboard()
+                                    }
+                                }
                             }
                         }
+                        .opacity(isSubmitting ? 0.58 : 1)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: isSubmitting)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1357,7 +1376,7 @@ struct CapabilitySettingsPanel<Icon: View>: View {
                 .font(.headline).foregroundStyle(prominent ? theme.onAction : theme.action)
                 .frame(maxWidth: .infinity, minHeight: 40)
         }
-        .disabled(savingQr)
+        .disabled(savingQr || busy)
         .accessibilityIdentifier("capability-panel-save-qr")
         if prominent {
             button.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
@@ -1414,7 +1433,7 @@ struct CapabilitySettingsPanel<Icon: View>: View {
         if panel?.message != nil || readyPrompt != nil || panel?.pollAction != nil {
             HStack(spacing: 10) {
                 if panel?.pollAction != nil {
-                    Circle().fill(theme.action).frame(width: 8, height: 8).accessibilityHidden(true)
+                    MobilePulsingDot(color: theme.action)
                 } else if readyPrompt != nil || panel?.tone == "success" {
                     Image(systemName: "checkmark.circle").foregroundStyle(.green).accessibilityHidden(true)
                 }
@@ -1425,7 +1444,7 @@ struct CapabilitySettingsPanel<Icon: View>: View {
             .padding(.horizontal, 14).padding(.vertical, 12)
             .background(theme.panel, in: .rect(cornerRadius: theme.corner(16)))
             .accessibilityIdentifier("capability-panel-status")
-        } else if panel != nil, !summary.isEmpty, category != "agents" {
+        } else if !summary.isEmpty, category != "agents" {
             Text(verbatim: summary).font(.subheadline).foregroundStyle(theme.secondary)
         }
     }
@@ -1547,8 +1566,27 @@ struct CapabilitySettingsPanel<Icon: View>: View {
         }
     }
 
+    private var isInitialLoading: Bool {
+        panel == nil && errorMessage == nil
+    }
+
+    private var isSubmitting: Bool {
+        panel != nil && busy
+    }
+
+    private func isActionSubmitting(_ action: CapabilityPanelPayload.Action, prominent: Bool) -> Bool {
+        guard isSubmitting else { return false }
+        return activeActionID == action.id || (prominent && activeActionID == nil)
+    }
+
+    private var hasFooter: Bool {
+        readyPrompt != nil || primaryAction != nil || verifiedURL != nil || panel?.qrUrl != nil || cancelPairing != nil
+    }
+
     @ViewBuilder private var panelFooter: some View {
-        if readyPrompt != nil || primaryAction != nil || verifiedURL != nil || panel?.qrUrl != nil || cancelPairing != nil {
+        if isInitialLoading {
+            MobilePanelFooterSkeleton()
+        } else if hasFooter {
             VStack(spacing: 4) {
                 if let prompt = readyPrompt {
                     Button {
@@ -1562,6 +1600,7 @@ struct CapabilitySettingsPanel<Icon: View>: View {
                             .frame(maxWidth: .infinity, minHeight: 40)
                     }
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                    .disabled(busy)
                     .accessibilityIdentifier("capability-use-in-chat")
                 } else if let url = verifiedURL {
                     Button { openAuthorization(url) } label: {
@@ -1569,6 +1608,7 @@ struct CapabilitySettingsPanel<Icon: View>: View {
                             .font(.headline).foregroundStyle(theme.onAction).frame(maxWidth: .infinity, minHeight: 40)
                     }
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                    .disabled(busy)
                     .accessibilityIdentifier("capability-panel-open-authorization")
                 } else if let code = panel?.qrUrl {
                     qrSaveAction(code, prominent: true)
@@ -1580,12 +1620,17 @@ struct CapabilitySettingsPanel<Icon: View>: View {
                 }
             }
             .tint(theme.action)
-            .disabled(busy)
             .padding(.horizontal, 20)
             .padding(.top, 10)
             .padding(.bottom, 12)
             .background(theme.canvas)
-            .overlay(alignment: .top) { Divider().accessibilityHidden(true) }
+            .overlay(alignment: .top) {
+                if isSubmitting {
+                    MobileSubmittingHairline()
+                } else {
+                    Divider().accessibilityHidden(true)
+                }
+            }
         }
     }
 
@@ -1640,6 +1685,7 @@ struct CapabilitySettingsPanel<Icon: View>: View {
     }
 
     private func perform(_ action: CapabilityPanelPayload.Action) {
+        guard !busy else { return }
         dismissPanelKeyboard()
         if action.dismiss == true {
             onClose()
@@ -1656,15 +1702,33 @@ struct CapabilitySettingsPanel<Icon: View>: View {
     }
 
     @ViewBuilder private func actionButton(_ action: CapabilityPanelPayload.Action, prominent: Bool) -> some View {
+        let submittingAction = isActionSubmitting(action, prominent: prominent)
+        let labelColor = prominent ? theme.onAction : (action.id == "pair-cancel" ? theme.secondary : theme.action)
         let button = Button { perform(action) } label: {
-            Text(verbatim: action.label)
-                .foregroundStyle(prominent ? theme.onAction : (action.id == "pair-cancel" ? theme.secondary : theme.action))
-                .frame(maxWidth: .infinity, minHeight: 36)
+            HStack(spacing: 8) {
+                if submittingAction {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(labelColor)
+                }
+                Text(verbatim: action.label)
+            }
+            .foregroundStyle(labelColor)
+            .frame(maxWidth: .infinity, minHeight: prominent ? 40 : 36)
         }.accessibilityIdentifier("capability-panel-\(action.id)")
         if prominent {
-            button.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+            button
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .allowsHitTesting(!busy)
+                .opacity(submittingAction ? 0.86 : (busy ? 0.45 : 1))
         } else {
-            button.buttonStyle(.plain).foregroundStyle(theme.action).frame(minHeight: 44)
+            button
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.action)
+                .frame(minHeight: 44)
+                .disabled(busy && !submittingAction)
+                .allowsHitTesting(!busy)
         }
     }
 
@@ -1931,6 +1995,7 @@ struct CapabilitySettingsPanel<Icon: View>: View {
         }
         busy = !polling
         if !polling {
+            activeActionID = action
             errorMessage = nil
         }
         if action?.hasPrefix("authorize") == true || action?.hasPrefix("status:") == true || action?.hasPrefix("status-server:") == true, !polling {
@@ -1944,6 +2009,7 @@ struct CapabilitySettingsPanel<Icon: View>: View {
                 pollingNow = false
             } else {
                 busy = false
+                activeActionID = nil
             }
         }
         do {

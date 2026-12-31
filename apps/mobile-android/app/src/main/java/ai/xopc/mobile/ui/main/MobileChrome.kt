@@ -9,12 +9,14 @@ import android.content.Context
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +47,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +80,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -795,6 +799,112 @@ internal fun XopcListSkeleton(
         }
       }
     }
+  }
+}
+
+/** Structure-matched shimmering skeleton for connector and capability detail sheets. */
+@Composable
+internal fun XopcPanelSkeleton(
+  modifier: Modifier = Modifier,
+) {
+  val loadingLabel = stringResource(R.string.brand_loading)
+  val colors = MaterialTheme.colorScheme
+  val cardBg = colors.surfaceContainerLow
+  val barColor = colors.surfaceContainerHigh
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .xopcShimmer()
+      .semantics { contentDescription = loadingLabel },
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(themedCorners(16))
+        .background(cardBg)
+        .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Box(Modifier.fillMaxWidth(0.36f).height(12.dp).clip(themedCorners(6)).background(barColor))
+      Box(Modifier.fillMaxWidth(0.92f).height(12.dp).clip(themedCorners(6)).background(barColor))
+      Box(Modifier.fillMaxWidth(0.72f).height(12.dp).clip(themedCorners(6)).background(barColor))
+    }
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(themedCorners(16))
+        .background(cardBg)
+        .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Box(Modifier.fillMaxWidth(0.30f).height(12.dp).clip(themedCorners(6)).background(barColor))
+      Box(Modifier.fillMaxWidth().height(42.dp).clip(themedCorners(12)).background(barColor))
+      Box(Modifier.fillMaxWidth(0.58f).height(10.dp).clip(themedCorners(5)).background(barColor))
+    }
+  }
+}
+
+/** Sticky footer CTA pill placeholder paired with [XopcPanelSkeleton] to prevent layout jump. */
+@Composable
+internal fun XopcPanelFooterSkeleton(
+  modifier: Modifier = Modifier,
+) {
+  val colors = MaterialTheme.colorScheme
+  Column(modifier = modifier.fillMaxWidth()) {
+    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 8.dp)
+        .xopcShimmer(),
+    ) {
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(48.dp)
+          .clip(CircleShape)
+          .background(colors.surfaceContainerHigh),
+      )
+    }
+  }
+}
+
+/** Calm breathing status dot for live polling / authorization waiting states. */
+@Composable
+internal fun XopcPulsingDot(
+  color: Color,
+  modifier: Modifier = Modifier,
+) {
+  val motionAllowed = rememberMotionAllowed()
+  val ringProgress = if (motionAllowed) {
+    val transition = rememberInfiniteTransition(label = "xopc-pulsing-dot")
+    val animated by transition.animateFloat(
+      initialValue = 0f,
+      targetValue = 1f,
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+        repeatMode = RepeatMode.Restart,
+      ),
+      label = "xopc-pulsing-ring",
+    )
+    animated
+  } else {
+    0f
+  }
+  Box(modifier = modifier.size(14.dp), contentAlignment = Alignment.Center) {
+    if (motionAllowed) {
+      Canvas(modifier = Modifier.size(14.dp)) {
+        val radius = (size.minDimension * 0.28f) + (size.minDimension * 0.22f * ringProgress)
+        val alpha = (1f - ringProgress) * 0.55f
+        drawCircle(
+          color = color.copy(alpha = alpha),
+          radius = radius,
+          style = Stroke(width = 1.5.dp.toPx()),
+        )
+      }
+    }
+    Box(Modifier.size(8.dp).background(color, CircleShape))
   }
 }
 

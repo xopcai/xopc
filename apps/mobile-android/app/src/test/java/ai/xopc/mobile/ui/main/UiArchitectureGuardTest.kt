@@ -525,4 +525,16 @@ class UiArchitectureGuardTest {
       }
     }
   }
+
+  @Test
+  fun capabilityPanelUsesStructuredSkeletonAndInlineLoadingWithoutBrandLogo() {
+    val capabilities = File(uiMainDir(), "CapabilitiesScreen.kt").readText()
+    assertTrue("CapabilitiesScreen must use XopcPanelSkeleton for initial panel loading", capabilities.contains("XopcPanelSkeleton("))
+    assertTrue("CapabilitiesScreen must use XopcPanelFooterSkeleton to prevent footer jump", capabilities.contains("XopcPanelFooterSkeleton("))
+    assertTrue("CapabilitiesScreen must use XopcPulsingDot for live polling status", capabilities.contains("XopcPulsingDot("))
+    assertTrue(
+      "CapabilitiesScreen must not render Loopi BrandLoadingIndicator inside third-party connector panels",
+      !capabilities.contains("BrandLoadingIndicator("),
+    )
+  }
 }
