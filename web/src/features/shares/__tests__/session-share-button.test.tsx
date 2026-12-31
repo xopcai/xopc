@@ -23,7 +23,13 @@ const apiMocks = vi.hoisted(() => ({
   revokeHostedSessionShare: vi.fn(),
 }));
 
-vi.mock('@/features/shares/shares-api', () => apiMocks);
+vi.mock('@/features/shares/shares-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/shares/shares-api')>();
+  return {
+    ...apiMocks,
+    isHostedShareAuthError: actual.isHostedShareAuthError,
+  };
+});
 vi.mock('@/features/settings/models-hub/oauth-provider-connect', () => ({
   OAuthProviderConnect: ({ onConnected }: { onConnected?: () => void }) => (
     <button type="button" data-testid="mock-oauth-connect" onClick={onConnected}>
@@ -228,5 +234,22 @@ describe('SessionShareButton', () => {
     expect(document.body.textContent).toContain('暂时无法检查 XOPC 托管分享状态');
     expect(document.body.textContent).toContain('Network offline');
     expect(findButtonByText('创建分享')?.disabled).toBe(true);
+  });
+
+  it('shows OAuth reconnect prompt when capabilities check rejects with 401 hosted_share_auth_required', async () => {
+    apiMocks.fetchHostedPublicationCapabilities.mockRejectedValue(
+      Object.assign(new Error('Connect XOPC Hosted Share before publishing'), {
+        status: 401,
+        body: { ok: false, error: { code: 'hosted_share_auth_required' } },
+      }),
+    );
+
+    await act(async () => {
+      root.render(<SessionShareButton conversationId="conv-1" dialogOpen hideTrigger />);
+    });
+    await flushAsync();
+
+    expect(document.body.querySelector('[data-testid="mock-oauth-connect"]')).not.toBeNull();
+    expect(document.body.textContent).not.toContain('暂时无法检查 XOPC 托管分享状态');
   });
 });

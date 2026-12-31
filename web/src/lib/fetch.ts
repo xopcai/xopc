@@ -48,6 +48,38 @@ export function __resetAuthBarrierForTests(): void {
 
 const MAX_CLOUD_WAKE_RETRIES = 10;
 
+/**
+ * 401 error codes emitted by authenticated route handlers for sub-service or
+ * endpoint authorization failures rather than an expired Gateway session.
+ * These must not clear the Gateway browser session or latch `authBarrier`.
+ */
+const NON_GATEWAY_AUTH_401_CODES = new Set([
+  'hosted_share_auth_required',
+  'SHARE_AUTH_REQUIRED',
+  'INVALID_ENDPOINT',
+]);
+
+async function isNonGatewayAuth401(res: Response): Promise<boolean> {
+  const contentType = res.headers.get('content-type') ?? '';
+  if (contentType && !/\bjson\b/i.test(contentType)) return false;
+  const payload = (await res.clone().json().catch(() => null)) as {
+    code?: unknown;
+    error?: unknown;
+  } | null;
+  if (!payload || typeof payload !== 'object') return false;
+  const nestedCode =
+    payload.error && typeof payload.error === 'object' && 'code' in payload.error
+      ? (payload.error as { code?: unknown }).code
+      : undefined;
+  const code =
+    typeof nestedCode === 'string'
+      ? nestedCode
+      : typeof payload.code === 'string'
+        ? payload.code
+        : undefined;
+  return Boolean(code && NON_GATEWAY_AUTH_401_CODES.has(code));
+}
+
 async function sleepWithAbort(ms: number, signal?: AbortSignal | null): Promise<void> {
   if (ms <= 0) return;
   await new Promise<void>((resolve, reject) => {
@@ -108,8 +140,10 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     }
 
     if (res.status === 401) {
-      engageAuthBarrier();
-      useGatewayStore.getState().onUnauthorized();
+      if (!(await isNonGatewayAuth401(res))) {
+        engageAuthBarrier();
+        useGatewayStore.getState().onUnauthorized();
+      }
       return res;
     }
 

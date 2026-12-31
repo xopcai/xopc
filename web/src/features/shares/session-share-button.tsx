@@ -10,6 +10,7 @@ import {
   fetchHostedPublicationCapabilities,
   fetchHostedShareAuthStatus,
   fetchSessionSharePreview,
+  isHostedShareAuthError,
   refreshHostedSessionShare,
   renewHostedPublication,
   revokeHostedSessionShare,
@@ -66,6 +67,7 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
     ])
       .then(async ([value, connected]) => {
         if (cancelled) return;
+        let nextConnected = connected;
         let nextPublishingState: 'idle' | 'allowed' | 'disabled' | 'error' = 'idle';
         let nextPublishingError: string | null = null;
         let hostedShares: SessionShareListItem[] = [];
@@ -73,21 +75,27 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
           const [capabilitiesResult, remoteShares] = await Promise.all([
             fetchHostedPublicationCapabilities()
               .then((capabilities) => ({ ok: true as const, capabilities }))
-              .catch((err) => ({ ok: false as const, message: err instanceof Error ? err.message : String(err) })),
+              .catch((err) => ({ ok: false as const, err })),
             fetchHostedSessionShares(conversationId).catch(() => []),
           ]);
           if (cancelled) return;
           hostedShares = remoteShares;
           if (capabilitiesResult.ok) {
             nextPublishingState = capabilitiesResult.capabilities.publishing.allowed ? 'allowed' : 'disabled';
+          } else if (isHostedShareAuthError(capabilitiesResult.err)) {
+            nextConnected = false;
+            nextPublishingState = 'idle';
           } else {
             nextPublishingState = 'error';
-            nextPublishingError = capabilitiesResult.message;
+            nextPublishingError =
+              capabilitiesResult.err instanceof Error
+                ? capabilitiesResult.err.message
+                : String(capabilitiesResult.err);
           }
         }
         const active = hostedShares.find((share) => !share.revoked && !share.expired);
         setPreview(value);
-        setHostedConnected(connected);
+        setHostedConnected(nextConnected);
         setHostedPublishingState(nextPublishingState);
         setHostedPublishingError(nextPublishingError);
         if (active) setResult(active);
@@ -281,6 +289,12 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
                         })
                         .catch((err) => {
                           if (capabilitiesRequestRef.current !== requestId) return;
+                          if (isHostedShareAuthError(err)) {
+                            setHostedConnected(false);
+                            setHostedPublishingState('idle');
+                            setHostedPublishingError(null);
+                            return;
+                          }
                           setHostedPublishingState('error');
                           setHostedPublishingError(err instanceof Error ? err.message : String(err));
                         });

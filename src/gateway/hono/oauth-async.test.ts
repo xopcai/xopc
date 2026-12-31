@@ -236,4 +236,32 @@ describe('Cloud capability setup through web and desktop OAuth', () => {
     }
     expect(config.voice?.realtime).toMatchObject({ enabled: true, omni: { provider: 'xopc-cloud', model: 'realtime', voice: 'voice-a' } });
   });
+
+  it('reports staticBearerConfigured on GET /xopc-share for self-hosted bearer token mode', async () => {
+    const defaultService = {
+      currentConfig: { gateway: { share: { hosted: { authMode: 'oauth' } } } },
+    } as unknown as GatewayService;
+    const defaultRes = await createOAuthHandler(defaultService).request('/xopc-share');
+    expect(defaultRes.status).toBe(200);
+    expect(await defaultRes.json()).toMatchObject({
+      ok: true,
+      payload: { staticBearerConfigured: false },
+    });
+
+    const bearerService = {
+      currentConfig: {
+        gateway: {
+          share: {
+            hosted: { authMode: 'bearer_token', bearerToken: 'static-secret' },
+          },
+        },
+      },
+    } as unknown as GatewayService;
+    const bearerRes = await createOAuthHandler(bearerService).request('/xopc-share');
+    expect(bearerRes.status).toBe(200);
+    expect(await bearerRes.json()).toMatchObject({
+      ok: true,
+      payload: { staticBearerConfigured: true },
+    });
+  });
 });

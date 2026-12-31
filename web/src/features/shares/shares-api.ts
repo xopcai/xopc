@@ -145,6 +145,25 @@ export async function fetchHostedPublicationCapabilities(): Promise<HostedPublic
   )).payload;
 }
 
+export function isHostedShareAuthError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const status = 'status' in error ? (error as { status?: unknown }).status : undefined;
+  if (status !== 401) return false;
+  const body = 'body' in error ? (error as { body?: unknown }).body : undefined;
+  if (!body || typeof body !== 'object') return false;
+  const nestedCode =
+    'error' in body && body.error && typeof body.error === 'object' && 'code' in body.error
+      ? (body.error as { code?: unknown }).code
+      : undefined;
+  const code =
+    typeof nestedCode === 'string'
+      ? nestedCode
+      : 'code' in body && typeof (body as { code?: unknown }).code === 'string'
+        ? (body as { code?: string }).code
+        : undefined;
+  return code === 'hosted_share_auth_required' || code === 'SHARE_AUTH_REQUIRED';
+}
+
 export async function fetchHostedPublications(): Promise<{
   connected: boolean;
   publishingAllowed: boolean;
@@ -153,15 +172,22 @@ export async function fetchHostedPublications(): Promise<{
   if (!(await fetchHostedShareAuthStatus())) {
     return { connected: false, publishingAllowed: false, publications: [] };
   }
-  const [response, capabilities] = await Promise.all([
-    fetchJson<{ ok: true; payload: { publications: HostedPublicationItem[] } }>(apiUrl('/api/hosted-publications')),
-    fetchHostedPublicationCapabilities(),
-  ]);
-  return {
-    connected: true,
-    publishingAllowed: capabilities.publishing.allowed,
-    publications: response.payload.publications,
-  };
+  try {
+    const [response, capabilities] = await Promise.all([
+      fetchJson<{ ok: true; payload: { publications: HostedPublicationItem[] } }>(apiUrl('/api/hosted-publications')),
+      fetchHostedPublicationCapabilities(),
+    ]);
+    return {
+      connected: true,
+      publishingAllowed: capabilities.publishing.allowed,
+      publications: response.payload.publications,
+    };
+  } catch (error) {
+    if (isHostedShareAuthError(error)) {
+      return { connected: false, publishingAllowed: false, publications: [] };
+    }
+    throw error;
+  }
 }
 
 export async function revokeHostedPublication(id: string): Promise<void> {
@@ -403,10 +429,14 @@ export async function fetchHostedSessionShares(conversationId: string): Promise<
 }
 
 export async function fetchHostedShareAuthStatus(): Promise<boolean> {
-  const response = await fetchJson<{ ok: true; payload: { authStatus: string } }>(
+  const response = await fetchJson<{
+    ok: true;
+    payload: { authStatus: string; staticBearerConfigured?: boolean };
+  }>(
     apiUrl('/api/auth/oauth/xopc-share'),
   );
   if (response.payload.authStatus === 'connected') return true;
+  if (response.payload.staticBearerConfigured === false) return false;
   // Self-hosted xopc-share with static bearer_token does not use XOPC Cloud OAuth.
   try {
     await fetchHostedPublicationCapabilities();

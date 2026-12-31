@@ -1,6 +1,7 @@
 import { DesktopGatewayConnection } from '@/features/settings/desktop-gateway-connection';
-import { ChevronDown, ExternalLink, LoaderCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useDesktopGatewayConnection } from '@/features/gateway/use-desktop-gateway-connection';
+import { ChevronDown, ExternalLink, LoaderCircle, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { APP_CHROME_DRAG_CLASS, APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { BrandLogo } from '@/components/shell/brand-logo';
@@ -14,6 +15,126 @@ import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { docsGuidePageUrl } from '@/navigation';
 import { initGatewayFromWindow, useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
+
+function DesktopGatewayConnectLanding({
+  appearanceLabel,
+  gatewayIdentityError,
+  language,
+  tokenExpired,
+}: {
+  appearanceLabel: string;
+  gatewayIdentityError: string | null;
+  language: 'en' | 'zh';
+  tokenExpired: boolean;
+}) {
+  const zh = language === 'zh';
+  const { data: connection } = useDesktopGatewayConnection();
+  const activeOrigin = connection?.origin;
+  const hasHealthyConnection = Boolean(activeOrigin && !connection?.error);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [reconnectFailed, setReconnectFailed] = useState(false);
+  const reconnectingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const autoAttemptedOriginRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setReconnectFailed(false);
+  }, [activeOrigin]);
+
+  const reconnect = useCallback(async () => {
+    if (reconnectingRef.current) return;
+    reconnectingRef.current = true;
+    setReconnecting(true);
+    setReconnectFailed(false);
+    try {
+      await initGatewayFromWindow();
+      const restored =
+        typeof useGatewayStore.getState === 'function'
+          ? Boolean(useGatewayStore.getState().conversationId)
+          : false;
+      if (!restored && mountedRef.current) {
+        setReconnectFailed(true);
+      }
+    } finally {
+      reconnectingRef.current = false;
+      if (mountedRef.current) {
+        setReconnecting(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!tokenExpired || !hasHealthyConnection || gatewayIdentityError || !activeOrigin) return;
+    if (autoAttemptedOriginRef.current === activeOrigin) return;
+    autoAttemptedOriginRef.current = activeOrigin;
+    void reconnect();
+  }, [tokenExpired, hasHealthyConnection, gatewayIdentityError, activeOrigin, reconnect]);
+
+  return (
+    <div className="relative flex min-h-full flex-1 flex-col bg-surface-base">
+      <div className={`flex h-14 shrink-0 items-center justify-end px-3 sm:px-4 ${APP_CHROME_DRAG_CLASS}`}>
+        <div className={APP_CHROME_NO_DRAG_CLASS} role="group" aria-label={appearanceLabel}>
+          <PreferenceSelectFields variant="toolbar" sections={['language', 'theme']} />
+        </div>
+      </div>
+      <main id="app-main-content" className="flex flex-1 flex-col justify-center p-6">
+        <div className="mx-auto w-full max-w-2xl space-y-4">
+          {gatewayIdentityError ? (
+            <div
+              className="rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-fg"
+              role="alert"
+            >
+              {gatewayIdentityError}
+            </div>
+          ) : null}
+          {hasHealthyConnection ? (
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-edge bg-surface-panel px-4 py-4 sm:px-5"
+              role={reconnectFailed ? 'alert' : 'status'}
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-fg">
+                  {zh ? '客户端会话已断开' : 'Client session disconnected'}
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-fg-muted">
+                  {reconnectFailed
+                    ? (zh
+                      ? '未能自动恢复当前连接的会话。你可以重试连接，或在下方更改 Gateway 连接。'
+                      : 'Could not restore the session for this connection. Retry below or change the Gateway connection.')
+                    : (zh
+                      ? '当前 Gateway 连接可用，重新建立会话后即可回到应用。'
+                      : 'The Gateway connection is available. Reconnect to return to the app.')}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={reconnecting}
+                onClick={() => void reconnect()}
+                className="shrink-0 gap-1.5"
+              >
+                {reconnecting
+                  ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden />
+                  : <RefreshCw className="size-3.5" aria-hidden />}
+                {reconnecting
+                  ? (zh ? '正在恢复…' : 'Reconnecting…')
+                  : (zh ? '重新连接并返回' : 'Reconnect and return')}
+              </Button>
+            </div>
+          ) : null}
+          <DesktopGatewayConnection />
+        </div>
+      </main>
+    </div>
+  );
+}
 
 /** Shown when no gateway token is stored: full-page connect flow (first visit or after 401). */
 export function GatewayConnectLanding() {
@@ -39,7 +160,16 @@ export function GatewayConnectLanding() {
     }
     return <CloudAuthLanding />;
   }
-  if (typeof window !== 'undefined' && window.electronAPI?.gateway?.connection) return <div className="flex min-h-full flex-col justify-center p-6"><div className="mx-auto w-full max-w-2xl"><DesktopGatewayConnection /></div></div>;
+  if (typeof window !== 'undefined' && window.electronAPI?.gateway?.connection) {
+    return (
+      <DesktopGatewayConnectLanding
+        appearanceLabel={appearanceLabel}
+        gatewayIdentityError={gatewayIdentityError}
+        language={language}
+        tokenExpired={tokenExpired}
+      />
+    );
+  }
 
   return (
     <div className="relative flex min-h-full flex-1 flex-col bg-surface-base">

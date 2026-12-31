@@ -12,6 +12,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 import {
   fetchHostedPublicationCapabilities,
   fetchHostedShareAuthStatus,
+  isHostedShareAuthError,
   renewHostedPublication,
   revokeHostedPublication,
 } from '@/features/shares/shares-api';
@@ -39,12 +40,13 @@ export function NoteShareDialog({ open, onOpenChange, note }: {
   const zh = language === 'zh';
   const t = zh ? COPY_ZH : COPY_EN;
   const hostedAuth = useSWR(open ? 'hosted-share-auth-status' : null, fetchHostedShareAuthStatus);
-  const hostedConnected = hostedAuth.data === true;
   const hostedCapabilities = useSWR(
-    open && hostedConnected ? 'hosted-publication-capabilities' : null,
+    open && hostedAuth.data === true ? 'hosted-publication-capabilities' : null,
     fetchHostedPublicationCapabilities,
   );
-  const hostedPublishingAllowed = hostedCapabilities.data?.publishing.allowed === true;
+  const hostedAuthRejected = isHostedShareAuthError(hostedCapabilities.error);
+  const hostedConnected = hostedAuth.data === true && !hostedAuthRejected;
+  const hostedPublishingAllowed = hostedConnected && hostedCapabilities.data?.publishing.allowed === true;
   const hosted = useSWR(
     open && hostedConnected ? ['hosted-note-publications', note.id] : null,
     () => listHostedNotePublications(note.id),
@@ -187,13 +189,16 @@ export function NoteShareDialog({ open, onOpenChange, note }: {
             ) : null}
 
             <section className="mt-5 grid gap-4 sm:grid-cols-2">
-              {hostedAuth.data === false ? (
+              {hostedAuth.data === false || hostedAuthRejected ? (
                 <div className="sm:col-span-2">
                   <OAuthProviderConnect
                     providerId="xopc-share"
                     displayName="XOPC Hosted Share"
                     connected={false}
-                    onConnected={() => void hostedAuth.mutate(true, { revalidate: false })}
+                    onConnected={() => {
+                      void hostedAuth.mutate(true, { revalidate: false });
+                      void hostedCapabilities.mutate();
+                    }}
                   />
                 </div>
               ) : null}

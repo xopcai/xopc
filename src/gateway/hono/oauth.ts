@@ -164,6 +164,10 @@ export function createOAuthHandler(service: GatewayService) {
     }
     const authState = await getProviderAuthState(provider);
     const configured = await isProviderConfigured(provider);
+    const hostedShare = provider === 'xopc-share' ? service.currentConfig?.gateway?.share?.hosted : undefined;
+    const staticBearerConfigured = provider === 'xopc-share'
+      ? !isCloudCellMode() && hostedShare?.authMode === 'bearer_token' && Boolean(hostedShare.bearerToken?.trim())
+      : undefined;
 
     return c.json({ 
       ok: true, 
@@ -172,6 +176,7 @@ export function createOAuthHandler(service: GatewayService) {
         authMode: authState.authMode,
         authStatus: authState.authStatus,
         expiresAt: authState.expiresAt,
+        ...(staticBearerConfigured !== undefined ? { staticBearerConfigured } : {}),
       } 
     });
   });

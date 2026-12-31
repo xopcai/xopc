@@ -99,4 +99,49 @@ describe('apiFetch authBarrier', () => {
     const headers = fetchMock.mock.calls[0]?.[1]?.headers as Headers;
     expect(headers.get('Content-Type')).toBeNull();
   });
+
+  it.each([
+    ['hosted_share_auth_required', { ok: false, error: { code: 'hosted_share_auth_required', message: 'Connect XOPC Hosted Share before publishing' } }],
+    ['SHARE_AUTH_REQUIRED', { error: 'Connect XOPC Hosted Share before publishing', code: 'SHARE_AUTH_REQUIRED' }],
+    ['INVALID_ENDPOINT', { ok: false, error: { code: 'INVALID_ENDPOINT', message: 'Endpoint connection is not active' } }],
+  ])('does not clear gateway session or engage authBarrier on non-gateway 401 (%s)', async (_label, body) => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(makeResponse(401, body))
+      .mockResolvedValueOnce(makeResponse(200, { ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    const onUnauthSpy = vi.spyOn(useGatewayStore.getState(), 'onUnauthorized');
+
+    const first = await apiFetch('/api/hosted-publications/capabilities');
+    expect(first.status).toBe(401);
+    // Caller can still read the response body after apiFetch inspects a clone.
+    expect(await first.json()).toEqual(body);
+    expect(onUnauthSpy).not.toHaveBeenCalled();
+    expect(useGatewayStore.getState().conversationId).toBe('good-token');
+
+    // Subsequent requests must not be blocked by authBarrier.
+    const second = await apiFetch('/api/shares');
+    expect(second.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    onUnauthSpy.mockRestore();
+  });
+
+  it('treats non-JSON 401 responses as gateway auth failures', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response('<html>Unauthorized</html>', {
+        status: 401,
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const onUnauthSpy = vi.spyOn(useGatewayStore.getState(), 'onUnauthorized');
+
+    const res = await apiFetch('/api/anything');
+    expect(res.status).toBe(401);
+    expect(onUnauthSpy).toHaveBeenCalledTimes(1);
+    expect(useGatewayStore.getState().conversationId).toBeUndefined();
+
+    onUnauthSpy.mockRestore();
+  });
 });
