@@ -43,7 +43,7 @@ it('commits the target section and skeleton while its module is still loading', 
     expect(container.textContent).toContain('Skills content');
 
     await act(async () => { await router.navigate('/capabilities/connectors'); });
-    expect(container.querySelector('header h1')?.textContent).toBe('Connections');
+    expect(container.querySelector('header h1')?.textContent).toBe('Connectors');
     expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
     expect(container.textContent).not.toContain('Skills content');
     expect(container.textContent).not.toContain('Connections content');

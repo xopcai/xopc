@@ -5,7 +5,7 @@
     "agent": "Agent",
     "agent-browser": "Browser",
     "agent-defaults": "Default settings",
-    "connectors": "Connections",
+    "connectors": "Connectors",
     "channels": "Channels",
     "devices": "Devices",
     "gateway": "Gateway",
@@ -1185,7 +1185,7 @@
     "setupReloadRequired": "Configuration was saved, but the Gateway could not finish reloading it. Restart the Gateway to apply it; do not save again."
   },
   "connectorsSettings": {
-    "title": "Connections",
+    "title": "Connectors",
     "subtitle": "Manage current connections or discover new sources and actions for your agents.",
     "understandingSetupTitle": "Connect a source for user understanding",
     "understandingSetupHint": "These sources have a read-only learning plan. Connect one, then choose its ongoing access policy. You can review or revoke the source at any time.",

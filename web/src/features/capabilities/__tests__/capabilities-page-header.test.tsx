@@ -45,7 +45,7 @@ describe('CapabilitiesPage header', () => {
   it.each([
     ['skills', 'Skills'],
     ['agents', 'Agents'],
-    ['connectors', 'Connections'],
+    ['connectors', 'Connectors'],
     ['channels', 'Channels'],
   ])('shows the %s section title in the app header', async (section, title) => {
     await act(async () => root.render(

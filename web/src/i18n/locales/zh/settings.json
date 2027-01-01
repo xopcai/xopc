@@ -5,7 +5,7 @@
     "agent": "智能体",
     "agent-browser": "浏览器",
     "agent-defaults": "默认设置",
-    "connectors": "连接",
+    "connectors": "连接器",
     "channels": "消息通道",
     "devices": "设备",
     "gateway": "网关服务",
@@ -1185,7 +1185,7 @@
     "setupReloadRequired": "配置已保存，但网关未完成热加载。请重启网关使配置生效，不需要重复保存。"
   },
   "connectorsSettings": {
-    "title": "连接",
+    "title": "连接器",
     "subtitle": "管理现有连接，或发现能为智能体提供上下文和操作能力的新服务。",
     "understandingSetupTitle": "连接一个用于理解你的来源",
     "understandingSetupHint": "这里只展示具备只读学习方案的来源。连接后可选择持续访问策略；来源可以随时审阅或撤销。",
