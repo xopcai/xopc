@@ -539,7 +539,6 @@ export struct XopcAutomationsTabView {
       .backgroundColor(this.colors.panel)
       .borderRadius(this.colors.corner(20))
       .clipShape(this.colors.cornerClip(20))
-      .shadow({ radius: 10, color: this.colors.cardShadow, offsetY: 2 })
       .clickEffect(xopcClickEffect())
       .onClick((): void => { this.openThread(item, false); }, SEGMENTED_PAGE_TAP_SLOP_VP)
   }

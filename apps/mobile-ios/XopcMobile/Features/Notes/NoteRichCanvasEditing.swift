@@ -5,7 +5,11 @@ extension NoteRichCanvasView {
     // MARK: - Document State & Mutations
 
     func hydrate(from source: String, resetHistory: Bool) {
-        let hadBlockFocus: Bool = if case .block = focusedField { true } else { false }
+        let hadBlockFocus = if case .block = focusedField {
+            true
+        } else {
+            false
+        }
         lastSerialized = source
         blocks = NoteMarkdownCodec.parseNoteDocument(source)
         if activeBlockIndex >= blocks.count {

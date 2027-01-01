@@ -1,5 +1,13 @@
 import SwiftUI
 
+enum AssistantOverviewTimeFormatting {
+    static func shortTimestamp(_ milliseconds: Int64?) -> String? {
+        guard let milliseconds, milliseconds > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: TimeInterval(milliseconds) / 1000)
+        return date.formatted(.dateTime.month().day().hour().minute())
+    }
+}
+
 struct AssistantOverviewFollowingView: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.locale) private var locale

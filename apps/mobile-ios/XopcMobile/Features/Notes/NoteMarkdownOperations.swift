@@ -206,7 +206,7 @@ extension NoteMarkdownCodec {
 
     private static func extractScopedOperationPayload(from operations: [NotePatchOperation]) -> String? {
         guard !operations.isEmpty else { return nil }
-        let scopedTypes: Set<String> = ["appendSection", "prependSection", "insertAt", "replaceSection"]
+        let scopedTypes: Set = ["appendSection", "prependSection", "insertAt", "replaceSection"]
         guard operations.allSatisfy({ scopedTypes.contains($0.type) }) else { return nil }
         let fragments: [String] = operations.compactMap { operation in
             switch operation.type {

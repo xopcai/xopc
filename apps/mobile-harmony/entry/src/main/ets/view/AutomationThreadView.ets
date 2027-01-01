@@ -867,8 +867,7 @@ export struct XopcAutomationThreadView {
               .fontSize(12.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.colors.danger)
-              .backgroundColor(Color.Transparent)
-              .border({ width: 1, color: this.colors.danger })
+              .backgroundColor(this.colors.dangerSoft)
               .borderRadius(17)
               .onClick((): void => { this.openControlSheet(run.id); })
             Button($r('app.string.rerun'))
@@ -1459,7 +1458,6 @@ export struct XopcAutomationThreadView {
                   .padding(0)
                   .margin({ bottom: this.readOnly ? 48 : (this.conversationId ? ROOT_DOCK_CONTROL_HEIGHT_VP + 24 : 20) })
                   .backgroundColor(this.colors.panel)
-                  .shadow({ radius: 8, color: this.colors.cardShadow, offsetY: 2 })
                   .clickEffect(xopcClickEffect())
                   .accessibilityText($r('app.string.chat_jump_bottom'))
                   .onClick((): void => {
@@ -1514,8 +1512,6 @@ export struct XopcAutomationThreadView {
                   .margin({ left: 14, right: 14, top: 6, bottom: 12 })
                   .borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER))
                   .backgroundColor(this.colors.panel)
-                  .border({ width: 0.5, color: this.colors.border })
-                  .shadow({ radius: 10, color: this.colors.cardShadow, offsetY: 2 })
                   .alignItems(VerticalAlign.Center)
               }
             }.layoutWeight(1).width('100%')

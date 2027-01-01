@@ -34,7 +34,7 @@ describe('chat message interactions', () => {
   it('rejects taps on preview text and bubbles before the parallel sidebar pan starts', () => {
     expect(CHAT_MESSAGE_TAP_SLOP_VP).toBeLessThan(CHAT_SIDEBAR_PAN_DISTANCE_VP);
     expect(chat).toContain('direction: PanDirection.Right, distance: CHAT_SIDEBAR_PAN_DISTANCE_VP');
-    expect(markdown).toContain('.onClick((): void => { this.onPreviewTap(); }, Number.isFinite(this.lineLimit) ? CHAT_MESSAGE_TAP_SLOP_VP : -1)');
+    expect(markdown).toMatch(/\.onClick\(\(\): void => \{\s*if \(Date\.now\(\) - this\.lastSpanHandledAt < 120\) return;\s*this\.onPreviewTap\(\);\s*\}, Number\.isFinite\(this\.lineLimit\) \? CHAT_MESSAGE_TAP_SLOP_VP : -1\)/);
   });
 
   it('keeps the inline expand controls for long code blocks and tables', () => {

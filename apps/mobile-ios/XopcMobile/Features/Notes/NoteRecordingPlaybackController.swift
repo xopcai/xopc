@@ -151,15 +151,15 @@ final class NoteRecordingPlaybackController {
                     recording: recording,
                     generation: generation
                 )
-                guard !Task.isCancelled, self.loadGeneration == generation else { return }
+                guard !Task.isCancelled, loadGeneration == generation else { return }
                 let (nextPlayer, effectiveDuration) = try preparePlayer(from: fileURL, recording: recording)
-                guard !Task.isCancelled, self.loadGeneration == generation else { return }
+                guard !Task.isCancelled, loadGeneration == generation else { return }
                 player = nextPlayer
                 duration = effectiveDuration
                 start(nextPlayer)
             } catch is CancellationError {
             } catch {
-                guard self.loadGeneration == generation else { return }
+                guard loadGeneration == generation else { return }
                 errorMessage = error.localizedDescription
             }
         }
