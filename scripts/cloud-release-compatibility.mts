@@ -15,7 +15,7 @@ const candidateWeb = await realpath(requiredEnv('XOPC_CANDIDATE_WEB_ROOT'));
 const candidateCommit = process.env.XOPC_BUILD_COMMIT;
 const previousImage = process.env.XOPC_PREVIOUS_CELL_IMAGE;
 const previousWeb = process.env.XOPC_PREVIOUS_WEB_ROOT;
-assert.equal(Boolean(previousImage), Boolean(previousWeb), 'Provide both previous release artifacts');
+assert(!previousImage || Boolean(previousWeb), 'Provide XOPC_PREVIOUS_WEB_ROOT alongside XOPC_PREVIOUS_CELL_IMAGE');
 assert(process.getuid && process.getgid, 'Cloud release fixtures require a Unix runner');
 const fixtureUser = `${process.getuid()}:${process.getgid()}`;
 
@@ -24,7 +24,9 @@ const cases = previousImage && previousWeb
       { label: 'previous Web → candidate Cell', image: candidateImage, web: await realpath(previousWeb) },
       { label: 'candidate Web → previous Cell', image: previousImage, web: candidateWeb },
     ]
-  : [{ label: 'candidate pair', image: candidateImage, web: candidateWeb }];
+  : previousWeb
+    ? [{ label: 'previous Web → candidate Cell', image: candidateImage, web: await realpath(previousWeb) }]
+    : [{ label: 'candidate pair', image: candidateImage, web: candidateWeb }];
 
 function docker(...args: string[]): string {
   return execFileSync('docker', args, { encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'inherit'] }).trim();

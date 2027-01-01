@@ -5,11 +5,17 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { requiredEnv } from './cloud-ada-browser-smoke.mts';
 
 const image = 'ghcr.io/xopcai/xopc-cloud-cell';
-const digest = requiredEnv('XOPC_CLOUD_CELL_DIGEST');
+const mode = process.argv[2];
+const bootstrap = process.argv.includes('--bootstrap');
+assert(mode === 'preflight' || mode === 'upgrade', 'Expected preflight or upgrade');
+assert(!(mode === 'upgrade' && bootstrap), '--bootstrap is only valid for preflight');
+const digest = bootstrap ? (process.env.XOPC_CLOUD_CELL_DIGEST?.trim() || null) : requiredEnv('XOPC_CLOUD_CELL_DIGEST');
 const workspaceId = process.env.XOPC_ADA_SMOKE_WORKSPACE_ID?.trim();
 const endpoint = process.env.XOPC_ADA_SMOKE_ENDPOINT_ID?.trim();
 const sshConfig = requiredEnv('XOPC_RELEASE_SSH_CONFIG');
-assert(/^sha256:[0-9a-f]{64}$/.test(digest), 'Invalid Cell image digest');
+if (digest !== null) {
+  assert(/^sha256:[0-9a-f]{64}$/.test(digest), 'Invalid Cell image digest');
+}
 assert((!workspaceId && !endpoint) || (workspaceId && endpoint && /^cw_[a-zA-Z0-9_-]+:cell$/.test(endpoint)
   && endpoint === `cw_${workspaceId}:cell`), 'Invalid Ada canary endpoint');
 
@@ -41,15 +47,21 @@ function inspectCanary(cell: string): Sandbox {
   return sandbox;
 }
 
-const mode = process.argv[2];
-assert(mode === 'preflight' || mode === 'upgrade', 'Expected preflight or upgrade');
 const stats = admin<{ imageRollout: RolloutInfo | null; rolloutPaused: { paused: boolean } }>('stats');
 assert.equal(stats.imageRollout?.configuredImage, `${image}:latest`, 'Cloud Edge must track the coordinated Cell image');
 assert.equal(stats.rolloutPaused.paused, false, 'Cloud Cell rollout is paused');
 if (mode === 'preflight') {
   if (endpoint) inspectCanary(endpoint);
   const { imageRollout } = admin<{ imageRollout: RolloutInfo | null }>('refresh');
-  assert.equal(imageRollout?.resolvedDigest, digest, 'Cloud Edge and the registry disagree on the current image');
+  if (bootstrap) {
+    assert.equal(
+      imageRollout?.resolvedDigest ?? null,
+      null,
+      'Bootstrap preflight expected Cloud Edge to agree that :latest is absent',
+    );
+  } else {
+    assert.equal(imageRollout?.resolvedDigest, digest, 'Cloud Edge and the registry disagree on the current image');
+  }
 } else {
   let observedDigest: string | null | undefined;
   for (let attempt = 0; attempt < 8; attempt++) {
