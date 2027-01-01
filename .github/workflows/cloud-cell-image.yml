@@ -219,12 +219,18 @@ jobs:
       - name: Capture the current production pair
         shell: bash
         run: |
-          previous_digest=$(docker buildx imagetools inspect "$CELL_IMAGE:latest" --format '{{.Manifest.Digest}}' 2>/dev/null || true)
-          if [[ -n "$previous_digest" ]]; then
+          inspect_err="$RUNNER_TEMP/xopc-latest-inspect.err"
+          previous_digest=
+          if previous_digest=$(docker buildx imagetools inspect "$CELL_IMAGE:latest" --format '{{.Manifest.Digest}}' 2>"$inspect_err"); then
+            [[ "$previous_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
             XOPC_CLOUD_CELL_DIGEST="$previous_digest" pnpm exec tsx scripts/cloud-release-cell.mts preflight
-          else
+          elif grep -qiE 'not found|manifest unknown' "$inspect_err"; then
+            previous_digest=
             echo "No existing $CELL_IMAGE:latest tag found; running bootstrap preflight."
             pnpm exec tsx scripts/cloud-release-cell.mts preflight --bootstrap
+          else
+            cat "$inspect_err" >&2
+            exit 1
           fi
           previous_web="$RUNNER_TEMP/xopc-previous-web"
           mkdir "$previous_web"
@@ -279,8 +285,19 @@ jobs:
         run: |
           git fetch --no-tags origin refs/heads/main
           git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || { echo 'The release commit is no longer on main.'; exit 1; }
-          current_digest=$(docker buildx imagetools inspect "$CELL_IMAGE:latest" --format '{{.Manifest.Digest}}' 2>/dev/null || true)
-          test "$current_digest" = "$PREVIOUS_DIGEST" || { echo 'The production Cell image changed during preflight.'; exit 1; }
+          if [[ -n "$PREVIOUS_DIGEST" ]]; then
+            current_digest=$(docker buildx imagetools inspect "$CELL_IMAGE:latest" --format '{{.Manifest.Digest}}')
+            test "$current_digest" = "$PREVIOUS_DIGEST" || { echo 'The production Cell image changed during preflight.'; exit 1; }
+          else
+            promote_err="$RUNNER_TEMP/xopc-latest-promote-check.err"
+            if current_digest=$(docker buildx imagetools inspect "$CELL_IMAGE:latest" --format '{{.Manifest.Digest}}' 2>"$promote_err"); then
+              echo "The production Cell image ($current_digest) appeared during bootstrap preflight." >&2
+              exit 1
+            elif ! grep -qiE 'not found|manifest unknown' "$promote_err"; then
+              cat "$promote_err" >&2
+              exit 1
+            fi
+          fi
           docker buildx imagetools create --prefer-index=false --tag "$CELL_IMAGE:latest" "$CELL_IMAGE@$CANDIDATE_DIGEST"
           promoted=
           for attempt in {1..10}; do
