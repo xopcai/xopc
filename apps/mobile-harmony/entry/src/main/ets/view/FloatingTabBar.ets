@@ -405,8 +405,6 @@ export struct XopcFloatingTabBar {
           .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS), curve: xopcStandardCurve() })
           if (this.assistantUnread > 0) {
             this.tabBadge('ada', false)
-          } else if (this.assistantActive) {
-            this.tabActiveDot(false)
           }
         }.width(24).height(24).alignContent(Alignment.Center)
       }.width('100%').height(FLOATING_TAB_ITEM_HEIGHT_VP)

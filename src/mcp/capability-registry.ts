@@ -190,6 +190,8 @@ const OPEN_WORLD_CAPABILITIES = new Set<string>([
 const SURFACE_CAPTURE_CAPABILITIES = new Set<string>([
   'xopc.ui_surface.emit',
   'xopc.mcp_apps.call',
+  'xopc.chat_preview.create',
+  'xopc.chat_preview.revise',
 ]);
 
 const BROWSER_CAPTURE_CAPABILITIES = new Set<string>([

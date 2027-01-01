@@ -31,9 +31,13 @@ type PendingMcpSurface = {
 
 function surfaceIdOf(delivery: ProductDeliveryEnvelope | null) {
   const presentation = delivery?.presentation;
-  return presentation?.kind === 'a2ui_surface' || presentation?.kind === 'mcp_app'
-    ? presentation.surfaceId
-    : undefined;
+  if (presentation?.kind === 'a2ui_surface' || presentation?.kind === 'mcp_app') {
+    return presentation.surfaceId;
+  }
+  if (presentation?.kind === 'inline_preview' || presentation?.kind === 'inline_app') {
+    return presentation.reference.id;
+  }
+  return undefined;
 }
 
 /** Keeps the Gateway's copy when an external runtime replaces large MCP results with a file path. */
@@ -50,7 +54,11 @@ export class PendingMcpSurfaces {
   take(capabilityId: string | null, args: ExternalRuntimeToolCall['args'], details: Record<string, unknown>) {
     if (!capabilityId || !this.pending.length) return;
     const nestedInput = asObj(args.input);
-    const surfaceId = args.surfaceId ?? nestedInput?.surfaceId ?? surfaceIdOf(readRichUiDelivery(details));
+    const surfaceId = args.surfaceId
+      ?? nestedInput?.surfaceId
+      ?? args.previewId
+      ?? nestedInput?.previewId
+      ?? surfaceIdOf(readRichUiDelivery(details));
     const index = this.pending.findIndex(item => item.capabilityId === capabilityId
       && (!args.idempotencyKey || item.idempotencyKey === args.idempotencyKey)
       && (!surfaceId || item.surfaceId === surfaceId));

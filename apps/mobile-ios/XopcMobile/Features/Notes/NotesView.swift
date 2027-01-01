@@ -38,123 +38,128 @@ extension NotesView {
             baseNotes
         }
         let activeFilter = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(spacing: 0) {
-            if !searchOpen, !activeFilter.isEmpty {
-                HStack {
-                    ActiveSearchChip(query: activeFilter, chipID: "notes-active-search-chip", clearID: "notes-active-search-clear",
-                                     onEdit: { MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = true } },
-                                     onClear: { search = "" })
-                    Spacer(minLength: 0)
+        return ScrollViewReader { scroller in
+            List {
+                Color.clear
+                    .frame(height: 0)
+                    .id("notes-list-top")
+                    .accessibilityHidden(true)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                if !searchOpen, !activeFilter.isEmpty {
+                    HStack {
+                        ActiveSearchChip(query: activeFilter, chipID: "notes-active-search-chip", clearID: "notes-active-search-clear",
+                                         onEdit: { MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = true } },
+                                         onClear: { search = "" })
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                    .padding(.vertical, 4)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
-                .padding(.horizontal, MobileDesignTokens.pagePaddingX).padding(.bottom, 8)
-            }
-            if !availableTags.isEmpty {
-                NotesTagFilterStrip(tags: availableTags, selectedTag: $selectedTag)
-            }
-            ScrollViewReader { scroller in
-                List {
-                    Color.clear
-                        .frame(height: 0)
-                        .id("notes-list-top")
-                        .accessibilityHidden(true)
+                if !availableTags.isEmpty {
+                    NotesTagFilterStrip(tags: availableTags, selectedTag: $selectedTag)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                    if matchingNotes.isEmpty, isLoading || loadedQuery != currentQuery && error == nil {
-                        MobileListSkeleton(rows: 4)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    } else if matchingNotes.isEmpty, error == nil {
-                        MobileEmptyState(
-                            message: String(localized: emptyTitle),
-                            systemImage: "note.text"
-                        )
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                    }
-                    ForEach(matchingNotes) { note in
-                        Button {
-                            collapseSearchKeepingFilter()
-                            pushedDestination = .detail(note.id)
-                        } label: {
-                            NoteRow(note: note)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            Button {
-                                Task { await togglePin(note) }
-                            } label: {
-                                Label(note.pinned == true ? "取消置顶" : "置顶",
-                                      systemImage: note.pinned == true ? "pin.slash.fill" : "pin.fill")
-                            }
-                            .tint(mobileTheme.action)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                pendingDeleteNote = note
-                            } label: {
-                                Label("删除", systemImage: "trash")
-                            }
-                            Button {
-                                Task { await toggleArchive(note) }
-                            } label: {
-                                Label(note.status == "archived" ? "移回收件箱" : "归档",
-                                      systemImage: note.status == "archived" ? "tray.and.arrow.up" : "archivebox")
-                            }
-                            .tint(.orange)
-                        }
-                        .contextMenu {
-                            Button {
-                                Task { await togglePin(note) }
-                            } label: {
-                                Label(note.pinned == true ? "取消置顶" : "置顶",
-                                      systemImage: note.pinned == true ? "pin.slash" : "pin")
-                            }
-                            Button {
-                                Task { await toggleArchive(note) }
-                            } label: {
-                                Label(note.status == "archived" ? "移回收件箱" : "归档",
-                                      systemImage: note.status == "archived" ? "tray.and.arrow.up" : "archivebox")
-                            }
-                            Button {
-                                Task { await openConversation(for: note) }
-                            } label: {
-                                Label("继续对话", systemImage: "bubble.left")
-                            }
-                            Divider()
-                            Button(role: .destructive) {
-                                pendingDeleteNote = note
-                            } label: {
-                                Label("删除", systemImage: "trash")
-                            }
-                        }
-                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .accessibilityIdentifier("note-row-\(note.id)")
-                    }
-                    if loadedQuery == currentQuery, nextOffset != nil {
-                        Button("加载更多") { Task { await loadMore() } }
-                            .disabled(isLoading || isLoadingMore)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .accessibilityIdentifier("notes-load-more")
-                    }
                 }
-                .listStyle(.plain)
-                .environment(\.defaultMinListRowHeight, 0)
-                .scrollContentBackground(.hidden)
-                .contentMargins(.top, 0, for: .scrollContent)
-                .refreshable { await load() }
-                .onChange(of: retapToken) {
-                    guard retapToken > 0 else { return }
-                    MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
-                        scroller.scrollTo("notes-list-top", anchor: .top)
+                if matchingNotes.isEmpty, isLoading || loadedQuery != currentQuery && error == nil {
+                    MobileListSkeleton(rows: 4)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if matchingNotes.isEmpty, error == nil {
+                    MobileEmptyState(
+                        message: String(localized: emptyTitle),
+                        systemImage: "note.text"
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+                ForEach(matchingNotes) { note in
+                    Button {
+                        collapseSearchKeepingFilter()
+                        pushedDestination = .detail(note.id)
+                    } label: {
+                        NoteRow(note: note)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button {
+                            Task { await togglePin(note) }
+                        } label: {
+                            Label(note.pinned == true ? "取消置顶" : "置顶",
+                                  systemImage: note.pinned == true ? "pin.slash.fill" : "pin.fill")
+                        }
+                        .tint(mobileTheme.action)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            pendingDeleteNote = note
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                        Button {
+                            Task { await toggleArchive(note) }
+                        } label: {
+                            Label(note.status == "archived" ? "移回收件箱" : "归档",
+                                  systemImage: note.status == "archived" ? "tray.and.arrow.up" : "archivebox")
+                        }
+                        .tint(.orange)
+                    }
+                    .contextMenu {
+                        Button {
+                            Task { await togglePin(note) }
+                        } label: {
+                            Label(note.pinned == true ? "取消置顶" : "置顶",
+                                  systemImage: note.pinned == true ? "pin.slash" : "pin")
+                        }
+                        Button {
+                            Task { await toggleArchive(note) }
+                        } label: {
+                            Label(note.status == "archived" ? "移回收件箱" : "归档",
+                                  systemImage: note.status == "archived" ? "tray.and.arrow.up" : "archivebox")
+                        }
+                        Button {
+                            Task { await openConversation(for: note) }
+                        } label: {
+                            Label("继续对话", systemImage: "bubble.left")
+                        }
+                        Divider()
+                        Button(role: .destructive) {
+                            pendingDeleteNote = note
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .accessibilityIdentifier("note-row-\(note.id)")
+                }
+                if loadedQuery == currentQuery, nextOffset != nil {
+                    Button("加载更多") { Task { await loadMore() } }
+                        .disabled(isLoading || isLoadingMore)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .accessibilityIdentifier("notes-load-more")
+                }
+            }
+            .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 0)
+            .scrollContentBackground(.hidden)
+            .contentMargins(.top, 0, for: .scrollContent)
+            .refreshable { await load() }
+            .onChange(of: retapToken) {
+                guard retapToken > 0 else { return }
+                MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                    scroller.scrollTo("notes-list-top", anchor: .top)
                 }
             }
         }

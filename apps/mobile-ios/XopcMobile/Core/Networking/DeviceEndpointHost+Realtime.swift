@@ -2,13 +2,22 @@ import Foundation
 
 extension DeviceEndpointHost {
     func send(_ kind: String, _ payload: [String: Any]) async throws {
-        if kind.hasPrefix("tool.") || kind.hasPrefix("provider.") {
-            try await send("endpoint.message", ["protocolVersion": 3, "messageId": UUID().uuidString, "type": kind, "sentAt": Self.now(), "payload": payload]); return
-        }
         guard let socket else { throw GatewayClientError.transport }
+        try await send(kind, payload, on: socket)
+    }
+
+    func send(_ kind: String, _ payload: [String: Any], on targetSocket: URLSessionWebSocketTask) async throws {
+        if kind.hasPrefix("tool.") || kind.hasPrefix("provider.") {
+            try await send(
+                "endpoint.message",
+                ["protocolVersion": 3, "messageId": UUID().uuidString, "type": kind, "sentAt": Self.now(), "payload": payload],
+                on: targetSocket
+            )
+            return
+        }
         let data = try Self.json(["protocolVersion": 2, "messageId": UUID().uuidString.lowercased(), "sentAt": Self.now(), "kind": kind, "payload": payload])
         guard let text = String(data: data, encoding: .utf8) else { throw GatewayClientError.invalidResponse }
-        try await socket.send(.string(text))
+        try await targetSocket.send(.string(text))
     }
 
     func receive(_ socket: URLSessionWebSocketTask) async throws -> (frame: [String: Any], data: Data) {
@@ -147,6 +156,7 @@ extension DeviceEndpointHost {
     private func removeRunSubscription(_ topic: String, id: UUID) async {
         let removedLast = runSubscriptions.remove(topic, id: id)
         publishSubscriptionState()
+        defer { flushPendingRouteMigrationIfIdle() }
         guard removedLast, let socket else { return }
         do { try await send("realtime.unsubscribe", ["topics": [topic]]) } catch {
             if self.socket === socket {
@@ -201,6 +211,7 @@ extension DeviceEndpointHost {
 
     private func completedInvocation(_ id: String) {
         invocations.removeValue(forKey: id)
+        flushPendingRouteMigrationIfIdle()
     }
 
     func waitForNextPong() async throws {

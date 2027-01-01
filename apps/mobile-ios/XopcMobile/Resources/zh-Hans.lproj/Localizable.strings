@@ -745,7 +745,10 @@
 "rich_ui_status_submitted" = "已提交";
 "rich_ui_status_superseded" = "已跳过";
 "rich_ui_status_closed" = "已关闭";
-"rich_ui_expand" = "展开";
+"rich_ui_expand" = "全屏";
+"rich_ui_reload" = "重新加载";
+"rich_ui_complete" = "验收收工";
+"rich_ui_completed" = "已验收收工";
 "rich_ui_open_card_cta" = "展开对比与操作";
 "rich_ui_action_submit_failed" = "无法提交卡片操作，请重试。";
 "rich_ui_preview_default_title" = "互动预览";
@@ -1131,6 +1134,7 @@
 "需要关注时" = "需要关注时";
 "Ada（默认）" = "Ada（默认）";
 "无" = "无";
+"已启用" = "已启用";
 "执行中" = "执行中";
 "执行中断" = "执行中断";
 "排队中" = "排队中";

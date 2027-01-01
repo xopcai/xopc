@@ -117,6 +117,7 @@ export function LogsPage() {
         loading={loading}
         loadingMore={loadingMore}
         hasMore={hasMore}
+        error={error}
         onSelectLog={setSelectedLog}
         onLoadMore={handleLoadMore}
         onRefreshAll={refreshAll}

@@ -363,8 +363,9 @@ struct SegmentedTabs<Value: Hashable>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
-    @ScaledMetric(relativeTo: .subheadline) private var height = 46
+    @ScaledMetric(relativeTo: .subheadline) private var height = 40
     @ScaledMetric(relativeTo: .subheadline) private var scale = 1.0
+    private let trackInset: CGFloat = 3
     @State private var trackWidth: CGFloat = 0
 
     var body: some View {
@@ -374,8 +375,8 @@ struct SegmentedTabs<Value: Hashable>: View {
                 ScrollView(.horizontal) {
                     let selectedIndex = options.firstIndex { $0.id == selected }
                     let page = pagerProgress?.page ?? selectedIndex.map { CGFloat($0) } ?? -1
-                    SegmentTrack(viewportWidth: geometry.size.width, height: height, direction: direction, page: page) {
-                        RoundedRectangle(cornerRadius: mobileTheme.corner(18) * scale)
+                    SegmentTrack(viewportWidth: geometry.size.width, height: height, inset: trackInset, direction: direction, page: page) {
+                        Capsule()
                             .fill(colorScheme == .dark ? mobileTheme.active : mobileTheme.panel)
                             .opacity(selectedIndex == nil ? 0 : 1)
                             .allowsHitTesting(false)
@@ -387,8 +388,8 @@ struct SegmentedTabs<Value: Hashable>: View {
                         }
                     }
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { trackWidth = $0 }
-                    .background(mobileTheme.input, in: .rect(cornerRadius: mobileTheme.corner(18) * scale))
-                    .clipShape(.rect(cornerRadius: mobileTheme.corner(18) * scale))
+                    .background(mobileTheme.input, in: Capsule())
+                    .clipShape(Capsule())
                     .animation(reduceMotion || pagerProgress != nil ? nil : MobileMotion.standardCurve(duration: MobileMotion.pagerDuration), value: selected)
                 }
                 .scrollDisabled(canSwipe)
@@ -408,6 +409,7 @@ struct SegmentedTabs<Value: Hashable>: View {
 
     private func button(for option: SegmentOption<Value>) -> some View {
         let active = option.id == selected
+        let innerHeight = max(28, height - trackInset * 2)
         return Button {
             onSelect(option.id)
         } label: {
@@ -431,8 +433,8 @@ struct SegmentedTabs<Value: Hashable>: View {
             .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: active)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, minHeight: height)
-            .contentShape(.rect)
+            .frame(maxWidth: .infinity, minHeight: innerHeight)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(option.title))
@@ -449,6 +451,7 @@ private struct SegmentMinimumWidth: LayoutValueKey {
 private struct SegmentTrack: Layout {
     let viewportWidth: CGFloat
     let height: CGFloat
+    let inset: CGFloat
     let direction: LayoutDirection
     var page: CGFloat
 
@@ -457,14 +460,22 @@ private struct SegmentTrack: Layout {
         set { page = newValue }
     }
 
+    private var innerHeight: CGFloat {
+        max(0, height - inset * 2)
+    }
+
+    private var innerViewportWidth: CGFloat {
+        max(0, viewportWidth - inset * 2)
+    }
+
     private func widths(_ subviews: Subviews) -> [CGFloat] {
         let naturalWidths = subviews.dropFirst().map { max($0[SegmentMinimumWidth.self], $0.sizeThatFits(.unspecified).width) }
-        let extra = max(0, viewportWidth - naturalWidths.reduce(0, +)) / CGFloat(max(naturalWidths.count, 1))
+        let extra = max(0, innerViewportWidth - naturalWidths.reduce(0, +)) / CGFloat(max(naturalWidths.count, 1))
         return naturalWidths.map { $0 + extra }
     }
 
     func sizeThatFits(proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
-        CGSize(width: widths(subviews).reduce(0, +), height: height)
+        CGSize(width: widths(subviews).reduce(0, +) + inset * 2, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
@@ -472,10 +483,10 @@ private struct SegmentTrack: Layout {
         guard let indicator = subviews.first, !widths.isEmpty else { return }
 
         func place(_ subview: LayoutSubview, start: CGFloat, width: CGFloat) {
-            let center = start + width / 2
+            let center = inset + start + width / 2
             subview.place(at: CGPoint(x: direction == .rightToLeft ? bounds.maxX - center : bounds.minX + center,
                                       y: bounds.midY),
-                          anchor: .center, proposal: ProposedViewSize(width: width, height: height))
+                          anchor: .center, proposal: ProposedViewSize(width: width, height: innerHeight))
         }
 
         let safePage = page.isFinite ? page : 0

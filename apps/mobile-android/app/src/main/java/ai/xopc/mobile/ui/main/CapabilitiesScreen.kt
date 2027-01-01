@@ -346,8 +346,71 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
         }
       } else {
         val pending = loading || (catalog == null && !failed)
-        val groups = capabilityRows(category, catalog, me, query)
+        val matchedItems = capabilityMatchedItems(category, catalog, me, query)
+        val groups = matchedItems.groupBy { it.group }
         val search = query.trim()
+        val isZh = LocalConfiguration.current.locales[0].language.startsWith("zh")
+        val installedSectionTitle = stringResource(R.string.connect_apps_mine)
+        val fallbackCategoryTitle = if (isZh) "其他" else "Other"
+        val connectionSections = if (connections) {
+          buildConnectionElevatorSections(
+            items = matchedItems,
+            includeInstalledSection = true,
+            installedTitle = installedSectionTitle,
+            fallbackCategoryTitle = fallbackCategoryTitle,
+          )
+        } else {
+          emptyList()
+        }
+        val connectionSectionIds = connectionSections.map { it.id }
+        val connectionTabs = connectionSections.map { section ->
+          ElevatorTab(
+            id = section.id,
+            title = section.title,
+            testTag = "capability-connection-tab-${section.id}",
+          )
+        }
+        var activeConnectionSection by remember(deviceScope, category) { mutableStateOf<String?>(null) }
+        var connectionJumpTarget by remember(deviceScope, category) { mutableStateOf<String?>(null) }
+        var connectionJumpJob by remember(deviceScope, category) { mutableStateOf<Job?>(null) }
+        val hasConnectionElevator = connections && connectionSections.isNotEmpty()
+        val connectionSectionStartIndices = LinkedHashMap<String, Int>()
+        if (hasConnectionElevator) {
+          var cursor = 0
+          if (!searchOpen && search.isNotEmpty()) cursor++
+          if (pending && catalog == null) cursor++
+          if (failed || catalog?.incomplete == true) cursor++
+          if (!pending && !failed && groups.isEmpty()) cursor++
+          for (section in connectionSections) {
+            connectionSectionStartIndices[section.id] = cursor
+            cursor += 1 + section.items.size
+          }
+        }
+        val effectiveConnectionActive = activeConnectionSection?.takeIf { it in connectionSectionIds }
+          ?: connectionSectionIds.firstOrNull()
+        LaunchedEffect(connectionSectionIds) {
+          if (activeConnectionSection !in connectionSectionIds) {
+            activeConnectionSection = connectionSectionIds.firstOrNull()
+          }
+        }
+        LaunchedEffect(hasConnectionElevator, connectionSectionIds, connectionSectionStartIndices, listState) {
+          if (!hasConnectionElevator) return@LaunchedEffect
+          snapshotFlow {
+            Triple(listState.firstVisibleItemIndex, listState.canScrollForward, listState.canScrollBackward)
+          }.collect { (firstVisible, canForward, canBackward) ->
+            if (connectionJumpTarget != null) return@collect
+            val resolved = resolveElevatorActiveSection(
+              orderedSectionIds = connectionSectionIds,
+              sectionStartIndices = connectionSectionStartIndices,
+              firstVisibleItemIndex = firstVisible,
+              canScrollForward = canForward,
+              canScrollBackward = canBackward,
+            )
+            if (resolved != null && resolved != activeConnectionSection) {
+              activeConnectionSection = resolved
+            }
+          }
+        }
         XopcPullToRefreshBox(
           isRefreshing = loading && catalog != null,
           onRefresh = { load(refresh = true) },
@@ -359,7 +422,7 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
             contentPadding = PaddingValues(
               start = XopcDesignTokens.PagePaddingX,
               end = XopcDesignTokens.PagePaddingX,
-              top = headerTopPadding + 4.dp,
+              top = headerTopPadding + if (hasConnectionElevator) 46.dp else 4.dp,
               bottom = if (connections || agents) 84.dp else BOTTOM_SEARCH_CLEARANCE,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -391,44 +454,108 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
                 modifier = Modifier.padding(top = 24.dp).testTag("capability-empty"),
               )
             }
-            capabilityGroups.forEach { group ->
-              val rows = groups[group] ?: return@forEach
-              item("group-$group") {
-                Text(stringResource(capabilityGroup(group)), style = MaterialTheme.typography.labelLarge,
-                  color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp, start = 4.dp))
-              }
-              items(rows, key = { it.id }) { row ->
-                val isAgent = category == CapabilityCategory.Agents
-                val canOpenRow = !isAgent || row.group != "disabled"
-                val resolvedStatus = effectiveCapabilityStatus(row, category)
-                val actionRes = capabilityActionString(resolvedStatus, category)
-                CapabilityCard(row.name, row.description, modifier = Modifier.testTag("capability-row-${row.id}"),
-                  onClick = if (canOpenRow) ({
-                    focus.clearFocus(); keyboard?.hide()
-                    if (isAgent) onOpenAgent(row) else detail = row
-                  }) else null,
-                  statusBadge = if (resolvedStatus != null) ({ CapabilityStatusPill(resolvedStatus) }) else null,
-                  leading = { CapabilityItemIcon(row, category, catalog?.origin, me, agentAvatars) }) {
-                  if (isAgent) {
-                    val settingsLabel = "${stringResource(R.string.settings_title)} · ${row.name}"
-                    IconButton(onClick = {
-                      focus.clearFocus(); keyboard?.hide(); detail = row
-                    }, modifier = Modifier.size(44.dp).testTag("capability-settings-${row.id}")) {
-                      ActionIcon(R.drawable.action_more_horizontal, color = colors.onSurfaceVariant,
-                        contentDescription = settingsLabel, size = 18.dp)
-                    }
-                  } else if (actionRes != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                      Text(stringResource(actionRes), style = MaterialTheme.typography.labelLarge, color = colors.primary)
+            if (hasConnectionElevator) {
+              connectionSections.forEach { section ->
+                item("connection-section-${section.id}") {
+                  Text(
+                    section.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 14.dp, bottom = 2.dp, start = 4.dp),
+                  )
+                }
+                items(section.items, key = { it.id }) { row ->
+                  val resolvedStatus = effectiveCapabilityStatus(row, category)
+                  val actionRes = capabilityActionString(resolvedStatus, category)
+                  CapabilityCard(
+                    row.name,
+                    row.description,
+                    modifier = Modifier.testTag("capability-row-${row.id}"),
+                    onClick = {
+                      focus.clearFocus(); keyboard?.hide()
+                      detail = row
+                    },
+                    statusBadge = if (resolvedStatus != null) ({ CapabilityStatusPill(resolvedStatus) }) else null,
+                    leading = { CapabilityItemIcon(row, category, catalog?.origin, me, agentAvatars) },
+                  ) {
+                    if (actionRes != null) {
+                      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(actionRes), style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                        ActionIcon(R.drawable.action_chevron_right, color = colors.onSurfaceVariant, size = 14.dp)
+                      }
+                    } else {
                       ActionIcon(R.drawable.action_chevron_right, color = colors.onSurfaceVariant, size = 14.dp)
                     }
-                  } else {
-                    ActionIcon(R.drawable.action_chevron_right, color = colors.onSurfaceVariant, size = 14.dp)
+                  }
+                }
+              }
+            } else {
+              capabilityGroups.forEach { group ->
+                val rows = groups[group] ?: return@forEach
+                item("group-$group") {
+                  Text(stringResource(capabilityGroup(group)), style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp, start = 4.dp))
+                }
+                items(rows, key = { it.id }) { row ->
+                  val isAgent = category == CapabilityCategory.Agents
+                  val canOpenRow = !isAgent || row.group != "disabled"
+                  val resolvedStatus = effectiveCapabilityStatus(row, category)
+                  val actionRes = capabilityActionString(resolvedStatus, category)
+                  CapabilityCard(row.name, row.description, modifier = Modifier.testTag("capability-row-${row.id}"),
+                    onClick = if (canOpenRow) ({
+                      focus.clearFocus(); keyboard?.hide()
+                      if (isAgent) onOpenAgent(row) else detail = row
+                    }) else null,
+                    statusBadge = if (resolvedStatus != null) ({ CapabilityStatusPill(resolvedStatus) }) else null,
+                    leading = { CapabilityItemIcon(row, category, catalog?.origin, me, agentAvatars) }) {
+                    if (isAgent) {
+                      val settingsLabel = "${stringResource(R.string.settings_title)} · ${row.name}"
+                      IconButton(onClick = {
+                        focus.clearFocus(); keyboard?.hide(); detail = row
+                      }, modifier = Modifier.size(44.dp).testTag("capability-settings-${row.id}")) {
+                        ActionIcon(R.drawable.action_more_horizontal, color = colors.onSurfaceVariant,
+                          contentDescription = settingsLabel, size = 18.dp)
+                      }
+                    } else if (actionRes != null) {
+                      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(actionRes), style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                        ActionIcon(R.drawable.action_chevron_right, color = colors.onSurfaceVariant, size = 14.dp)
+                      }
+                    } else {
+                      ActionIcon(R.drawable.action_chevron_right, color = colors.onSurfaceVariant, size = 14.dp)
+                    }
                   }
                 }
               }
             }
           }
+        }
+        if (hasConnectionElevator) {
+          ElevatorCategoryBar(
+            tabs = connectionTabs,
+            activeId = effectiveConnectionActive,
+            onSelect = { sectionId ->
+              val targetIndex = connectionSectionStartIndices[sectionId] ?: return@ElevatorCategoryBar
+              activeConnectionSection = sectionId
+              connectionJumpTarget = sectionId
+              connectionJumpJob?.cancel()
+              connectionJumpJob = scope.launch {
+                try {
+                  listState.animateScrollToItem(targetIndex)
+                } finally {
+                  if (connectionJumpTarget == sectionId) {
+                    connectionJumpTarget = null
+                  }
+                }
+              }
+            },
+            modifier = Modifier
+              .align(Alignment.TopCenter)
+              .padding(top = headerTopPadding)
+              .background(colors.background)
+              .testTag("capability-connections-elevator-bar"),
+            contentPadding = PaddingValues(horizontal = XopcDesignTokens.PagePaddingX, vertical = 4.dp),
+          )
         }
         if (connections || agents) {
           val createLabel = stringResource(if (connections) R.string.connect_apps_create else R.string.automation_new_short)
@@ -539,8 +666,16 @@ private fun JSONObject.skillStorePage(): SkillStorePage {
   require(has("items"))
   return SkillStorePage(
     objects("items").map { row ->
-      CapabilityItem(row.getString("id"), row.getString("name"), row.optString("description"),
-        row.getString("group"), targetId = row.value("targetId"), iconUrl = row.value("iconUrl"))
+      CapabilityItem(
+        row.getString("id"),
+        row.getString("name"),
+        row.optString("description"),
+        row.getString("group"),
+        targetId = row.value("targetId"),
+        iconUrl = row.value("iconUrl"),
+        storeCategory = row.value("storeCategory"),
+        storeCategoryLabel = row.value("storeCategoryLabel"),
+      )
     },
     objects("categories").map { it.getString("id") to it.getString("label") },
     optInt("totalPages", 1), optBoolean("incomplete"),
@@ -680,30 +815,94 @@ private fun SkillLibrary(
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
   val hasSearchChip = !expanded && query.isNotBlank()
   val allLabel = stringResource(R.string.connect_apps_tab_all)
+  val isZh = LocalConfiguration.current.locales[0].language.startsWith("zh")
   val categories = result?.categories.orEmpty()
-  val hasCategoryRow = market && (categories.isNotEmpty() || filter.isNotEmpty())
-  val hasTopPinnedControls = hasSearchChip || hasCategoryRow
-  Box(modifier) {
-    Column(Modifier.fillMaxSize()) {
-      if (hasSearchChip) ActiveSearchChip(
-        query = query,
-        onEdit = onExpand,
-        onClear = onClose,
-        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = headerTopPadding + 4.dp, bottom = 4.dp),
+  val marketSections = if (market) {
+    buildSkillStoreElevatorSections(
+      items = rows,
+      categories = categories,
+      fallbackCategoryTitle = if (isZh) "其他" else "Other",
+    )
+  } else {
+    emptyList()
+  }
+  val hasMarketElevator = market && !busy && !broken && marketSections.isNotEmpty()
+  val hasLegacyCategoryRow = market && !busy && !broken && !hasMarketElevator && (categories.isNotEmpty() || filter.isNotEmpty())
+  val marketSectionIds = marketSections.map { it.id }
+  val marketElevatorTabs = marketSections.map { section ->
+    ElevatorTab(
+      id = section.id,
+      title = section.title,
+      testTag = "skill-market-tab-${section.id}",
+    )
+  }
+  var activeMarketSection by remember(market) { mutableStateOf<String?>(null) }
+  var marketJumpTarget by remember(market) { mutableStateOf<String?>(null) }
+  var marketJumpJob by remember(market) { mutableStateOf<Job?>(null) }
+  val marketSectionStartIndices = LinkedHashMap<String, Int>()
+  if (hasMarketElevator && !busy && !broken) {
+    var cursor = 0
+    if (hasSearchChip) cursor++
+    if (result?.incomplete == true) cursor++
+    if (rows.isEmpty()) cursor++
+    for (section in marketSections) {
+      marketSectionStartIndices[section.id] = cursor
+      cursor += 1 + section.items.size
+    }
+  }
+  val effectiveMarketActive = activeMarketSection?.takeIf { it in marketSectionIds }
+    ?: marketSectionIds.firstOrNull()
+  LaunchedEffect(marketSectionIds) {
+    if (activeMarketSection !in marketSectionIds) {
+      activeMarketSection = marketSectionIds.firstOrNull()
+    }
+  }
+  LaunchedEffect(hasMarketElevator, marketSectionIds, marketSectionStartIndices, list) {
+    if (!hasMarketElevator) return@LaunchedEffect
+    snapshotFlow {
+      Triple(list.firstVisibleItemIndex, list.canScrollForward, list.canScrollBackward)
+    }.collect { (firstVisible, canForward, canBackward) ->
+      if (marketJumpTarget != null) return@collect
+      val resolved = resolveElevatorActiveSection(
+        orderedSectionIds = marketSectionIds,
+        sectionStartIndices = marketSectionStartIndices,
+        firstVisibleItemIndex = firstVisible,
+        canScrollForward = canForward,
+        canScrollBackward = canBackward,
       )
-      if (hasCategoryRow) LazyRow(
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = if (hasSearchChip) 0.dp else headerTopPadding + 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        items(listOf("" to allLabel) + categories) { (id, label) ->
-          FilterChip(selected = filter == id, onClick = { filter = id }, label = { Text(label) })
-        }
+      if (resolved != null && resolved != activeMarketSection) {
+        activeMarketSection = resolved
       }
-      XopcPullToRefreshBox(isRefreshing = !market && loading && catalog != null,
-        onRefresh = { if (market) retry++ else onRefresh() }, modifier = Modifier.weight(1f)) {
-        LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("capability-catalog-skills"),
-          contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = if (hasTopPinnedControls) 6.dp else headerTopPadding + 6.dp, bottom = if (undo != null) 144.dp else 84.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    }
+  }
+  Box(modifier) {
+    XopcPullToRefreshBox(isRefreshing = !market && loading && catalog != null,
+      onRefresh = { if (market) retry++ else onRefresh() }, modifier = Modifier.fillMaxSize()) {
+      LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("capability-catalog-skills"),
+        contentPadding = PaddingValues(
+          start = 18.dp,
+          end = 18.dp,
+          top = if (hasMarketElevator) headerTopPadding + 46.dp else headerTopPadding + 4.dp,
+          bottom = if (undo != null) 144.dp else 84.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (hasSearchChip) item(key = "skills-active-search") {
+          ActiveSearchChip(
+            query = query,
+            onEdit = onExpand,
+            onClear = onClose,
+          )
+        }
+        if (hasLegacyCategoryRow) item(key = "skills-market-categories") {
+          LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            items(listOf("" to allLabel) + categories) { (id, label) ->
+              FilterChip(selected = filter == id, onClick = { filter = id }, label = { Text(label) })
+            }
+          }
+        }
           if (busy) item { CapabilityListSkeleton() }
           if (!busy && (broken || market && result?.incomplete == true)) item {
             XopcInlineBanner(message = stringResource(if (broken) R.string.capability_load_failed else R.string.capability_partial),
@@ -722,14 +921,35 @@ private fun SkillLibrary(
               XopcEmptyState(message = stringResource(if (query.isBlank()) R.string.capability_empty else R.string.capability_no_matches),
                 icon = R.drawable.action_search, modifier = Modifier.testTag("capability-empty"))
             }
-            items(rows, key = { it.id }) { row ->
-              CapabilityCard(row.name, row.description, modifier = Modifier.testTag("capability-row-${row.id}"),
-                onClick = if (saving) null else ({ undo = null; onOpen(row) }),
-                leading = { CapabilityLogo(row.iconUrl, catalog?.origin, row.name, CapabilityCategory.Skills.icon, 42.dp) }) {
-                if (market) Text(stringResource(if (row.group == "available") R.string.capability_action_install else R.string.capability_installed),
-                  color = colors.primary, style = MaterialTheme.typography.labelLarge)
-                else XopcSwitch(checked = row.group != "disabled", onCheckedChange = { save(row) },
-                  enabled = !saving && !loading, modifier = Modifier.testTag("skill-toggle-${row.id}"))
+            if (hasMarketElevator) {
+              marketSections.forEach { section ->
+                item(key = "skill-section-${section.id}") {
+                  Text(
+                    section.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp, start = 4.dp),
+                  )
+                }
+                items(section.items, key = { it.id }) { row ->
+                  CapabilityCard(row.name, row.description, modifier = Modifier.testTag("capability-row-${row.id}"),
+                    onClick = if (saving) null else ({ undo = null; onOpen(row) }),
+                    leading = { CapabilityLogo(row.iconUrl, catalog?.origin, row.name, CapabilityCategory.Skills.icon, 42.dp) }) {
+                    Text(stringResource(if (row.group == "available") R.string.capability_action_install else R.string.capability_installed),
+                      color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                  }
+                }
+              }
+            } else {
+              items(rows, key = { it.id }) { row ->
+                CapabilityCard(row.name, row.description, modifier = Modifier.testTag("capability-row-${row.id}"),
+                  onClick = if (saving) null else ({ undo = null; onOpen(row) }),
+                  leading = { CapabilityLogo(row.iconUrl, catalog?.origin, row.name, CapabilityCategory.Skills.icon, 42.dp) }) {
+                  if (market) Text(stringResource(if (row.group == "available") R.string.capability_action_install else R.string.capability_installed),
+                    color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                  else XopcSwitch(checked = row.group != "disabled", onCheckedChange = { save(row) },
+                    enabled = !saving && !loading, modifier = Modifier.testTag("skill-toggle-${row.id}"))
+                }
               }
             }
             if (!market && (query.isNotBlank() || rows.isEmpty())) item {
@@ -756,6 +976,32 @@ private fun SkillLibrary(
           }
         }
       }
+    if (hasMarketElevator) {
+      ElevatorCategoryBar(
+        tabs = marketElevatorTabs,
+        activeId = effectiveMarketActive,
+        onSelect = { sectionId ->
+          val targetIndex = marketSectionStartIndices[sectionId] ?: return@ElevatorCategoryBar
+          activeMarketSection = sectionId
+          marketJumpTarget = sectionId
+          marketJumpJob?.cancel()
+          marketJumpJob = scope.launch {
+            try {
+              list.animateScrollToItem(targetIndex)
+            } finally {
+              if (marketJumpTarget == sectionId) {
+                marketJumpTarget = null
+              }
+            }
+          }
+        },
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .padding(top = headerTopPadding)
+          .background(colors.background)
+          .testTag("skill-market-elevator-bar"),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp),
+      )
     }
     undo?.let { row ->
       XopcUndoBar(
@@ -852,8 +1098,8 @@ internal fun CapabilityCard(
 }
 
 @Composable
-private fun capabilityRows(kind: CapabilityCategory, page: CapabilityPage?, me: MeUiState, query: String):
-  Map<String, List<CapabilityItem>> {
+private fun capabilityMatchedItems(kind: CapabilityCategory, page: CapabilityPage?, me: MeUiState, query: String):
+  List<CapabilityItem> {
   val agent = me.agent?.takeIf { it.state == "ready" && kind == CapabilityCategory.Agents }
   val rows = page?.items.orEmpty().filterNot { it.id == agent?.agentId }.map { item ->
     if (kind != CapabilityCategory.Agents) item
@@ -867,8 +1113,8 @@ private fun capabilityRows(kind: CapabilityCategory, page: CapabilityPage?, me: 
   )) + rows
   val search = query.trim()
   return entries.filter { row ->
-    search.isEmpty() || listOf(row.name, row.id, row.description).any { it.contains(search, ignoreCase = true) }
-  }.groupBy { it.group }
+    search.isEmpty() || listOf(row.name, row.id, row.description, row.storeCategoryLabel.orEmpty()).any { it.contains(search, ignoreCase = true) }
+  }
 }
 
 @Composable

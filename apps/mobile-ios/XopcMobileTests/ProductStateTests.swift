@@ -301,6 +301,53 @@ extension ProductStateTests {
         """)
         #expect(!systemTask.supportsConfigurationChat)
         #expect(systemTask.isSystemManaged)
+
+        let proactivityTask = try decodeAutomation("""
+        {"automation":{"id":"system-proactive-pulse","name":"Proactive pulse digest flush","enabled":true,
+          "trigger":{"kind":"schedule","schedule":{"kind":"interval","everyMs":14400000}},
+          "action":{"kind":"system","capability":"proactive.pulse.flush"},
+          "management":{"owner":"proactivity","editable":["enabled","trigger"],"runnable":true,"deletable":false},
+          "createdAtMs":1000,"updatedAtMs":2000}}
+        """)
+        #expect(proactivityTask.isSystemManaged)
+        #expect([userTask, observationTask, systemTask, proactivityTask].visibleUserAutomations.map(\.id) == ["u-1", "o-1"])
+
+        let zhLocale = Locale(identifier: "zh-Hans")
+        let enLocale = Locale(identifier: "en")
+        #expect(automationStatusLabel(userTask, locale: zhLocale) == "已启用")
+        #expect(automationStatusLabel(userTask, locale: enLocale) == "Enabled")
+
+        let completedOnce = try decodeAutomation("""
+        {"automation":{"id":"once-1","name":"One-shot","enabled":false,
+          "trigger":{"kind":"schedule","schedule":{"kind":"once","at":"2026-12-23T02:38:00Z"}},
+          "action":{"kind":"agent","instruction":"Ship"},
+          "state":{"lastRunStatus":"succeeded","lastRunAtMs":1797993540000},
+          "createdAtMs":1000,"updatedAtMs":2000}}
+        """)
+        #expect(completedOnce.isCompletedOneTimeTask)
+        #expect(automationStatusLabel(completedOnce, locale: zhLocale) == "已完成")
+        #expect(automationStatusLabel(completedOnce, locale: enLocale) == "Completed")
+
+        let pausedOnce = try decodeAutomation("""
+        {"automation":{"id":"once-2","name":"Paused one-shot","enabled":false,
+          "trigger":{"kind":"schedule","schedule":{"kind":"once","at":"2026-12-23T02:38:00Z"}},
+          "action":{"kind":"agent","instruction":"Ship"},
+          "state":{},
+          "createdAtMs":1000,"updatedAtMs":2000}}
+        """)
+        #expect(!pausedOnce.isCompletedOneTimeTask)
+        #expect(automationStatusLabel(pausedOnce, locale: zhLocale) == "已暂停")
+        #expect(automationStatusLabel(pausedOnce, locale: enLocale) == "Paused")
+
+        let rerunningAfterFailure = try decodeAutomation("""
+        {"automation":{"id":"rerun-1","name":"Retry brief","enabled":true,
+          "trigger":{"kind":"schedule","schedule":{"kind":"cron","expr":"0 9 * * *"}},
+          "action":{"kind":"agent","instruction":"Summarize"},
+          "state":{"lastRunStatus":"failed","runningRunId":"run-live"},
+          "createdAtMs":1000,"updatedAtMs":2000}}
+        """)
+        #expect(automationStatusLabel(rerunningAfterFailure, locale: zhLocale) == "执行中")
+        #expect(automationStatusLabel(rerunningAfterFailure, locale: enLocale) == "Running")
     }
 
     @Test func automationTimelineEntryMergesChronologicallyWithStableTieBreaking() throws {
@@ -350,6 +397,122 @@ extension ProductStateTests {
             "msg-m6"
         ])
     }
+
+    @Test func nonGatewayAuth401CodesAreRecognizedWithoutInvalidatingSession() {
+        let client = GatewayClient(configuration: GatewayConfiguration(
+            baseURL: URL(string: "https://gateway.example.com")!,
+            token: "tok"
+        ))
+        #expect(client.isNonGatewayAuth401(data: Data(#"{"ok":false,"error":{"code":"hosted_share_auth_required","message":"Connect"}}"#.utf8)))
+        #expect(client.isNonGatewayAuth401(data: Data(#"{"ok":false,"error":{"code":"SHARE_AUTH_REQUIRED"}}"#.utf8)))
+        #expect(client.isNonGatewayAuth401(data: Data(#"{"ok":false,"error":{"code":"INVALID_ENDPOINT"}}"#.utf8)))
+        #expect(!client.isNonGatewayAuth401(data: Data(#"{"ok":false,"error":{"code":"token_expired"}}"#.utf8)))
+        #expect(!client.isNonGatewayAuth401(data: Data(#"{"error":"Unauthorized"}"#.utf8)))
+    }
+
+    @Test func shareListTreatsHostedAuthRequiredAsDisconnectedAndRoutesLocalMutations() async throws {
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [ShareCenterMockURLProtocol.self]
+        let session = URLSession(configuration: sessionConfig)
+        let client = GatewayClient(
+            configuration: GatewayConfiguration(
+                baseURL: URL(string: "https://gateway.example.com")!,
+                token: "test-token"
+            ),
+            session: session
+        )
+
+        var requests: [String] = []
+        ShareCenterMockURLProtocol.handler = { req in
+            let entry = "\(req.httpMethod ?? "GET") \(req.url?.path ?? "")"
+            requests.append(entry)
+            switch entry {
+            case "GET /api/hosted-publications":
+                let res = HTTPURLResponse(url: req.url!, statusCode: 401, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (res, Data(#"{"ok":false,"error":{"code":"hosted_share_auth_required","message":"Connect XOPC Hosted Share before publishing"}}"#.utf8))
+            case "GET /api/shares":
+                let res = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (res, Data(#"{"ok":true,"payload":{"shares":[{"id":"local-1","kind":"file","fileName":"report.pdf","shareUrl":"http://192.168.1.5:18790/s/1","createdAt":"2026-09-22T00:00:00Z","expiresAt":"2099-01-01T00:00:00Z","revoked":false,"expired":false}]}}"#.utf8))
+            case "PATCH /api/shares/local-1", "DELETE /api/shares/local-1",
+                 "POST /api/hosted-publications/pub-1/renew", "DELETE /api/hosted-publications/pub-1":
+                let res = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (res, Data(#"{"ok":true}"#.utf8))
+            default:
+                let res = HTTPURLResponse(url: req.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!
+                return (res, Data())
+            }
+        }
+        defer { ShareCenterMockURLProtocol.handler = nil }
+
+        let result = try await client.fetchShareList()
+        #expect(!result.hostedConnected)
+        #expect(result.shares.count == 1)
+        #expect(result.shares[0].id == "local-1")
+        #expect(!result.shares[0].isHosted)
+
+        let hosted = MobileShare(
+            id: "pub-1",
+            fileName: "Note",
+            shareUrl: "https://share.xopc.ai/s/1",
+            kind: "note",
+            createdAt: nil,
+            expiresAt: "2099-01-01T00:00:00Z",
+            revoked: false,
+            expired: false,
+            isHosted: true
+        )
+        try await client.extendShare(result.shares[0], days: 3)
+        try await client.revokeShare(result.shares[0])
+        try await client.extendShare(hosted, days: 1)
+        try await client.revokeShare(hosted)
+
+        #expect(requests == [
+            "GET /api/hosted-publications",
+            "GET /api/shares",
+            "PATCH /api/shares/local-1",
+            "DELETE /api/shares/local-1",
+            "POST /api/hosted-publications/pub-1/renew",
+            "DELETE /api/hosted-publications/pub-1"
+        ])
+
+        requests.removeAll()
+        let cloudClient = GatewayClient(
+            configuration: GatewayConfiguration(
+                baseURL: URL(string: "https://cloud.xopc.ai")!,
+                token: "cloud-token",
+                kind: .cloud
+            ),
+            session: session
+        )
+        let cloudResult = try await cloudClient.fetchShareList()
+        #expect(!cloudResult.hostedConnected)
+        #expect(cloudResult.shares.isEmpty)
+        #expect(requests == ["GET /api/hosted-publications"])
+    }
+}
+
+private final class ShareCenterMockURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    override static func canInit(with _: URLRequest) -> Bool { true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }
 
 private extension Data {

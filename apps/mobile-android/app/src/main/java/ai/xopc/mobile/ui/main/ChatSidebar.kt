@@ -962,19 +962,21 @@ internal fun ChatSidebar(
               val canToggleMore = group.sessionHasMore || unpinned.size > visibleSessions.size ||
                 (isExpanded && unpinned.size > previewLimit)
               val showLess = isExpanded && !group.sessionHasMore && unpinned.size > previewLimit
-              val hasActivityDot = unpinned.any { s ->
+              val hasRunning = unpinned.any { s ->
                 val live = unreadByConversation[s.id]
-                val running = live?.hasActiveRun ?: (!hasUnreadSummary && s.hasActiveRun)
-                val unread = resolveConversationRowUnreadCount(live, s.unreadCount, hasUnreadSummary) > 0
-                running || unread
+                live?.hasActiveRun ?: (!hasUnreadSummary && s.hasActiveRun)
               }
+              val hasUnread = !hasRunning && unpinned.any { s ->
+                resolveConversationRowUnreadCount(unreadByConversation[s.id], s.unreadCount, hasUnreadSummary) > 0
+              }
+              val groupIndicator = SidebarConversationIndicator.resolveGroup(hasRunning = hasRunning, hasUnread = hasUnread)
               item("proj-header:${group.project.id}") {
                 SidebarProjectHeaderRow(
                   project = group.project,
                   isCollapsed = isCollapsed,
                   hasActiveSession = hasActive,
                   totalCount = totalUnpinned,
-                  hasActivityDot = hasActivityDot,
+                  indicator = groupIndicator,
                   onToggle = { displayActions.onToggleProjectCollapsed(group.project.id, idx, activeProjectId) },
                 )
               }
@@ -1437,9 +1439,12 @@ private fun SidebarConversationRow(
   val scheme = MaterialTheme.colorScheme
   val unreadCount = resolveConversationRowUnreadCount(unreadItem, conversation.unreadCount, hasUnreadSummary)
   val running = unreadItem?.hasActiveRun ?: (!hasUnreadSummary && conversation.hasActiveRun)
-  val unreadDescription = if (unreadCount > 0) {
-    pluralStringResource(R.plurals.conversations_unread_messages, unreadCount, unreadCount)
-  } else null
+  val indicator = SidebarConversationIndicator.resolve(isRunning = running, unreadCount = unreadCount)
+  val statusDescription = when {
+    running -> stringResource(R.string.conversations_replying)
+    unreadCount > 0 -> pluralStringResource(R.plurals.conversations_unread_messages, unreadCount, unreadCount)
+    else -> null
+  }
   val haptic = LocalHapticFeedback.current
   var rowBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
   val triggerMenu by rememberUpdatedState { onOpenMenu(rowBoundsInRoot) }
@@ -1474,7 +1479,7 @@ private fun SidebarConversationRow(
       )
       .semantics {
         selected = isSelected
-        if (unreadDescription != null) stateDescription = unreadDescription
+        if (statusDescription != null) stateDescription = statusDescription
       }
       .padding(horizontal = 10.dp, vertical = if (projectName.isNullOrBlank()) 10.dp else 8.dp)
       .testTag("chat-sidebar-conversation-${conversation.id}"),
@@ -1483,7 +1488,7 @@ private fun SidebarConversationRow(
       conversation = conversation,
       isSelected = isSelected,
       projectName = projectName,
-      showsIndicator = running || unreadCount > 0,
+      indicator = indicator,
     )
   }
 }
@@ -1493,7 +1498,7 @@ private fun RowScope.SidebarConversationRowBody(
   conversation: ConversationSummary,
   isSelected: Boolean,
   projectName: String?,
-  showsIndicator: Boolean,
+  indicator: SidebarConversationIndicator,
 ) {
   val scheme = MaterialTheme.colorScheme
   val format = LocalSidebarRowFormat.current
@@ -1505,8 +1510,8 @@ private fun RowScope.SidebarConversationRowBody(
       isZh = format.isZh,
     )
   }
-  if (showsIndicator) {
-    Box(Modifier.size(7.dp).background(scheme.primary, CircleShape))
+  if (indicator != SidebarConversationIndicator.None) {
+    SidebarStatusDot(indicator = indicator)
   }
   Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Text(
@@ -1706,7 +1711,7 @@ private fun SidebarConversationSpotlightOverlay(
               conversation = conversation,
               isSelected = true,
               projectName = anchor.projectName,
-              showsIndicator = running || unreadCount > 0,
+              indicator = SidebarConversationIndicator.resolve(isRunning = running, unreadCount = unreadCount),
             )
           }
         }

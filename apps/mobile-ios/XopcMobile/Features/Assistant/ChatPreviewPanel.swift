@@ -105,6 +105,8 @@ final class ChatPreviewLoader {
     private(set) var isPromoting = false
     private(set) var promotedApp: ChatPreviewPromotedApp?
     private(set) var promoteError: String?
+    private(set) var isSubmitting = false
+    private(set) var isCompleted = false
     let preview: ChatPreviewSurface
     let configuration: GatewayConfiguration
     private let gateway: GatewayClient
@@ -162,7 +164,30 @@ final class ChatPreviewLoader {
             promoteError = error.localizedDescription
         }
     }
+
+    func complete(title: String) async {
+        guard !isSubmitting, !isCompleted else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            let encodedID = try gateway.pathSegment(preview.id)
+            let body = try JSONEncoder().encode(["summary": "Completed \"\(title)\"."])
+            let _: EmptyGatewayResponse = try await gateway.request(
+                path: "/api/chat-previews/\(encodedID)/submit",
+                method: "POST",
+                body: body
+            )
+            guard !Task.isCancelled else { return }
+            isCompleted = true
+        } catch is CancellationError {
+            return
+        } catch {
+            // Keep preview active if submission fails transiently.
+        }
+    }
 }
+
+private struct EmptyGatewayResponse: Decodable {}
 
 struct ChatPreviewPanel: View {
     @Environment(\.mobileTheme) private var theme
@@ -208,7 +233,7 @@ struct ChatPreviewPanel: View {
             }
             await activeLoader.load()
         }
-        .sheet(isPresented: $isExpandedSheetPresented) {
+        .fullScreenCover(isPresented: $isExpandedSheetPresented) {
             expandedSheet
         }
     }
@@ -220,22 +245,36 @@ struct ChatPreviewPanel: View {
                 .foregroundStyle(theme.foreground)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                isExpandedSheetPresented = true
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.caption2.weight(.semibold))
-                    Text(verbatim: AppLocalization.string("rich_ui_expand", locale: locale))
-                        .font(.caption.weight(.medium))
+            if loader?.isCompleted != true {
+                Button {
+                    Task { await loader?.load(force: true) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.secondary)
+                        .frame(width: 32, height: 32)
+                        .background(theme.input, in: Circle())
                 }
-                .foregroundStyle(theme.secondary)
-                .padding(.horizontal, 10)
-                .frame(minHeight: 32)
-                .background(theme.input, in: Capsule())
+                .buttonStyle(.plain)
+                .accessibilityLabel(AppLocalization.string("rich_ui_reload", locale: locale))
+                .accessibilityIdentifier("chat-preview-reload-\(preview.id)")
+                Button {
+                    isExpandedSheetPresented = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption2.weight(.semibold))
+                        Text(verbatim: AppLocalization.string("rich_ui_expand", locale: locale))
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(theme.action)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 32)
+                    .background(theme.input, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-preview-expand-\(preview.id)")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("chat-preview-expand-\(preview.id)")
         }
     }
 
@@ -280,6 +319,50 @@ struct ChatPreviewPanel: View {
     private var footerRow: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
+                if loader?.isCompleted == true {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(theme.success)
+                            .accessibilityHidden(true)
+                        Text(verbatim: AppLocalization.string("rich_ui_completed", locale: locale))
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(theme.success)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(theme.successSoft, in: Capsule())
+                    .accessibilityIdentifier("chat-preview-completed-\(preview.id)")
+                } else {
+                    Button {
+                        Task {
+                            await loader?.complete(title: effectiveTitle)
+                            if loader?.isCompleted == true {
+                                isExpandedSheetPresented = false
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if loader?.isSubmitting == true {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(theme.onAction)
+                            } else {
+                                Image(systemName: "checkmark.circle")
+                                    .font(.footnote.weight(.semibold))
+                            }
+                            Text(verbatim: AppLocalization.string("rich_ui_complete", locale: locale))
+                                .font(.footnote.weight(.semibold))
+                        }
+                        .foregroundStyle(theme.onAction)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: MobileDesignTokens.buttonHeightSm)
+                        .background(theme.action, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(loader?.isSubmitting == true || loader?.revision == nil)
+                    .accessibilityIdentifier("chat-preview-complete-\(preview.id)")
+                }
                 if loader?.promotedApp != nil {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.circle.fill")
@@ -331,23 +414,34 @@ struct ChatPreviewPanel: View {
 
     private var expandedSheet: some View {
         VStack(spacing: 0) {
-            MobileSheetHeader(
-                title: effectiveTitle,
-                closeID: "chat-preview-sheet-close-\(preview.id)",
-                onClose: { isExpandedSheetPresented = false }
-            )
+            HStack(spacing: 8) {
+                MobileSheetHeader(
+                    title: effectiveTitle,
+                    closeID: "chat-preview-sheet-close-\(preview.id)",
+                    onClose: { isExpandedSheetPresented = false }
+                )
+                Button {
+                    Task { await loader?.load(force: true) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.secondary)
+                        .frame(width: 36, height: 36)
+                        .background(theme.input, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, MobileDesignTokens.sheetPaddingX)
+                .accessibilityLabel(AppLocalization.string("rich_ui_reload", locale: locale))
+                .accessibilityIdentifier("chat-preview-sheet-reload-\(preview.id)")
+            }
             previewContent(expanded: true)
-                .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
-                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
             footerRow
                 .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
-                .padding(.bottom, 16)
+                .padding(.vertical, 12)
         }
-        .background(theme.panel)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(theme.corner(MobileDesignTokens.radiusLg))
-        .presentationBackground(theme.panel)
+        .background(theme.panel.ignoresSafeArea())
     }
 }
 

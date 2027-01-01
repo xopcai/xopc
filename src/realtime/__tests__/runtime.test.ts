@@ -1055,4 +1055,230 @@ describe('RealtimeRuntime', () => {
     expect(commandCalls).toHaveLength(1);
   });
 
+  it('hands off a mobile endpoint seamlessly (make-before-break) with catalog cache hit, afterSeq replay, and safe 4001 close of superseded socket', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const db = await import('../../storage/sqlite/connection.js');
+    const { createDevice } = await import('../../storage/sqlite/device-access-repository.js');
+    const { getOrCreateGatewayIdentity } = await import('../../storage/sqlite/gateway-identity-repository.js');
+    const { proofDigest, requestProofMessage } = await import('../../gateway/security/device-request-proof.js');
+    const dir = mkdtempSync(join(tmpdir(), 'xopc-mobile-handoff-'));
+    db.openXopcDatabase({ path: join(dir, 'test.db') });
+    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const scopes = ['sessions.read', 'sessions.write', 'agents.run'] as const;
+    const device = createDevice({
+      displayName: 'xopc iOS',
+      platform: 'ios',
+      publicKeyJwk: publicKey.export({ format: 'jwk' }),
+      scopes: [...scopes],
+    });
+    const principal = {
+      id: device.id,
+      kind: 'mobile' as const,
+      displayName: 'xopc iOS',
+      platform: 'ios',
+      publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+      createdAt: Date.now(),
+    };
+    const endpoints = new EndpointToolRuntime({
+      auth: {
+        getPrincipal: () => principal,
+        bindEndpoint: () => true,
+        touchPrincipal: () => {},
+      },
+    });
+    const signValue = (value: string) =>
+      sign('sha256', Buffer.from(value), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+    const target = '/api/realtime/v1/ws';
+    const makeConnectionProof = (ticket: string): string => {
+      const proof = { timestamp: Date.now(), nonce: crypto.randomUUID(), digest: proofDigest('') };
+      const signature = signValue(requestProofMessage({
+        gatewayId: getOrCreateGatewayIdentity().id,
+        credential: ticket,
+        method: 'CONNECT',
+        target,
+        headers: () => undefined,
+        proof,
+      }));
+      return `${proof.timestamp}.${proof.nonce}.${proof.digest}.${signature}`;
+    };
+
+    let socketB: WebSocketType | undefined;
+    try {
+      runtime = new RealtimeRuntime(endpoints);
+      server = createServer();
+      server.on('upgrade', (request, connection, head) => {
+        if (!runtime!.handleUpgrade(request, connection, head)) connection.destroy();
+      });
+      await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing test address');
+
+      const endpointId = `ios:${device.id}:handoff-test`;
+      const catalogHash = 'a'.repeat(64);
+      const makeSignedHello = (): EndpointHelloPayload => {
+        const hello: EndpointHelloPayload = {
+          principalId: principal.id,
+          endpointId,
+          connectionInstanceId: crypto.randomUUID(),
+          displayName: 'xopc iOS',
+          kind: 'mobile',
+          platform: 'ios',
+          appVersion: '1.0.0',
+          availability: 'foreground',
+          nonce: crypto.randomUUID(),
+          signedAt: Date.now(),
+          signature: 'pending-signature',
+          tools: [],
+        };
+        hello.signature = signValue(endpointHelloSigningPayload(hello));
+        return hello;
+      };
+
+      const ticketA = runtime.tickets.issue(endpointId, 'ios', {
+        principalId: device.id,
+        principalKind: 'device',
+        executionPrincipalId: device.id,
+        deviceId: device.id,
+        scopes: [...scopes],
+      });
+      const socketA = new WebSocket(`ws://127.0.0.1:${address.port}${target}`);
+      socket = socketA;
+      await waitForOpen(socketA);
+      const messagesA = collectMessages(socketA);
+      const closedA = new Promise<{ code: number; reason: string }>((resolve) =>
+        socketA.once('close', (code, reason) => resolve({ code, reason: reason.toString() })),
+      );
+
+      socketA.send(JSON.stringify({
+        protocolVersion: REALTIME_PROTOCOL_VERSION,
+        messageId: crypto.randomUUID(),
+        kind: 'realtime.hello',
+        sentAt: Date.now(),
+        payload: {
+          ticket: ticketA.ticket,
+          clientId: endpointId,
+          clientKind: 'ios',
+          connectionProof: makeConnectionProof(ticketA.ticket),
+          subscriptions: [{ topic: 'sessions', afterSeq: 0 }],
+          endpoint: makeSignedHello(),
+          providerCatalogHash: catalogHash,
+          capabilities: ['endpoint.tools.v3', 'realtime.catalog-hash.v1'],
+        },
+      }));
+
+      const readyA = await messagesA.next();
+      expect(readyA).toMatchObject({
+        kind: 'realtime.ready',
+        payload: { catalogRequired: true, endpoint: { endpointId } },
+      });
+      await expect(messagesA.next()).resolves.toMatchObject({ kind: 'realtime.subscribed', payload: { topic: 'sessions' } });
+      const connectionIdA = readyA.kind === 'realtime.ready' ? readyA.payload.connectionId : '';
+
+      // Register provider catalog once on socketA so Gateway caches it by providerCatalogHash.
+      socketA.send(JSON.stringify({
+        protocolVersion: REALTIME_PROTOCOL_VERSION,
+        messageId: crypto.randomUUID(),
+        kind: 'endpoint.message',
+        sentAt: Date.now(),
+        payload: {
+          protocolVersion: 3,
+          messageId: crypto.randomUUID(),
+          type: 'provider.catalog.replace',
+          sentAt: Date.now(),
+          payload: {
+            revision: 1,
+            providers: [],
+          },
+        },
+      }));
+      await expect(messagesA.next()).resolves.toMatchObject({
+        kind: 'endpoint.message',
+        payload: { type: 'provider.catalog.ack', payload: { revision: 1, accepted: true } },
+      });
+
+      // Deliver events 1..2 on socketA, then publish event 3 right before make-before-break handoff.
+      runtime.broker.publish('sessions', 'session.updated', { step: 1 });
+      runtime.broker.publish('sessions', 'session.updated', { step: 2 });
+      const ev1 = await messagesA.next();
+      const ev2 = await messagesA.next();
+      expect(ev1).toMatchObject({ kind: 'realtime.event', payload: { topic: 'sessions', seq: 1 } });
+      expect(ev2).toMatchObject({ kind: 'realtime.event', payload: { topic: 'sessions', seq: 2 } });
+
+      runtime.broker.publish('sessions', 'session.updated', { step: 3 });
+
+      // Open standby socketB (simulating newly stabilized P2P) while socketA is still open.
+      const ticketB = runtime.tickets.issue(endpointId, 'ios', {
+        principalId: device.id,
+        principalKind: 'device',
+        executionPrincipalId: device.id,
+        deviceId: device.id,
+        scopes: [...scopes],
+      });
+      socketB = new WebSocket(`ws://127.0.0.1:${address.port}${target}`);
+      await waitForOpen(socketB);
+      const messagesB = collectMessages(socketB);
+      socketB.send(JSON.stringify({
+        protocolVersion: REALTIME_PROTOCOL_VERSION,
+        messageId: crypto.randomUUID(),
+        kind: 'realtime.hello',
+        sentAt: Date.now(),
+        payload: {
+          ticket: ticketB.ticket,
+          clientId: endpointId,
+          clientKind: 'ios',
+          connectionProof: makeConnectionProof(ticketB.ticket),
+          subscriptions: [{ topic: 'sessions', afterSeq: 2 }],
+          endpoint: makeSignedHello(),
+          providerCatalogHash: catalogHash,
+          capabilities: ['endpoint.tools.v3', 'realtime.catalog-hash.v1'],
+        },
+      }));
+
+      // Socket B gets realtime.ready with catalogRequired: false (zero re-upload)
+      const readyB = await messagesB.next();
+      expect(readyB).toMatchObject({
+        kind: 'realtime.ready',
+        payload: { catalogRequired: false, endpoint: { endpointId } },
+      });
+      const connectionIdB = readyB.kind === 'realtime.ready' ? readyB.payload.connectionId : '';
+      expect(connectionIdB).not.toBe(connectionIdA);
+
+      // Socket A is closed with 4001 ("Endpoint connected elsewhere")
+      await expect(closedA).resolves.toEqual({ code: 4001, reason: 'Endpoint connected elsewhere' });
+
+      // Wait briefly so socketA's server-side close listener has definitely finished running.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(endpoints.registry.get(endpointId)?.connectionId).toBe(connectionIdB);
+      expect(endpoints.registry.isCurrentConnection(endpointId, connectionIdB)).toBe(true);
+
+      // Collect messages on socketB: cached catalog ack + subscribed + replayed event 3 + live event 4
+      runtime.broker.publish('sessions', 'session.updated', { step: 4 });
+      const seenB: Array<ReturnType<typeof parseServerRealtimeMessage>> = [];
+      for (let i = 0; i < 4; i++) {
+        seenB.push(await messagesB.next());
+      }
+      expect(seenB.some((m) => m.kind === 'endpoint.message' && m.payload.type === 'provider.catalog.ack')).toBe(true);
+      expect(seenB.some((m) => m.kind === 'realtime.subscribed' && m.payload.topic === 'sessions')).toBe(true);
+      expect(seenB.some((m) => m.kind === 'realtime.event' && m.payload.seq === 3)).toBe(true);
+      expect(seenB.some((m) => m.kind === 'realtime.event' && m.payload.seq === 4)).toBe(true);
+    } finally {
+      if (socketB && socketB.readyState !== socketB.CLOSED) {
+        await new Promise<void>((resolve) => {
+          socketB!.once('close', () => resolve());
+          socketB!.close();
+        });
+      }
+      runtime?.close();
+      runtime = undefined;
+      if (server) {
+        await new Promise<void>((resolve) => server!.close(() => resolve()));
+        server = undefined;
+      }
+      db.closeXopcDatabase();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
 });

@@ -3,6 +3,7 @@ import { ChevronDown, FileText, RefreshCw } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
+import { useInfiniteScroll } from '@/lib/use-infinite-scroll';
 import type { LogEntry } from '@/features/logs/log.types';
 import {
   interpolate,
@@ -22,6 +23,7 @@ type Props = {
   loading: boolean;
   loadingMore?: boolean;
   hasMore: boolean;
+  error?: string | null;
   onSelectLog: (log: LogEntry) => void;
   onLoadMore: () => void;
   onRefreshAll: () => void;
@@ -126,12 +128,18 @@ export const LogsListSection = memo(function LogsListSection({
   loading,
   loadingMore = false,
   hasMore,
+  error = null,
   onSelectLog,
   onLoadMore,
   onRefreshAll,
   onFilterByRequestId,
 }: Props) {
   const seenKeyCounts = new Map<string, number>();
+  const { sentinelRef: loadMoreSentinelRef, supported: infiniteScrollSupported } = useInfiniteScroll({
+    enabled: hasMore && !loading && !loadingMore && !error,
+    onLoadMore,
+    resetKey: logs.length,
+  });
 
   return (
     <>
@@ -197,22 +205,34 @@ export const LogsListSection = memo(function LogsListSection({
             </ul>
           </div>
           {hasMore ? (
-            <div className="flex justify-center pt-1">
-              <Button
-                type="button"
-                variant="secondary"
-                className="gap-2"
-                disabled={loading || loadingMore}
-                onClick={onLoadMore}
-              >
-                {loadingMore ? (
-                  <RefreshCw className="size-4 animate-spin motion-reduce:animate-none" strokeWidth={1.75} />
-                ) : (
-                  <ChevronDown className="size-4" strokeWidth={1.75} />
-                )}
-                {L.loadMore}
-              </Button>
-            </div>
+            <>
+              <div ref={loadMoreSentinelRef} className="h-1" aria-hidden />
+              {loadingMore ? (
+                <div className="overflow-hidden rounded-xl bg-surface-hover/20" aria-busy="true" aria-label={L.loadMore}>
+                  {Array.from({ length: 3 }).map((_, i) => (
+                    <div key={i} className="flex gap-3 px-3 py-2.5">
+                      <div className="h-4 w-16 shrink-0 bg-surface-hover motion-reduce:animate-none animate-pulse" />
+                      <div className="h-4 w-12 shrink-0 bg-surface-hover motion-reduce:animate-none animate-pulse" />
+                      <div className="h-4 w-20 shrink-0 bg-surface-hover motion-reduce:animate-none animate-pulse" />
+                      <div className="h-4 min-w-0 flex-1 bg-surface-hover motion-reduce:animate-none animate-pulse" />
+                    </div>
+                  ))}
+                </div>
+              ) : error || !infiniteScrollSupported ? (
+                <div className="flex justify-center pt-1">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="gap-2"
+                    disabled={loading || loadingMore}
+                    onClick={onLoadMore}
+                  >
+                    <ChevronDown className="size-4" strokeWidth={1.75} />
+                    {L.loadMore}
+                  </Button>
+                </div>
+              ) : null}
+            </>
           ) : null}
         </div>
       ) : null}

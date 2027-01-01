@@ -18,10 +18,15 @@ import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.LocalStatusColors
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyRow
@@ -176,8 +181,10 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
   onQuickReply: (() -> Unit)? = null,
   onQuickSideChat: (() -> Unit)? = null,
   onQuickReadAloud: (() -> Unit)? = null,
+  readAloudPhase: String = "idle",
   isReadingAloud: Boolean = false,
   canReadAloud: Boolean = false,
+  dismissKeyboardIfNeeded: (() -> Boolean)? = null,
   onOpenTaskChat: ((String) -> Unit)? = null) {
   val pauseFollowing by rememberUpdatedState(onReading)
   val isUser = message.role == "user"
@@ -341,8 +348,12 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       horizontalAlignment =
       if (detailMode || !isUser) Alignment.Start else Alignment.End,
       verticalArrangement = Arrangement.spacedBy(2.dp)) {
-    var pressPosition by remember(message.id) { mutableStateOf(Offset.Zero) }
-    var bubbleCoordinates by remember(message.id) { mutableStateOf<LayoutCoordinates?>(null) }
+    var bubbleBoundsInRoot by remember(message.id) { mutableStateOf(Rect.Zero) }
+    var inlineSelectionActive by remember(message.id) { mutableStateOf(false) }
+    val pointerMovedBeyondSlop = remember(message.id) { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val hadInlineSelectionAtDown = remember(message.id) { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val lastKeyboardDismissAtMs = remember(message.id) { java.util.concurrent.atomic.AtomicLong(0L) }
+    val currentInlineSelectionActive by rememberUpdatedState(inlineSelectionActive)
     val widthModifier = if (detailMode) Modifier.fillMaxWidth()
       else if (userSingleStandalonePhoto) Modifier.widthIn(max = bubbleWidth)
       else Modifier.width(bubbleWidth)
@@ -352,22 +363,87 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     } else bubbleColor
     val usesDirectInlineSelection = !isUser && !showPreview && !activeStreaming && !detailMode &&
       message.voiceCallSummary == null && message.text.isNotBlank() && actionsEnabled
-    val showsAssistantFooterBar = !isUser && !showPreview && !activeStreaming && !detailMode && actionsEnabled
-    val longPressAction = if (actionsEnabled && !selectingText && !usesDirectInlineSelection) onMore else null
-    Box(widthModifier.onGloballyPositioned { bubbleCoordinates = it }
-      .pointerInput(message.id) {
-        awaitEachGesture { pressPosition = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position }
-      }) {
+    val effectiveReadPhase = if (readAloudPhase != "idle") readAloudPhase else if (isReadingAloud) "playing" else "idle"
+    val showsSpeakingPill = !isUser && !showPreview && !activeStreaming && !detailMode &&
+      onQuickReadAloud != null && (effectiveReadPhase == "playing" || effectiveReadPhase == "paused" || effectiveReadPhase == "loading")
+    val openBubbleActions: (Boolean) -> Unit = { fromLongPress ->
+      val now = android.os.SystemClock.uptimeMillis()
+      val blockedByGesture = !fromLongPress && (
+        pointerMovedBeyondSlop.get() ||
+        hadInlineSelectionAtDown.get() ||
+        currentInlineSelectionActive ||
+        (now - lastKeyboardDismissAtMs.get() < 250L)
+      )
+      if (!blockedByGesture) {
+        val dismissedKeyboard = dismissKeyboardIfNeeded?.invoke() == true
+        if (dismissedKeyboard) {
+          lastKeyboardDismissAtMs.set(now)
+        }
+        if (fromLongPress || !dismissedKeyboard) {
+          onMore()
+        }
+      }
+    }
+    val longPressAction: (() -> Unit)? = if (actionsEnabled && !selectingText && !usesDirectInlineSelection) {
+      { openBubbleActions(true) }
+    } else null
+    val menuOpen = menuContent != null
+    val bubbleScale by animateFloatAsState(
+      targetValue = if (menuOpen && motionAllowed) 1.012f else 1f,
+      animationSpec = tween(xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed), easing = XopcMotionTokens.StandardEasing),
+      label = "message bubble scale",
+    )
+    val bubbleInteraction = remember(message.id) { MutableInteractionSource() }
+    Box(widthModifier.onGloballyPositioned { coords ->
+      if (coords.isAttached) {
+        bubbleBoundsInRoot = coords.boundsInRoot()
+      }
+    }.pointerInput(message.id) {
+      val slop = viewConfiguration.touchSlop
+      awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        pointerMovedBeyondSlop.set(false)
+        hadInlineSelectionAtDown.set(currentInlineSelectionActive)
+        while (true) {
+          val event = awaitPointerEvent(PointerEventPass.Initial)
+          val change = event.changes.firstOrNull { it.id == down.id } ?: break
+          if ((change.position - down.position).getDistance() > slop) {
+            pointerMovedBeyondSlop.set(true)
+          }
+          if (!change.pressed) break
+        }
+      }
+    }.graphicsLayer {
+      scaleX = bubbleScale
+      scaleY = bubbleScale
+    }) {
     Column(modifier = widthModifier
       .then(if (detailMode) Modifier else Modifier.clip(themedCorners(if (isUser) 18 else 20)).background(containerBackground))
-      .then(if (actionsEnabled && !selectingText && !usesDirectInlineSelection) Modifier.combinedClickable(
-        onClick = { if (showPreview) onViewMore() },
-        onLongClick = onMore,
-        hapticFeedbackEnabled = true,
-        onLongClickLabel = stringResource(R.string.assistant_message_more))
-        .then(if (isUser) Modifier.testTag("message-more-${message.id}") else Modifier)
-        else if (showPreview) Modifier.clickable { onViewMore() }
-        else Modifier)
+      .then(
+        if (actionsEnabled && !selectingText && !usesDirectInlineSelection) {
+          Modifier.combinedClickable(
+            interactionSource = bubbleInteraction,
+            indication = null,
+            onClick = { if (showPreview) onViewMore() else openBubbleActions(false) },
+            onLongClick = { openBubbleActions(true) },
+            hapticFeedbackEnabled = true,
+            onLongClickLabel = stringResource(R.string.assistant_message_more),
+          ).then(if (isUser) Modifier.testTag("message-more-${message.id}") else Modifier)
+        } else if (usesDirectInlineSelection && !selectingText) {
+          Modifier.clickable(
+            interactionSource = bubbleInteraction,
+            indication = null,
+          ) {
+            if (!inlineSelectionActive) {
+              openBubbleActions(false)
+            }
+          }
+        } else if (showPreview) {
+          Modifier.clickable { onViewMore() }
+        } else {
+          Modifier
+        },
+      )
       .then(if (hasUserImages || detailMode) Modifier else Modifier.padding(start = horizontalPadding, end = horizontalPadding,
         top = if (voiceOnly) 0.dp else if (isUser) 11.dp else 13.dp,
         bottom = if (voiceOnly) 0.dp else if (isUser) 11.dp else 13.dp))
@@ -510,7 +586,10 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
             selectable = textSelectable || usesDirectInlineSelection,
             renderImage = renderMarkdownImage,
             renderImageGroup = renderMarkdownImageGroup,
-            onSelectionActiveChange = if (usesDirectInlineSelection) onInlineSelectionActiveChange else null,
+            onSelectionActiveChange = if (usesDirectInlineSelection) { active ->
+              inlineSelectionActive = active
+              onInlineSelectionActiveChange?.invoke(active)
+            } else null,
             onInlineAskInSideChat = if (usesDirectInlineSelection) onInlineAskInSideChat else null,
             onInlineReply = if (usesDirectInlineSelection) onQuickReply else null,
             onInlineMoreActions = if (usesDirectInlineSelection) onMore else null,
@@ -574,12 +653,18 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       }
     }
 
-    if (menuContent != null && !showsAssistantFooterBar) {
-      Box(Modifier.absoluteOffset { IntOffset(pressPosition.x.roundToInt(), pressPosition.y.roundToInt()) }) {
-        XopcDropdownMenu(expanded = true, onDismissRequest = onDismissMenu,
-          modifier = Modifier.widthIn(min = 216.dp, max = 280.dp).heightIn(max = 480.dp),
-          content = menuContent)
-      }
+    val menuVisibleState = remember(message.id) { MutableTransitionState(false) }
+    menuVisibleState.targetState = menuContent != null
+    if (menuContent != null) {
+      XopcFloatingMenuPopup(
+        visible = menuVisibleState,
+        anchorBoundsInRoot = bubbleBoundsInRoot,
+        onDismiss = onDismissMenu,
+        alignToStart = !isUser,
+        alignToEnd = isUser,
+        menuWidth = 256.dp,
+        content = menuContent,
+      )
     }
 
     message.agentReaction?.takeIf { isUser }?.let { reaction ->
@@ -595,134 +680,13 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       }
     }
     }
-    if (showsAssistantFooterBar) {
-      ChatAssistantFooterBar(
+    if (showsSpeakingPill) {
+      ChatMessageSpeakingPill(
         messageId = message.id,
-        hasText = message.text.isNotBlank(),
-        onCopy = { onCopy(message.text) },
-        onToggleReadAloud = onQuickReadAloud,
-        isReadingAloud = isReadingAloud,
-        canReadAloud = canReadAloud,
-        onAskInSideChat = onQuickSideChat,
-        onMore = onMore,
-        onDismissMenu = onDismissMenu,
-        menuContent = menuContent,
+        phase = effectiveReadPhase,
+        onToggle = onQuickReadAloud,
       )
     }
-    }
-  }
-}
-
-@Composable
-private fun ChatAssistantFooterBar(
-  messageId: String,
-  hasText: Boolean,
-  onCopy: () -> Unit,
-  onToggleReadAloud: (() -> Unit)?,
-  isReadingAloud: Boolean,
-  canReadAloud: Boolean,
-  onAskInSideChat: (() -> Unit)?,
-  onMore: () -> Unit,
-  onDismissMenu: () -> Unit,
-  menuContent: (@Composable ColumnScope.() -> Unit)?,
-) {
-  val chat = LocalChatColors.current
-  val iconTint = MaterialTheme.colorScheme.onSurfaceVariant
-  var copiedRecently by remember(messageId) { mutableStateOf(false) }
-
-  LaunchedEffect(copiedRecently) {
-    if (copiedRecently) {
-      delay(1_500L)
-      copiedRecently = false
-    }
-  }
-
-  Row(
-    modifier = Modifier
-      .padding(start = 4.dp, top = 2.dp)
-      .height(30.dp)
-      .testTag("message-assistant-footer-$messageId"),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(2.dp),
-  ) {
-    if (hasText) {
-      Box(
-        modifier = Modifier
-          .size(30.dp)
-          .clip(CircleShape)
-          .clickable {
-            onCopy()
-            copiedRecently = true
-          }
-          .testTag("message-quick-copy-$messageId"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          painter = painterResource(if (copiedRecently) R.drawable.action_check_circle else R.drawable.message_copy),
-          contentDescription = stringResource(R.string.assistant_copy),
-          tint = if (copiedRecently) chat.action else iconTint,
-          modifier = Modifier.size(16.dp),
-        )
-      }
-      if (onToggleReadAloud != null) {
-        Box(
-          modifier = Modifier
-            .size(30.dp)
-            .clip(CircleShape)
-            .clickable(enabled = canReadAloud) {
-              onToggleReadAloud()
-            }
-            .testTag("message-quick-read-$messageId"),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            painter = painterResource(if (isReadingAloud) R.drawable.message_pause else R.drawable.action_speaker),
-            contentDescription = stringResource(if (isReadingAloud) R.string.assistant_pause else R.string.assistant_read_aloud),
-            tint = if (isReadingAloud) chat.action else iconTint.copy(alpha = if (canReadAloud) 1f else 0.4f),
-            modifier = Modifier.size(16.dp),
-          )
-        }
-      }
-      if (onAskInSideChat != null) {
-        Box(
-          modifier = Modifier
-            .size(30.dp)
-            .clip(CircleShape)
-            .clickable { onAskInSideChat() }
-            .testTag("message-quick-side-chat-$messageId"),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            painter = painterResource(R.drawable.chat_dock_conversations),
-            contentDescription = stringResource(R.string.side_chat_ask_action),
-            tint = iconTint,
-            modifier = Modifier.size(16.dp),
-          )
-        }
-      }
-    }
-    Box(
-      modifier = Modifier
-        .size(30.dp)
-        .clip(CircleShape)
-        .clickable { onMore() }
-        .testTag("message-more-$messageId"),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(
-        painter = painterResource(R.drawable.action_more_horizontal),
-        contentDescription = stringResource(R.string.assistant_message_more),
-        tint = iconTint,
-        modifier = Modifier.size(16.dp),
-      )
-      if (menuContent != null) {
-        XopcDropdownMenu(
-          expanded = true,
-          onDismissRequest = onDismissMenu,
-          modifier = Modifier.widthIn(min = 216.dp, max = 280.dp).heightIn(max = 480.dp),
-          content = menuContent,
-        )
-      }
     }
   }
 }

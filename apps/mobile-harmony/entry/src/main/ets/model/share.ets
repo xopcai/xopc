@@ -22,6 +22,12 @@ export interface XopcShareItem {
   snapshotRevision?: number;
   messageCount?: number;
   attachmentCount?: number;
+  hosted?: boolean;
+}
+
+export interface XopcShareListResult {
+  items: XopcShareItem[];
+  hostedConnected: boolean;
 }
 
 export interface XopcShareListPayload { shares: XopcShareItem[]; }

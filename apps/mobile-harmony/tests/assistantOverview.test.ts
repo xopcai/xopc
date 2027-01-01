@@ -60,9 +60,15 @@ it('uses the current assistant task snapshot for the chat header and refreshes i
     expect(model.working).toEqual([task('run', 'running')]);
     expect(model.attention).toEqual([]);
 
+    // Identical snapshots keep the existing array reference to avoid header churn on return.
+    const unchangedSnapshot = model.working[0];
+    request.mockResolvedValueOnce(JSON.stringify({ payload: { current: [task('run', 'running')], items: [], total: 0 } }));
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(model.working[0]).toBe(unchangedSnapshot);
+
     model.observe('assistant-chat', false);
     await vi.advanceTimersByTimeAsync(20000);
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledTimes(3);
   } finally {
     model.stop();
     vi.useRealTimers();

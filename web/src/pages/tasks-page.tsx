@@ -20,6 +20,7 @@ import { taskCopy } from '@/features/tasks/task-copy';
 import { TaskListRow } from '@/features/tasks/task-list-row';
 import { TasksSectionSwitcher } from '@/features/tasks/tasks-section-switcher';
 import { cn } from '@/lib/cn';
+import { useInfiniteScroll } from '@/lib/use-infinite-scroll';
 import { showActivity } from '@/stores/activity-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
@@ -144,7 +145,17 @@ export function TasksPage() {
     return [...new Map(items.map((item) => [item.task.id, item])).values()];
   }, [data]);
   const total = data?.[0]?.total ?? 0;
-  const hasMore = (data?.length ?? 0) * TASK_PAGE_SIZE < total;
+  const hasMore = Boolean(
+    data?.length
+    && data.at(-1)?.items.length
+    && data.length * TASK_PAGE_SIZE < total,
+  );
+  const loadingMore = Boolean(isValidating && data && size > data.length);
+  const { sentinelRef: loadMoreSentinelRef, supported: infiniteScrollSupported } = useInfiniteScroll({
+    enabled: !error && hasMore && !isLoading && !isValidating && !loadingMore,
+    onLoadMore: () => { void setSize(size + 1); },
+    resetKey: `${size}:${data?.length ?? 0}`,
+  });
   const hasActiveSecondaryFilters = Boolean(search.trim() || projectId || priority);
 
   const counts = useMemo(() => {
@@ -371,7 +382,7 @@ export function TasksPage() {
       <div className="mt-4 min-h-0 flex-1 overflow-y-auto pb-8">
         {isLoading ? (
           <TasksListSkeleton />
-        ) : error ? (
+        ) : error && allItems.length === 0 ? (
           <div
             role="alert"
             className="flex items-center justify-between gap-3 rounded-xl border border-danger/25 bg-danger-soft px-4 py-3 text-sm text-danger-fg"
@@ -477,18 +488,40 @@ export function TasksPage() {
           </ul>
         )}
 
-        {!error && hasMore ? (
-          <div className="mt-5 flex justify-center">
-            <Button
-              type="button"
-              variant="secondary"
-              className="h-9 text-xs"
-              disabled={isValidating}
-              onClick={() => void setSize(size + 1)}
-            >
-              {zh ? `加载更多（${allItems.length}/${total}）` : `Load more (${allItems.length}/${total})`}
-            </Button>
-          </div>
+        {hasMore ? (
+          <>
+            <div ref={loadMoreSentinelRef} className="h-1" aria-hidden />
+            {loadingMore ? (
+              <div className="mt-3 space-y-2" aria-busy="true" aria-label={zh ? '正在加载更多任务' : 'Loading more tasks'}>
+                {[0, 1].map((key) => <Skeleton key={key} className="h-14 w-full rounded-xl" />)}
+              </div>
+            ) : error ? (
+              <div className="mt-4 flex flex-col items-center gap-2 text-center" role="alert">
+                <p className="text-xs text-fg-muted">{zh ? '加载更多任务失败' : 'Failed to load more tasks'}</p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="h-9 text-xs"
+                  disabled={isValidating}
+                  onClick={() => void mutate()}
+                >
+                  {zh ? '重试' : 'Retry'}
+                </Button>
+              </div>
+            ) : !infiniteScrollSupported ? (
+              <div className="mt-5 flex justify-center">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="h-9 text-xs"
+                  disabled={isValidating}
+                  onClick={() => void setSize(size + 1)}
+                >
+                  {zh ? `加载更多（${allItems.length}/${total}）` : `Load more (${allItems.length}/${total})`}
+                </Button>
+              </div>
+            ) : null}
+          </>
         ) : null}
       </div>
 

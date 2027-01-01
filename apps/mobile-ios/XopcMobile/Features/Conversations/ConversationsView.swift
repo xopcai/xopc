@@ -92,7 +92,7 @@ struct ConversationsView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 20).padding(.bottom, 8)
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX).padding(.bottom, 8)
             }
 
             ZStack {
@@ -292,7 +292,6 @@ struct ConversationsView: View {
                             conversation,
                             page: page,
                             sectionID: "search",
-                            isFirst: itemIndex == 0,
                             isLastInSection: itemIndex == visibleConversations.count - 1
                         )
                     }
@@ -300,6 +299,7 @@ struct ConversationsView: View {
                 conversationListFooter
             }
             .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 0)
             .scrollContentBackground(.hidden)
             .contentMargins(.bottom, 24, for: .scrollContent)
             .background(mobileTheme.canvas)
@@ -326,7 +326,6 @@ struct ConversationsView: View {
                         conversation,
                         page: page,
                         sectionID: section.id,
-                        isFirst: itemIndex == 0,
                         isLastInSection: itemIndex == section.conversations.count - 1
                     )
                 }
@@ -338,7 +337,7 @@ struct ConversationsView: View {
                     .padding(.top, sectionIndex == 0 ? 6 : 16)
                     .padding(.bottom, 6)
                     .padding(.leading, 4)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                    .listRowInsets(EdgeInsets(top: 0, leading: MobileDesignTokens.pagePaddingX, bottom: 0, trailing: MobileDesignTokens.pagePaddingX))
             }
         }
     }
@@ -347,12 +346,14 @@ struct ConversationsView: View {
         if state.isLoadingMore {
             ProgressView()
                 .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
         } else if state.errorMessage != nil, state.hasMore {
             Button("加载更多对话") {
                 Task { await state.loadMore(using: GatewayClient(configuration: configuration)) }
             }
             .frame(maxWidth: .infinity, minHeight: 44)
+            .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         } else if state.hasMore {
             Color.clear
@@ -570,13 +571,13 @@ struct ConversationsView: View {
         _ conversation: ConversationSummary,
         page: ConversationHistoryMode,
         sectionID: String,
-        isFirst: Bool,
         isLastInSection: Bool
     ) -> some View {
         let taskGroup = state.childrenByConversationID[conversation.id]
         let hasTasks = taskGroup.map { !$0.items.isEmpty } ?? false
         let isExpanded = hasTasks && expandedConversations.contains(conversation.id)
-        let rowIsLast = isLastInSection && !isExpanded
+        let rowIsLast = !isExpanded
+        let rowShape = groupRowShape(isFirst: true, isLast: rowIsLast)
         return Group {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
@@ -593,20 +594,25 @@ struct ConversationsView: View {
                         .padding(.horizontal, 16)
                 }
             }
-            .background(mobileTheme.panel, in: groupRowShape(isFirst: isFirst, isLast: rowIsLast))
-            .contentShape(.hoverEffect, groupRowShape(isFirst: isFirst, isLast: rowIsLast))
+            .background(mobileTheme.panel, in: rowShape)
+            .contentShape(.hoverEffect, rowShape)
             .hoverEffect(.highlight, isEnabled: state.operatingConversationID == nil)
+            .listRowInsets(EdgeInsets(
+                top: 0,
+                leading: MobileDesignTokens.pagePaddingX,
+                bottom: isExpanded || isLastInSection ? 0 : MobileDesignTokens.itemGap,
+                trailing: MobileDesignTokens.pagePaddingX
+            ))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .onAppear {
+                guard page == mode, conversation.id == visibleConversations.last?.id else { return }
+                Task { await state.loadMore(using: GatewayClient(configuration: configuration)) }
+            }
 
             if isExpanded, let group = taskGroup {
                 expandedChildTaskRows(group.items, isLastInSection: isLastInSection)
             }
-        }
-        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        .onAppear {
-            guard page == mode, conversation.id == visibleConversations.last?.id else { return }
-            Task { await state.loadMore(using: GatewayClient(configuration: configuration)) }
         }
     }
 
@@ -638,24 +644,34 @@ struct ConversationsView: View {
 
     private func expandedChildTaskRows(_ items: [SidebarTask], isLastInSection: Bool) -> some View {
         ForEach(Array(items.enumerated()), id: \.element.id) { childIndex, child in
-            let childIsLast = isLastInSection && childIndex == items.count - 1
-            if let onOpenTaskChat {
-                Button {
-                    onOpenTaskChat(child.taskId)
-                } label: {
-                    childTaskRowLabel(child, isLast: childIsLast)
+            let childIsLast = childIndex == items.count - 1
+            Group {
+                if let onOpenTaskChat {
+                    Button {
+                        onOpenTaskChat(child.taskId)
+                    } label: {
+                        childTaskRowLabel(child, isLast: childIsLast)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("conversation-child-\(child.id)")
+                } else {
+                    NavigationLink {
+                        TaskConversationView(configuration: configuration, taskID: child.taskId)
+                    } label: {
+                        childTaskRowLabel(child, isLast: childIsLast)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("conversation-child-\(child.id)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("conversation-child-\(child.id)")
-            } else {
-                NavigationLink {
-                    TaskConversationView(configuration: configuration, taskID: child.taskId)
-                } label: {
-                    childTaskRowLabel(child, isLast: childIsLast)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("conversation-child-\(child.id)")
             }
+            .listRowInsets(EdgeInsets(
+                top: 0,
+                leading: MobileDesignTokens.pagePaddingX,
+                bottom: childIsLast && !isLastInSection ? MobileDesignTokens.itemGap : 0,
+                trailing: MobileDesignTokens.pagePaddingX
+            ))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 

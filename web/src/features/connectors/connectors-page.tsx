@@ -1,4 +1,3 @@
-import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
@@ -28,6 +27,7 @@ import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
 import { messages } from '@/i18n/messages';
 import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { cn } from '@/lib/cn';
+import { useInfiniteScroll } from '@/lib/use-infinite-scroll';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
@@ -267,9 +267,11 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
     error: null,
   });
   const [registryLoading, setRegistryLoading] = useState(false);
+  const [registryLoadingMore, setRegistryLoadingMore] = useState(false);
+  const [registryLoadMoreError, setRegistryLoadMoreError] = useState<string | null>(null);
   const [storePlanLoading, setStorePlanLoading] = useState(false);
   const [registryPage, setRegistryPage] = useState(1);
-  const [registryTotalPages, setRegistryTotalPages] = useState<number | undefined>(undefined);
+  const [registryHasMore, setRegistryHasMore] = useState(false);
   const [connectedSearchQuery, setConnectedSearchQuery] = useState('');
   const [discoverSearchQuery, setDiscoverSearchQuery] = useState(
     understandingIntent || recoveryIntent ? searchParams.get('connector') ?? '' : '',
@@ -285,6 +287,7 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
   const requestRef = useRef<AbortController | null>(null);
+  const registryLoadingRef = useRef(false);
   const [installDraft, setInstallDraft] = useState<InstallDraft | null>(null);
   const [detailConnector, setDetailConnector] = useState<ConnectorDefinition | null>(null);
   const [detailInstanceId, setDetailInstanceId] = useState<string | null>(null);
@@ -361,13 +364,19 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
     requestRef.current?.abort();
     const request = new AbortController();
     requestRef.current = request;
+    registryLoadingRef.current = true;
+    const isLoadMore = page > 1;
     const query = discoverSearchQuery.trim();
-    setRegistryLoading(true);
-    setState(previous => ({ ...previous, error: null }));
-    if (page === 1) {
+    if (isLoadMore) {
+      setRegistryLoadingMore(true);
+      setRegistryLoadMoreError(null);
+    } else {
+      setRegistryLoading(true);
+      setRegistryLoadingMore(false);
+      setRegistryLoadMoreError(null);
+      setState(previous => ({ ...previous, error: null, registryCatalog: [] }));
       setRegistryPage(1);
-      setRegistryTotalPages(undefined);
-      setState(previous => ({ ...previous, registryCatalog: [] }));
+      setRegistryHasMore(false);
     }
     try {
       const results = await fetchStoreConnectorCatalog({
@@ -379,33 +388,50 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
         signal: request.signal,
       }).then(catalog => ({
         connectors: catalog.items.flatMap(item => connectorFromStoreItem(item, language) ?? []),
+        rawCount: catalog.items.length,
         meta: catalog.meta,
       }));
       if (request.signal.aborted) return;
       setRegistryPage(results.meta.page);
-      setRegistryTotalPages(results.meta.totalPages);
+      setRegistryHasMore(results.rawCount > 0 && results.meta.page < results.meta.totalPages);
       setState(previous => {
-        const connectors = page > 1 ? [...previous.registryCatalog, ...results.connectors] : results.connectors;
+        const connectors = isLoadMore ? [...previous.registryCatalog, ...results.connectors] : results.connectors;
         return { ...previous, registryCatalog: [...new Map(connectors.map(connector => [connector.id, connector])).values()] };
       });
     } catch (error) {
-      if (!request.signal.aborted) setState(previous => ({
-        ...previous, error: error instanceof Error ? error.message : String(error),
-      }));
+      if (!request.signal.aborted) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (isLoadMore) {
+          setRegistryLoadMoreError(message);
+        } else {
+          setState(previous => ({ ...previous, error: message }));
+        }
+      }
     } finally {
-      if (!request.signal.aborted) setRegistryLoading(false);
+      if (!request.signal.aborted) {
+        registryLoadingRef.current = false;
+        setRegistryLoading(false);
+        setRegistryLoadingMore(false);
+      }
     }
   }, [activeTask, connectorSort, discoverSearchQuery, hasToken, language]);
 
   useEffect(() => {
-    if (!initialTabResolved || tab !== 'discover' || !hasToken) return;
+    if (!initialTabResolved || tab !== 'discover' || !hasToken) {
+      setRegistryLoading(false);
+      setRegistryLoadingMore(false);
+      return;
+    }
     setRegistryLoading(true);
-    setRegistryTotalPages(undefined);
+    setRegistryLoadingMore(false);
+    setRegistryLoadMoreError(null);
+    setRegistryHasMore(false);
     setState(previous => ({ ...previous, registryCatalog: [] }));
-    const timeout = window.setTimeout(() => void searchRegistry(), discoverSearchQuery.trim() ? 350 : 0);
+    const timeout = window.setTimeout(() => void searchRegistry(1), discoverSearchQuery.trim() ? 350 : 0);
     return () => {
       window.clearTimeout(timeout);
       requestRef.current?.abort();
+      registryLoadingRef.current = false;
     };
   }, [discoverSearchQuery, hasToken, initialTabResolved, searchRegistry, tab]);
 
@@ -639,7 +665,18 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
     return filtered;
   }, [activeTask, connectorSort, featuredConnectors, language, state.registryCatalog]);
   const availableTasks = CONNECTOR_BENEFIT_ORDER;
-  const registryCanLoadMore = tab === 'discover' && Boolean(registryTotalPages && registryPage < registryTotalPages);
+  const registryCanLoadMore = tab === 'discover' && registryHasMore;
+  const loadMoreRegistry = useCallback(() => {
+    if (!registryCanLoadMore || registryLoadingRef.current) return;
+    registryLoadingRef.current = true;
+    void searchRegistry(registryPage + 1);
+  }, [registryCanLoadMore, registryPage, searchRegistry]);
+
+  const { sentinelRef: loadMoreSentinelRef, supported: infiniteScrollSupported } = useInfiniteScroll({
+    enabled: registryCanLoadMore && !registryLoading && !registryLoadingMore && !registryLoadMoreError,
+    onLoadMore: loadMoreRegistry,
+    resetKey: registryPage,
+  });
   const detailInstance = useMemo(() => (
     state.instances.find((instance) => instance.instanceId === detailInstanceId) ?? detailInstanceSnapshot
   ), [detailInstanceId, detailInstanceSnapshot, state.instances]);
@@ -859,36 +896,44 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
                   {featuredCards.length > 0 ? (
                     <h2 className="text-sm font-semibold text-fg">{cs.allServices}</h2>
                   ) : null}
-                  <div className="relative">
-                    {registryLoading ? (
-                      <div className="pointer-events-none absolute inset-0 z-[1] flex justify-center bg-surface-panel/40 pt-[min(28vh,7.5rem)] backdrop-blur-[1px] motion-reduce:backdrop-blur-none dark:bg-surface-base/35" aria-busy="true" aria-label={cs.loading}>
-                        <Loader2 className="size-8 shrink-0 animate-spin text-accent motion-reduce:animate-none" strokeWidth={2} aria-hidden />
-                      </div>
-                    ) : null}
-                    <div className={CONNECTION_CARD_GRID_CLASS}>
-                      {discoveryCatalog.map((connector) => (
-                        <ConnectorCard
-                          key={connector.id}
-                          connector={connector}
-                          installed={installedIds.has(connector.id) || connectorIsInstalled(connector, state.instances)}
-                          busy={storePlanLoading}
-                          onInstall={handleInstallConnector}
-                          onManage={handleManageConnector}
-                          onOpenDetails={setDetailConnector}
-                          t={cs}
-                        />
-                      ))}
-                    </div>
+                  <div className={CONNECTION_CARD_GRID_CLASS}>
+                    {discoveryCatalog.map((connector) => (
+                      <ConnectorCard
+                        key={connector.id}
+                        connector={connector}
+                        installed={installedIds.has(connector.id) || connectorIsInstalled(connector, state.instances)}
+                        busy={storePlanLoading}
+                        onInstall={handleInstallConnector}
+                        onManage={handleManageConnector}
+                        onOpenDetails={setDetailConnector}
+                        t={cs}
+                      />
+                    ))}
                   </div>
                 </section>
               )}
               {registryCanLoadMore ? (
-                <div className="flex justify-center">
-                  <Button type="button" variant="secondary" disabled={registryLoading || storePlanLoading} onClick={() => void searchRegistry(registryPage + 1)}>
-                    {registryLoading ? <Loader2 className="size-4 animate-spin" /> : null}
-                    {cs.loadMore}
-                  </Button>
-                </div>
+                <>
+                  <div ref={loadMoreSentinelRef} className="h-1" aria-hidden />
+                  {registryLoadingMore ? (
+                    <div className={CONNECTION_CARD_GRID_CLASS} aria-busy="true" aria-label={cs.loading}>
+                      {CONNECTOR_SKELETON_KEYS.slice(0, 3).map((key) => <ConnectorCardSkeleton key={key} />)}
+                    </div>
+                  ) : registryLoadMoreError ? (
+                    <div className="flex flex-col items-center gap-2 text-center" role="alert">
+                      <p className="text-sm text-fg-muted">{registryLoadMoreError}</p>
+                      <Button type="button" variant="secondary" disabled={storePlanLoading} onClick={loadMoreRegistry}>
+                        {cs.loadMore}
+                      </Button>
+                    </div>
+                  ) : !infiniteScrollSupported ? (
+                    <div className="flex justify-center">
+                      <Button type="button" variant="secondary" disabled={registryLoading || storePlanLoading} onClick={loadMoreRegistry}>
+                        {cs.loadMore}
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
               ) : null}
             </div>
           ) : null}

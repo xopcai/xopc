@@ -43,80 +43,215 @@ extension ConnectAppsSheet {
         }
     }
 
+    var matchedDiscoverConnections: [CapabilityCatalogItem] {
+        filteredItems(store.visibleConnections, query: trimmedDiscoverQuery)
+    }
+
+    var discoverMineItems: [CapabilityCatalogItem] {
+        matchedDiscoverConnections.filter { $0.group != "available" }.sorted {
+            $0.id == recentAppID && $1.id != recentAppID
+        }
+    }
+
+    var discoverAvailableCategorySections: [CapabilityCategorySection] {
+        let available = matchedDiscoverConnections.filter { $0.group == "available" }
+        guard !available.isEmpty else { return [] }
+        let grouped = CapabilityElevatorLogic.connectionSections(
+            items: available,
+            includeInstalledSection: false,
+            installedTitle: "",
+            fallbackCategoryTitle: isZh ? "其他" : "Other"
+        )
+        if !grouped.isEmpty {
+            return grouped
+        }
+        return [
+            CapabilityCategorySection(
+                id: CapabilityElevatorLogic.availableSectionID,
+                title: AppLocalization.string("connect_apps_add_apps", locale: locale),
+                items: available
+            )
+        ]
+    }
+
+    var matchedDiscoverDeviceCapabilities: [ReportedDeviceCapability] {
+        filteredDeviceCapabilities(store.deviceCapabilities, query: trimmedDiscoverQuery)
+    }
+
+    var showsDiscoverDeviceSection: Bool {
+        if !matchedDiscoverDeviceCapabilities.isEmpty {
+            return true
+        }
+        return trimmedDiscoverQuery.isEmpty && !store.devicesFailed && store.hasLoadedOnce
+    }
+
+    var discoverElevatorTabs: [ElevatorTab] {
+        guard store.hasLoadedOnce else { return [] }
+        var tabs: [ElevatorTab] = []
+        if !discoverMineItems.isEmpty {
+            tabs.append(
+                ElevatorTab(
+                    id: CapabilityElevatorLogic.installedSectionID,
+                    title: AppLocalization.string("connect_apps_mine", locale: locale),
+                    accessibilityID: "connect-apps-tab-mine"
+                )
+            )
+        }
+        for section in discoverAvailableCategorySections {
+            let tabID = section.id == CapabilityElevatorLogic.availableSectionID
+                ? "connect-apps-tab-all"
+                : "connect-apps-tab-store-\(section.id)"
+            tabs.append(
+                ElevatorTab(
+                    id: section.id,
+                    title: section.title,
+                    accessibilityID: tabID
+                )
+            )
+        }
+        if showsDiscoverDeviceSection {
+            tabs.append(
+                ElevatorTab(
+                    id: CapabilityElevatorLogic.deviceSectionID,
+                    title: AppLocalization.string("connect_apps_tab_device", locale: locale),
+                    accessibilityID: "connect-apps-tab-device",
+                    showIndicatorDot: store.hasEnabledDeviceCapability
+                )
+            )
+        }
+        return tabs
+    }
+
     var showsPartialFailureForDiscoverTab: Bool {
         guard !store.loadError else { return false }
-        switch selectedCategory {
-        case .all:
-            return store.hasPartialLoadFailure
-        case .device:
-            return store.devicesFailed
-        case .store:
-            return store.connectionsFailed
-        }
+        return store.hasPartialLoadFailure
     }
 
-    var discoverScrollContent: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
-                if store.isLoading, !store.hasLoadedOnce {
-                    MobileListSkeleton(rows: 5)
+    func discoverScrollContent(scroll: ScrollViewProxy) -> some View {
+        let sectionIDs = discoverElevatorTabs.map(\.id)
+        return GeometryReader { viewport in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    Color.clear.frame(height: 0).id("connect-apps-top").accessibilityHidden(true)
+                    discoverStatusBanners
+                    discoverElevatorSections
                 }
-                if store.loadError {
-                    MobileInlineBanner(
-                        message: AppLocalization.string("capability_load_failed", locale: locale),
-                        tone: .danger,
-                        actionLabel: AppLocalization.string("capability_retry", locale: locale),
-                        onAction: {
-                            Task { await store.refresh(using: configuration, locale: locale) }
-                        }
-                    )
-                } else if showsPartialFailureForDiscoverTab {
-                    MobileInlineBanner(
-                        message: AppLocalization.string("connect_apps_partial_load_failed", locale: locale),
-                        tone: .warning,
-                        actionLabel: AppLocalization.string("capability_retry", locale: locale),
-                        onAction: {
-                            Task { await store.refresh(using: configuration, locale: locale) }
-                        }
-                    )
-                }
-                deviceErrorBanner
-                switch selectedCategory {
-                case .device:
-                    deviceTabContent
-                case .all, .store:
-                    allTabContent
-                }
+                .elevatorContentBounds(space: "connect-apps-elevator")
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 16)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .id(selectedCategory)
-        .accessibilityIdentifier("connect-apps-discover-list")
-    }
-
-    var categoryItems: [CapabilityCatalogItem] {
-        store.visibleConnections.filter { item in
-            if case let .store(id) = selectedCategory {
-                return item.storeCategory == id
+            .coordinateSpace(name: "connect-apps-elevator")
+            .onElevatorUserScrollStart { clearDiscoverElevatorLock() }
+            .onPreferenceChange(ElevatorSectionFramesKey.self) { frames in
+                handleDiscoverScrollFrames(frames, sectionIDs: sectionIDs, viewportHeight: viewport.size.height)
             }
-            return true
+            .onAppear { applyPendingDiscoverScroll(sectionIDs: sectionIDs, using: scroll) }
+            .onChange(of: pendingScrollSectionID) { _, _ in
+                applyPendingDiscoverScroll(sectionIDs: sectionIDs, using: scroll)
+            }
+            .onChange(of: query) { _, _ in
+                clearDiscoverElevatorLock()
+                activeElevatorSectionID = sectionIDs.first
+                scroll.scrollTo("connect-apps-top", anchor: .top)
+            }
+            .onChange(of: sectionIDs) { _, ids in
+                if applyPendingDiscoverScroll(sectionIDs: ids, using: scroll) { return }
+                if let current = activeElevatorSectionID, ids.contains(current) { return }
+                activeElevatorSectionID = ids.first
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .accessibilityIdentifier("connect-apps-discover-list")
         }
     }
 
     @ViewBuilder
-    var allTabContent: some View {
-        let matchedConnections = filteredItems(categoryItems, query: trimmedDiscoverQuery)
-        let matchedDeviceCaps = trimmedDiscoverQuery.isEmpty || selectedCategory != .all
-            ? []
-            : filteredDeviceCapabilities(store.deviceCapabilities, query: trimmedDiscoverQuery)
-        let mine = matchedConnections.filter { $0.group != "available" }.sorted {
-            $0.id == recentAppID && $1.id != recentAppID
+    private var discoverStatusBanners: some View {
+        if store.isLoading, !store.hasLoadedOnce {
+            MobileListSkeleton(rows: 5)
         }
-        let available = matchedConnections.filter { $0.group == "available" }
+        if store.loadError {
+            MobileInlineBanner(
+                message: AppLocalization.string("capability_load_failed", locale: locale),
+                tone: .danger,
+                actionLabel: AppLocalization.string("capability_retry", locale: locale),
+                onAction: { Task { await store.refresh(using: configuration, locale: locale) } }
+            )
+        } else if showsPartialFailureForDiscoverTab {
+            MobileInlineBanner(
+                message: AppLocalization.string("connect_apps_partial_load_failed", locale: locale),
+                tone: .warning,
+                actionLabel: AppLocalization.string("capability_retry", locale: locale),
+                onAction: { Task { await store.refresh(using: configuration, locale: locale) } }
+            )
+        }
+        deviceErrorBanner
+    }
+
+    private func handleDiscoverScrollFrames(
+        _ frames: [String: ElevatorSectionFrame],
+        sectionIDs: [String],
+        viewportHeight: CGFloat
+    ) {
+        guard !sectionIDs.isEmpty, elevatorJumpTarget == nil else { return }
+        if let resolved = CapabilityElevatorLogic.resolveActiveSection(
+            orderedIDs: sectionIDs,
+            frames: frames,
+            viewportHeight: viewportHeight
+        ), resolved != activeElevatorSectionID {
+            activeElevatorSectionID = resolved
+        }
+    }
+
+    @discardableResult
+    private func applyPendingDiscoverScroll(sectionIDs: [String], using scroll: ScrollViewProxy) -> Bool {
+        guard let target = pendingScrollSectionID else { return false }
+        if target == "connect-apps-top" {
+            pendingScrollSectionID = nil
+            clearDiscoverElevatorLock()
+            activeElevatorSectionID = sectionIDs.first
+            MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                scroll.scrollTo("connect-apps-top", anchor: .top)
+            }
+            return true
+        }
+        guard sectionIDs.contains(target) else { return false }
+        pendingScrollSectionID = nil
+        jumpDiscoverSection(target, using: scroll)
+        return true
+    }
+
+    var categoryItems: [CapabilityCatalogItem] {
+        store.visibleConnections
+    }
+
+    @ViewBuilder
+    private var discoverElevatorSections: some View {
+        let mine = discoverMineItems
+        let categorySections = discoverAvailableCategorySections
+        let matchedDeviceCaps = matchedDiscoverDeviceCapabilities
+        let showDeviceSection = showsDiscoverDeviceSection
         if !mine.isEmpty {
+            discoverMineSection(mine)
+        }
+        ForEach(categorySections) { section in
+            discoverCategorySection(section)
+        }
+        if showDeviceSection {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionTitle("connect_apps_tab_device")
+                deviceSectionContent(matchedCaps: matchedDeviceCaps)
+            }
+            .id("connect-apps-section-\(CapabilityElevatorLogic.deviceSectionID)")
+            .elevatorSectionBounds(id: CapabilityElevatorLogic.deviceSectionID, space: "connect-apps-elevator")
+        }
+        if mine.isEmpty, categorySections.isEmpty, !showDeviceSection, !store.isLoading, !store.loadError, !showsPartialFailureForDiscoverTab {
+            emptySearchState(hasQuery: !trimmedDiscoverQuery.isEmpty) { query = "" }
+        }
+    }
+
+    private func discoverMineSection(_ mine: [CapabilityCatalogItem]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 sectionTitle("connect_apps_mine")
                 Spacer()
@@ -135,27 +270,28 @@ extension ConnectAppsSheet {
             }
             .id(recentAppID)
         }
-        if !available.isEmpty {
-            sectionTitle("connect_apps_add_apps")
-            ForEach(available) { item in
+        .id("connect-apps-section-\(CapabilityElevatorLogic.installedSectionID)")
+        .elevatorSectionBounds(id: CapabilityElevatorLogic.installedSectionID, space: "connect-apps-elevator")
+    }
+
+    private func discoverCategorySection(_ section: CapabilityCategorySection) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: section.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(mobileTheme.secondary)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 6)
+                .padding(.leading, 4)
+            ForEach(section.items) { item in
                 capabilityRow(item)
             }
         }
-        if !matchedDeviceCaps.isEmpty {
-            sectionTitle("connect_apps_tab_device")
-            ForEach(matchedDeviceCaps) { cap in
-                deviceCapabilityRow(cap)
-            }
-        }
-        if matchedConnections.isEmpty, matchedDeviceCaps.isEmpty, !store.isLoading, !store.loadError, !showsPartialFailureForDiscoverTab {
-            emptySearchState(hasQuery: !trimmedDiscoverQuery.isEmpty) {
-                query = ""
-            }
-        }
+        .id("connect-apps-section-\(section.id)")
+        .elevatorSectionBounds(id: section.id, space: "connect-apps-elevator")
     }
 
     @ViewBuilder
-    var deviceTabContent: some View {
+    func deviceSectionContent(matchedCaps: [ReportedDeviceCapability]) -> some View {
         let deviceName = store.currentDevice?.name ?? UIDevice.current.name
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: deviceName)
@@ -170,7 +306,6 @@ extension ConnectAppsSheet {
         .padding(.vertical, 12)
         .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(16)))
 
-        let matchedCaps = filteredDeviceCapabilities(store.deviceCapabilities, query: trimmedDiscoverQuery)
         if matchedCaps.isEmpty, !store.isLoading, !store.devicesFailed {
             MobileEmptyState(
                 message: AppLocalization.string(

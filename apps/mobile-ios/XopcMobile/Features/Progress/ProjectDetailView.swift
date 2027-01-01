@@ -457,7 +457,7 @@ struct ProjectDetailView: View {
             group.addTask { do { return try await .sessions(client.fetchProjectSessions(id: id)) } catch { return .failed(error.localizedDescription) } }
             group.addTask { do { return try await .tasks(client.fetchTasks(projectID: id).items) } catch { return .failed(error.localizedDescription) } }
             group.addTask { do { return try await .notes(client.fetchNotes(projectID: id).items) } catch { return .failed(error.localizedDescription) } }
-            group.addTask { do { return try await .automations(client.fetchAutomations(projectID: id)) } catch { return .failed(error.localizedDescription) } }
+            group.addTask { do { return try await .automations(client.fetchAutomations(projectID: id).visibleUserAutomations) } catch { return .failed(error.localizedDescription) } }
             group.addTask { await .agents((try? client.fetchAgents().agents) ?? []) }
             for await result in group {
                 guard !Task.isCancelled, revision == loadRevision else { group.cancelAll(); return }

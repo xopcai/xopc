@@ -100,6 +100,17 @@ internal object ChatThumbnailCache {
   }
 }
 
+internal fun shouldSuppressTimelinePlacementAnimation(
+  hasOlderAnchor: Boolean,
+  historyLoadingOlder: Boolean,
+  sending: Boolean,
+  activeRunId: String?,
+  hasLiveText: Boolean,
+  showStagedProgress: Boolean,
+  showAssistantWaiting: Boolean,
+): Boolean = hasOlderAnchor || historyLoadingOlder ||
+  ((sending || activeRunId != null) && (hasLiveText || showStagedProgress || showAssistantWaiting))
+
 internal fun shouldAnimateTimelinePlacement(
   motionAllowed: Boolean,
   followBottom: Boolean,

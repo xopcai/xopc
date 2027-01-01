@@ -2097,69 +2097,73 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
       confirmTag = "note-swipe-confirm-delete",
     )
   }
-  Column(modifier = modifier.padding(top = headerTopPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    if (availableTags.isNotEmpty()) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .horizontalScroll(rememberScrollState())
-          .testTag("notes-tag-filter-strip"),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        val allSelected = selectedTag == null
-        Surface(
-          onClick = { selectedTag = null },
-          shape = CircleShape,
-          color = if (allSelected) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceContainerLow,
-          modifier = Modifier.height(30.dp).testTag("notes-tag-filter-all"),
-        ) {
-          Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            Text(
-              text = stringResource(R.string.notes_tag_filter_all),
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = if (allSelected) FontWeight.SemiBold else FontWeight.Normal,
-              color = if (allSelected) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-            )
-          }
-        }
-        availableTags.forEach { tag ->
-          val active = selectedTag == tag
-          Surface(
-            onClick = { selectedTag = if (active) null else tag },
-            shape = CircleShape,
-            color = if (active) MaterialTheme.colorScheme.primaryContainer
-              else MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.height(30.dp).testTag("notes-tag-filter-$tag"),
+  XopcPullToRefreshBox(
+    isRefreshing = userPullRefreshing && state.loading && state.items.isNotEmpty(),
+    onRefresh = {
+      userPullRefreshing = true
+      onSubmit()
+    },
+    modifier = modifier,
+  ) {
+    LazyColumn(
+      state = listState,
+      modifier = Modifier.fillMaxSize().testTag("notes-list"),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+      contentPadding = PaddingValues(top = headerTopPadding + 4.dp, bottom = bottomContentPadding),
+    ) {
+      if (availableTags.isNotEmpty()) {
+        item(key = "notes-tag-filter-strip") {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState())
+              .testTag("notes-tag-filter-strip"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Box(Modifier.padding(horizontal = 11.dp), contentAlignment = Alignment.Center) {
-              Text(
-                text = "#$tag",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (active) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-              )
+            val allSelected = selectedTag == null
+            Surface(
+              onClick = { selectedTag = null },
+              shape = CircleShape,
+              color = if (allSelected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerLow,
+              modifier = Modifier.height(30.dp).testTag("notes-tag-filter-all"),
+            ) {
+              Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                Text(
+                  text = stringResource(R.string.notes_tag_filter_all),
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = if (allSelected) FontWeight.SemiBold else FontWeight.Normal,
+                  color = if (allSelected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                )
+              }
+            }
+            availableTags.forEach { tag ->
+              val active = selectedTag == tag
+              Surface(
+                onClick = { selectedTag = if (active) null else tag },
+                shape = CircleShape,
+                color = if (active) MaterialTheme.colorScheme.primaryContainer
+                  else MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.height(30.dp).testTag("notes-tag-filter-$tag"),
+              ) {
+                Box(Modifier.padding(horizontal = 11.dp), contentAlignment = Alignment.Center) {
+                  Text(
+                    text = "#$tag",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (active) MaterialTheme.colorScheme.primary
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                  )
+                }
+              }
             }
           }
         }
       }
-    }
-    XopcPullToRefreshBox(
-      isRefreshing = userPullRefreshing && state.loading && state.items.isNotEmpty(),
-      onRefresh = {
-        userPullRefreshing = true
-        onSubmit()
-      },
-      modifier = Modifier.weight(1f).fillMaxWidth(),
-    ) {
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("notes-list"),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-      contentPadding = PaddingValues(bottom = bottomContentPadding)) {
       if (state.loading && state.items.isEmpty()) item {
         XopcListSkeleton(modifier = Modifier.testTag("notes-loading"), rows = 4)
       }
@@ -2289,7 +2293,6 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
           modifier = Modifier.testTag("notes-more-error"),
         )
       }
-    }
     }
   }
 }

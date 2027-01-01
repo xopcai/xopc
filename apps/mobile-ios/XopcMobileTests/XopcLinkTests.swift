@@ -293,6 +293,89 @@ extension XopcLinkTests {
         #expect(snap.publicRelayRequestRatio == 0.5)
     }
 
+    @Test func netBridgeUpgradeGateEnforcesStabilityQualityAndAntiFlapping() async {
+        let bridge = XopcNetBridge(publishSnapshot: false)
+        _ = await bridge.updateOsState(environment: .cellular, offline: false, constrained: false, nowMs: 1000)
+        await bridge.recordRouteOutcome(routeID: "https://gw.frp.xopc.ai", rttMs: 80, failed: false, nowMs: 1100)
+
+        // Single probe is rejected
+        let single = await bridge.evaluateP2pUpgradeGate(
+            environment: .cellular,
+            p2pRouteID: "xopc-p2p://abcd",
+            p2pPath: .directIpv6,
+            probeRttsMs: [45],
+            activeHttpsRouteID: "https://gw.frp.xopc.ai",
+            nowMs: 1200
+        )
+        #expect(!single.allowed)
+        #expect(single.reason == "insufficient_probes")
+
+        // Cold-to-warm improvement [340, 28] is accepted
+        let warm = await bridge.evaluateP2pUpgradeGate(
+            environment: .cellular,
+            p2pRouteID: "xopc-p2p://abcd",
+            p2pPath: .directIpv6,
+            probeRttsMs: [340, 28],
+            activeHttpsRouteID: "https://gw.frp.xopc.ai",
+            nowMs: 1300
+        )
+        #expect(warm.allowed)
+        #expect(warm.steadyP2pRttMs == 28)
+
+        // Sharp regression spike [40, 320] is rejected
+        let jitter = await bridge.evaluateP2pUpgradeGate(
+            environment: .cellular,
+            p2pRouteID: "xopc-p2p://abcd",
+            p2pPath: .directIpv6,
+            probeRttsMs: [40, 320],
+            activeHttpsRouteID: "https://gw.frp.xopc.ai",
+            nowMs: 1400
+        )
+        #expect(!jitter.allowed)
+        #expect(jitter.reason == "unstable_jitter")
+
+        // Slower than healthy 80ms HTTPS (cap 120ms) is rejected
+        let slow = await bridge.evaluateP2pUpgradeGate(
+            environment: .cellular,
+            p2pRouteID: "xopc-p2p://abcd",
+            p2pPath: .directIpv6,
+            probeRttsMs: [190, 185],
+            activeHttpsRouteID: "https://gw.frp.xopc.ai",
+            nowMs: 1500
+        )
+        #expect(!slow.allowed)
+        #expect(slow.reason == "slower_than_https")
+
+        // Anti-flapping: premature fallback within 60s enforces 120s cooldown
+        await bridge.recordP2pPromoted(nowMs: 10000)
+        await bridge.recordP2pFallback(nowMs: 30000)
+        #expect(await bridge.p2pFlapCooldownRemainingMs(nowMs: 40000) == 110_000)
+        let cooled = await bridge.evaluateP2pUpgradeGate(
+            environment: .cellular,
+            p2pRouteID: "xopc-p2p://abcd",
+            p2pPath: .directIpv6,
+            probeRttsMs: [25, 22],
+            activeHttpsRouteID: "https://gw.frp.xopc.ai",
+            nowMs: 40000
+        )
+        #expect(!cooled.allowed)
+        #expect(cooled.reason == "anti_flap_cooldown")
+        #expect(await !bridge.shouldAttemptP2pPromotion(foreground: true, busy: false, nowMs: 40000))
+        #expect(await bridge.nextP2pPromotionDelay(attempt: 0, nowMs: 40000) == .milliseconds(110_000))
+
+        // OS network switch to Wi-Fi clears anti-flapping immediately
+        _ = await bridge.updateOsState(environment: .wifi, offline: false, constrained: false, nowMs: 45000)
+        let afterWifi = await bridge.evaluateP2pUpgradeGate(
+            environment: .wifi,
+            p2pRouteID: "xopc-p2p://abcd",
+            p2pPath: .directLan,
+            probeRttsMs: [20, 18],
+            activeHttpsRouteID: "https://gw.frp.xopc.ai",
+            nowMs: 45100
+        )
+        #expect(afterWifi.allowed)
+    }
+
     @Test func deviceEndpointPoolEvictsStaleHostsMatchingLocalIdentity() async throws {
         let pool = DeviceEndpointPool()
         let p2pURL = try #require(URL(string: "xopc-p2p://\(String(repeating: "ab", count: 32))"))

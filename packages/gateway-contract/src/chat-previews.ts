@@ -79,6 +79,27 @@ export const ChatPreviewRevisionSchema = ChatPreviewSourceSchema.extend({
   createdAt: z.number().int().nonnegative(),
 });
 
+export const ChatPreviewRevisionSummarySchema = z.strictObject({
+  previewId: z.string().uuid(),
+  sourceHash: ChatPreviewSourceHashSchema,
+  createdAt: z.number().int().nonnegative(),
+  markupBytes: z.number().int().nonnegative(),
+  stylesBytes: z.number().int().nonnegative(),
+  scriptBytes: z.number().int().nonnegative(),
+});
+
+export function summarizeChatPreviewRevision(revision: ChatPreviewRevision): ChatPreviewRevisionSummary {
+  const encoder = new TextEncoder();
+  return {
+    previewId: revision.previewId,
+    sourceHash: revision.sourceHash,
+    createdAt: revision.createdAt,
+    markupBytes: encoder.encode(revision.markup).byteLength,
+    stylesBytes: encoder.encode(revision.styles).byteLength,
+    scriptBytes: encoder.encode(revision.script).byteLength,
+  };
+}
+
 export const ChatPreviewCreateInputSchema = ChatPreviewSourceSchema.extend({
   title: z.string().trim().min(1).max(120),
   preferredHeight: z.number().int().min(240).max(720).default(480),
@@ -182,6 +203,7 @@ export type ChatPreviewExportFileInput = z.infer<typeof ChatPreviewExportFileInp
 export type ChatPreviewSource = z.infer<typeof ChatPreviewSourceSchema>;
 export type ChatPreviewRecord = z.infer<typeof ChatPreviewRecordSchema>;
 export type ChatPreviewRevision = z.infer<typeof ChatPreviewRevisionSchema>;
+export type ChatPreviewRevisionSummary = z.infer<typeof ChatPreviewRevisionSummarySchema>;
 export type ChatPreviewCreateInput = z.infer<typeof ChatPreviewCreateInputSchema>;
 export type ChatPreviewReviseInput = z.infer<typeof ChatPreviewReviseInputSchema>;
 export type ChatPreviewStateInput = z.infer<typeof ChatPreviewStateInputSchema>;

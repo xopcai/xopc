@@ -602,7 +602,7 @@ export struct XopcNotesTabView {
         }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
           .hitTestBehavior(HitTestMode.None)
       }
-    }.width('100%').hitTestBehavior(HitTestMode.None)
+    }.width('100%').backgroundColor(Color.Transparent).hitTestBehavior(HitTestMode.None)
   }
 
   @Builder

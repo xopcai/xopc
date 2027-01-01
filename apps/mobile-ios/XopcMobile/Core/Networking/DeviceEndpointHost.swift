@@ -16,9 +16,9 @@ actor DeviceEndpointHost {
     var heartbeatWrite: Task<Void, Never>?
     var probeTask: Task<ProbeOutcome, Never>?
     var activeProbeToken: UUID?
-    private var environment: [String: String]?
-    private var environmentSequence = 0
-    private var acknowledgedSequence = 0
+    var environment: [String: String]?
+    var environmentSequence = 0
+    var acknowledgedSequence = 0
     let probeRunnerFactory: (@Sendable (DeviceEndpointHost, URLSessionWebSocketTask) -> ConnectionProbeRunner)?
     private(set) var appProviderAccepted = false
     var appProviderSequence = 0
@@ -38,6 +38,11 @@ actor DeviceEndpointHost {
     var backgroundTimeoutSeconds: TimeInterval = 45
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     var cachedBootstrap: Bootstrap?
+    var liveSocketIsP2p = false
+    var pendingRouteMigrationClient: GatewayClient?
+    var handoffInFlightFromSocket: URLSessionWebSocketTask?
+    var supersededSockets: Set<ObjectIdentifier> = []
+    var standbyHandoffTask: Task<Bool, Never>?
     let instance = UUID().uuidString.lowercased()
 
     struct Bootstrap {
@@ -87,26 +92,73 @@ actor DeviceEndpointHost {
             && !runSubscriptions.allTopicSnapshots().keys.contains(where: { $0.hasPrefix("run:") })
     }
 
-    /// Migrates an idle WebSocket from an HTTPS fallback route to a newly promoted P2P route
-    /// without interrupting active AI runs or in-flight device tool invocations.
-    func migrateToPreferredRouteIfIdle(_ nextClient: GatewayClient) -> Bool {
+    /// Migrates a live WebSocket from an HTTPS fallback route to a newly stabilized P2P route
+    /// using true Make-Before-Break handoff (zero UI disconnect/connecting flicker).
+    /// If an AI run or device tool invocation is currently active, queues the target client and
+    /// performs the seamless handoff as soon as the host reaches a safe idle point.
+    func migrateToPreferredRouteIfIdle(_ nextClient: GatewayClient) async -> Bool {
         let previousURL = client.configuration.baseURL
-        updateClient(nextClient)
         guard previousURL != nextClient.configuration.baseURL,
               XopcLinkLoopback.guardToken(for: nextClient.configuration.baseURL) != nil,
-              XopcLinkLoopback.guardToken(for: previousURL) == nil,
-              socket != nil,
-              claim != nil,
-              isIdleForRouteMigration
-        else { return false }
-        connectionState.resetRetryRequested = true
-        teardownLiveSocket(error: nil, failedProbe: false, closeCode: nil, errorCode: nil)
-        return true
+              XopcLinkLoopback.guardToken(for: previousURL) == nil
+        else {
+            updateClient(nextClient)
+            return false
+        }
+        guard socket != nil, claim != nil else {
+            updateClient(nextClient)
+            return false
+        }
+        guard !liveSocketIsP2p else {
+            updateClient(nextClient)
+            return false
+        }
+        guard isIdleForRouteMigration else {
+            pendingRouteMigrationClient = nextClient
+            return false
+        }
+        pendingRouteMigrationClient = nil
+        return await runMakeBeforeBreakHandoff(to: nextClient)
+    }
+
+    func flushPendingRouteMigrationIfIdle() {
+        guard !retired,
+              standbyHandoffTask == nil,
+              isIdleForRouteMigration,
+              let nextClient = pendingRouteMigrationClient
+        else { return }
+        pendingRouteMigrationClient = nil
+        guard socket != nil, claim != nil else {
+            updateClient(nextClient)
+            return
+        }
+        Task { [weak self] in
+            _ = await self?.runMakeBeforeBreakHandoff(to: nextClient)
+        }
+    }
+
+    private func runMakeBeforeBreakHandoff(to nextClient: GatewayClient) async -> Bool {
+        if let existing = standbyHandoffTask {
+            return await existing.value
+        }
+        let task = Task<Bool, Never> { [weak self] in
+            guard let self else { return false }
+            return await performMakeBeforeBreakHandoff(to: nextClient)
+        }
+        standbyHandoffTask = task
+        let result = await task.value
+        standbyHandoffTask = nil
+        return result
     }
 
     func stop() {
         retired = true
         cachedBootstrap = nil
+        pendingRouteMigrationClient = nil
+        standbyHandoffTask?.cancel()
+        standbyHandoffTask = nil
+        handoffInFlightFromSocket = nil
+        supersededSockets.removeAll()
         stopConnectionTracking()
         for observer in browserPreviewObservers.values {
             observer.finish()
@@ -218,7 +270,13 @@ actor DeviceEndpointHost {
     func teardownLiveSocket(error: Error?, failedProbe: Bool, closeCode: Int?, errorCode: String?) {
         let endedGeneration = connectionState.supervisor.generation
         let hadResources = socket != nil || claim != nil
+        let wasP2p = liveSocketIsP2p
+        let abnormalDrop = error != nil || failedProbe || (closeCode != nil && closeCode != 1000 && closeCode != 4001)
+        liveSocketIsP2p = false
         teardownSocketResources(failSubscriptions: true, error: error)
+        if hadResources, wasP2p, abnormalDrop {
+            Task { await XopcNetBridge.shared.recordP2pFallback() }
+        }
         if hadResources {
             notifySessionEnded(
                 generation: endedGeneration,
@@ -262,6 +320,12 @@ actor DeviceEndpointHost {
         if sequence == environmentSequence {
             acknowledgedSequence = environmentSequence
         }
+    }
+
+    func resetEnvironmentTracking() {
+        environment = nil
+        environmentSequence = 0
+        acknowledgedSequence = 0
     }
 }
 

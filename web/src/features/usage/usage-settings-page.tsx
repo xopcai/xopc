@@ -2,6 +2,7 @@ import type { UsageTotals, UsageEvent } from '@xopcai/gateway-contract';
 import { AlertCircle, Bot, Coins, Database, Gauge, RefreshCw, Timer } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import useSWR from 'swr';
+import useSWRInfinite from 'swr/infinite';
 import { useSearchParams } from 'react-router-dom';
 
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
@@ -11,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/settings-page-layout';
 import { getUsageEvents, getUsageSummary, usageQuery } from '@/features/usage/usage-api';
 import { messages } from '@/i18n/messages';
+import { useInfiniteScroll } from '@/lib/use-infinite-scroll';
 import { useLocaleStore } from '@/stores/locale-store';
 import { XopcCloudAccountCard } from '@/features/settings/models-hub/xopc-cloud-account-card';
 
@@ -52,14 +54,21 @@ export function UsageSettingsPage() {
   const [params, setParams] = useSearchParams();
   const days = ['7', '30', '90'].includes(params.get('days') ?? '') ? params.get('days')! : '7';
   const pageSize = params.get('size') === '50' ? 50 : 20;
-  const cursors = params.getAll('cursor');
-  const cursor = cursors.at(-1);
+  const initialCursor = params.get('cursor') || undefined;
+  const [groupVisiblePages, setGroupVisiblePages] = useState(1);
   const [initialTo] = useState(() => Date.now() + 1);
   const requestedTo = Number(params.get('to'));
   const to = Number.isSafeInteger(requestedTo) && requestedTo > Number(days) * 86_400_000 ? requestedTo : initialTo;
   const query = useMemo(() => usageQuery(Number(days), to), [days, to]);
   const summary = useSWR(['usage-summary', query], () => getUsageSummary(query), { refreshInterval: 15_000 });
-  const events = useSWR(['usage-events', query, cursor, pageSize], () => getUsageEvents(query, cursor, pageSize), { refreshInterval: 15_000 });
+  const events = useSWRInfinite(
+    (index, previous: Awaited<ReturnType<typeof getUsageEvents>> | null) => {
+      if (index > 0 && !previous?.nextCursor) return null;
+      return ['usage-events', query, index === 0 ? initialCursor : previous?.nextCursor, pageSize] as const;
+    },
+    ([, q, cur, size]) => getUsageEvents(q, cur, size),
+    { refreshInterval: (pages) => (pages?.length ?? 0) > 1 ? 0 : 15_000, revalidateFirstPage: false },
+  );
   const loading = !summary.data && !summary.error;
   const error = summary.error;
   const updateParams = (update: (next: URLSearchParams) => void) => {
@@ -68,20 +77,37 @@ export function UsageSettingsPage() {
     update(next);
     setParams(next);
   };
-  const setDays = (value: string) => updateParams(next => {
-    next.set('days', value);
-    next.set('to', String(Date.now() + 1));
-    next.delete('cursor');
-    next.delete('groupPage');
-  });
+  const setDays = (value: string) => {
+    setGroupVisiblePages(1);
+    void events.setSize(1);
+    updateParams(next => {
+      next.set('days', value);
+      next.set('to', String(Date.now() + 1));
+      next.delete('cursor');
+      next.delete('groupPage');
+    });
+  };
   const grouping = params.get('group') === 'model' ? 'model' : 'scenario';
   const groups = [...(grouping === 'model' ? summary.data?.byModel ?? [] : summary.data?.byCategory ?? [])]
     .sort((a, b) => b.totals.calls - a.totals.calls || a.key.localeCompare(b.key));
-  const groupPageCount = Math.max(1, Math.ceil((groups?.length ?? 0) / 6));
-  const requestedGroupPage = Number(params.get('groupPage'));
-  const groupPage = Math.min(groupPageCount, Number.isSafeInteger(requestedGroupPage) && requestedGroupPage > 0 ? requestedGroupPage : 1);
-  const visibleGroups = groups?.slice((groupPage - 1) * 6, groupPage * 6);
-  const page = cursors.length + 1;
+  const visibleGroups = groups.slice(0, groupVisiblePages * 6);
+  const hasMoreGroups = visibleGroups.length < groups.length;
+  const { sentinelRef: groupsSentinelRef } = useInfiniteScroll({
+    enabled: hasMoreGroups,
+    onLoadMore: () => setGroupVisiblePages(current => current + 1),
+    resetKey: `${grouping}:${visibleGroups.length}`,
+  });
+  const eventItems = useMemo(() => {
+    const flattened = events.data?.flatMap(pageData => pageData.items) ?? [];
+    return [...new Map(flattened.map(item => [item.id, item])).values()];
+  }, [events.data]);
+  const hasMoreEvents = Boolean(events.data?.at(-1)?.nextCursor);
+  const loadingMoreEvents = Boolean(events.isValidating && events.data && events.size > events.data.length);
+  const { sentinelRef: eventsSentinelRef, supported: infiniteScrollSupported } = useInfiniteScroll({
+    enabled: hasMoreEvents && !events.isLoading && !loadingMoreEvents && !events.error,
+    onLoadMore: () => { void events.setSize(events.size + 1); },
+    resetKey: `${events.size}:${events.data?.length ?? 0}`,
+  });
   const totals = summary.data?.totals;
   const cloudUsed = (totals?.billing?.cloud.calls ?? 0) > 0;
 
@@ -209,7 +235,7 @@ export function UsageSettingsPage() {
           </div>
           <SlidingTabList className="flex gap-1" role="group" aria-label={t.distribution}>
             {(['scenario', 'model'] as const).map(value => <Button key={value} variant={grouping === value ? 'secondary' : 'ghost'} aria-pressed={grouping === value}
-              onClick={() => updateParams(next => { next.set('group', value); next.delete('groupPage'); })}>
+              onClick={() => { setGroupVisiblePages(1); updateParams(next => { next.set('group', value); next.delete('groupPage'); }); }}>
               {value === 'scenario' ? t.byScenario : t.byModel}
             </Button>)}
           </SlidingTabList>
@@ -228,13 +254,7 @@ export function UsageSettingsPage() {
             </div>;
           }) : <p className="py-5 text-sm text-fg-subtle">{t.empty}</p>}
         </div>
-        {groupPageCount > 1 ? <div className="flex flex-wrap items-center justify-between gap-3 border-t border-edge px-4 py-3">
-          <p className="text-xs text-fg-muted" aria-live="polite">{t.groupPage.replace('{{page}}', String(groupPage)).replace('{{pages}}', String(groupPageCount)).replace('{{count}}', String(groups?.length ?? 0))}</p>
-          <div className="flex gap-2">
-            <Button disabled={groupPage === 1} aria-label={t.previousDistribution} onClick={() => updateParams(next => next.set('groupPage', String(groupPage - 1)))}>{t.previousPage}</Button>
-            <Button disabled={groupPage === groupPageCount} aria-label={t.nextDistribution} onClick={() => updateParams(next => next.set('groupPage', String(groupPage + 1)))}>{t.nextPage}</Button>
-          </div>
-        </div> : null}
+        {hasMoreGroups ? <div ref={groupsSentinelRef} className="h-1" aria-hidden /> : null}
       </section>
 
       <section className="overflow-hidden rounded-xl bg-surface-inset">
@@ -243,12 +263,12 @@ export function UsageSettingsPage() {
           <p className="mt-1 text-xs text-fg-subtle">{t.recentCallsHint}</p></div>
           <div className="w-36"><PopoverSelect value={String(pageSize)} allowEmpty={false} ariaLabel={t.pageSize} placeholder={t.pageSize}
             options={[20, 50].map(value => ({ value: String(value), label: t.rowsPerPage.replace('{{count}}', String(value)) }))}
-            onChange={value => updateParams(next => { next.set('size', value); next.delete('cursor'); })} /></div>
+            onChange={value => { void events.setSize(1); updateParams(next => { next.set('size', value); next.delete('cursor'); }); }} /></div>
         </div>
         <div className="divide-y divide-edge-subtle">
-          {events.error ? <div role="alert" className="space-y-3 p-4 text-sm text-fg-muted"><p>{t.loadError}</p><Button onClick={() => void events.mutate()}>{t.retry}</Button></div>
+          {events.error && !eventItems.length ? <div role="alert" className="space-y-3 p-4 text-sm text-fg-muted"><p>{t.loadError}</p><div className="flex gap-2"><Button onClick={() => void events.mutate()}>{t.retry}</Button>{initialCursor ? <Button variant="ghost" onClick={() => { void events.setSize(1); updateParams(next => next.delete('cursor')); }}>{t.firstPage}</Button> : null}</div></div>
           : !events.data ? <div aria-busy="true" className="space-y-3 p-4">{[0, 1, 2, 3].map(value => <Skeleton key={value} className="h-16" />)}</div>
-          : events.data.items.length ? events.data.items.map(event => (
+          : eventItems.length ? eventItems.map(event => (
             <article key={event.id} className="grid gap-2 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
               <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-2">
@@ -269,14 +289,12 @@ export function UsageSettingsPage() {
             </article>
           )) : <p className="px-4 py-8 text-center text-sm text-fg-subtle">{t.empty}</p>}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-edge px-4 py-3">
-          <p className="text-xs text-fg-muted" aria-live="polite">{t.eventPage.replace('{{page}}', String(page)).replace('{{count}}', String(events.data?.items.length ?? 0))}</p>
-          <nav className="flex gap-2" aria-label={t.pagination}>
-            {page > 1 ? <Button variant="ghost" onClick={() => updateParams(next => next.delete('cursor'))}>{t.firstPage}</Button> : null}
-            <Button disabled={page === 1} onClick={() => updateParams(next => { next.delete('cursor'); cursors.slice(0, -1).forEach(value => next.append('cursor', value)); })}>{t.previousPage}</Button>
-            <Button disabled={!events.data?.nextCursor || !!events.error} onClick={() => updateParams(next => { if (events.data?.nextCursor) next.append('cursor', events.data.nextCursor); })}>{t.nextPage}</Button>
-          </nav>
-        </div>
+        {hasMoreEvents ? <>
+          <div ref={eventsSentinelRef} className="h-1" aria-hidden />
+          {loadingMoreEvents ? <div aria-busy="true" className="space-y-3 border-t border-edge-subtle p-4">{[0, 1].map(value => <Skeleton key={value} className="h-16" />)}</div>
+          : events.error ? <div role="alert" className="flex items-center justify-between gap-3 border-t border-edge px-4 py-3 text-sm text-fg-muted"><p>{t.loadError}</p><Button variant="secondary" onClick={() => void events.mutate()}>{t.retry}</Button></div>
+          : !infiniteScrollSupported ? <div className="flex justify-center border-t border-edge px-4 py-3"><Button variant="secondary" onClick={() => void events.setSize(events.size + 1)}>{t.nextPage}</Button></div> : null}
+        </> : null}
       </section>
       <details className="rounded-xl bg-surface-inset p-4">
         <summary className="cursor-pointer text-sm font-medium text-fg focus-visible:outline-accent">{t.billingDetails}</summary>

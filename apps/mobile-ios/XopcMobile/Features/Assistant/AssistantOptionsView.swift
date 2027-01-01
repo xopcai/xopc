@@ -115,121 +115,210 @@ struct AssistantSessionActionsView: View {
         )
     }
 
+    private var isZh: Bool {
+        locale.language.languageCode?.identifier == "zh"
+    }
+
+    private var supportsInlineThinking: Bool {
+        let mode = options.selectedModel?.thinking?.mode
+        return (mode == nil || mode == "levels" || mode == "toggle") && options.thinkingOptions.count > 1
+    }
+
+    private var approvalIconTint: Color {
+        if options.isPlanMode { return mobileTheme.action }
+        switch options.approvalTier {
+        case .full: return mobileTheme.warningForeground
+        case .auto: return mobileTheme.action
+        case .ask: return mobileTheme.secondary
+        }
+    }
+
+    private var approvalBadgeBackground: Color {
+        if options.isPlanMode { return mobileTheme.accentSoft }
+        switch options.approvalTier {
+        case .full: return mobileTheme.warningFill
+        case .auto: return mobileTheme.accentSoft
+        case .ask: return mobileTheme.input
+        }
+    }
+
     private var actionsList: some View {
-        List {
-            if let title = fullConversationTitle {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(locale.language.languageCode?.identifier == "zh" ? "当前对话" : "Conversation")
-                        .mobileTextStyle(.caption)
-                        .foregroundStyle(mobileTheme.secondary)
-                    Text(verbatim: title)
-                        .mobileTextStyle(.rowTitle)
-                        .foregroundStyle(mobileTheme.foreground)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 6)
-                .accessibilityIdentifier("assistant-options-title")
-            }
-            if let onShare, let conversation, !conversation.isDraft, !state.messages.isEmpty {
-                Button(action: onShare) { optionRow("分享会话", symbol: "square.and.arrow.up") }
-                    .accessibilityIdentifier("assistant-share")
-            }
-            if !isTaskConversation, let onSearch {
-                Button(action: onSearch) { optionRow("搜索消息", symbol: "magnifyingglass") }
-                    .accessibilityIdentifier("assistant-search")
-            }
-            if !isTaskConversation, let onOpenChatSchedule, let conversation, !conversation.isDraft {
-                Button(action: onOpenChatSchedule) {
-                    optionRow(
-                        "chat_schedule_entrypoint_title",
-                        value: chatScheduleOptionValue,
-                        symbol: "clock.badge.checkmark"
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if let title = fullConversationTitle {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(isZh ? "当前对话" : "Conversation")
+                            .mobileTextStyle(.caption)
+                            .foregroundStyle(mobileTheme.secondary)
+                        Text(verbatim: title)
+                            .mobileTextStyle(.rowTitle)
+                            .foregroundStyle(mobileTheme.foreground)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: mobileTheme.corner(14), style: .continuous)
+                            .fill(mobileTheme.card)
                     )
+                    .accessibilityIdentifier("assistant-options-title")
                 }
-                .accessibilityIdentifier("assistant-chat-schedule")
-            }
-            NavigationLink {
-                contextDestination
-            } label: {
-                optionRow("上下文", value: state.contextSummary?.work.project?.title ?? "Local", symbol: "folder")
-            }
-            .accessibilityIdentifier("assistant-option-context")
-            if !isTaskConversation {
-                NavigationLink {
-                    List(state.agents) { agent in
-                        if agent.isExternalRuntime, let onStartProjectAgentConversation {
+
+                quickActionStrip
+
+                if !isTaskConversation || conversation != nil {
+                    optionSectionHeader(isZh ? "模型与对话" : "Model & Chat")
+                    optionGroupCard {
+                        if !isTaskConversation {
                             NavigationLink {
-                                ExternalAgentProjectPickerView(configuration: configuration, agent: agent) { project in
-                                    dismiss()
-                                    onStartProjectAgentConversation(project, agent.id)
-                                }
+                                agentPickerList
                             } label: {
-                                HStack(spacing: 10) {
-                                    ConfiguredAgentAvatar(configuration: configuration, agent: agent, size: 36, active: false)
-                                    Text(agent.localizedName(locale))
-                                    if let badge = agent.externalRuntimeBadge {
-                                        AgentRuntimeBadge(label: badge)
-                                    }
-                                    Spacer()
-                                    if agent.id == conversation?.agentId {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }.frame(minHeight: 44)
+                                groupedOptionRow(
+                                    "对话对象",
+                                    value: state.agents.first(where: { $0.id == conversation?.agentId })?.localizedName(locale)
+                                        ?? state.selectedAgent?.localizedName(locale) ?? conversation?.agentId ?? "Main",
+                                    symbol: "person.crop.circle"
+                                )
                             }
-                        } else {
-                            Button {
-                                dismiss()
-                                onStartConversation(agent.id)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    ConfiguredAgentAvatar(configuration: configuration, agent: agent, size: 36, active: false)
-                                    Text(agent.localizedName(locale))
-                                    if let badge = agent.externalRuntimeBadge {
-                                        AgentRuntimeBadge(label: badge)
-                                    }
-                                    Spacer()
-                                    if agent.id == conversation?.agentId {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }.frame(minHeight: 44)
+                            .buttonStyle(.plain)
+                            if conversation != nil {
+                                groupedRowDivider
                             }
                         }
-                    }.navigationTitle("选择新对话对象")
-                } label: {
-                    optionRow("对话对象", value: state.agents.first(where: { $0.id == conversation?.agentId })?.localizedName(locale)
-                        ?? state.selectedAgent?.localizedName(locale) ?? conversation?.agentId ?? "Main", symbol: "person.crop.circle")
+
+                        if let conversation {
+                            let modelName = options.selectedModel?.localizedName(locale)
+                                ?? options.selectedModelID.split(separator: "/").last.map(String.init)
+                                ?? AppLocalization.string("默认模型", locale: locale)
+                            NavigationLink {
+                                AssistantOptionPicker(
+                                    configuration: configuration,
+                                    conversation: conversation,
+                                    state: options,
+                                    pickingModel: true,
+                                    onSave: onConversationUpdated
+                                )
+                            } label: {
+                                groupedOptionRow("模型", value: modelName, symbol: "cpu")
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(options.isLoading)
+                            .accessibilityLabel("模型")
+                            .accessibilityValue(modelName)
+                            .accessibilityIdentifier("assistant-option-model")
+
+                            groupedRowDivider
+
+                            thinkingRow(for: conversation)
+
+                            if options.fastTier != nil {
+                                groupedRowDivider
+                                HStack(spacing: 12) {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.title3)
+                                        .foregroundStyle(options.isFastModeEnabled ? mobileTheme.action : mobileTheme.secondary)
+                                        .frame(width: 22)
+                                        .accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("极速模式")
+                                            .mobileTextStyle(.body)
+                                            .foregroundStyle(mobileTheme.foreground)
+                                        Text(options.fastModeSubtitle(locale))
+                                            .mobileTextStyle(.footnote)
+                                            .foregroundStyle(mobileTheme.secondary)
+                                    }
+                                    Spacer(minLength: 8)
+                                    Toggle("", isOn: Binding(
+                                        get: { options.isFastModeEnabled },
+                                        set: { nextValue in
+                                            Task {
+                                                if let updated = await options.toggleFastMode(
+                                                    nextValue,
+                                                    for: conversation,
+                                                    using: GatewayClient(configuration: configuration),
+                                                    cacheScope: ComposerDraftStore.accountScope(configuration)
+                                                ) {
+                                                    onConversationUpdated(updated)
+                                                }
+                                            }
+                                        }
+                                    ))
+                                    .labelsHidden()
+                                    .disabled(options.isLoading || options.isSaving)
+                                    .accessibilityIdentifier("assistant-fast-mode-toggle")
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .frame(minHeight: 52)
+                                .opacity(options.isLoading || options.isSaving ? MobileDesignTokens.disabledOpacity : 1)
+                            }
+                        }
+                    }
                 }
-            }
-            if let conversation {
-                let modelName = options.selectedModel?.localizedName(locale)
-                    ?? options.selectedModelID.split(separator: "/").last.map(String.init)
-                    ?? AppLocalization.string("默认模型", locale: locale)
-                NavigationLink {
-                    AssistantOptionPicker(configuration: configuration, conversation: conversation,
-                                          state: options, pickingModel: true, onSave: onConversationUpdated)
-                } label: {
-                    optionRow("模型", value: modelName, symbol: "waveform")
+
+                optionSectionHeader(isZh ? "安全与会话" : "Safety & Session")
+                optionGroupCard {
+                    if let conversation {
+                        NavigationLink {
+                            AssistantApprovalPolicyView(
+                                configuration: configuration,
+                                conversation: conversation,
+                                options: options,
+                                isRunBusy: state.isSending || state.runID != nil
+                            )
+                        } label: {
+                            groupedOptionRow(
+                                LocalizedStringKey(isZh ? "操作审批" : "Approval mode"),
+                                value: options.approvalSummary(locale: locale),
+                                symbol: options.approvalSymbol,
+                                iconTint: approvalIconTint,
+                                valueBadgeBackground: approvalBadgeBackground,
+                                valueBadgeForeground: approvalIconTint
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("assistant-option-approval")
+
+                        groupedRowDivider
+                    }
+
+                    NavigationLink {
+                        contextDestination
+                    } label: {
+                        groupedOptionRow(
+                            "上下文",
+                            value: state.contextSummary?.work.project?.title ?? "Local",
+                            symbol: "square.stack.3d.up"
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("assistant-option-context")
+
+                    if !isTaskConversation, let onOpenChatSchedule, let conversation, !conversation.isDraft {
+                        groupedRowDivider
+                        Button(action: onOpenChatSchedule) {
+                            groupedOptionRow(
+                                "chat_schedule_entrypoint_title",
+                                value: chatScheduleOptionValue,
+                                symbol: "clock.badge.checkmark"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("assistant-chat-schedule")
+                    }
                 }
-                .disabled(options.isLoading)
-                .accessibilityLabel("模型")
-                .accessibilityValue(modelName)
-                .accessibilityIdentifier("assistant-option-model")
-                NavigationLink {
-                    AssistantOptionPicker(configuration: configuration, conversation: conversation,
-                                          state: options, pickingModel: false, onSave: onConversationUpdated)
-                } label: {
-                    optionRow("思考档位", value: thinkingLabel(options.thinkingLevel), symbol: "slider.horizontal.3")
-                }
-                .disabled(options.isLoading)
-                .accessibilityIdentifier("assistant-option-thinking")
-                if options.fastTier != nil {
-                    Toggle(isOn: Binding(
-                        get: { options.isFastModeEnabled },
-                        set: { nextValue in
+
+                if let error = options.errorMessage {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(error)
+                            .mobileTextStyle(.footnote)
+                            .foregroundStyle(mobileTheme.danger)
+                        Button("重试") {
+                            guard let conversation else { return }
                             Task {
-                                if let updated = await options.toggleFastMode(
-                                    nextValue,
-                                    for: conversation,
+                                if let updated = await options.retry(
+                                    conversation,
                                     using: GatewayClient(configuration: configuration),
                                     cacheScope: ComposerDraftStore.accountScope(configuration)
                                 ) {
@@ -237,59 +326,16 @@ struct AssistantSessionActionsView: View {
                                 }
                             }
                         }
-                    )) {
-                        optionRow("极速模式", value: options.fastModeSubtitle(locale), symbol: "bolt.fill")
+                        .disabled(options.isLoading || options.isSaving)
                     }
-                    .disabled(options.isLoading || options.isSaving)
-                    .accessibilityIdentifier("assistant-fast-mode-toggle")
+                    .padding(.horizontal, 6)
                 }
-                NavigationLink {
-                    AssistantApprovalPolicyView(
-                        configuration: configuration,
-                        conversation: conversation,
-                        options: options,
-                        isRunBusy: state.isSending || state.runID != nil
-                    )
-                } label: {
-                    optionRow(
-                        LocalizedStringKey(locale.language.languageCode?.identifier == "zh" ? "操作审批" : "Approval mode"),
-                        value: options.approvalSummary(locale: locale),
-                        symbol: options.approvalSymbol
-                    )
-                }
-                .accessibilityIdentifier("assistant-option-approval")
             }
-            if !isTaskConversation {
-                Button {
-                    dismiss()
-                    onStartConversation(conversation?.agentId ?? state.selectedAgentID ?? "main")
-                } label: { optionRow("新建会话", symbol: "square.and.pencil") }
-                    .accessibilityIdentifier("assistant-option-new-conversation")
-                NavigationLink {
-                    SessionEnvironmentSettingsView(configuration: configuration, conversation: conversation,
-                                                   summary: state.contextSummary, onStartScopedConversation: { project, mode in
-                                                       dismiss(); onStartScopedConversation(project, mode)
-                                                   }, onDirectoryChanged: reloadContext)
-                } label: { optionRow("执行环境与范围", symbol: "folder.badge.gearshape") }
-                    .accessibilityIdentifier("assistant-option-environment")
-            }
-            if let error = options.errorMessage {
-                Text(error).foregroundStyle(.red)
-                Button("重试") {
-                    guard let conversation else { return }
-                    Task {
-                        if let updated = await options.retry(
-                            conversation,
-                            using: GatewayClient(configuration: configuration),
-                            cacheScope: ComposerDraftStore.accountScope(configuration)
-                        ) {
-                            onConversationUpdated(updated)
-                        }
-                    }
-                }.disabled(options.isLoading || options.isSaving)
-            }
+            .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
-        .listStyle(.plain)
+        .background(mobileTheme.panel)
         .navigationTitle("会话选项")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -299,16 +345,313 @@ struct AssistantSessionActionsView: View {
         }
     }
 
-    private func optionRow(_ title: LocalizedStringKey, value: String? = nil, symbol: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol).font(.title3).frame(width: 24).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).mobileTextStyle(.body)
-                if let value {
-                    Text(value).mobileTextStyle(.footnote).foregroundStyle(.secondary)
+    @ViewBuilder
+    private var quickActionStrip: some View {
+        let canShare = onShare != nil && conversation != nil && conversation?.isDraft == false && !state.messages.isEmpty
+        let hasQuickActions = !isTaskConversation || canShare
+        if hasQuickActions {
+            HStack(spacing: 8) {
+                if !isTaskConversation {
+                    Button {
+                        dismiss()
+                        onStartConversation(conversation?.agentId ?? state.selectedAgentID ?? "main")
+                    } label: {
+                        quickActionTileLabel("新建会话", symbol: "square.and.pencil")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("assistant-option-new-conversation")
+
+                    NavigationLink {
+                        SessionEnvironmentSettingsView(
+                            configuration: configuration,
+                            conversation: conversation,
+                            summary: state.contextSummary,
+                            onStartScopedConversation: { project, mode in
+                                dismiss()
+                                onStartScopedConversation(project, mode)
+                            },
+                            onDirectoryChanged: reloadContext
+                        )
+                    } label: {
+                        quickActionTileLabel(LocalizedStringKey(isZh ? "执行环境" : "Environment"), symbol: "folder.badge.gearshape")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("执行环境与范围")
+                    .accessibilityIdentifier("assistant-option-environment")
+
+                    if let onSearch {
+                        Button(action: onSearch) {
+                            quickActionTileLabel("搜索消息", symbol: "magnifyingglass")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("assistant-search")
+                    }
+                }
+
+                if canShare, let onShare {
+                    Button(action: onShare) {
+                        quickActionTileLabel("分享会话", symbol: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("assistant-share")
                 }
             }
-        }.frame(minHeight: 52).foregroundStyle(.primary)
+        }
+    }
+
+    private func quickActionTileLabel(_ title: LocalizedStringKey, symbol: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundStyle(mobileTheme.secondary)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(mobileTheme.foreground)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .frame(maxWidth: .infinity, minHeight: 62)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: mobileTheme.corner(14), style: .continuous)
+                .fill(mobileTheme.card)
+        )
+    }
+
+    private func optionSectionHeader(_ title: String) -> some View {
+        Text(title)
+            .mobileTextStyle(.caption)
+            .foregroundStyle(mobileTheme.tertiary)
+            .padding(.leading, 6)
+            .padding(.top, 2)
+    }
+
+    private func optionGroupCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .background(
+            RoundedRectangle(cornerRadius: mobileTheme.corner(16), style: .continuous)
+                .fill(mobileTheme.card)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: mobileTheme.corner(16), style: .continuous))
+    }
+
+    private var groupedRowDivider: some View {
+        Rectangle()
+            .fill(mobileTheme.border.opacity(0.6))
+            .frame(height: 0.5)
+            .padding(.leading, 48)
+    }
+
+    private func groupedOptionRow(
+        _ title: LocalizedStringKey,
+        value: String? = nil,
+        symbol: String,
+        iconTint: Color? = nil,
+        valueBadgeBackground: Color? = nil,
+        valueBadgeForeground: Color? = nil
+    ) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundStyle(iconTint ?? mobileTheme.secondary)
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            Text(title)
+                .mobileTextStyle(.body)
+                .foregroundStyle(mobileTheme.foreground)
+                .lineLimit(1)
+                .layoutPriority(1)
+            Spacer(minLength: 8)
+            if let value, !value.isEmpty {
+                if let badgeBg = valueBadgeBackground {
+                    Text(value)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(valueBadgeForeground ?? mobileTheme.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(badgeBg))
+                        .frame(maxWidth: 164, alignment: .trailing)
+                } else {
+                    Text(value)
+                        .mobileTextStyle(.footnote)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: 150, alignment: .trailing)
+                }
+            }
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(mobileTheme.tertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 50)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func thinkingRow(for conversation: ConversationSelection) -> some View {
+        let thinkingChoices = options.thinkingOptions
+        if supportsInlineThinking {
+            let compactInline = isZh && thinkingChoices.count <= 4
+            VStack(alignment: .leading, spacing: compactInline ? 0 : 8) {
+                HStack(spacing: 10) {
+                    thinkingHeaderLink(for: conversation, compactInline: compactInline)
+                    if compactInline {
+                        inlineThinkingPills(choices: thinkingChoices, conversation: conversation)
+                    }
+                }
+                if !compactInline {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        inlineThinkingPills(choices: thinkingChoices, conversation: conversation)
+                    }
+                    .padding(.leading, 34)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+        } else {
+            NavigationLink {
+                AssistantOptionPicker(
+                    configuration: configuration,
+                    conversation: conversation,
+                    state: options,
+                    pickingModel: false,
+                    onSave: onConversationUpdated
+                )
+            } label: {
+                groupedOptionRow("思考档位", value: thinkingLabel(options.thinkingLevel), symbol: "slider.horizontal.3")
+            }
+            .buttonStyle(.plain)
+            .disabled(options.isLoading)
+            .accessibilityIdentifier("assistant-option-thinking")
+        }
+    }
+
+    private func thinkingHeaderLink(for conversation: ConversationSelection, compactInline: Bool) -> some View {
+        NavigationLink {
+            AssistantOptionPicker(
+                configuration: configuration,
+                conversation: conversation,
+                state: options,
+                pickingModel: false,
+                onSave: onConversationUpdated
+            )
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.title3)
+                    .foregroundStyle(mobileTheme.secondary)
+                    .frame(width: 22)
+                    .accessibilityHidden(true)
+                Text("思考档位")
+                    .mobileTextStyle(.body)
+                    .foregroundStyle(mobileTheme.foreground)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if !compactInline {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(mobileTheme.tertiary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 34)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(options.isLoading)
+        .accessibilityIdentifier("assistant-option-thinking")
+    }
+
+    private func inlineThinkingPills(choices: [String], conversation: ConversationSelection) -> some View {
+        let runBusy = state.isSending || state.runID != nil
+        let pillsDisabled = options.isLoading || options.isSaving || runBusy
+        return HStack(spacing: 2) {
+            ForEach(choices, id: \.self) { level in
+                let selected = options.thinkingLevel == level
+                Button {
+                    guard !selected, !pillsDisabled else { return }
+                    let previousLevel = options.thinkingLevel
+                    options.thinkingLevel = level
+                    Task {
+                        if let updated = await options.save(
+                            conversation,
+                            using: GatewayClient(configuration: configuration),
+                            cacheScope: ComposerDraftStore.accountScope(configuration)
+                        ) {
+                            onConversationUpdated(updated)
+                        } else if options.thinkingLevel == level {
+                            options.thinkingLevel = previousLevel
+                        }
+                    }
+                } label: {
+                    Text(thinkingLabel(level))
+                        .font(.caption.weight(selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? mobileTheme.onAction : mobileTheme.secondary)
+                        .padding(.horizontal, 9)
+                        .frame(minHeight: 27)
+                        .background(
+                            Capsule().fill(selected ? mobileTheme.action : Color.clear)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(pillsDisabled)
+                .accessibilityIdentifier("assistant-thinking-inline-\(level)")
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(mobileTheme.input))
+        .opacity(pillsDisabled ? MobileDesignTokens.disabledOpacity : 1)
+    }
+
+    private var agentPickerList: some View {
+        List(state.agents) { agent in
+            if agent.isExternalRuntime, let onStartProjectAgentConversation {
+                NavigationLink {
+                    ExternalAgentProjectPickerView(configuration: configuration, agent: agent) { project in
+                        dismiss()
+                        onStartProjectAgentConversation(project, agent.id)
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        ConfiguredAgentAvatar(configuration: configuration, agent: agent, size: 36, active: false)
+                        Text(agent.localizedName(locale))
+                        if let badge = agent.externalRuntimeBadge {
+                            AgentRuntimeBadge(label: badge)
+                        }
+                        Spacer()
+                        if agent.id == conversation?.agentId {
+                            Image(systemName: "checkmark")
+                        }
+                    }.frame(minHeight: 44)
+                }
+            } else {
+                Button {
+                    dismiss()
+                    onStartConversation(agent.id)
+                } label: {
+                    HStack(spacing: 10) {
+                        ConfiguredAgentAvatar(configuration: configuration, agent: agent, size: 36, active: false)
+                        Text(agent.localizedName(locale))
+                        if let badge = agent.externalRuntimeBadge {
+                            AgentRuntimeBadge(label: badge)
+                        }
+                        Spacer()
+                        if agent.id == conversation?.agentId {
+                            Image(systemName: "checkmark")
+                        }
+                    }.frame(minHeight: 44)
+                }
+            }
+        }
+        .navigationTitle("选择新对话对象")
     }
 
     private func loadOptions() async {

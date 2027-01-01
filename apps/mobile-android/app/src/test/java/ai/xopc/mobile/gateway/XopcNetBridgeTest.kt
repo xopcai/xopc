@@ -73,4 +73,86 @@ class XopcNetBridgeTest {
     assertEquals(0.5, snap.p2pDirectRequestRatio, 0.001)
     assertEquals(0.5, snap.publicRelayRequestRatio, 0.001)
   }
+
+  @Test
+  fun upgradeGateEnforcesStabilityQualityAndAntiFlapping() {
+    XopcNetBridge.updateOsState(NetworkEnvironment.CELLULAR, false, true, 1_000L)
+    XopcNetBridge.recordRouteOutcome("frp", rttMs = 80L, failed = false, nowMs = 1_100L)
+
+    // Single probe rejected
+    val single = XopcNetBridge.evaluateP2pUpgradeGate(
+      env = NetworkEnvironment.CELLULAR,
+      p2pRouteId = "p2p",
+      p2pPath = XopcLinkPathKind.DIRECT_IPV6,
+      probeRttsMs = listOf(45L),
+      activeHttpsRouteId = "frp",
+      nowMs = 1_200L,
+    )
+    assertFalse(single.allowed)
+    assertEquals("insufficient_probes", single.reason)
+
+    // Cold-start improvement [340 -> 28] accepted
+    val warm = XopcNetBridge.evaluateP2pUpgradeGate(
+      env = NetworkEnvironment.CELLULAR,
+      p2pRouteId = "p2p",
+      p2pPath = XopcLinkPathKind.DIRECT_IPV6,
+      probeRttsMs = listOf(340L, 28L),
+      activeHttpsRouteId = "frp",
+      nowMs = 1_300L,
+    )
+    assertTrue(warm.allowed)
+    assertEquals(28L, warm.steadyP2pRttMs)
+
+    // Sharp regression spike [40 -> 320] rejected
+    val jitter = XopcNetBridge.evaluateP2pUpgradeGate(
+      env = NetworkEnvironment.CELLULAR,
+      p2pRouteId = "p2p",
+      p2pPath = XopcLinkPathKind.DIRECT_IPV6,
+      probeRttsMs = listOf(40L, 320L),
+      activeHttpsRouteId = "frp",
+      nowMs = 1_400L,
+    )
+    assertFalse(jitter.allowed)
+    assertEquals("unstable_jitter", jitter.reason)
+
+    // Slower than healthy 80ms HTTPS rejected
+    val slow = XopcNetBridge.evaluateP2pUpgradeGate(
+      env = NetworkEnvironment.CELLULAR,
+      p2pRouteId = "p2p",
+      p2pPath = XopcLinkPathKind.DIRECT_IPV6,
+      probeRttsMs = listOf(190L, 185L),
+      activeHttpsRouteId = "frp",
+      nowMs = 1_500L,
+    )
+    assertFalse(slow.allowed)
+    assertEquals("slower_than_https", slow.reason)
+
+    // Anti-flapping: premature fallback within 60s enforces 120s cooldown
+    XopcNetBridge.recordP2pPromoted(10_000L)
+    assertEquals(120_000L, XopcNetBridge.recordP2pFallback(30_000L))
+    val cooled = XopcNetBridge.evaluateP2pUpgradeGate(
+      env = NetworkEnvironment.CELLULAR,
+      p2pRouteId = "p2p",
+      p2pPath = XopcLinkPathKind.DIRECT_IPV6,
+      probeRttsMs = listOf(25L, 22L),
+      activeHttpsRouteId = "frp",
+      nowMs = 40_000L,
+    )
+    assertFalse(cooled.allowed)
+    assertEquals("anti_flap_cooldown", cooled.reason)
+    assertFalse(XopcNetBridge.shouldAttemptP2pPromotion(foreground = true, busy = false, nowMs = 40_000L))
+    assertEquals(110_000L, XopcNetBridge.nextP2pPromotionDelayMs(0, nowMs = 40_000L))
+
+    // Network switch to Wi-Fi clears anti-flapping cooldown immediately
+    XopcNetBridge.updateOsState(NetworkEnvironment.WIFI, false, true, 45_000L)
+    val afterWifi = XopcNetBridge.evaluateP2pUpgradeGate(
+      env = NetworkEnvironment.WIFI,
+      p2pRouteId = "p2p",
+      p2pPath = XopcLinkPathKind.DIRECT_LAN,
+      probeRttsMs = listOf(20L, 18L),
+      activeHttpsRouteId = "frp",
+      nowMs = 45_100L,
+    )
+    assertTrue(afterWifi.allowed)
+  }
 }

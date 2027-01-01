@@ -3,12 +3,12 @@ import { activeListScope, XopcListSnapshots } from '../service/listSnapshots';
 import { XopcDeviceCrypto } from '../service/deviceCrypto';
 import {
   XopcSection, XopcWorkspaceItem, XopcWorkspacePage, XopcTaskList, XopcProjectList,
-  XopcAutomationList, XopcProjectResult, XopcAutomationResult,
+  XopcAutomation, XopcAutomationList, XopcProjectResult, XopcAutomationResult,
   XopcProjectWrite, XopcTaskCommandBody, XopcTaskResumeBody, XopcTaskCancelBody, XopcTaskWaitResolveBody,
   XopcAutomationRuns, XopcAutomationRun, XopcAutomationRunResult, XopcAutomationRunEvent, XopcAutomationRunEvents, XopcMobileTaskDetailResult
 } from '../model/workspace';
 import {
-  taskItem, taskDetailItem, projectItem, automationItem, automationMatchesSearch, newTask, scheduledAutomationPatch
+  taskItem, taskDetailItem, projectItem, automationItem, automationMatchesSearch, isSystemManagedAutomation, newTask, scheduledAutomationPatch
 } from '../common/workspaceProtocol';
 import { taskActiveRootRun, taskCommand, taskPatch, taskRetryRunId } from '../common/taskManagement';
 
@@ -59,7 +59,10 @@ export class XopcWorkspaceRepository {
     } else if (section === 'automations') {
       const result = JSON.parse(await gatewaySession.request('/api/automations')) as XopcAutomationList;
       if (!Array.isArray(result.automations)) throw new Error('INVALID_AUTOMATION_LIST');
-      items = result.automations.map(automationItem).filter((item): boolean => automationMatchesSearch(item, search));
+      items = result.automations
+        .filter((automation: XopcAutomation): boolean => !isSystemManagedAutomation(automation))
+        .map(automationItem)
+        .filter((item: XopcWorkspaceItem): boolean => automationMatchesSearch(item, search));
     }
     const page: XopcWorkspacePage = { items, hasMore };
     if (scope && scope === activeListScope()) workspaceLists.write(scope, section, page, requestedAt);

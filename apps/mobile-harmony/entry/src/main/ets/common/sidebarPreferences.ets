@@ -4,6 +4,7 @@ export type XopcSidebarGroupBy = 'projects' | 'recent';
 export type XopcSidebarSortBy = 'manual' | 'recent';
 export type XopcSidebarSessionFilter = 'all' | 'chat' | 'automation';
 export type XopcSidebarRecentPeriod = 'today' | 'yesterday' | 'older';
+export type XopcSidebarIndicatorStatus = 'none' | 'running' | 'completed';
 
 export const DEFAULT_EXPANDED_PROJECT_COUNT = 2;
 export const DEFAULT_PROJECT_PREVIEW_LIMIT = 3;
@@ -81,6 +82,21 @@ export function parseSidebarSortBy(raw: string | undefined): XopcSidebarSortBy {
 export function parseSidebarFilter(raw: string | undefined): XopcSidebarSessionFilter {
   if (raw === 'chat' || raw === 'automation') return raw;
   return 'all';
+}
+
+export function resolveSidebarIndicatorStatus(isRunning: boolean, unreadCount: number): XopcSidebarIndicatorStatus {
+  if (isRunning) return 'running';
+  if (unreadCount > 0) return 'completed';
+  return 'none';
+}
+
+export function resolveSidebarGroupIndicatorStatus(
+  hasRunning: boolean,
+  hasUnread: boolean,
+): XopcSidebarIndicatorStatus {
+  if (hasRunning) return 'running';
+  if (hasUnread) return 'completed';
+  return 'none';
 }
 
 export function isAutomationRunSession(item: XopcSessionItem): boolean {

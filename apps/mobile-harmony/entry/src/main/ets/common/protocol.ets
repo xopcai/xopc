@@ -366,3 +366,51 @@ export function fixedIntegerBytes(integer: bigint, length: number): Uint8Array {
   for (let i = 0; i < length; i++) bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   return bytes;
 }
+
+interface XopcErrorDetailJson {
+  code?: string;
+}
+
+interface XopcErrorBodyJson {
+  code?: string;
+  error?: XopcErrorDetailJson | string;
+}
+
+const NON_GATEWAY_AUTH_401_CODES: string[] = [
+  'hosted_share_auth_required',
+  'SHARE_AUTH_REQUIRED',
+  'INVALID_ENDPOINT',
+];
+
+const HOSTED_SHARE_AUTH_ERROR_CODES: string[] = [
+  'hosted_share_auth_required',
+  'SHARE_AUTH_REQUIRED',
+];
+
+export function parseGatewayHttpErrorCode(body: string): string {
+  if (!body) return '';
+  try {
+    const parsed = JSON.parse(body) as XopcErrorBodyJson;
+    if (parsed && typeof parsed === 'object') {
+      if (parsed.error && typeof parsed.error === 'object' && typeof parsed.error.code === 'string') {
+        return parsed.error.code;
+      }
+      if (typeof parsed.code === 'string') return parsed.code;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+export function isNonGatewayAuth401(status: number, body: string): boolean {
+  if (status !== 401) return false;
+  const code = parseGatewayHttpErrorCode(body);
+  return code.length > 0 && NON_GATEWAY_AUTH_401_CODES.includes(code);
+}
+
+export function isHostedShareAuth401(status: number, body: string): boolean {
+  if (status !== 401) return false;
+  const code = parseGatewayHttpErrorCode(body);
+  return code.length > 0 && HOSTED_SHARE_AUTH_ERROR_CODES.includes(code);
+}

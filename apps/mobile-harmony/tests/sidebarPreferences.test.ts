@@ -11,6 +11,8 @@ import {
   parseSidebarFilter,
   parseSidebarGroupBy,
   parseSidebarSortBy,
+  resolveSidebarGroupIndicatorStatus,
+  resolveSidebarIndicatorStatus,
   resolveSidebarPinnedVisibility,
   resolveSidebarProjectVisibility,
   serializeSidebarCollapseState,
@@ -239,5 +241,17 @@ describe('sidebarPreferences', () => {
     expect(all.filter((s) => matchesSidebarFilter(s, 'all')).map((s) => s.key)).toEqual(['ordinary', 'run', 'setup', 'scheduled']);
     expect(all.filter((s) => matchesSidebarFilter(s, 'chat')).map((s) => s.key)).toEqual(['ordinary', 'scheduled']);
     expect(all.filter((s) => matchesSidebarFilter(s, 'automation')).map((s) => s.key)).toEqual(['run', 'setup', 'scheduled']);
+  });
+
+  it('distinguishes running and completed sidebar status indicators with running taking priority', () => {
+    expect(resolveSidebarIndicatorStatus(false, 0)).toBe('none');
+    expect(resolveSidebarIndicatorStatus(false, 2)).toBe('completed');
+    expect(resolveSidebarIndicatorStatus(true, 0)).toBe('running');
+    expect(resolveSidebarIndicatorStatus(true, 3)).toBe('running');
+
+    expect(resolveSidebarGroupIndicatorStatus(false, false)).toBe('none');
+    expect(resolveSidebarGroupIndicatorStatus(false, true)).toBe('completed');
+    expect(resolveSidebarGroupIndicatorStatus(true, false)).toBe('running');
+    expect(resolveSidebarGroupIndicatorStatus(true, true)).toBe('running');
   });
 });

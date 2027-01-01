@@ -174,7 +174,10 @@ extension AssistantView {
     }
 
     var showsBottomContextCollar: Bool {
-        guard showsFloatingHeader, !isAssistantConversation else { return false }
+        guard showsFloatingHeader else { return false }
+        if isAssistantConversation {
+            return showsAssistantIdeasCollar
+        }
         let hasStarterContext = activeStarterContextBinding != nil
         let hasSideChats = !sessionSideChats.isEmpty
         let hasContent = chatContextStrip != nil
@@ -191,41 +194,70 @@ extension AssistantView {
 
     @ViewBuilder
     var composerContextChips: some View {
-        if let starterBinding = activeStarterContextBinding {
-            ChatStarterContextChip(binding: starterBinding) {
-                MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
-                    starterDeck.dismissFocusedContextChip()
-                }
-            }
-        }
-        if let contextStrip = chatContextStrip {
-            ChatContextStripButton(model: contextStrip) {
-                sessionSheetDestination = .context
-                showingSessionActions = true
-            }
-        } else if showsDraftQuickSetup, !composerFocused {
-            DraftQuickSetupChips(
-                configuration: configuration,
-                agent: currentAgent,
-                agentName: currentAgentName,
-                modelLabel: currentModelSubtitle,
-                projectTitle: currentProjectTitle,
-                onSelectAgent: { showingAgentPicker = true },
-                onSelectModel: {
-                    sessionSheetDestination = .model
-                    showingSessionActions = true
+        if isAssistantConversation {
+            AssistantIdeasCollarView(
+                isColdStart: isAssistantColdStart,
+                compactOnly: compactAssistantIdeasCollar,
+                activeSlotSession: hasActiveAssistantIdeaSlots ? activeIdeaSlotSession : nil,
+                onOpenSheet: {
+                    composerFocused = false
+                    isActionPanelExpanded = false
+                    showingAssistantIdeas = true
                 },
-                onSelectProject: {
-                    sessionSheetDestination = .project
-                    showingSessionActions = true
+                onSelectQuickItem: { item in
+                    applyAssistantIdea(item, sendImmediately: false)
+                },
+                onSelectSlotOption: { option in
+                    applyAssistantIdeaSlotOption(option)
+                },
+                onExitSlotSession: {
+                    MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                        activeIdeaSlotSession = nil
+                    }
+                },
+                onToggleCompact: {
+                    MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                        compactAssistantIdeasCollar.toggle()
+                    }
                 }
             )
-        }
-        ForEach(Array(sessionSideChats.enumerated()), id: \.element.id) { index, entry in
-            sideChatCollarChip(entry, index: index)
-        }
-        if let target = desktopChatTarget, let name = target.deviceName {
-            desktopTargetBadge(target, name: name)
+        } else {
+            if let starterBinding = activeStarterContextBinding {
+                ChatStarterContextChip(binding: starterBinding) {
+                    MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                        starterDeck.dismissFocusedContextChip()
+                    }
+                }
+            }
+            if let contextStrip = chatContextStrip {
+                ChatContextStripButton(model: contextStrip) {
+                    sessionSheetDestination = .context
+                    showingSessionActions = true
+                }
+            } else if showsDraftQuickSetup, !composerFocused {
+                DraftQuickSetupChips(
+                    configuration: configuration,
+                    agent: currentAgent,
+                    agentName: currentAgentName,
+                    modelLabel: currentModelSubtitle,
+                    projectTitle: currentProjectTitle,
+                    onSelectAgent: { showingAgentPicker = true },
+                    onSelectModel: {
+                        sessionSheetDestination = .model
+                        showingSessionActions = true
+                    },
+                    onSelectProject: {
+                        sessionSheetDestination = .project
+                        showingSessionActions = true
+                    }
+                )
+            }
+            ForEach(Array(sessionSideChats.enumerated()), id: \.element.id) { index, entry in
+                sideChatCollarChip(entry, index: index)
+            }
+            if let target = desktopChatTarget, let name = target.deviceName {
+                desktopTargetBadge(target, name: name)
+            }
         }
     }
 
@@ -524,6 +556,42 @@ extension AssistantView {
                         selectedPickerProjectAgent = (project, agentID)
                     }
                 )
+            }
+            .sheet(isPresented: $showingAssistantIdeas, onDismiss: {
+                guard let action = pendingAssistantIdeaAction else { return }
+                pendingAssistantIdeaAction = nil
+                switch action {
+                case let .prefill(item):
+                    applyAssistantIdea(item, sendImmediately: false)
+                case let .directSend(item):
+                    applyAssistantIdea(item, sendImmediately: true)
+                case let .navigate(href):
+                    openAssistantIdeaLink(href)
+                }
+            }) {
+                AssistantIdeasSheetView(
+                    isColdStart: isAssistantColdStart,
+                    onPrefill: { item in
+                        pendingAssistantIdeaAction = .prefill(item)
+                    },
+                    onDirectSend: { item in
+                        pendingAssistantIdeaAction = .directSend(item)
+                    },
+                    onNavigate: { href in
+                        pendingAssistantIdeaAction = .navigate(href)
+                    }
+                )
+                .mobileSheetPreset(.medium)
+            }
+            .onChange(of: draft) { _, newDraft in
+                if activeIdeaSlotSession != nil, !AssistantIdeasCatalog.hasSlots(in: newDraft) {
+                    activeIdeaSlotSession = nil
+                }
+            }
+            .onChange(of: conversation?.id) {
+                activeIdeaSlotSession = nil
+                showingAssistantIdeas = false
+                pendingAssistantIdeaAction = nil
             }
             .onChange(of: isActionPanelExpanded, initial: true) { _, shown in onActionPanelVisibilityChanged(shown) })
     }

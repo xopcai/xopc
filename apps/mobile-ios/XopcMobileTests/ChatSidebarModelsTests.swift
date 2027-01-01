@@ -212,6 +212,18 @@ final class ChatSidebarModelsTests: XCTestCase {
         )
         XCTAssertEqual(fallback, SidebarUserIdentity(displayName: "XOPC", initials: "X"))
     }
+
+    func testSidebarConversationIndicatorDistinguishesRunningAndCompleted() {
+        XCTAssertEqual(SidebarConversationIndicator.resolve(isRunning: false, unreadCount: 0), .none)
+        XCTAssertEqual(SidebarConversationIndicator.resolve(isRunning: false, unreadCount: 2), .completed)
+        XCTAssertEqual(SidebarConversationIndicator.resolve(isRunning: true, unreadCount: 0), .running)
+        XCTAssertEqual(SidebarConversationIndicator.resolve(isRunning: true, unreadCount: 3), .running)
+
+        XCTAssertEqual(SidebarConversationIndicator.resolveGroup(hasRunning: false, hasUnread: false), .none)
+        XCTAssertEqual(SidebarConversationIndicator.resolveGroup(hasRunning: false, hasUnread: true), .completed)
+        XCTAssertEqual(SidebarConversationIndicator.resolveGroup(hasRunning: true, hasUnread: false), .running)
+        XCTAssertEqual(SidebarConversationIndicator.resolveGroup(hasRunning: true, hasUnread: true), .running)
+    }
 }
 
 final class SidebarConnectSummaryStoreTests: XCTestCase {

@@ -7,6 +7,7 @@ import type { SpaceItem, SpaceList, SpaceVersionLink } from '@xopcai/gateway-con
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/cn';
+import { useInfiniteScroll } from '@/lib/use-infinite-scroll';
 
 import { getSpaceList, saveSpaceVersion, spacePath } from './space-api';
 
@@ -27,8 +28,15 @@ export function SaveSpaceVersionDialog({ sourceVersionId, title, zh, onSaved }: 
     const params = new URLSearchParams({ versionTargetFor: sourceVersionId, q: deferred });
     if (index && previous?.nextCursor) params.set('cursor', previous.nextCursor);
     return `${spacePath}?${params}`;
-  }, getSpaceList);
+  }, getSpaceList, { revalidateFirstPage: false });
   const items = list.data?.flatMap(page => page.items) ?? [];
+  const hasMore = Boolean(list.data?.at(-1)?.nextCursor);
+  const loadingMore = Boolean(list.isValidating && list.data && list.size > list.data.length);
+  const { sentinelRef: loadMoreSentinelRef, supported: infiniteScrollSupported } = useInfiniteScroll({
+    enabled: open && hasMore && !list.isLoading && !loadingMore && !list.error,
+    onLoadMore: () => { void list.setSize(list.size + 1); },
+    resetKey: `${list.size}:${list.data?.length ?? 0}`,
+  });
   const selected = items.find(item => item.id === selectedId);
   const label = zh ? '保存为新版本' : 'Save as new version';
 
@@ -99,10 +107,18 @@ export function SaveSpaceVersionDialog({ sourceVersionId, title, zh, onSaved }: 
               </button>
             </li>)}
           </ul>
-          {list.data?.at(-1)?.nextCursor ? <button type="button" onClick={() => void list.setSize(list.size + 1)}
-            className="mt-2 w-full rounded-lg py-2 text-sm text-accent-fg hover:bg-surface-hover">
-            {zh ? '加载更多' : 'Load more'}
-          </button> : null}
+          {hasMore ? <>
+            <div ref={loadMoreSentinelRef} className="h-1" aria-hidden />
+            {loadingMore ? <div className="mt-2 space-y-2" aria-busy="true" aria-label={zh ? '正在加载更多资料' : 'Loading more results'}>
+              {[0, 1].map(index => <Skeleton key={index} className="h-11 rounded-lg" />)}
+            </div> : list.error ? <button type="button" onClick={() => void list.mutate()}
+              className="mt-2 w-full rounded-lg py-2 text-sm text-accent-fg hover:bg-surface-hover">
+              {zh ? '加载失败，重试' : 'Could not load. Retry'}
+            </button> : !infiniteScrollSupported ? <button type="button" onClick={() => void list.setSize(list.size + 1)}
+              className="mt-2 w-full rounded-lg py-2 text-sm text-accent-fg hover:bg-surface-hover">
+              {zh ? '加载更多' : 'Load more'}
+            </button> : null}
+          </> : null}
         </div>
         <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-edge-subtle px-5 py-3">
           {error ? <p role="alert" className="flex-1 text-xs text-danger">{zh ? '保存失败，请重新选择资料。' : 'Could not save. Choose the result again.'}</p> : null}

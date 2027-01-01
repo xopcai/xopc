@@ -106,7 +106,7 @@ export type SkillMarket = {
   readSelection: (c: Context, selection: string) => { name: string; title: string; description: string; version?: string };
   search: (c: Context, query: string, browse?: { category?: string; page: number; locale: 'zh-CN' | 'en' }) => Promise<{
     totalPages?: number;
-    items: { id: string; name: string; provider: string; selection?: string; installedId?: string; description?: string; iconUrl?: string; installed: boolean }[];
+    items: { id: string; name: string; provider: string; selection?: string; installedId?: string; description?: string; iconUrl?: string; category?: string; installed: boolean }[];
     incomplete: boolean;
   }>;
   install: (c: Context, selection: string) => Promise<{ name: string }>;

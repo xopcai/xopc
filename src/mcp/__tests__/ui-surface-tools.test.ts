@@ -221,20 +221,29 @@ describe('MCP xopc.ui_surface / chat_preview / mcp_apps tools & external agent b
   });
 
   it('creates, reads, and revises chat previews scoped to the active conversation', async () => {
+    const largeMarkup = `<main><h1>Calc</h1>${'<p>row</p>'.repeat(4_000)}</main>`;
     const created = await callCap(
       'xopc.chat_preview.create',
       {
         title: 'Loan Calculator',
-        markup: '<main><h1>Calc</h1></main>',
+        markup: largeMarkup,
         styles: 'main { padding: 12px; }',
         script: 'console.log("ready");',
         preferredHeight: 360,
       },
       conversationId,
       'prev-create-1',
-    ) as { ok: true; preview: { id: string; latestRevision: string }; revision: { sourceHash: string }; delivery: unknown };
+    ) as {
+      ok: true;
+      preview: { id: string; latestRevision: string };
+      revision: { sourceHash: string; markupBytes: number; stylesBytes: number; scriptBytes: number; markup?: string };
+      delivery: unknown;
+    };
 
     expect(created.ok).toBe(true);
+    expect(created.revision.markup).toBeUndefined();
+    expect(created.revision.markupBytes).toBe(Buffer.byteLength(largeMarkup));
+    expect(JSON.stringify(created).length).toBeLessThan(4_000);
     const envelope = parseProductDeliveryEnvelope(created.delivery);
     expect(envelope?.presentation?.kind).toBe('inline_preview');
     expect(productDeliveries({ content: [{ type: 'text', text: JSON.stringify(created) }] })).toHaveLength(1);
@@ -244,7 +253,7 @@ describe('MCP xopc.ui_surface / chat_preview / mcp_apps tools & external agent b
       { previewId: created.preview.id },
       conversationId,
     ) as { ok: true; preview: { id: string }; revision: { markup: string } };
-    expect(fetched.revision.markup).toContain('Calc');
+    expect(fetched.revision.markup).toBe(largeMarkup);
 
     // Cross-conversation read & revise are blocked
     await expect(
@@ -262,9 +271,17 @@ describe('MCP xopc.ui_surface / chat_preview / mcp_apps tools & external agent b
       },
       conversationId,
       'prev-revise-1',
-    ) as { ok: true; revision: { sourceHash: string; markup: string }; delivery: unknown };
-    expect(revised.revision.markup).toContain('Calc v2');
+    ) as { ok: true; revision: { sourceHash: string; markupBytes: number; markup?: string }; delivery: unknown };
+    expect(revised.revision.markup).toBeUndefined();
+    expect(revised.revision.markupBytes).toBe(Buffer.byteLength('<main><h1>Calc v2</h1></main>'));
     expect(parseProductDeliveryEnvelope(revised.delivery)?.presentation?.kind).toBe('inline_preview');
+
+    const fetchedV2 = await callCap(
+      'xopc.chat_preview.get',
+      { previewId: created.preview.id },
+      conversationId,
+    ) as { ok: true; revision: { markup: string } };
+    expect(fetchedV2.revision.markup).toContain('Calc v2');
 
     // Stale baseRevision throws REVISION_CONFLICT
     await expect(

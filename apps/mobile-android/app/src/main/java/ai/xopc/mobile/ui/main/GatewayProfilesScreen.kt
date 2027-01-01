@@ -217,6 +217,13 @@ internal fun GatewayProfilesScreen(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = headerTopPadding + 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        item(key = "connection-explanation") {
+          Text(
+            text = stringResource(R.string.connections_switch_explanation),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
         // Section 1: Cloud
         if (cloudProfile != null || cloudActions.enabled) {
           item(key = "section-cloud-header") {
@@ -232,7 +239,7 @@ internal fun GatewayProfilesScreen(
               if (cloudProfile != null) {
                 val active = state.profile?.gatewayId == cloudProfile.gatewayId
                 val probe = state.gatewayProbes[cloudProfile.gatewayId]
-                val email = cloudProfile.cloudEmail ?: cloudRuntime.bootstrap?.email.orEmpty()
+
                 val cloudOffline = probe?.phase == "offline"
                 val cloudOnline = !cloudOffline && (cloudRuntime.bootstrap?.cellReady == true || probe?.phase == "online")
                 val statusLabel = stringResource(
@@ -242,7 +249,7 @@ internal fun GatewayProfilesScreen(
                     else -> R.string.cloud_instance_standby
                   },
                 )
-                val summary = if (email.isNotBlank()) "$email · $statusLabel" else statusLabel
+
 
                 Row(
                   modifier = Modifier
@@ -272,7 +279,7 @@ internal fun GatewayProfilesScreen(
                   }
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                      text = cloudProfile.name,
+                      text = stringResource(R.string.connections_cloud_name),
                       style = MaterialTheme.typography.bodyLarge,
                       fontWeight = FontWeight.Medium,
                       maxLines = 1,
@@ -295,7 +302,7 @@ internal fun GatewayProfilesScreen(
                           ),
                       )
                       Text(
-                        text = summary,
+                        text = statusLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -309,12 +316,8 @@ internal fun GatewayProfilesScreen(
                       strokeWidth = 2.dp,
                       color = MaterialTheme.colorScheme.primary,
                     )
-                  } else if (active) {
-                    ActionIcon(
-                      R.drawable.action_check_circle,
-                      size = 18.dp,
-                      color = MaterialTheme.colorScheme.primary,
-                    )
+                  } else {
+                    ConnectionSelectionLabel(active)
                   }
                   IconButton(
                     onClick = onOpenCloudAccount,
@@ -355,7 +358,7 @@ internal fun GatewayProfilesScreen(
                   }
                   Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                      text = stringResource(R.string.cloud_signin_title),
+                      text = stringResource(R.string.connections_cloud_name),
                       style = MaterialTheme.typography.bodyLarge,
                       fontWeight = FontWeight.SemiBold,
                       color = MaterialTheme.colorScheme.primary,
@@ -445,7 +448,7 @@ internal fun GatewayProfilesScreen(
                   modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 64.dp)
-                    .clickable(enabled = !state.gatewayBusy && !active) {
+                    .clickable(enabled = !state.gatewayBusy && !active && probe?.phase != "offline") {
                       onActivate(id)
                     }
                     .padding(start = 15.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)
@@ -501,12 +504,8 @@ internal fun GatewayProfilesScreen(
                       strokeWidth = 2.dp,
                       color = MaterialTheme.colorScheme.primary,
                     )
-                  } else if (active) {
-                    ActionIcon(
-                      R.drawable.action_check_circle,
-                      size = 18.dp,
-                      color = MaterialTheme.colorScheme.primary,
-                    )
+                  } else if (active || probe?.phase != "offline") {
+                    ConnectionSelectionLabel(active)
                   }
                   IconButton(
                     onClick = { detailId = id },
@@ -620,7 +619,7 @@ internal fun GatewayProfilesScreen(
         if (!active) {
           Button(
             onClick = { onActivate(id); detailId = "" },
-            enabled = !state.gatewayBusy,
+            enabled = !state.gatewayBusy && probe?.phase != "offline",
             shape = themedCorners(14),
             modifier = Modifier.fillMaxWidth().testTag("gateway-switch-$id"),
           ) {
@@ -797,6 +796,18 @@ internal fun GatewayProfilesScreen(
       confirmTag = "gateway-remove-confirm",
     )
   }
+}
+
+@Composable
+private fun ConnectionSelectionLabel(active: Boolean) {
+  val colors = MaterialTheme.colorScheme
+  Text(
+    text = stringResource(if (active) R.string.gateways_current else R.string.connections_switch_here),
+    style = MaterialTheme.typography.labelMedium,
+    color = if (active) colors.onSecondaryContainer else colors.primary,
+    modifier = if (active) Modifier.clip(CircleShape).background(colors.secondaryContainer)
+      .padding(horizontal = 6.dp, vertical = 3.dp) else Modifier,
+  )
 }
 
 @Composable

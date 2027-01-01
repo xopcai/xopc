@@ -25,11 +25,12 @@ data class AutomationMetrics(val totalAutomations: Int, val enabledAutomations: 
 
 /** Authenticated Automation reads shared by Progress and its detail destinations. */
 class AutomationRepository(private val gateway: GatewaySession) {
-  fun list(): List<AutomationSummary> = parseList(gateway.request("/api/automations"))
+  fun list(): List<AutomationSummary> =
+    parseList(gateway.request("/api/automations")).filterNot { it.isSystemManaged }
 
   fun listProject(projectId: String): List<AutomationSummary> {
     requireValidId(projectId)
-    return parseList(gateway.request("/api/automations?projectId=$projectId"))
+    return parseList(gateway.request("/api/automations?projectId=$projectId")).filterNot { it.isSystemManaged }
   }
 
   fun metrics(): AutomationMetrics = parseMetrics(gateway.request("/api/automations/metrics"))
@@ -300,7 +301,9 @@ class AutomationRepository(private val gateway: GatewaySession) {
         canEditDetails, canEditSchedule, management?.optBoolean("deletable", false) ?: true,
         trigger.toString(), action.toString(), intervalMs = schedule?.optLongOrNull("everyMs"),
         onceAtMs = schedule?.optString("at")?.takeIf(String::isNotBlank)?.let { value ->
-          runCatching { java.time.Instant.parse(value).toEpochMilli() }.getOrNull()
+          runCatching { java.time.OffsetDateTime.parse(value).toInstant().toEpochMilli() }
+            .recoverCatching { java.time.Instant.parse(value).toEpochMilli() }
+            .getOrNull()
         },
         agentId = action.optString("agentId").takeIf(String::isNotBlank)?.take(128),
         notificationPolicy = delivery?.optString("notificationPolicy")?.takeIf(String::isNotBlank)?.take(32),

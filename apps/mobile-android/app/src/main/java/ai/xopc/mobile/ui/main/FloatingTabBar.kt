@@ -246,9 +246,9 @@ internal fun FloatingTabBar(
             badgeTextColor = scheme.onPrimary,
             badgeTag = "floating-tab-ada-badge",
             badgeContentDescription = assistantStatus,
-            showDot = assistantActive && assistantUnread == 0,
+            showDot = false,
             dotColor = chatColors.action,
-            dotTag = "floating-tab-ada-active-dot",
+            dotTag = null,
             dotDescription = null,
             onClick = { onSelectTab(MobileTab.Ada) },
             onLongClick = onLongPressTab?.let { handler ->

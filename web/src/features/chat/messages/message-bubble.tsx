@@ -500,7 +500,7 @@ export const MessageBubble = memo(function MessageBubble({
   const wasPersonalThinkingRef = useRef(false);
   const [unfurlFromThinking, setUnfurlFromThinking] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (showPersonalThinkingBubble) {
       wasPersonalThinkingRef.current = true;
       setUnfurlFromThinking(false);

@@ -41,6 +41,60 @@ describe('session-tool-result-guard', () => {
     }
   });
 
+  it('keeps an inline_preview delivery when oversized tool details exceed the persisted details limit', () => {
+    const listener = vi.fn();
+    const unsubscribe = onSessionTranscriptUpdate(listener);
+    try {
+      const sm = guardSessionManager(SessionManager.inMemory(process.cwd()), { conversationId: 'inline-preview-history' });
+      const previewId = '11111111-1111-4111-8111-111111111111';
+      const sourceHash = 'b'.repeat(64);
+      const delivery = {
+        version: PRODUCT_DELIVERY_VERSION,
+        operation: 'created' as const,
+        primary: {
+          kind: 'chat_preview' as const,
+          id: previewId,
+          title: 'Big Preview',
+          status: 'preview_ready',
+          revision: sourceHash,
+          capabilities: ['preview' as const, 'fix' as const],
+        },
+        presentation: {
+          kind: 'inline_preview' as const,
+          reference: {
+            kind: 'chat_preview' as const,
+            id: previewId,
+            title: 'Big Preview',
+            status: 'preview_ready',
+            revision: sourceHash,
+            capabilities: ['preview' as const, 'fix' as const],
+          },
+          sourceHash,
+          preferredHeight: 520,
+        },
+      };
+      sm.appendMessage({
+        role: 'toolResult',
+        toolCallId: 'preview-call',
+        toolName: 'xopc_chat_preview',
+        content: [{ type: 'text', text: 'Created preview' }],
+        timestamp: Date.now(),
+        isError: false,
+        details: { delivery, oversizedBlob: 'x'.repeat(20_000) },
+      } as never);
+      const persisted = listener.mock.calls.at(-1)?.[0]?.message;
+      expect(Buffer.byteLength(JSON.stringify(persisted.details))).toBeLessThanOrEqual(8192);
+      expect(persisted.details.delivery).toEqual(delivery);
+      const history = stripToolDetailsFromClientHistory(transcriptRowsToClientHistory([
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'preview-call', name: 'xopc_chat_preview', arguments: {} }], timestamp: 1 },
+        persisted,
+      ] as never));
+      expect(history[0]?.toolCalls?.[0]?.details).toMatchObject({ delivery });
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('retains compact search provenance when large results exceed the persisted details limit', () => {
     const listener = vi.fn();
     const unsubscribe = onSessionTranscriptUpdate(listener);

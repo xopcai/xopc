@@ -9,8 +9,10 @@ import {
 } from '../common/bottomTabLayoutEditor';
 import { xopcContextMenuOptions, xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import {
+  XOPC_MOTION_MICRO_MS,
   XOPC_MOTION_STANDARD_MS,
   xopcFloatingMenuTransition,
+  xopcMotionDuration,
   xopcStandardCurve,
   xopcWithMotion,
 } from '../common/motionTokens';
@@ -237,6 +239,8 @@ export struct XopcHomeView {
   @Local selectedTab: XopcMobileTab = 'conversations';
   @Local adaDepth: number = 0;
   @Local conversationsDepth: number = 0;
+  @Local adaRootSettled: boolean = true;
+  @Local conversationsRootSettled: boolean = true;
   @Local notesDepth: number = 0;
   @Local automationsDepth: number = 0;
   @Local libraryDepth: number = 0;
@@ -391,17 +395,24 @@ export struct XopcHomeView {
       && this.compliance.policy.chat.persistentNotice !== 'off';
   }
 
+  @Computed get rootChatReservesTabBar(): boolean {
+    const keyboardOnRootChat = this.layout.keyboardVisible && this.activeStackDepth === 0
+      && (this.selectedTab === 'ada' || this.selectedTab === 'conversations');
+    return !keyboardOnRootChat && !this.fullScreenOverlayActive;
+  }
+
   @Computed get rootChatBottomInset(): number {
-    // The chat viewport reaches the screen edge, while the dock sits above the navigation indicator.
-    return this.showBottomTabBar
-      ? this.bottomChromeInset
+    // Keep the root chat bottom inset stable across child push/pop transitions so the
+    // underlying root chat does not collapse and reflow when returning from a subpage.
+    return this.rootChatReservesTabBar
+      ? bottomChromeInsetFor(true)
         + (this.compliance.policy.chat.persistentNotice !== 'off' ? CHAT_COMPLIANCE_FOOTER_HEIGHT_VP : 0)
         + this.getUIContext().px2vp(this.layout.systemBottomInsetPx)
       : 0;
   }
 
   @Computed get rootChatSafeAreaEdges(): LayoutSafeAreaEdge[] {
-    return this.showBottomTabBar || this.layout.keyboardVisible
+    return this.rootChatReservesTabBar || this.layout.keyboardVisible
       ? [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM] : [LayoutSafeAreaEdge.TOP];
   }
 
@@ -525,7 +536,7 @@ export struct XopcHomeView {
     else stack.pushPath({ name: route.page, param: route }, animated);
   }
 
-  private updateTabStackMetrics(tab: XopcCoreMobileTab, stack: NavPathStack, topName: string): void {
+  private updateTabStackMetrics(tab: XopcCoreMobileTab, stack: NavPathStack, topName: string, settled: boolean = false): void {
     const depth = stack.size();
     const routes: XopcMobileRoute[] = [];
     for (let index = 0; index < depth; index++) {
@@ -539,9 +550,13 @@ export struct XopcHomeView {
     if (tab === 'ada') {
       this.adaDepth = depth;
       this.adaTopRoute = depth > 0 ? topName : '';
+      if (depth > 0) this.adaRootSettled = false;
+      else if (settled) this.adaRootSettled = true;
     } else if (tab === 'conversations') {
       this.conversationsDepth = depth;
       this.conversationsTopRoute = depth > 0 ? topName : '';
+      if (depth > 0) this.conversationsRootSettled = false;
+      else if (settled) this.conversationsRootSettled = true;
     } else if (tab === 'notes') {
       this.notesDepth = depth;
       this.notesTopRoute = depth > 0 ? topName : '';
@@ -566,11 +581,11 @@ export struct XopcHomeView {
     stack.setInterception({
       willShow: (_from: NavDestinationContext | NavBar, to: NavDestinationContext | NavBar): void => {
         const name = typeof to === 'string' ? '' : to.pathInfo.name;
-        this.updateTabStackMetrics(tab, stack, name);
+        this.updateTabStackMetrics(tab, stack, name, false);
       },
       didShow: (_from: NavDestinationContext | NavBar, to: NavDestinationContext | NavBar): void => {
         const name = typeof to === 'string' ? '' : to.pathInfo.name;
-        this.updateTabStackMetrics(tab, stack, name);
+        this.updateTabStackMetrics(tab, stack, name, true);
       },
     });
   }
@@ -956,6 +971,8 @@ export struct XopcHomeView {
     this.tabNav.resetForGatewaySwitch();
     this.adaStack.clear(false);
     this.conversationsStack.clear(false);
+    this.adaRootSettled = true;
+    this.conversationsRootSettled = true;
     this.notesStack.clear(false);
     this.automationsStack.clear(false);
     this.libraryStack.clear(false);
@@ -2159,7 +2176,7 @@ export struct XopcHomeView {
               focusRevision: this.adaFocusRevision,
               intakeRevision: this.intake.chatRevision,
               intakeText: this.adaRequestedDraft,
-              activePage: this.selectedTab === 'ada' && this.adaDepth === 0,
+              activePage: this.selectedTab === 'ada' && this.adaDepth === 0 && this.adaRootSettled,
               rootChat: true,
               bottomChromeInset: this.rootChatBottomInset,
               scrollToLatestRevision: this.adaScrollRevision,
@@ -2223,7 +2240,7 @@ export struct XopcHomeView {
             sessionChat: true,
             rootChat: true,
             assistant: this.assistant.record,
-            activePage: this.selectedTab === 'conversations' && this.conversationsDepth === 0 && this.layout.foreground,
+            activePage: this.selectedTab === 'conversations' && this.conversationsDepth === 0 && this.conversationsRootSettled && this.layout.foreground,
             bottomChromeInset: this.rootChatBottomInset,
             scrollToLatestRevision: this.conversationsScrollRevision,
             sessionUnread: this.assistant.unreadSnapshotFor(this.ordinaryRootId),
@@ -2813,10 +2830,11 @@ export struct XopcHomeView {
             return this.judgeRootEdgeSwipe(event as PanGestureEvent, others);
           })
 
-        if (this.showGlobalMusicMiniPlayer || this.showBottomTabBar || this.showDockSearch) {
+        // Keep XopcFloatingTabBar mounted across subpage push/pop transitions to avoid
+        // destructive teardown/remount flicker when returning to root tabs (e.g., Ada).
+        Column() {
+          if (this.showDockSearch) Blank().height(XOPC_DOCK_FADE_HEIGHT_VP)
           Column() {
-            if (this.showDockSearch) Blank().height(XOPC_DOCK_FADE_HEIGHT_VP)
-            Column() {
             if (this.showGlobalMusicMiniPlayer) {
               Column() { XopcMusicMiniPlayer() }
                 .width('100%')
@@ -2837,7 +2855,7 @@ export struct XopcHomeView {
               })
             }
 
-            if (this.showBottomTabBar) {
+            Column() {
               XopcFloatingTabBar({
                 selectedTab: this.selectedTab,
                 assistant: this.assistant.record,
@@ -2857,12 +2875,22 @@ export struct XopcHomeView {
                 XopcChatComplianceNotice({ dockFooter: true })
               }
             }
-            }.width('100%').hitTestBehavior(HitTestMode.None)
-          }
-          .width('100%')
-          .linearGradient(xopcDockGradient(this.colors, this.dockHeight, this.showDockSearch))
-          .hitTestBehavior(HitTestMode.None)
+            .width('100%')
+            .visibility(this.showBottomTabBar ? Visibility.Visible : Visibility.None)
+            .opacity(this.showBottomTabBar ? 1 : 0)
+            .animation({
+              duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion),
+              curve: Curve.EaseOut,
+            })
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel(this.showBottomTabBar ? 'auto' : 'no-hide-descendants')
+          }.width('100%').hitTestBehavior(HitTestMode.None)
         }
+        .width('100%')
+        .linearGradient(xopcDockGradient(this.colors, this.dockHeight, this.showDockSearch))
+        .visibility((this.showGlobalMusicMiniPlayer || this.showBottomTabBar || this.showDockSearch)
+          ? Visibility.Visible : Visibility.None)
+        .hitTestBehavior(HitTestMode.None)
       }.width('100%').height('100%').backgroundColor(this.colors.surface)
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
 

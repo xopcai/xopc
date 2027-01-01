@@ -1408,7 +1408,10 @@ private fun FollowingScheduleRow(
   onAdjustInChat: () -> Unit,
 ) {
   val description = if (!task.enabled) {
-    stringResource(R.string.automation_paused)
+    stringResource(
+      if (isCompletedOneTimeAutomation(task)) R.string.automation_status_completed
+      else R.string.automation_paused,
+    )
   } else {
     task.nextRunAtMs?.let { formatOverviewTimestamp(it) }
       ?: stringResource(R.string.assistant_overview_repeats)

@@ -83,7 +83,11 @@ struct AutomationTaskCard: View {
 
     @ViewBuilder
     private var statusView: some View {
-        if automation.needsAttention {
+        if automation.isRunningNow {
+            Text("执行中")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(mobileTheme.action)
+        } else if automation.needsAttention {
             HStack(spacing: 4) {
                 Circle()
                     .fill(mobileTheme.danger)
@@ -93,14 +97,14 @@ struct AutomationTaskCard: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(mobileTheme.danger)
             }
-        } else if automation.isRunningNow {
-            Text("执行中")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(mobileTheme.action)
         } else if automation.enabled {
-            Text("运行中")
+            Text("已启用")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(mobileTheme.secondary)
+        } else if automation.isCompletedOneTimeTask {
+            Text("已完成")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(mobileTheme.tertiary)
         } else {
             Text("已暂停")
                 .font(.caption.weight(.medium))

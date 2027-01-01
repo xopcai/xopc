@@ -642,4 +642,64 @@ class UiArchitectureGuardTest {
       previewHeader.contains("IconButtonDefaults.iconButtonColors("),
     )
   }
+
+  @Test
+  fun conversationsListRendersIndividualSpacedRowCards() {
+    val conversations = File(uiMainDir(), "ConversationsScreen.kt").readText()
+    assertTrue("ConversationsScreen must space conversation rows using XopcDesignTokens.ItemGap",
+      conversations.contains("Modifier.padding(bottom = XopcDesignTokens.ItemGap)"))
+    assertTrue("ConversationsScreen must start every conversation row as an individual card",
+      conversations.contains("isFirst = true,") && conversations.contains("isLast = !showExpandedTasks,"))
+    assertFalse("ConversationsScreen must not fuse sibling conversations across a section",
+      conversations.contains("isFirst = isFirstInGroup") || conversations.contains("isLast = isLastSessionInGroup && !showExpandedTasks"))
+    val cardFn = conversations.substringAfter("internal fun ConversationCard(")
+      .substringBefore("@Composable\ninternal fun ConversationTaskRow(")
+    assertTrue("ConversationCard must use surface panel color for clean contrast against canvas",
+      cardFn.contains("else MaterialTheme.colorScheme.surface)"))
+    assertFalse("ConversationCard must not use muted surfaceContainer as its default row fill",
+      cardFn.contains("else MaterialTheme.colorScheme.surfaceContainer)"))
+  }
+
+  @Test
+  fun notesAndSkillFilterStripsScrollInsideListBehindFloatingHeader() {
+    val notes = File(uiMainDir(), "NotesScreen.kt").readText()
+    val notesListFn = notes.substringAfter("internal fun NotesListContent(")
+      .substringBefore("@Composable\nprivate fun NotesFilesContent(")
+    assertFalse(
+      "NotesListContent must not clip its list with outer modifier.padding(top = headerTopPadding)",
+      notesListFn.contains("Column(modifier = modifier.padding(top = headerTopPadding)"),
+    )
+    assertTrue(
+      "NotesListContent must apply headerTopPadding via LazyColumn contentPadding",
+      notesListFn.contains("contentPadding = PaddingValues(top = headerTopPadding + 4.dp, bottom = bottomContentPadding)"),
+    )
+    val lazyIdx = notesListFn.indexOf("LazyColumn(")
+    val stripIdx = notesListFn.indexOf("\"notes-tag-filter-strip\"")
+    assertTrue(
+      "NotesListContent must render notes-tag-filter-strip inside LazyColumn so cards scroll behind the floating header",
+      lazyIdx in 0 until stripIdx,
+    )
+
+    val capabilities = File(uiMainDir(), "CapabilitiesScreen.kt").readText()
+    val skillLibrary = capabilities.substringAfter("private fun SkillLibrary(")
+      .substringBefore("@Composable\ninternal fun CapabilityListSkeleton")
+    val skillLazyIdx = skillLibrary.indexOf("LazyColumn(")
+    val skillCatIdx = skillLibrary.indexOf("skills-market-categories")
+    assertTrue(
+      "SkillLibrary must render legacy market categories inside LazyColumn and pinned ElevatorCategoryBar for categorized store",
+      skillLazyIdx in 0 until skillCatIdx && skillLibrary.contains("ElevatorCategoryBar("),
+    )
+    assertTrue(
+      "SkillLibrary must keep headerTopPadding on LazyColumn contentPadding unconditionally",
+      skillLibrary.contains("headerTopPadding + 4.dp") && skillLibrary.contains("headerTopPadding + 46.dp"),
+    )
+
+    val chrome = File(uiMainDir(), "MobileChrome.kt").readText()
+    val pullToRefresh = chrome.substringAfter("internal fun XopcPullToRefreshBox(")
+      .substringBefore("internal fun XopcSheetIconButton(")
+    assertTrue(
+      "XopcPullToRefreshBox indicator must clear LocalFloatingHeaderTopPadding so it does not hide behind the floating title pill",
+      pullToRefresh.contains("LocalFloatingHeaderTopPadding.current"),
+    )
+  }
 }

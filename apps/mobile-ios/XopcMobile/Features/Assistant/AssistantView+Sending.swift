@@ -74,11 +74,25 @@ extension AssistantView {
         voice: MessageAttachment?,
         onInterrupted: ((String) -> Bool)?
     ) {
+        guard let prepared = state.prepareSend(
+            input.text,
+            attachments: input.attachments,
+            references: input.references,
+            replyTo: input.replyTo,
+            to: conversation,
+            onEnqueued: { _ in followLatestAfterSend() }
+        ) else {
+            if voice != nil {
+                restoreDraft(input, scope: scope, voice: voice)
+            }
+            return
+        }
         let activeStarterCard = starterDeck.focusedCard ?? starterDeck.focusedContextCard
         if let activeStarterCard {
             starterDeck.markSent(card: activeStarterCard, configuration: configuration)
         }
         if voice == nil {
+            activeIdeaSlotSession = nil
             if onInterrupted != nil {
                 draft = ""
                 attachments = []
@@ -91,16 +105,11 @@ extension AssistantView {
         attachmentError = nil
         Task {
             let gateway = GatewayClient(configuration: configuration)
-            let materialized = await state.send(
-                input.text,
-                attachments: input.attachments,
-                references: input.references,
-                replyTo: input.replyTo,
-                to: conversation,
+            let materialized = await state.deliverPreparedSend(
+                prepared,
                 using: gateway,
                 onMaterialized: onConversationUpdated,
-                onInterrupted: onInterrupted,
-                onEnqueued: { _ in followLatestAfterSend() }
+                onInterrupted: onInterrupted
             )
             if materialized == nil {
                 restoreDraft(input, scope: scope, voice: voice)

@@ -79,6 +79,19 @@ export struct XopcSegmentedTabs {
   @Local fontScale: number = 1;
   private scroller: Scroller = new Scroller();
   private revealTimer: number = -1;
+  private readonly trackInset: number = 3;
+
+  @Computed get trackHeight(): number {
+    return 40 * this.fontScale;
+  }
+
+  @Computed get innerHeight(): number {
+    return Math.max(28, this.trackHeight - this.trackInset * 2);
+  }
+
+  @Computed get innerViewportWidth(): number {
+    return Math.max(0, this.viewportWidth - this.trackInset * 2);
+  }
 
   @Computed get minimumWidths(): Map<string, number> {
     const widths = new Map<string, number>();
@@ -86,9 +99,9 @@ export struct XopcSegmentedTabs {
     const measure = context.getMeasureUtils();
     for (const option of this.options) {
       let width = 12 + context.px2vp(measure.measureText({
-        textContent: option.label, fontSize: 14, fontWeight: FontWeight.Bold
+        textContent: option.label, fontSize: 13.5, fontWeight: FontWeight.Bold
       }));
-      if (option.icon) width += 21;
+      if (option.icon) width += 20;
       if (option.count !== undefined) {
         width += 5 + context.px2vp(measure.measureText({ textContent: option.count.toString(), fontSize: 11 }));
       }
@@ -103,11 +116,11 @@ export struct XopcSegmentedTabs {
   }
 
   @Computed get canSwipeToSelect(): boolean {
-    return this.swipeToSelect && this.viewportWidth > 0 && this.trackWidth <= this.viewportWidth;
+    return this.swipeToSelect && this.viewportWidth > 0 && this.trackWidth <= this.innerViewportWidth;
   }
 
   @Computed get extraWidth(): number {
-    return Math.max(0, this.viewportWidth - this.trackWidth) / Math.max(this.options.length, 1);
+    return Math.max(0, this.innerViewportWidth - this.trackWidth) / Math.max(this.options.length, 1);
   }
 
   private segmentWidth(option: XopcSegmentOption): number {
@@ -147,8 +160,12 @@ export struct XopcSegmentedTabs {
     return this.colors.light ? this.colors.accent : this.colors.foreground;
   }
 
-  @Computed get segmentRadius(): number {
-    return this.colors.corner(18) * this.fontScale;
+  @Computed get outerRadius(): number {
+    return this.trackHeight / 2;
+  }
+
+  @Computed get innerRadius(): number {
+    return this.innerHeight / 2;
   }
 
   @Monitor('selectedKey', 'viewportWidth', 'fontScale')
@@ -159,8 +176,8 @@ export struct XopcSegmentedTabs {
       const start = this.selectedOffset;
       const width = this.segmentWidth(this.options[this.selectedIndex]);
       const current = this.scroller.currentOffset().xOffset;
-      const target = start < current || width > this.viewportWidth
-        ? start : Math.max(current, start + width - this.viewportWidth);
+      const target = start < current || width > this.innerViewportWidth
+        ? start : Math.max(current, start + width - this.innerViewportWidth);
       if (Math.abs(target - current) >= 1) {
         this.scroller.scrollTo({ xOffset: target, yOffset: 0, animation: !this.layout.reduceMotion });
       }
@@ -175,43 +192,46 @@ export struct XopcSegmentedTabs {
     Scroll(this.scroller) {
       if (this.viewportWidth > 0) {
         Stack({ alignContent: Alignment.Start }) {
-          if (this.selectedIndex >= 0) {
-            Blank().id('segmented-tab-indicator').width(this.indicatorWidth).height(44 * this.fontScale)
-              .backgroundColor(this.colors.light ? this.colors.panel : this.colors.active)
-              .borderRadius(this.segmentRadius).translate({ x: this.indicatorOffset })
-              .animation({ duration: this.pagerProgress !== undefined ? 0 : xopcMotionDuration(XOPC_MOTION_EMPHASIS_MS, this.layout.reduceMotion), curve: xopcStandardCurve() })
-              .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
-          }
-          Row() {
-            ForEach(this.options, (option: XopcSegmentOption) => {
-              Button({ type: ButtonType.Normal }) {
-                Row({ space: 5 }) {
-                  if (option.icon) {
-                    SymbolGlyph(option.icon).fontSize(16).fontColor([
-                      option.key === this.selectedKey ? this.selectedForeground : this.colors.secondary
-                    ]).animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion), curve: Curve.EaseOut })
-                  }
-                  Text(option.label).fontSize(14)
-                    .fontWeight(option.key === this.selectedKey ? FontWeight.Bold : FontWeight.Medium).maxLines(1)
-                    .textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .fontColor(option.key === this.selectedKey ? this.selectedForeground : this.colors.secondary)
-                    .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion), curve: Curve.EaseOut })
-                  if (option.count !== undefined) {
-                    Text(option.count.toString()).fontSize(11).maxLines(1)
+          Stack({ alignContent: Alignment.Start }) {
+            if (this.selectedIndex >= 0) {
+              Blank().id('segmented-tab-indicator').width(this.indicatorWidth).height(this.innerHeight)
+                .backgroundColor(this.colors.light ? this.colors.panel : this.colors.active)
+                .borderRadius(this.innerRadius)
+                .translate({ x: this.indicatorOffset })
+                .animation({ duration: this.pagerProgress !== undefined ? 0 : xopcMotionDuration(XOPC_MOTION_EMPHASIS_MS, this.layout.reduceMotion), curve: xopcStandardCurve() })
+                .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+            }
+            Row() {
+              ForEach(this.options, (option: XopcSegmentOption) => {
+                Button({ type: ButtonType.Normal }) {
+                  Row({ space: 5 }) {
+                    if (option.icon) {
+                      SymbolGlyph(option.icon).fontSize(15).fontColor([
+                        option.key === this.selectedKey ? this.selectedForeground : this.colors.secondary
+                      ]).animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion), curve: Curve.EaseOut })
+                    }
+                    Text(option.label).fontSize(13.5)
+                      .fontWeight(option.key === this.selectedKey ? FontWeight.Bold : FontWeight.Medium).maxLines(1)
+                      .textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
                       .fontColor(option.key === this.selectedKey ? this.selectedForeground : this.colors.secondary)
-                    .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion), curve: Curve.EaseOut })
-                  }
-                }.padding({ left: 6, right: 6 }).justifyContent(FlexAlign.Center)
-              }.id(option.testId ?? '').width(this.segmentWidth(option)).height(44 * this.fontScale).padding(0)
-                .borderRadius(this.segmentRadius).clipShape(xopcRoundedClip(this.segmentRadius)).backgroundColor(Color.Transparent)
-                .accessibilitySelected(option.key === this.selectedKey)
-                .onClick((): void => { this.onSelect(option.key); }, SEGMENTED_PAGE_TAP_SLOP_VP)
-            }, (option: XopcSegmentOption): string => option.key + ':' + (option.count ?? ''))
-          }
-        }.width(Math.max(this.trackWidth, this.viewportWidth)).height(44 * this.fontScale)
-          .borderRadius(this.segmentRadius).backgroundColor(this.colors.input).clip(true)
+                      .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion), curve: Curve.EaseOut })
+                    if (option.count !== undefined) {
+                      Text(option.count.toString()).fontSize(11).maxLines(1)
+                        .fontColor(option.key === this.selectedKey ? this.selectedForeground : this.colors.secondary)
+                        .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion), curve: Curve.EaseOut })
+                    }
+                  }.padding({ left: 6, right: 6 }).justifyContent(FlexAlign.Center)
+                }.id(option.testId ?? '').width(this.segmentWidth(option)).height(this.innerHeight).padding(0)
+                  .borderRadius(this.innerRadius).clipShape(xopcRoundedClip(this.innerRadius)).backgroundColor(Color.Transparent)
+                  .accessibilitySelected(option.key === this.selectedKey)
+                  .onClick((): void => { this.onSelect(option.key); }, SEGMENTED_PAGE_TAP_SLOP_VP)
+              }, (option: XopcSegmentOption): string => option.key + ':' + (option.count ?? ''))
+            }
+          }.width(Math.max(this.trackWidth, this.innerViewportWidth)).height(this.innerHeight)
+        }.width(Math.max(this.trackWidth + this.trackInset * 2, this.viewportWidth)).height(this.trackHeight)
+          .padding(this.trackInset).borderRadius(this.outerRadius).backgroundColor(this.colors.input).clip(true)
       }
-    }.width('100%').height(44 * this.fontScale).clip(true)
+    }.width('100%').height(this.trackHeight).clip(true)
       .scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).enableScrollInteraction(!this.canSwipeToSelect)
       .gestureModifier(new XopcPageSwipe(this.options.map((option: XopcSegmentOption): string => option.key),
         this.selectedKey, (key: string): void => { this.onSelect(key); },

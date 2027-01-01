@@ -236,4 +236,21 @@ describe('Personal AI header', () => {
     await act(async () => container.querySelector<HTMLAnchorElement>(`[aria-label="Go to source · ${title}"]`)?.click());
     expect(container.querySelector('output')?.textContent).toBe(turnId);
   });
+
+  it('updates the shell header in place without transiently clearing it when a run starts', async () => {
+    const { markChatRunRunning, clearChatRunPresence } = await import('@/features/chat/session/chat-run-presence-store');
+    await act(async () => root.render(<SWRConfig value={{ provider: () => new Map() }}><MemoryRouter initialEntries={['/assistant']}><AssistantPage /></MemoryRouter></SWRConfig>));
+    const observedOverlays: Array<string | undefined> = [];
+    const unsubscribe = usePageHeaderStore.subscribe((state) => {
+      observedOverlays.push(state.assistantChat);
+    });
+    try {
+      act(() => markChatRunRunning('conversation-1'));
+      expect(observedOverlays.length).toBeGreaterThan(0);
+      expect(observedOverlays.every(overlay => overlay === 'identity')).toBe(true);
+    } finally {
+      unsubscribe();
+      act(() => clearChatRunPresence('conversation-1'));
+    }
+  });
 });

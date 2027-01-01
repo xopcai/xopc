@@ -315,22 +315,15 @@ private extension FloatingTabBar {
     private func tabBadge(for tab: MobileTab) -> some View {
         switch tab {
         case .ada:
-            unreadBadge(assistantUnread, working: assistantWorking)
+            if assistantUnread > 0 {
+                countBadge(assistantUnread, fill: mobileTheme.action, foreground: mobileTheme.onAction)
+            }
         case .conversations:
             if conversationsUnread > 0 {
                 countBadge(conversationsUnread, fill: mobileTheme.action, foreground: mobileTheme.onAction)
             }
         case .notes, .automations, .library, .more, .pinnedSpace:
             EmptyView()
-        }
-    }
-
-    @ViewBuilder
-    private func unreadBadge(_ count: Int, working: Bool) -> some View {
-        if count > 0 {
-            countBadge(count, fill: mobileTheme.action, foreground: mobileTheme.onAction)
-        } else if working {
-            dotBadge(color: mobileTheme.action)
         }
     }
 
@@ -343,13 +336,6 @@ private extension FloatingTabBar {
             .padding(.horizontal, count > 9 ? 5 : 4)
             .frame(minWidth: 16, minHeight: 16)
             .background(fill, in: Capsule())
-            .accessibilityHidden(true)
-    }
-
-    func dotBadge(color: Color) -> some View {
-        Circle()
-            .fill(color)
-            .frame(width: 7, height: 7)
             .accessibilityHidden(true)
     }
 

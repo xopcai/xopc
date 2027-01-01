@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import XopcMobile
 
@@ -111,5 +112,54 @@ struct InlineSelectableMarkdownTests {
         let crossPartial = NSRange(location: 15, length: 12)
         #expect(InlineSelectionRangeHelper.canExpandToParagraph(selectedRange: crossPartial, blockRanges: blockRanges))
         #expect(InlineSelectionRangeHelper.enclosingBlockRange(for: crossPartial, in: blockRanges) == NSRange(location: 0, length: 51))
+    }
+
+    @Test("positions Telegram-style message popover below or above bubble within safe viewport bounds")
+    func computesMessagePopoverPlacementCleanly() {
+        let viewport = CGSize(width: 393, height: 852)
+        let safeInsets = EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)
+        let menuSize = CGSize(width: 256, height: 260)
+
+        // Mid-upper assistant bubble places popover below aligned to leading edge.
+        let upperBubble = CGRect(x: 16, y: 180, width: 280, height: 90)
+        let below = MessageActionPopoverLayout.computePlacement(
+            anchor: upperBubble, menuSize: menuSize, viewport: viewport, safeInsets: safeInsets, alignTrailing: false
+        )
+        #expect(below.origin.x == 16)
+        #expect(below.origin.y == upperBubble.maxY + MessageActionPopoverLayout.verticalGap)
+        #expect(below.anchor.y == 0.0)
+
+        // Near-bottom user bubble flips popover above and aligns to trailing edge.
+        let lowerUserBubble = CGRect(x: 150, y: 690, width: 227, height: 64)
+        let above = MessageActionPopoverLayout.computePlacement(
+            anchor: lowerUserBubble, menuSize: menuSize, viewport: viewport, safeInsets: safeInsets, alignTrailing: true
+        )
+        #expect(above.origin.x == lowerUserBubble.maxX - menuSize.width)
+        #expect(above.origin.y == lowerUserBubble.minY - MessageActionPopoverLayout.verticalGap - menuSize.height)
+        #expect(above.anchor.y == 1.0)
+    }
+
+    @Test("message bubbles use Telegram-style popover on tap/long-press without a permanent assistant footer bar")
+    func guardsUnifiedMessageActionPopoverArchitecture() throws {
+        let assistantDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("XopcMobile/Features/Assistant", isDirectory: true)
+        let bubble = try String(contentsOf: assistantDir.appendingPathComponent("MessageBubble.swift"), encoding: .utf8)
+        let inlineText = try String(contentsOf: assistantDir.appendingPathComponent("InlineSelectableMarkdownView.swift"), encoding: .utf8)
+        let sidebarOverlay = try String(
+            contentsOf: assistantDir.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("App/ChatSidebarOverlay.swift"),
+            encoding: .utf8
+        )
+        #expect(!bubble.contains("assistantFooterBar"))
+        #expect(!bubble.contains("chat-assistant-footer-"))
+        #expect(bubble.contains("MessageActionPopoverPresenter("))
+        #expect(bubble.contains("MessageSpeakingPill("))
+        #expect(bubble.contains("MessageBubbleTapAndPressModifier("))
+        #expect(bubble.contains("BubbleFrameBox"))
+        #expect(inlineText.contains("shouldRequireFailureOf"))
+        #expect(inlineText.contains("wasScrollDeceleratingAtTouchDown"))
+        #expect(sidebarOverlay.contains("textView.isEditable || textView.selectedRange.length > 0"))
     }
 }

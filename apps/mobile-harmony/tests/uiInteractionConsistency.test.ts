@@ -251,9 +251,23 @@ describe('HarmonyOS UI & interaction unification guard', () => {
     expect(spaceContainer).toContain('.backgroundColor(this.colors.panel)');
 
     const capabilities = readFileSync(join(etsRoot, 'view', 'CapabilitiesView.ets'), 'utf8');
-    expect(capabilities).toContain('.contentStartOffset(XOPC_PAGE_HEADER_HEIGHT_VP + 4)');
+    expect(capabilities).toContain('XOPC_PAGE_HEADER_HEIGHT_VP + 4');
+    expect(capabilities).toContain('capability-connections-elevator-bar');
+    expect(capabilities).toContain('skill-market-elevator-bar');
     expect(capabilities).not.toContain(".layoutWeight(1).width('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })");
     expect(capabilities).not.toContain(".width('100%').layoutWeight(1).padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })");
+    const skillLibSection = capabilities.slice(capabilities.indexOf('private skillLibrary()'));
+    expect(skillLibSection.indexOf('List({ space: 8, scroller: this.scroller })')).toBeGreaterThan(-1);
+    expect(skillLibSection.indexOf('this.skillChip(')).toBeGreaterThan(skillLibSection.indexOf('List({ space: 8, scroller: this.scroller })'));
+
+    const notesTab = readFileSync(join(etsRoot, 'view', 'NotesTabView.ets'), 'utf8');
+    const notesBody = notesTab.slice(notesTab.indexOf('private notesListBody()'), notesTab.indexOf('batchBar()'));
+    expect(notesBody.indexOf('this.tagFilterBar()')).toBeGreaterThan(notesBody.indexOf('List({ space: 8, scroller: this.listScroller })'));
+
+    const sessions = readFileSync(join(etsRoot, 'view', 'SessionsView.ets'), 'utf8');
+    expect(sessions).not.toContain("Column() { this.groupList() }.width('100%').height('100%').padding({ top: this.headerClearance() })");
+    const groupListSection = sessions.slice(sessions.indexOf('private groupList()'), sessions.indexOf('get rows():'));
+    expect(groupListSection).toContain('.contentStartOffset(this.headerClearance())');
 
     const notesView = readFileSync(join(etsRoot, 'view', 'NotesView.ets'), 'utf8');
     expect(notesView).not.toContain("}.width('100%').height('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })");
@@ -377,5 +391,16 @@ describe('HarmonyOS UI & interaction unification guard', () => {
     expect(panel, 'CapabilityPanelView must use XopcPulsingDot for polling state').toContain('XopcPulsingDot()');
     expect(panel, 'CapabilityPanelView must not fall back to generic XopcListSkeleton').not.toContain('XopcListSkeleton');
     expect(panel, 'CapabilityPanelView must not render XopcBrandLoading').not.toContain('XopcBrandLoading');
+  });
+
+  it('renders individual spaced row cards in SessionsView instead of fusing sibling conversations', () => {
+    const sessions = readFileSync(join(etsRoot, 'view', 'SessionsView.ets'), 'utf8');
+    expect(sessions, 'SessionsView must start every conversation row with rounded top corners').toContain('first: true,');
+    expect(sessions, 'SessionsView must round conversation row bottom unless child tasks are expanded').toContain('last: !showExpandedTasks,');
+    expect(sessions, 'SessionsView must space sibling conversation rows by XOPC_ITEM_GAP').toContain(
+      'bottomGap: !showExpandedTasks && !isLastSessionInGroup ? XOPC_ITEM_GAP : 0,',
+    );
+    expect(sessions, 'SessionsView must apply bottomGap margin to each row card').toContain('.margin({ bottom: this.entry.bottomGap ?? 0 })');
+    expect(sessions, 'SessionsView must not fuse sibling conversations across a section').not.toContain('first: index === 0,');
   });
 });

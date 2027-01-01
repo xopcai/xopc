@@ -154,7 +154,14 @@ export function readRichUiDelivery(details: unknown): ProductDeliveryEnvelope | 
   const raw = (details as { delivery?: unknown }).delivery ?? details;
   if (!raw || typeof raw !== 'object') return null;
   const { presentation } = raw as { presentation?: { kind?: string } };
-  if (presentation?.kind !== 'a2ui_surface' && presentation?.kind !== 'mcp_app') return null;
+  if (
+    presentation?.kind !== 'a2ui_surface'
+    && presentation?.kind !== 'mcp_app'
+    && presentation?.kind !== 'inline_preview'
+    && presentation?.kind !== 'inline_app'
+  ) {
+    return null;
+  }
   return parseProductDeliveryEnvelope(raw);
 }
 

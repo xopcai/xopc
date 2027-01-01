@@ -1,3 +1,4 @@
+import { AssistantIdeaItem } from '../common/assistantIdeas';
 import { formatStarterGreeting } from '../common/chatStartersProtocol';
 import { XOPC_MOTION_MICRO_MS, xopcFadeTransition } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
@@ -10,6 +11,7 @@ import { fromUtf8 } from '../service/secureStore';
 import { XopcStarterCollapsedStack } from './ChatStarterDeck';
 import { XopcLoopi } from './Loopi';
 import { XopcAssistantAvatar } from './AssistantAvatar';
+import { XopcAssistantEmptyHeroIdeaCard } from './AssistantIdeasViews';
 
 @ComponentV2
 export struct XopcChatWelcome {
@@ -177,6 +179,12 @@ export struct XopcChatWelcome {
           if (this.assistant) {
             Text($r('app.string.assistant_chat_invitation')).fontSize(14).lineHeight(22)
               .fontColor(this.colors.secondary).width('100%').textAlign(TextAlign.Center)
+            if (!this.composerActive) {
+              XopcAssistantEmptyHeroIdeaCard({
+                language: this.language,
+                onSelect: (item: AssistantIdeaItem): void => { this.onChoose(item.prompt); },
+              })
+            }
           }
           if (this.projectName) {
             Text($r('app.string.project_chat_scope', this.projectName)).fontSize(14).lineHeight(22)

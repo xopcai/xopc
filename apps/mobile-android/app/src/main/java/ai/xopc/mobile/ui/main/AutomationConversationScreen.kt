@@ -744,12 +744,7 @@ internal fun AutomationControlSheet(
   val statusColors = LocalStatusColors.current
   val freqLabel = stringResource(automationFrequencyCategoryRes(item))
   val cadenceLabel = automationScheduleLabel(item)
-  val statusLabel = when {
-    automationNeedsAttention(item) -> stringResource(R.string.automation_attention)
-    !item.enabled -> stringResource(R.string.automation_paused)
-    !item.runningRunId.isNullOrBlank() -> stringResource(R.string.automation_status_running)
-    else -> stringResource(R.string.automation_status_active)
-  }
+  val statusLabel = stringResource(automationStatusRes(item))
   val executorLabel = item.agentId?.takeIf { it.isNotBlank() }?.let { id ->
     agents.firstOrNull { it.id == id }?.name?.takeIf(String::isNotBlank) ?: id
   } ?: stringResource(R.string.automation_executor_default)
@@ -890,7 +885,10 @@ internal fun AutomationControlSheet(
           AutomationSheetKeyValueRow(
             label = stringResource(R.string.automation_field_next_run),
             value = item.nextRunAtMs?.takeIf { item.enabled }?.let(::formatAutomationTime)
-              ?: stringResource(R.string.automation_paused),
+              ?: stringResource(
+                if (isCompletedOneTimeAutomation(item)) R.string.automation_status_completed
+                else R.string.automation_paused,
+              ),
           )
           AutomationSheetKeyValueRow(
             label = stringResource(R.string.automation_field_last_run),

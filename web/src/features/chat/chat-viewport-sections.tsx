@@ -1,7 +1,12 @@
 import type { ComponentProps } from 'react';
+import { User } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 import { Skeleton } from '@/components/ui/skeleton';
+import {
+  assistantIdeasShortcutLabel,
+  getOnboardingHeroIdea,
+} from '@/features/assistant/assistant-ideas';
 import {
   SessionHandoffIncomingBanner,
   SessionHandoffWelcomeCard,
@@ -106,6 +111,7 @@ export function buildChatWelcomeOverlay({
   language,
   m,
   onSeedDraft,
+  onSendStarter,
 }: {
   personal: boolean;
   personalWelcome?: { name: string; addressAs?: string; opening?: string };
@@ -123,29 +129,50 @@ export function buildChatWelcomeOverlay({
   language: StoredLanguage;
   m: MessageBundle;
   onSeedDraft: (text: string) => void;
+  onSendStarter?: (text: string) => void;
 }) {
   if (personal && personalWelcome) {
+    const heroIdea = getOnboardingHeroIdea(language);
+    const shortcutLabel = assistantIdeasShortcutLabel();
     return (
-      <div className="mx-auto flex w-full max-w-2xl flex-col items-start gap-3 px-4 py-8 text-fg">
-        <h2 className="text-2xl font-semibold">
+      <div className="mx-auto flex w-full max-w-xl flex-col items-center gap-3 px-4 py-10 text-center text-fg">
+        <h2 className="text-2xl font-semibold tracking-tight">
           {language === 'zh'
-            ? `你好${personalWelcome.addressAs ? `，${personalWelcome.addressAs}` : ''}。我们从哪里开始？`
-            : `Hello${personalWelcome.addressAs ? `, ${personalWelcome.addressAs}` : ''}. Where should we start?`}
+            ? `你好${personalWelcome.addressAs ? `，${personalWelcome.addressAs}` : ''}，我是 ${personalWelcome.name}`
+            : `Hi${personalWelcome.addressAs ? `, ${personalWelcome.addressAs}` : ''}, I'm ${personalWelcome.name}`}
         </h2>
-        <p className="max-w-xl text-sm leading-relaxed text-fg-muted">
+        <p className="max-w-md text-sm leading-relaxed text-fg-muted">
           {personalWelcome.opening
             ?? (language === 'zh'
-              ? '想讨论问题、整理思路或推进工作，都可以直接说。'
-              : 'Bring a question, an idea, or work to move forward.')}
+              ? '把需要持续推进的事交给我——直接输入，或按 ⌘J 从下方场景库快速开始。'
+              : 'Hand off ongoing work to me — type directly or pick a scenario below.')}
         </p>
         <button
           type="button"
           disabled={disabled}
-          className="min-h-11 rounded-lg border border-edge px-3 py-2 text-left text-sm text-fg hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-          onClick={() => onSeedDraft(m.chat.personalStarterPrompt)}
+          data-personal-welcome-hero
+          onClick={() => {
+            if (onSendStarter) onSendStarter(heroIdea.prompt);
+            else onSeedDraft(heroIdea.prompt);
+          }}
+          className="mt-2 flex w-full max-w-md items-center gap-3 rounded-2xl border border-edge bg-surface-panel p-3.5 text-left transition-colors hover:border-accent/60 hover:bg-surface-grouped focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
         >
-          {m.chat.personalStarterPrompt}
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-fg">
+            <User className="size-4" strokeWidth={1.9} aria-hidden />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold text-fg">{heroIdea.title}</span>
+            <span className="mt-0.5 block text-xs leading-relaxed text-fg-muted">{heroIdea.desc}</span>
+          </span>
+          <span className="shrink-0 rounded-full bg-accent px-3 py-1 text-xs font-semibold text-on-accent">
+            {language === 'zh' ? '立即开始' : 'Start'}
+          </span>
         </button>
+        <p className="text-xs text-fg-subtle">
+          {language === 'zh'
+            ? `也可以按 ${shortcutLabel} 或点击下方「灵感」胶囊探索更多场景`
+            : `Or press ${shortcutLabel} / click Ideas below to explore scenarios`}
+        </p>
       </div>
     );
   }

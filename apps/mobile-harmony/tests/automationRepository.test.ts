@@ -28,6 +28,7 @@ vi.mock('../entry/src/main/ets/service/deviceCrypto.ets', () => ({
 }));
 
 import { XopcWorkspaceRepository } from '../entry/src/main/ets/repository/workspaceRepository';
+import { isCompletedOneTimeAutomation } from '../entry/src/main/ets/common/workspaceProtocol';
 
 describe('automation repository endpoints', () => {
   beforeEach(() => {
@@ -150,5 +151,78 @@ describe('automation repository endpoints', () => {
     const rerun = await repo.rerun('run-7');
     expect(rerun.id).toBe('run-8');
     expect(mocks.request).toHaveBeenCalledWith('/api/automation-runs/run-7/rerun', 'POST', '{}');
+  });
+
+  it('excludes system-managed automations from the automations tab list while keeping user and observation tasks', async () => {
+    const repo = new XopcWorkspaceRepository();
+    mocks.request.mockResolvedValueOnce(JSON.stringify({
+      automations: [
+        {
+          id: 'user-daily',
+          name: 'Daily brief',
+          enabled: true,
+          trigger: { kind: 'schedule', schedule: { kind: 'cron', expr: '0 9 * * *' } },
+          action: { kind: 'agent', instruction: 'Summarize my day' },
+        },
+        {
+          id: 'obs-1',
+          name: 'Track flight price',
+          enabled: true,
+          trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 3600000 } },
+          action: { kind: 'agent', instruction: 'Check fare' },
+          management: { owner: 'observation', editable: ['enabled'], runnable: true, deletable: true },
+        },
+        {
+          id: 'system-proactivity',
+          name: 'Personal AI attention checks',
+          enabled: true,
+          trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 60000 } },
+          action: { kind: 'system', capability: 'proactivity.tick' },
+          management: { owner: 'proactivity', editable: ['enabled', 'trigger'], runnable: true, deletable: false },
+        },
+        {
+          id: 'system-proactive-pulse',
+          name: 'Proactive pulse digest flush',
+          enabled: true,
+          trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 14400000 } },
+          action: { kind: 'system', capability: 'proactive.pulse.flush' },
+          management: { owner: 'proactivity', editable: ['enabled', 'trigger'], runnable: true, deletable: false },
+        },
+      ],
+    }));
+
+    const page = await repo.list('automations', '');
+    expect(page.items.map((item) => item.id)).toEqual(['user-daily', 'obs-1']);
+  });
+
+  it('distinguishes completed one-time automations from paused automations', () => {
+    const scheduledAt = '2026-12-23T02:38:00.000Z';
+    const scheduledMs = Date.parse(scheduledAt);
+    expect(isCompletedOneTimeAutomation({
+      id: 'once-done',
+      name: 'Release',
+      enabled: false,
+      trigger: { kind: 'schedule', schedule: { kind: 'once', at: scheduledAt } },
+      action: { kind: 'agent', instruction: 'Ship' },
+      state: { lastRunStatus: 'succeeded', lastRunAtMs: scheduledMs + 1000 },
+    })).toBe(true);
+
+    expect(isCompletedOneTimeAutomation({
+      id: 'once-paused',
+      name: 'Release',
+      enabled: false,
+      trigger: { kind: 'schedule', schedule: { kind: 'once', at: scheduledAt } },
+      action: { kind: 'agent', instruction: 'Ship' },
+      state: {},
+    })).toBe(false);
+
+    expect(isCompletedOneTimeAutomation({
+      id: 'cron-paused',
+      name: 'Daily',
+      enabled: false,
+      trigger: { kind: 'schedule', schedule: { kind: 'cron', expr: '0 9 * * *' } },
+      action: { kind: 'agent', instruction: 'Brief' },
+      state: { lastRunStatus: 'succeeded', lastRunAtMs: scheduledMs + 1000 },
+    })).toBe(false);
   });
 });

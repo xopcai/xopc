@@ -78,13 +78,26 @@ describe('sessions stripped snapshots & lazy tool call detail endpoint', () => {
         kind: 'mcp_app', surfaceId: 'history-app', title: 'Dashboard', fallbackMarkdown: 'Dashboard summary.',
         serverName: 'fixture', toolName: 'lookup', resourceUri: 'ui://fixture/dashboard.html',
       }),
+      {
+        kind: 'inline_preview' as const,
+        reference: {
+          kind: 'chat_preview' as const,
+          id: '44444444-4444-4444-8444-444444444444',
+          title: 'Interactive Calc',
+          status: 'preview_ready',
+          revision: 'c'.repeat(64),
+          capabilities: ['preview' as const, 'fix' as const],
+        },
+        sourceHash: 'c'.repeat(64),
+        preferredHeight: 480,
+      },
     ];
     const deliveries = presentations.map(presentation => ({
       version: PRODUCT_DELIVERY_VERSION,
       operation: 'created',
       presentation,
     }));
-    const toolNames = ['emit_a2ui_surface', 'mcp__fixture__lookup'];
+    const toolNames = ['emit_a2ui_surface', 'mcp__fixture__lookup', 'xopc_chat_preview_create'];
     await sessionIndex.createSessionFromRows({
       targetKey: conversationId, cwd: tempDir, metadata: { agentId: 'main', sourceChannel: 'webchat', sessionType: 'chat' },
       rows: [{ role: 'assistant', content: toolNames.map((name, index) => ({ type: 'tool_use', id: `card-${index}`, name, input: {} })) },

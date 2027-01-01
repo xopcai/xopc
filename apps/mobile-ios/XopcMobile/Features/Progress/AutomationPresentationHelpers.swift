@@ -34,6 +34,28 @@ extension AutomationRecord {
     var isRunningNow: Bool {
         !(state?.runningRunId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
+
+    var isCompletedOneTimeTask: Bool {
+        guard !enabled,
+              trigger.kind == "schedule",
+              trigger.schedule?.kind == "once",
+              !isRunningNow,
+              state?.lastRunStatus == "succeeded" else {
+            return false
+        }
+        guard let rawAt = trigger.schedule?.onceAt,
+              let scheduledDate = parseAutomationISO8601(rawAt) else {
+            return true
+        }
+        let scheduledMs = Int64(scheduledDate.timeIntervalSince1970 * 1000)
+        return (state?.lastRunAtMs ?? 0) >= scheduledMs
+    }
+}
+
+extension Array where Element == AutomationRecord {
+    var visibleUserAutomations: [AutomationRecord] {
+        filter { !$0.isSystemManaged }
+    }
 }
 
 enum AutomationPreviewSanitizer {
@@ -250,13 +272,19 @@ func automationNotificationPolicyLabel(_ policy: String?, locale: Locale) -> Str
 }
 
 func automationStatusLabel(_ automation: AutomationRecord, locale: Locale) -> String {
-    if automation.needsAttention {
-        return AppLocalization.string("需关注", locale: locale)
-    }
     if automation.isRunningNow {
         return AppLocalization.string("执行中", locale: locale)
     }
-    return AppLocalization.string(automation.enabled ? "运行中" : "已暂停", locale: locale)
+    if automation.needsAttention {
+        return AppLocalization.string("需关注", locale: locale)
+    }
+    if automation.enabled {
+        return AppLocalization.string("已启用", locale: locale)
+    }
+    if automation.isCompletedOneTimeTask {
+        return AppLocalization.string("已完成", locale: locale)
+    }
+    return AppLocalization.string("已暂停", locale: locale)
 }
 
 func automationRunStatusBadge(_ status: String, locale: Locale) -> String {

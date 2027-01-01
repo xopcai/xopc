@@ -624,90 +624,101 @@ export class XopcChatViewModel {
       const isIncremental = sameTranscript && (syncMode === 'unchanged' || syncMode === 'delta');
       const overlap = !older && sameTranscript && !isIncremental ? chatHistoryOverlap(this.historyMessages, result.session.messages) : -1;
       const preserveCursor = !older && (isIncremental || overlap >= 0);
-      this.historyMessages = syncMode === 'unchanged' && sameTranscript
-        ? this.historyMessages
-        : dedupeChatHistory(
-            older && sameTranscript
-              ? result.session.messages.concat(this.historyMessages)
-              : syncMode === 'delta' && sameTranscript
-                ? this.historyMessages.concat(result.session.messages)
-                : preserveCursor ? this.historyMessages.slice(0, overlap).concat(result.session.messages) : result.session.messages,
-          );
-      const combined: XopcHistory = { session: { key: result.session.key, messages: this.historyMessages }, pagination: result.pagination };
-      const confirmed = mergeAssistantRows(historyRows(combined));
-      confirmed.forEach((row: XopcChatRow): void => {
-        if (this.executionAssistantIds.has(row.id)) row.executionActivity = true;
-        if (row.role === 'assistant' && row.turnId) {
-          const previous = this.liveRow?.turnId === row.turnId ? this.liveRow
-            : this.rows.find((item: XopcChatRow): boolean => item.role === 'assistant' && item.turnId === row.turnId);
-          row.runStatus = previous?.runStatus;
-        }
-      });
-      this.executionInputIds.forEach((inputId: string): void => {
-        const userIndex = confirmed.findIndex((row: XopcChatRow): boolean => row.role === 'user' && row.id === inputId);
-        if (userIndex < 0) return;
-        for (let index = userIndex + 1; index < confirmed.length && confirmed[index].role !== 'user'; index++) {
-          if (confirmed[index].role === 'assistant') {
-            confirmed[index].executionActivity = true;
-            this.executionAssistantIds.add(confirmed[index].id);
-            break;
+      const canReuseUnchangedRows = !older && sameTranscript && syncMode === 'unchanged'
+        && !this.completedActivityRunId && !this.liveRow
+        && this.pendingRows().length === 0
+        && (this.rows.length > 0 || this.historyMessages.length === 0);
+      if (canReuseUnchangedRows) {
+        const nextSeq = result.pagination.revision ?? 0;
+        if (this.historyLastSeq !== nextSeq) this.historyLastSeq = nextSeq;
+        this.historySyncToken = result.pagination.syncToken ?? '';
+      } else {
+        this.historyMessages = syncMode === 'unchanged' && sameTranscript
+          ? this.historyMessages
+          : dedupeChatHistory(
+              older && sameTranscript
+                ? result.session.messages.concat(this.historyMessages)
+                : syncMode === 'delta' && sameTranscript
+                  ? this.historyMessages.concat(result.session.messages)
+                  : preserveCursor ? this.historyMessages.slice(0, overlap).concat(result.session.messages) : result.session.messages,
+            );
+        const combined: XopcHistory = { session: { key: result.session.key, messages: this.historyMessages }, pagination: result.pagination };
+        const confirmed = mergeAssistantRows(historyRows(combined));
+        confirmed.forEach((row: XopcChatRow): void => {
+          if (this.executionAssistantIds.has(row.id)) row.executionActivity = true;
+          if (row.role === 'assistant' && row.turnId) {
+            const previous = this.liveRow?.turnId === row.turnId ? this.liveRow
+              : this.rows.find((item: XopcChatRow): boolean => item.role === 'assistant' && item.turnId === row.turnId);
+            row.runStatus = previous?.runStatus;
+          }
+        });
+        this.executionInputIds.forEach((inputId: string): void => {
+          const userIndex = confirmed.findIndex((row: XopcChatRow): boolean => row.role === 'user' && row.id === inputId);
+          if (userIndex < 0) return;
+          for (let index = userIndex + 1; index < confirmed.length && confirmed[index].role !== 'user'; index++) {
+            if (confirmed[index].role === 'assistant') {
+              confirmed[index].executionActivity = true;
+              this.executionAssistantIds.add(confirmed[index].id);
+              break;
+            }
+          }
+        });
+        if (!older && this.completedActivityRunId) {
+          const liveAnswer = this.liveRow ? chatAnswerText(this.liveRow) : '';
+          const completed = confirmed.find((row: XopcChatRow): boolean =>
+            row.role === 'assistant' && (row.turnId === this.completedActivityRunId || row.outcome?.runId === this.completedActivityRunId));
+          const tail = confirmed[confirmed.length - 1];
+          const saved = completed ?? (tail?.role === 'assistant' && !tail.turnId && !tail.outcome?.runId
+            && (!liveAnswer || chatAnswerText(tail).startsWith(liveAnswer)) ? tail : undefined);
+          const savedAnswer = saved ? chatAnswerText(saved) : '';
+          // A snapshot may only contain activity or a prefix of the answer when the run ends.
+          const partial = !!liveAnswer && savedAnswer !== liveAnswer && liveAnswer.startsWith(savedAnswer);
+          const hasCompletion = !!savedAnswer || this.liveRow?.runStatus === 'cancelled' || this.liveRow?.runStatus === 'suspended'
+            || !!saved?.outcome || !!saved?.media?.length || !!saved?.deliveries?.length || !!saved?.generatedMediaIds?.length
+            || !!saved?.blocks?.some((block): boolean => block.kind === 'review');
+          const mediaSaved = (this.liveRow?.generatedMediaIds ?? []).every((id: string): boolean =>
+            saved?.generatedMediaIds?.includes(id) === true);
+          const savedSurfaces = saved ? chatA2uiSurfaces(saved) : [];
+          const surfacesSaved = !this.liveRow || chatA2uiSurfaces(this.liveRow).every(surface =>
+            savedSurfaces.some(item => item.surfaceId === surface.surfaceId));
+          const savedPreviews = saved ? chatPreviewSurfaces(saved) : [];
+          const previewsSaved = !this.liveRow || chatPreviewSurfaces(this.liveRow).every(preview =>
+            savedPreviews.some(item => item.id === preview.id && item.sourceHash === preview.sourceHash));
+          const savedMcpApps = saved ? chatMcpAppSurfaces(saved) : [];
+          const mcpAppsSaved = !this.liveRow || chatMcpAppSurfaces(this.liveRow).every(app =>
+            savedMcpApps.some(item => item.surfaceId === app.surfaceId));
+          if (saved && hasCompletion && !partial && mediaSaved && surfacesSaved && previewsSaved && mcpAppsSaved) {
+            saved.executionActivity = true;
+            this.executionAssistantIds.add(saved.id);
+            this.completedActivityRunId = '';
           }
         }
-      });
-      if (!older && this.completedActivityRunId) {
-        const liveAnswer = this.liveRow ? chatAnswerText(this.liveRow) : '';
-        const completed = confirmed.find((row: XopcChatRow): boolean =>
-          row.role === 'assistant' && (row.turnId === this.completedActivityRunId || row.outcome?.runId === this.completedActivityRunId));
-        const tail = confirmed[confirmed.length - 1];
-        const saved = completed ?? (tail?.role === 'assistant' && !tail.turnId && !tail.outcome?.runId
-          && (!liveAnswer || chatAnswerText(tail).startsWith(liveAnswer)) ? tail : undefined);
-        const savedAnswer = saved ? chatAnswerText(saved) : '';
-        // A snapshot may only contain activity or a prefix of the answer when the run ends.
-        const partial = !!liveAnswer && savedAnswer !== liveAnswer && liveAnswer.startsWith(savedAnswer);
-        const hasCompletion = !!savedAnswer || this.liveRow?.runStatus === 'cancelled' || this.liveRow?.runStatus === 'suspended'
-          || !!saved?.outcome || !!saved?.media?.length || !!saved?.deliveries?.length || !!saved?.generatedMediaIds?.length
-          || !!saved?.blocks?.some((block): boolean => block.kind === 'review');
-        const mediaSaved = (this.liveRow?.generatedMediaIds ?? []).every((id: string): boolean =>
-          saved?.generatedMediaIds?.includes(id) === true);
-        const savedSurfaces = saved ? chatA2uiSurfaces(saved) : [];
-        const surfacesSaved = !this.liveRow || chatA2uiSurfaces(this.liveRow).every(surface =>
-          savedSurfaces.some(item => item.surfaceId === surface.surfaceId));
-        const savedPreviews = saved ? chatPreviewSurfaces(saved) : [];
-        const previewsSaved = !this.liveRow || chatPreviewSurfaces(this.liveRow).every(preview =>
-          savedPreviews.some(item => item.id === preview.id && item.sourceHash === preview.sourceHash));
-        const savedMcpApps = saved ? chatMcpAppSurfaces(saved) : [];
-        const mcpAppsSaved = !this.liveRow || chatMcpAppSurfaces(this.liveRow).every(app =>
-          savedMcpApps.some(item => item.surfaceId === app.surfaceId));
-        if (saved && hasCompletion && !partial && mediaSaved && surfacesSaved && previewsSaved && mcpAppsSaved) {
-          saved.executionActivity = true;
-          this.executionAssistantIds.add(saved.id);
-          this.completedActivityRunId = '';
+        confirmed.forEach((row: XopcChatRow): void => {
+          if (row.role !== 'user') return;
+          this.outbox.delete(row.id);
+          if (row.agentReaction) this.outbox.delete(row.agentReaction.clientMessageId);
+        });
+        this.rows = this.mergePendingRows(confirmed);
+        if (!older) {
+          const nextSeq = result.pagination.revision ?? 0;
+          if (this.historyLastSeq !== nextSeq) this.historyLastSeq = nextSeq;
+          this.historySyncToken = result.pagination.syncToken ?? '';
+        }
+        const liveAlreadySaved = !older && !this.runId && !!this.liveRow && !this.completedActivityRunId
+          && this.isLiveRowSavedInHistory(this.liveRow, confirmed);
+        if (!older && !this.runId && ((this.snapshotMode && !this.completedActivityRunId) || liveAlreadySaved)) {
+          this.liveRow = undefined; this.streaming = ''; this.thinking = ''; this.tool = '';
+        }
+        if (!older && this.liveRow?.blocks && this.runId && !this.snapshotMode) {
+          const savedIds = new Set<string>();
+          confirmed.forEach((row: XopcChatRow): void => {
+            (row.sourceIds || [row.id]).forEach((id: string): void => { savedIds.add(id); });
+          });
+          this.liveRow.blocks = this.liveRow.blocks.filter((block): boolean => !block.segmentId || !savedIds.has(block.segmentId));
+          this.liveRow = refreshChatRow(this.liveRow); this.streaming = this.liveRow.text;
         }
       }
-      confirmed.forEach((row: XopcChatRow): void => {
-        if (row.role !== 'user') return;
-        this.outbox.delete(row.id);
-        if (row.agentReaction) this.outbox.delete(row.agentReaction.clientMessageId);
-      });
-      this.rows = this.mergePendingRows(confirmed);
-      if (!older) {
-        this.historyLastSeq = result.pagination.revision ?? 0;
-        this.historySyncToken = result.pagination.syncToken ?? '';
-      }
-      const liveAlreadySaved = !older && !this.runId && !!this.liveRow && !this.completedActivityRunId
-        && this.isLiveRowSavedInHistory(this.liveRow, confirmed);
-      if (!older && !this.runId && ((this.snapshotMode && !this.completedActivityRunId) || liveAlreadySaved)) {
-        this.liveRow = undefined; this.streaming = ''; this.thinking = ''; this.tool = '';
-      }
-      if (!older && this.liveRow?.blocks && this.runId && !this.snapshotMode) {
-        const savedIds = new Set<string>();
-        confirmed.forEach((row: XopcChatRow): void => {
-          (row.sourceIds || [row.id]).forEach((id: string): void => { savedIds.add(id); });
-        });
-        this.liveRow.blocks = this.liveRow.blocks.filter((block): boolean => !block.segmentId || !savedIds.has(block.segmentId));
-        this.liveRow = refreshChatRow(this.liveRow); this.streaming = this.liveRow.text;
-      }
-      if (!older && this.hasNetworkHistory && !this.runId && !this.completedActivityRunId) {
+      if (!older && this.hasNetworkHistory && !this.runId && !this.completedActivityRunId && !canReuseUnchangedRows) {
         if (isIncremental) {
           const mergedCachePage: XopcHistory = {
             session: {
@@ -734,16 +745,27 @@ export class XopcChatViewModel {
           this.repository.rememberHistory(this.selectedId, result).catch((_error: Error): void => {});
         }
       }
-      this.title = result.session.name ?? '';
+      const nextTitle = result.session.name ?? '';
+      if (this.title !== nextTitle) this.title = nextTitle;
       // A local draft can be reconciled between the initial identity read and this history read.
       // Compact history may omit agentId, so do not erase the authoritative draft identity.
-      if (result.session.agentId) this.agentId = result.session.agentId;
-      this.projectId = result.session.projectId ?? '';
-      this.status = result.session.status ?? '';
-      this.transcriptId = result.session.transcriptId;
+      if (result.session.agentId && this.agentId !== result.session.agentId) this.agentId = result.session.agentId;
+      const nextProjectId = result.session.projectId ?? '';
+      if (this.projectId !== nextProjectId) this.projectId = nextProjectId;
+      const nextStatus = result.session.status ?? '';
+      if (this.status !== nextStatus) this.status = nextStatus;
+      if (this.transcriptId !== result.session.transcriptId) this.transcriptId = result.session.transcriptId;
       if (!older) {
-        this.handoffFrom = result.session.customData?.handoffFrom;
-        this.handoffs = result.session.customData?.handoffs ?? [];
+        const nextHandoffFrom = result.session.customData?.handoffFrom;
+        if (JSON.stringify(this.handoffFrom ?? null) !== JSON.stringify(nextHandoffFrom ?? null)) {
+          this.handoffFrom = nextHandoffFrom;
+        }
+        const nextHandoffs = result.session.customData?.handoffs ?? [];
+        if (this.handoffs.length > 0 || nextHandoffs.length > 0) {
+          if (JSON.stringify(this.handoffs) !== JSON.stringify(nextHandoffs)) {
+            this.handoffs = nextHandoffs;
+          }
+        }
       }
       if (!preserveCursor) {
         this.before = result.pagination.nextBeforeCursor ?? '';
@@ -793,7 +815,12 @@ export class XopcChatViewModel {
     try {
       const items = await this.repository.listSecretRequests(id);
       if (this.disposed || selection !== this.selection || request !== this.secretRefreshRequest || id !== this.selectedId) return;
-      this.secretRequests = items.map((item: XopcSecretRequestView): XopcSecretRequestView => sanitizeSecretRequestView(item));
+      const sanitized = items.map((item: XopcSecretRequestView): XopcSecretRequestView => sanitizeSecretRequestView(item));
+      if (sanitized.length > 0 || this.secretRequests.length > 0) {
+        if (JSON.stringify(this.secretRequests) !== JSON.stringify(sanitized)) {
+          this.secretRequests = sanitized;
+        }
+      }
     } catch (_error) {
       // Transient fetch failures or gateways without secret-request support must not break chat sync.
     }
@@ -822,7 +849,11 @@ export class XopcChatViewModel {
       nextForms = nextForms.slice().sort(
         (a: XopcBrowserInputFormView, b: XopcBrowserInputFormView): number => a.createdAt - b.createdAt,
       );
-      this.browserInputForms = nextForms;
+      if (nextForms.length > 0 || this.browserInputForms.length > 0) {
+        if (JSON.stringify(this.browserInputForms) !== JSON.stringify(nextForms)) {
+          this.browserInputForms = nextForms;
+        }
+      }
 
       const serverTakeoverIds: Set<string> = new Set<string>();
       for (let i = 0; i < payload.takeovers.length; i++) {
@@ -861,7 +892,11 @@ export class XopcChatViewModel {
       nextTakeovers = nextTakeovers.slice().sort(
         (a: XopcBrowserTakeoverView, b: XopcBrowserTakeoverView): number => a.createdAt - b.createdAt,
       );
-      this.browserTakeovers = nextTakeovers;
+      if (nextTakeovers.length > 0 || this.browserTakeovers.length > 0) {
+        if (JSON.stringify(this.browserTakeovers) !== JSON.stringify(nextTakeovers)) {
+          this.browserTakeovers = nextTakeovers;
+        }
+      }
     } catch (_error) {
       // Best-effort hydration; realtime updates continue independently.
     }

@@ -87,6 +87,8 @@ export interface ResetEditorOptions {
   nextText?: string;
   /** Where to place the caret (default: end of `nextText`). */
   caretOffset?: number;
+  /** Optional selection end offset (when greater than `caretOffset`, selects that text range). */
+  selectionEnd?: number;
   /** Focus the editor after reset (default: false). */
   focus?: boolean;
 }

@@ -1,5 +1,5 @@
 import { ROOT_DOCK_CONTROL_HEIGHT_VP } from '../common/composerLayout';
-import { XOPC_PAGE_PADDING_X } from '../common/designTokens';
+import { XOPC_ITEM_GAP, XOPC_PAGE_PADDING_X } from '../common/designTokens';
 import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
 import {
   XOPC_MOTION_STANDARD_MS,
@@ -64,6 +64,7 @@ interface XopcSessionDisplayRow {
   expanded?: boolean;
   first: boolean;
   last: boolean;
+  bottomGap?: number;
 }
 
 function xopcTaskStatus(task: XopcSidebarTaskChild): string {
@@ -164,10 +165,16 @@ struct XopcSessionManagerRow {
         }.width('100%').constraintSize({ minHeight: 44 })
           .padding({ left: 28, right: 16, top: 8, bottom: 8 })
           .alignItems(VerticalAlign.Center)
+        if (!this.entry.last) {
+          Row() {
+            Column().width('100%').height(0.5).backgroundColor(this.colors.border).opacity(0.55)
+          }.width('100%').padding({ left: 28, right: 16 })
+        }
       }.width('100%')
         .backgroundColor(this.colors.grouped)
         .borderRadius(this.rowCornerRadius())
         .clip(true)
+        .margin({ bottom: this.entry.bottomGap ?? 0 })
         .clickEffect(xopcClickEffect())
         .id('sessions-task-' + this.entry.task.taskId)
         .enabled(!this.locked)
@@ -275,10 +282,16 @@ struct XopcSessionManagerRow {
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: 16, right: 16, top: 12, bottom: 12 })
           .alignItems(VerticalAlign.Center)
+        if (!this.entry.last) {
+          Row() {
+            Column().width('100%').height(0.5).backgroundColor(this.colors.border).opacity(0.55)
+          }.width('100%').padding({ left: 16, right: 16 })
+        }
       }.width('100%')
         .backgroundColor(this.selected || this.current ? this.colors.active : this.colors.panel)
         .borderRadius(this.rowCornerRadius())
         .clip(true)
+        .margin({ bottom: this.entry.bottomGap ?? 0 })
         .clickEffect(xopcClickEffect())
         .id('sessions-row-' + this.entry.session.key).accessibilitySelected(this.selected || this.current).enabled(!this.locked)
         .onClick((): void => { if (this.entry.session) this.onOpen(this.entry.session); }, SEGMENTED_PAGE_TAP_SLOP_VP)
@@ -495,7 +508,8 @@ export struct XopcSessionsView {
           ListItem() { Text($r('app.string.workspace_no_matches')).fontColor(this.colors.secondary).padding(24) }
         }
       }
-    }.width('100%').layoutWeight(1).padding({ left: 20, right: 20 })
+    }.width('100%').layoutWeight(1).padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X })
+      .contentStartOffset(this.headerClearance())
       .contentEndOffset(this.bottomActionBarInset() + 78)
   }
 
@@ -529,8 +543,9 @@ export struct XopcSessionsView {
           secondaryAgentName: secondarySessionAgentName(rowAgentId, this.defaultAgentId, agentLabel),
           taskGroup,
           expanded,
-          first: index === 0,
-          last: isLastSessionInGroup && !showExpandedTasks,
+          first: true,
+          last: !showExpandedTasks,
+          bottomGap: !showExpandedTasks && !isLastSessionInGroup ? XOPC_ITEM_GAP : 0,
         });
         if (showExpandedTasks && taskGroup) {
           taskGroup.items.forEach((task: XopcSidebarTaskChild, taskIndex: number): void => {
@@ -541,7 +556,8 @@ export struct XopcSessionsView {
               groupId: group.id,
               task,
               first: false,
-              last: isLastSessionInGroup && isLastTask,
+              last: isLastTask,
+              bottomGap: isLastTask && !isLastSessionInGroup ? XOPC_ITEM_GAP : 0,
             });
           });
         }
@@ -915,7 +931,7 @@ export struct XopcSessionsView {
                 Column() { XopcListSkeleton() }.width('100%')
                   .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: this.headerClearance() })
               } else if (this.browsingGroups()) {
-                Column() { this.groupList() }.width('100%').height('100%').padding({ top: this.headerClearance() })
+                Column() { this.groupList() }.width('100%').height('100%')
               } else {
                 if ((this.sessions.error || this.sessions.actionError) && this.sessions.items.length) {
                   Column() {

@@ -640,3 +640,80 @@ export function applyWireToEditor(
     }
   }
 }
+
+/**
+ * Selects a wire-offset range `[startOffset, endOffset]` in the composer editor
+ * (used to highlight prefilled template slots so typing replaces them immediately).
+ * Accounts for non-editable pill tokens and strips ZWSP sentinels so offsets stay exact.
+ */
+export function selectEditorTextRange(
+  root: HTMLElement,
+  startOffset: number,
+  endOffset: number,
+): boolean {
+  const sel = window.getSelection();
+  if (!sel) return false;
+  const start = Math.max(0, Math.min(startOffset, endOffset));
+  const end = Math.max(start, endOffset);
+
+  let acc = 0;
+  let startNode: Text | null = null;
+  let startLocal = 0;
+  let endNode: Text | null = null;
+  let endLocal = 0;
+
+  const visit = (node: Node): boolean => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const tn = node as Text;
+      const raw = tn.textContent ?? '';
+      let wireOffsetInNode = 0;
+      for (let i = 0; i <= raw.length; i += 1) {
+        const currentWire = acc + wireOffsetInNode;
+        if (startNode === null && currentWire === start) {
+          startNode = tn;
+          startLocal = i;
+        }
+        if (endNode === null && currentWire === end) {
+          endNode = tn;
+          endLocal = i;
+          return true;
+        }
+        if (i < raw.length && raw[i] !== ZWSP && raw[i] !== CARET_PROBE) {
+          wireOffsetInNode += 1;
+        }
+      }
+      acc += wireOffsetInNode;
+      return false;
+    }
+
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as HTMLElement;
+      if (isSkillPill(el) || isExternalSkillPill(el) || isContextRefPill(el) || isSlashCommandPill(el)) {
+        const parts: SerializedWirePart[] = [];
+        serializeWalk(el, parts);
+        acc += joinComposerWireParts(parts).length;
+        return false;
+      }
+      if (el.tagName === 'BR') {
+        if (!isComposerSentinelBr(el)) acc += 1;
+        return false;
+      }
+      for (const child of Array.from(el.childNodes)) {
+        if (visit(child)) return true;
+      }
+    }
+    return false;
+  };
+
+  for (const child of Array.from(root.childNodes)) {
+    if (visit(child)) break;
+  }
+
+  if (!startNode || !endNode) return false;
+  const range = document.createRange();
+  range.setStart(startNode, startLocal);
+  range.setEnd(endNode, endLocal);
+  sel.removeAllRanges();
+  sel.addRange(range);
+  return true;
+}

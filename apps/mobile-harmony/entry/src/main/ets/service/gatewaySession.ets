@@ -15,7 +15,7 @@ import {
   XopcCloudCompanionDevice,
   XopcCloudTokens,
 } from './cloudAuth';
-import { secureOrigin } from '../common/protocol';
+import { isNonGatewayAuth401, secureOrigin } from '../common/protocol';
 import { XopcDeviceCrypto } from './deviceCrypto';
 import { chatHistoryCache } from './chatHistoryCache';
 import { chatModelCache } from './chatModelCache';
@@ -28,7 +28,7 @@ import { XopcGatewayProfiles, gatewayCredentialKey } from './gatewayProfiles';
 import { formatMobilePairingInvitation, formatMobilePairingInvitationV5, makeP2pRoute, pairingProof, readMobilePairingInvitation, validateRoutes } from '../common/protocol';
 import { xopcLinkTransport } from './xopcLinkNative';
 import { XopcLinkPathSnapshot, XopcLinkStartResult } from './xopcLinkTransport';
-import { xopcNetBridge } from './xopcNetBridge';
+import { P2P_STABILITY_PROBE_INTERVAL_MS, xopcNetBridge } from './xopcNetBridge';
 import {
   XopcInvitation, XopcP2pLinkInvitation, XopcDevice, XopcPairingBody, XopcPairingJournal, XopcPairingResponse, XopcProfile, XopcGatewayProbe,
   XopcSignedEnvelope, XopcProbeBody, XopcProbeProof, XopcRefreshAttempt, XopcRefreshBody, XopcRoute,
@@ -246,36 +246,69 @@ export class XopcGatewaySession {
             await this.transport.request(origin, '/api/health', 'GET', '', token);
             return false;
           } catch (_) {
+            xopcNetBridge.recordP2pFallback();
             // Fall through to failover below.
           }
         } else {
-          // Currently on HTTPS fallback: probe P2P in background (make-before-break) and allow a
-          // cellular observation window for Iroh UDP/IPv6 hole-punching before deciding.
+          // Respect anti-flapping cooldown before probing P2P again.
+          if (xopcNetBridge.p2pFlapCooldownRemainingMs() > 0) return false;
+          // Stability-gated make-before-break evaluation: require 2 consecutive clean P2P probes
+          // separated by the stability interval (overlapping with cellular hole-punch observation)
+          // and verify steady P2P RTT is competitive with the active HTTPS route before promoting.
           try {
-            const startedAt = Date.now();
-            const origin = await this.resolveRoute(p2pRoute);
-            await this.verifyRoute(current, origin);
-            this.bindRequestProof(token, current, origin);
-            await this.transport.request(origin, '/api/health', 'GET', '', token);
-            const elapsedMs = Math.max(1, Date.now() - startedAt);
-            xopcNetBridge.recordRouteOutcome(p2pRoute.id, elapsedMs, false);
+            const probe1Start = Date.now();
+            const origin1 = await this.resolveRoute(p2pRoute);
+            await this.verifyRoute(current, origin1);
+            this.bindRequestProof(token, current, origin1);
+            await this.transport.request(origin1, '/api/health', 'GET', '', token);
+            const rtt1 = Math.max(1, Date.now() - probe1Start);
+            xopcNetBridge.recordRouteOutcome(p2pRoute.id, rtt1, false);
+
             const isDirectKind = (snap: XopcLinkPathSnapshot | null): boolean =>
               snap !== null && (
                 snap.selectedKind === 'direct_lan'
                 || snap.selectedKind === 'direct_ipv6'
                 || snap.selectedKind === 'direct_ipv4'
               );
-            let isDirect = isDirectKind(await xopcLinkTransport.peerPath(p2pRoute.p2pLink.endpointId));
+            const observeStart = Date.now();
+            let snap = await xopcLinkTransport.peerPath(p2pRoute.p2pLink.endpointId);
+            let isDirect = isDirectKind(snap);
             if (environment !== 'wifi' && !isDirect) {
               const windowMs = xopcNetBridge.p2pObservationWindowMs(environment);
-              const deadline = Date.now() + windowMs;
+              const deadline = observeStart + windowMs;
               while (!isDirect && Date.now() < deadline) {
                 await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 400); });
                 this.assertGeneration(generation);
-                isDirect = isDirectKind(await xopcLinkTransport.peerPath(p2pRoute.p2pLink.endpointId));
+                snap = await xopcLinkTransport.peerPath(p2pRoute.p2pLink.endpointId);
+                isDirect = isDirectKind(snap);
               }
             }
-            if (environment === 'wifi' || isDirect) {
+            if (environment !== 'wifi' && !isDirect) {
+              return false;
+            }
+            const remainingStabilityMs = P2P_STABILITY_PROBE_INTERVAL_MS - (Date.now() - observeStart);
+            if (remainingStabilityMs > 0) {
+              await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, remainingStabilityMs); });
+              this.assertGeneration(generation);
+            }
+
+            const probe2Start = Date.now();
+            const origin2 = await this.resolveRoute(p2pRoute);
+            await this.verifyRoute(current, origin2);
+            this.bindRequestProof(token, current, origin2);
+            await this.transport.request(origin2, '/api/health', 'GET', '', token);
+            const rtt2 = Math.max(1, Date.now() - probe2Start);
+            xopcNetBridge.recordRouteOutcome(p2pRoute.id, rtt2, false);
+
+            const finalSnap = await xopcLinkTransport.peerPath(p2pRoute.p2pLink.endpointId) ?? snap;
+            const decision = xopcNetBridge.evaluateP2pUpgradeGate(
+              p2pRoute.id,
+              finalSnap?.selectedKind,
+              [rtt1, rtt2],
+              environment,
+              previousRouteId,
+            );
+            if (decision.allowed) {
               const updated = await this.profiles.setActiveRoute(current.gatewayId, p2pRoute.id, false);
               if (generation === this.generation) this.profile = updated;
               return true;
@@ -685,6 +718,7 @@ export class XopcGatewaySession {
   }
 
   currentProfile(): XopcProfile | undefined { return this.profile; }
+  isCloudSession(): boolean { return isCloudProfile(this.profile); }
 
   /**
    * Fires a non-blocking Cloud Cell prewarm (`/api/cloud/prewarm?wait=false`) when the active
@@ -1557,7 +1591,9 @@ export class XopcGatewaySession {
             return await this.transport.request(origin, path, method, body, token, idempotencyKey, reqHeaders);
           } catch (error) {
             this.assertGeneration(generation);
-            if (!(error instanceof XopcHttpError) || error.status !== 401) throw error as Error;
+            if (!(error instanceof XopcHttpError) || error.status !== 401 || isNonGatewayAuth401(error.status, error.body)) {
+              throw error as Error;
+            }
             this.tokens = undefined;
             if (isCloudProfile(profile)) {
               await this.store.remove(gatewayCredentialKey(profile.gatewayId, 'access'));

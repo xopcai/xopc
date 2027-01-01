@@ -834,6 +834,10 @@ final class GatewayPairingService {
         return await linkTransport.peerPathSnapshot(for: peer)
     }
 
+    func activeLogicalRouteID(profileID: String) -> String? {
+        storedPairing(profileID: profileID)?.origin.absoluteString
+    }
+
     func openVoiceMediaBridge(
         profileID: String,
         sessionId: String,
@@ -1123,6 +1127,7 @@ final class GatewayPairingService {
                 )
                 return nil
             } catch {
+                await XopcNetBridge.shared.recordP2pFallback()
                 await linkTransport.notifyNetworkChanged()
                 return try? await refresh(
                     profileID: profileID,
@@ -1134,23 +1139,52 @@ final class GatewayPairingService {
             }
         }
 
-        // Currently on HTTPS fallback: probe P2P in background (make-before-break) and give Iroh
-        // a brief observation window on cellular to complete UDP/IPv6 hole-punching before deciding.
+        // Currently on HTTPS fallback: respect anti-flapping cooldown before probing P2P.
+        if await XopcNetBridge.shared.p2pFlapCooldownRemainingMs() > 0 {
+            return nil
+        }
+
+        // Stability-gated make-before-break evaluation: require 2 consecutive clean P2P probes
+        // separated by the stability interval (overlapping with cellular hole-punch observation)
+        // and verify P2P RTT is competitive with the active HTTPS route before promoting.
         do {
-            let startedAt = Date()
+            let p2pRouteID = peer.routeURL.absoluteString
+            let probe1Start = Date()
             _ = try await verifyRefreshRoute(
                 logicalOrigin: peer.routeURL,
                 gatewayID: stored.gatewayID,
                 publicKey: stored.publicKey,
                 peer: peer
             )
-            let elapsedMs = max(1, Int64(Date().timeIntervalSince(startedAt) * 1000))
-            await XopcNetBridge.shared.recordRouteOutcome(
-                routeID: peer.routeURL.absoluteString,
-                rttMs: elapsedMs,
-                failed: false
+            let rtt1 = max(1, Int64(Date().timeIntervalSince(probe1Start) * 1000))
+            await XopcNetBridge.shared.recordRouteOutcome(routeID: p2pRouteID, rttMs: rtt1, failed: false)
+
+            let pathAfterProbe1 = await observePeerPathForPromotion(peer, on: networkEnvironment)
+            guard !Task.isCancelled else { return nil }
+            if networkEnvironment != .wifi && pathAfterProbe1?.isDirect != true {
+                return nil
+            }
+
+            let probe2Start = Date()
+            _ = try await verifyRefreshRoute(
+                logicalOrigin: peer.routeURL,
+                gatewayID: stored.gatewayID,
+                publicKey: stored.publicKey,
+                peer: peer
             )
-            guard await canPromotePeerRoute(peer, on: networkEnvironment) else { return nil }
+            let rtt2 = max(1, Int64(Date().timeIntervalSince(probe2Start) * 1000))
+            await XopcNetBridge.shared.recordRouteOutcome(routeID: p2pRouteID, rttMs: rtt2, failed: false)
+
+            let finalPath = await linkTransport.peerPathSnapshot(for: peer)?.selectedKind ?? pathAfterProbe1
+            let decision = await XopcNetBridge.shared.evaluateP2pUpgradeGate(
+                environment: networkEnvironment,
+                p2pRouteID: p2pRouteID,
+                p2pPath: finalPath,
+                probeRttsMs: [rtt1, rtt2],
+                activeHttpsRouteID: stored.origin.absoluteString
+            )
+            guard decision.allowed else { return nil }
+
             return try await refresh(
                 profileID: profileID,
                 requiredOrigin: peer.routeURL,
@@ -1166,18 +1200,31 @@ final class GatewayPairingService {
         }
     }
 
-    private func canPromotePeerRoute(_ peer: P2pLinkInvitation, on networkEnvironment: NetworkEnvironment) async -> Bool {
-        var isDirectPath = await linkTransport.peerPathSnapshot(for: peer)?.selectedKind.isDirect == true
-        if networkEnvironment != .wifi, !isDirectPath {
+    private func observePeerPathForPromotion(
+        _ peer: P2pLinkInvitation,
+        on networkEnvironment: NetworkEnvironment
+    ) async -> XopcLinkPathKind? {
+        let startedAt = Date()
+        var currentKind = await linkTransport.peerPathSnapshot(for: peer)?.selectedKind
+        if networkEnvironment != .wifi, currentKind?.isDirect != true {
             let window = await XopcNetBridge.shared.p2pObservationWindow(for: networkEnvironment)
-            let deadline = Date().addingTimeInterval(Double(window.components.seconds) + Double(window.components.attoseconds) / 1e18)
-            while !isDirectPath, Date() < deadline {
+            let windowSeconds = Double(window.components.seconds) + Double(window.components.attoseconds) / 1e18
+            let deadline = startedAt.addingTimeInterval(windowSeconds)
+            while currentKind?.isDirect != true, Date() < deadline {
                 try? await Task.sleep(for: .milliseconds(400))
-                guard !Task.isCancelled else { return false }
-                isDirectPath = await linkTransport.peerPathSnapshot(for: peer)?.selectedKind.isDirect == true
+                guard !Task.isCancelled else { return nil }
+                currentKind = await linkTransport.peerPathSnapshot(for: peer)?.selectedKind
             }
         }
-        return networkEnvironment == .wifi || isDirectPath
+        // Ensure at least p2pStabilityProbeIntervalMs elapsed before the 2nd probe for real stability verification.
+        let elapsedMs = Int64(Date().timeIntervalSince(startedAt) * 1000)
+        let remainingMs = XopcNetBridge.p2pStabilityProbeIntervalMs - elapsedMs
+        if remainingMs > 0 {
+            try? await Task.sleep(for: .milliseconds(remainingMs))
+            guard !Task.isCancelled else { return nil }
+            currentKind = await linkTransport.peerPathSnapshot(for: peer)?.selectedKind ?? currentKind
+        }
+        return currentKind
     }
 
     private func storedPairing(profileID: String) -> StoredPairing? {

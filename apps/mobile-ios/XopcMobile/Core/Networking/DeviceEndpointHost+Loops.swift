@@ -58,6 +58,7 @@ extension DeviceEndpointHost {
         updateStage(.opening, generation: generation)
         let socket = activeClient.session.webSocketTask(with: prepared.request)
         socket.maximumMessageSize = 2 * 1024 * 1024
+        liveSocketIsP2p = XopcLinkLoopback.guardToken(for: activeClient.configuration.baseURL) != nil
         setSocket(socket); socket.resume()
         lastCloseCode = nil; lastErrorCode = nil
         do {
@@ -158,6 +159,9 @@ extension DeviceEndpointHost {
         markInboundFrameReceived(kind: nil)
         lastPingSentAt = Date()
         startLoops(socket)
+        if liveSocketIsP2p {
+            await XopcNetBridge.shared.recordP2pPromoted()
+        }
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
         guard self.socket === socket else { throw GatewayClientError.transport }
         if active {
@@ -166,15 +170,130 @@ extension DeviceEndpointHost {
         return claim
     }
 
+    /// True Make-Before-Break handoff: opens a standby WebSocket on the promoted P2P route,
+    /// completes `realtime.hello` -> `realtime.ready` with current topic cursors and catalog hash,
+    /// and atomically swaps sockets without emitting `connecting` or dropping subscriptions.
+    func performMakeBeforeBreakHandoff(to nextClient: GatewayClient) async -> Bool {
+        guard !retired, let previousSocket = socket, claim != nil else { return false }
+        var standbySocket: URLSessionWebSocketTask?
+        do {
+            let bootstrap = try await loadBootstrap(using: nextClient)
+            try Task.checkCancellation()
+            guard !retired, self.socket === previousSocket, isIdleForRouteMigration else {
+                if !retired, !isIdleForRouteMigration {
+                    pendingRouteMigrationClient = nextClient
+                }
+                return false
+            }
+            let endpointId = "ios:\(bootstrap.principalId):\(instance)"
+            let prepared = try await prepareConnection(bootstrap: bootstrap, endpointId: endpointId, using: nextClient)
+            try Task.checkCancellation()
+            guard !retired, self.socket === previousSocket, isIdleForRouteMigration else {
+                if !retired, !isIdleForRouteMigration {
+                    pendingRouteMigrationClient = nextClient
+                }
+                return false
+            }
+            let candidate = nextClient.session.webSocketTask(with: prepared.request)
+            candidate.maximumMessageSize = 2 * 1024 * 1024
+            standbySocket = candidate
+            candidate.resume()
+
+            // Mark previousSocket as undergoing handoff before sending hello so a 4001 close
+            // frame arriving before standby ready does not flash the UI into reconnecting.
+            handoffInFlightFromSocket = previousSocket
+            let helloSubscriptions = runSubscriptions.helloSubscriptions()
+            let helloTopics = Set(helloSubscriptions.compactMap { $0["topic"] as? String })
+            let ready = try await performHelloHandshake(
+                socket: candidate,
+                ticket: prepared.ticket,
+                endpointId: endpointId,
+                endpoint: prepared.endpoint,
+                subscriptions: helloSubscriptions,
+                timeoutSeconds: 8,
+                recordErrorCode: false
+            )
+            guard !retired, self.socket === previousSocket else {
+                handoffInFlightFromSocket = nil
+                candidate.cancel(with: .normalClosure, reason: nil)
+                return false
+            }
+
+            let nextClaim = DeviceEndpointOrigin(
+                endpointId: endpointId,
+                token: (ready["endpoint"] as? [String: Any])?["turnToken"] as? String ?? "",
+                supportsMultiQuestion: bootstrap.multiQuestion
+            )
+            let catalogRequired = (ready["catalogRequired"] as? Bool) ?? true
+            if catalogRequired,
+               let catalog = try JSONSerialization.jsonObject(with: Data(DeviceToolCatalog.appProviderJson.utf8)) as? [String: Any]
+            {
+                try await send("provider.catalog.replace", catalog, on: candidate)
+            }
+
+            // Subscribe any topics added during the standby handshake window so zero subscriptions are missed.
+            let deltaSubscriptions = runSubscriptions.helloSubscriptions().filter { sub in
+                guard let topic = sub["topic"] as? String else { return false }
+                return !helloTopics.contains(topic)
+            }
+            if !deltaSubscriptions.isEmpty {
+                try await send("realtime.subscribe", ["subscriptions": deltaSubscriptions], on: candidate)
+            }
+
+            // Atomic swap: supersede the old socket silently without failing subscriptions or leaving .connected.
+            supersededSockets.insert(ObjectIdentifier(previousSocket))
+            handoffInFlightFromSocket = nil
+            reader?.cancel(); reader = nil
+            heartbeat?.cancel(); heartbeat = nil
+            heartbeatWrite?.cancel(); heartbeatWrite = nil
+            probeTask?.cancel(); probeTask = nil; activeProbeToken = nil
+            failPongWaiters(with: CancellationError())
+
+            updateClient(nextClient)
+            cachedBootstrap = bootstrap
+            liveSocketIsP2p = true
+            resetEnvironmentTracking()
+            configureHeartbeat(ready)
+            setSocket(candidate)
+            setClaim(nextClaim)
+            setPairedDeviceID(bootstrap.compatibility.deviceId)
+            setAppProviderAccepted(false)
+            appProviderSequence = 0
+            lastReportedForeground = nil
+            lastProviderReportAt = .distantPast
+            markInboundFrameReceived(kind: nil)
+            lastPingSentAt = Date()
+            startLoops(candidate)
+
+            previousSocket.cancel(with: .normalClosure, reason: nil)
+            await XopcNetBridge.shared.recordP2pPromoted()
+
+            let active = await MainActor.run { UIApplication.shared.applicationState == .active }
+            if active, self.socket === candidate {
+                try? await sendPing(foreground: true)
+            }
+            return true
+        } catch {
+            if handoffInFlightFromSocket === previousSocket {
+                handoffInFlightFromSocket = nil
+            }
+            standbySocket?.cancel(with: .normalClosure, reason: nil)
+            return false
+        }
+    }
+
     private func performHelloHandshake(
         socket: URLSessionWebSocketTask,
         ticket: String,
         endpointId: String,
-        endpoint: [String: Any]
+        endpoint: [String: Any],
+        subscriptions: [[String: Any]]? = nil,
+        timeoutSeconds: Int = 10,
+        recordErrorCode: Bool = true
     ) async throws -> [String: Any] {
         // The first send also waits for the WebSocket upgrade.
         let timeout = Task {
-            try? await Task.sleep(for: .seconds(10))
+            try? await Task.sleep(for: .seconds(timeoutSeconds))
             if !Task.isCancelled {
                 socket.cancel(with: .goingAway, reason: nil)
             }
@@ -184,7 +303,7 @@ extension DeviceEndpointHost {
             .map { String(format: "%02x", $0) }.joined()
         try await send("realtime.hello", [
             "ticket": ticket, "clientId": endpointId, "clientKind": XopcClientMetadata.kind,
-            "subscriptions": runSubscriptions.helloSubscriptions(),
+            "subscriptions": subscriptions ?? runSubscriptions.helloSubscriptions(),
             "endpoint": endpoint,
             "providerCatalogHash": catalogHash,
             "capabilities": [
@@ -198,12 +317,14 @@ extension DeviceEndpointHost {
                 "browser.preview.v1",
                 "browser.managed.v1"
             ]
-        ])
+        ], on: socket)
         let ready = try await receive(socket).frame
         if ready["kind"] as? String == "realtime.error", let errPayload = ready["payload"] as? [String: Any] {
             let code = errPayload["code"] as? String
             let msg = errPayload["message"] as? String ?? "实时连接被拒绝"
-            lastErrorCode = code
+            if recordErrorCode {
+                lastErrorCode = code
+            }
             if let reason = ConnectionFailureClassification.classify(error: nil, closeCode: nil, errorCode: code).blockedReason {
                 throw ConnectionBlockedError(reason: reason, detail: msg)
             }
@@ -340,7 +461,27 @@ extension DeviceEndpointHost {
                 if frame["kind"] as? String == "realtime.pong" {
                     let rttMs = Int64(max(0, Date().timeIntervalSince(lastPingSentAt) * 1000))
                     if rttMs <= 10000 {
-                        Task { await XopcNetBridge.shared.recordSample(rttMs: rttMs, failed: false) }
+                        let profileID = client.configuration.localIdentity
+                        let fallbackRouteID = client.configuration.baseURL.absoluteString
+                        let socketOnP2p = liveSocketIsP2p
+                        Task {
+                            let routeID: String
+                            if socketOnP2p, let profileID,
+                               let peerRoute = await GatewayPairingService.shared.p2pLink(profileID: profileID)?.routeURL.absoluteString
+                            {
+                                routeID = peerRoute
+                            } else if !socketOnP2p, XopcLinkLoopback.guardToken(for: URL(string: fallbackRouteID) ?? URL(fileURLWithPath: "/")) == nil {
+                                routeID = fallbackRouteID
+                            } else if let profileID,
+                                      let logical = await GatewayPairingService.shared.activeLogicalRouteID(profileID: profileID),
+                                      socketOnP2p == logical.hasPrefix("xopc-p2p://")
+                            {
+                                routeID = logical
+                            } else {
+                                routeID = fallbackRouteID
+                            }
+                            await XopcNetBridge.shared.recordRouteOutcome(routeID: routeID, rttMs: rttMs, failed: false)
+                        }
                     }
                     acknowledgeEnvironment((frame["payload"] as? [String: Any])?["environmentSequence"] as? Int)
                 }
@@ -357,6 +498,18 @@ extension DeviceEndpointHost {
             }
         } catch {
             loopError = error
+        }
+        let socketID = ObjectIdentifier(socket)
+        if supersededSockets.remove(socketID) != nil {
+            return
+        }
+        // If Gateway sent 4001 to this superseded socket slightly before the standby P2P socket
+        // finished realtime.ready, wait for the in-flight handoff to settle before deciding.
+        if handoffInFlightFromSocket === socket, let handoffTask = standbyHandoffTask {
+            _ = await handoffTask.value
+            if supersededSockets.remove(socketID) != nil || self.socket !== socket {
+                return
+            }
         }
         if self.socket === socket {
             let code = socket.closeCode.rawValue

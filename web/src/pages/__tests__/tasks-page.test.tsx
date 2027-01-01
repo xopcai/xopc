@@ -34,6 +34,13 @@ it('loads the first and subsequent task pages through the strict read contract',
     return { ok: true, items: items.slice(offset, offset + limit), total: items.length };
   });
 
+  let onIntersect: IntersectionObserverCallback | null = null;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback) { onIntersect = callback; }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const container = document.body.appendChild(document.createElement('div'));
   const root = createRoot(container);
@@ -46,9 +53,11 @@ it('loads the first and subsequent task pages through the strict read contract',
     await vi.waitFor(() => expect(container.textContent).toContain('Task #99'));
     expect(requests).toContainEqual({ limit: 100, offset: 0 });
     expect(container.textContent).not.toContain('Task #100');
+    expect(container.textContent).not.toContain('Load more');
 
-    const more = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Load more'))!;
-    await act(async () => more.click());
+    await act(async () => {
+      onIntersect?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    });
     await vi.waitFor(() => expect(container.textContent).toContain('Task #100'));
     expect(requests).toContainEqual({ limit: 100, offset: 100 });
     expect(container.textContent).not.toContain('Load more');

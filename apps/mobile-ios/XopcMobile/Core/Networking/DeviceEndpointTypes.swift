@@ -83,6 +83,14 @@ actor DeviceEndpointPool {
         return true
     }
 
+    func isProfileRealtimeOnP2p(profileID: String) async -> Bool {
+        guard let host = hosts.first(where: { $0.key.localIdentity == profileID })?.value,
+              await !host.retired,
+              await host.socket != nil
+        else { return true }
+        return await host.liveSocketIsP2p
+    }
+
     func migrateProfileToPreferredClientIfIdle(profileID: String, nextClient: GatewayClient) async -> Bool {
         guard let existingKey = hosts.keys.first(where: { $0.localIdentity == profileID }),
               let host = hosts[existingKey],

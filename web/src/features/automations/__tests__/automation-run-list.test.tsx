@@ -23,6 +23,13 @@ const render = async (enabled = true, selectedRun?: AutomationRun) => act(async 
 const click = async (text: string) => act(async () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === text)!.click());
 
 it('lazily fetches scoped history, shows three runs, and follows the server cursor without acknowledging runs', async () => {
+  let onIntersect: IntersectionObserverCallback | null = null;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback) { onIntersect = callback; }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
   const history = vi.spyOn(automationApi, 'runs').mockImplementation(async (_limit, _id, options) => options?.cursor
     ? { runs: [run('older')], hasMore: false } : { runs: ['newest', 'second', 'third', 'fourth'].map(run), hasMore: true, nextCursor: 'next' });
   const read = vi.spyOn(automationApi, 'markRunRead');
@@ -33,12 +40,15 @@ it('lazily fetches scoped history, shows three runs, and follows the server curs
   expect(read).not.toHaveBeenCalled();
   await click('View all executions');
   expect(container.querySelectorAll('button .sr-only')).toHaveLength(4);
-  await click('Load more');
+  await act(async () => {
+    onIntersect?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+  });
   expect(history).toHaveBeenCalledWith(20, 'task', { projectId: 'project', cursor: 'next' });
   expect(container.querySelectorAll('button .sr-only')).toHaveLength(5);
   await act(async () => container.querySelector('button')!.click());
   expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: 'newest' }));
   expect(read).not.toHaveBeenCalled();
+  vi.unstubAllGlobals();
 });
 
 it('does not fetch collapsed history', async () => {

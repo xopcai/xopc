@@ -57,6 +57,10 @@ export class XopcRealtimeClient {
   private routeEvalTimer: number = -1;
   private p2pPromotionTimer: number = -1;
   private p2pPromotionAttempt: number = 0;
+  private pendingP2pMigration: boolean = false;
+  private handoffInProgress: boolean = false;
+  private handoffOldSocketClosed: boolean = false;
+  private standbySocket?: webSocket.WebSocket;
   private errorRetryTimer: number = -1;
   private networkWatch?: connection.NetConnection;
   private networkId?: number;
@@ -479,7 +483,9 @@ export class XopcRealtimeClient {
     const hasP2p = profile.routes.some((item): boolean => item.kind === 'p2p' || item.p2pLink !== undefined);
     if (!hasP2p) return;
     const active = profile.routes.find((item): boolean => item.id === profile.activeRouteId);
-    if (active && (active.kind === 'p2p' || active.p2pLink !== undefined)) {
+    const routeIsP2p = active !== undefined && (active.kind === 'p2p' || active.p2pLink !== undefined);
+    const liveSocketOnP2p = !this.ready || this.isP2pProxyOrigin(this.socketOrigin);
+    if (routeIsP2p && liveSocketOnP2p) {
       this.p2pPromotionAttempt = 0;
       return;
     }
@@ -494,6 +500,24 @@ export class XopcRealtimeClient {
         this.schedulePeriodicP2pPromotionIfNeeded();
         return;
       }
+      const currentNow = gatewaySession.currentProfile();
+      const activeNow = Array.isArray(currentNow?.routes)
+        ? currentNow?.routes.find((item): boolean => item.id === currentNow.activeRouteId)
+        : undefined;
+      const alreadyRouteP2p = activeNow !== undefined && (activeNow.kind === 'p2p' || activeNow.p2pLink !== undefined);
+      if (alreadyRouteP2p && this.ready && !this.isP2pProxyOrigin(this.socketOrigin)) {
+        void this.migrateToPreferredRouteSeamlessly().then((ok: boolean): void => {
+          if (this.stopped || this.ready && this.isP2pProxyOrigin(this.socketOrigin)) {
+            this.p2pPromotionAttempt = 0;
+            return;
+          }
+          if (!ok) {
+            this.p2pPromotionAttempt += 1;
+            this.schedulePeriodicP2pPromotionIfNeeded();
+          }
+        });
+        return;
+      }
       const env = this.classifyNetworkEnvironment();
       void gatewaySession.evaluateBestRoute(env, false).then((switched: boolean): void => {
         if (this.stopped || generation !== this.generation) return;
@@ -505,7 +529,10 @@ export class XopcRealtimeClient {
         if (switched && onP2p) {
           this.p2pPromotionAttempt = 0;
           if (this.isIdleForRouteMigration()) {
-            this.restartConnection(true);
+            this.pendingP2pMigration = false;
+            void this.migrateToPreferredRouteSeamlessly();
+          } else {
+            this.pendingP2pMigration = true;
           }
           return;
         }
@@ -536,8 +563,13 @@ export class XopcRealtimeClient {
             ? latest?.routes.find((item): boolean => item.id === latest.activeRouteId)
             : undefined;
           const promotedToP2p = latestActive !== undefined && (latestActive.kind === 'p2p' || latestActive.p2pLink !== undefined);
-          if (promotedToP2p && this.isIdleForRouteMigration()) {
-            this.restartConnection(true);
+          if (promotedToP2p) {
+            if (this.isIdleForRouteMigration()) {
+              this.pendingP2pMigration = false;
+              void this.migrateToPreferredRouteSeamlessly();
+            } else {
+              this.pendingP2pMigration = true;
+            }
           } else if (this.inboundFrames === framesBefore) {
             this.probeRoute('retry-requested');
           }
@@ -722,6 +754,285 @@ export class XopcRealtimeClient {
     this.cursors.remove(topic);
     const payload: XopcTopics = { topics: [topic] };
     if (this.ready) this.send('realtime.unsubscribe', payload);
+    if (topic.startsWith('run:') && this.pendingP2pMigration && this.isIdleForRouteMigration()) {
+      this.pendingP2pMigration = false;
+      void this.migrateToPreferredRouteSeamlessly();
+    }
+  }
+
+  /**
+   * True Make-Before-Break handoff from an active HTTPS fallback WebSocket to a newly
+   * stabilized P2P WebSocket. Completes realtime.hello -> realtime.ready on a standby
+   * socket before atomically swapping, keeping transportPhase='connected' with zero flicker.
+   */
+  private async migrateToPreferredRouteSeamlessly(): Promise<boolean> {
+    if (this.stopped || !this.ready || !this.socket || this.handoffInProgress) return false;
+    if (this.isP2pProxyOrigin(this.socketOrigin)) return false;
+    if (!this.isIdleForRouteMigration()) {
+      this.pendingP2pMigration = true;
+      return false;
+    }
+    const profile = gatewaySession.currentProfile();
+    if (!profile || profile.kind === 'cloud' || !Array.isArray(profile.routes)) return false;
+    const activeRoute = profile.routes.find((item): boolean => item.id === profile.activeRouteId);
+    if (!activeRoute || (activeRoute.kind !== 'p2p' && activeRoute.p2pLink === undefined)) return false;
+
+    const oldGeneration = this.generation;
+    const oldSocket = this.socket;
+    this.handoffInProgress = true;
+    this.handoffOldSocketClosed = false;
+    let candidate: webSocket.WebSocket | undefined;
+
+    try {
+      const ticketRequest: XopcTicketRequest = {
+        clientId: 'harmonyos:' + profile.deviceId,
+        protocolVersion: XOPC_REALTIME_PROTOCOL_VERSION
+      };
+      const ticket = await gatewaySession.requestOnRoute(activeRoute, '/api/realtime/tickets', 'POST', JSON.stringify(ticketRequest));
+      if (this.stopped || oldGeneration !== this.generation || this.socket !== oldSocket) return false;
+      const response = JSON.parse(ticket.result) as XopcPayload<XopcTicket>;
+      if (!response.payload?.ticket || !response.payload.realtime) return false;
+      if (XOPC_REALTIME_PROTOCOL_VERSION < response.payload.realtime.minVersion
+        || XOPC_REALTIME_PROTOCOL_VERSION > response.payload.realtime.maxVersion
+        || !response.payload.realtime.capabilities.includes('endpoint.tools.v3')) {
+        return false;
+      }
+
+      let compatibilityPayload: XopcDeviceCompatibility | undefined = this.cachedCompatibility;
+      if (!compatibilityPayload) {
+        const compatRes = JSON.parse(
+          (await gatewaySession.requestOnRoute(activeRoute, '/api/endpoint-tools/compatibility', 'GET', '')).result
+        ) as XopcPayload<XopcDeviceCompatibility>;
+        if (this.stopped || oldGeneration !== this.generation || this.socket !== oldSocket) return false;
+        compatibilityPayload = compatRes.payload ?? {};
+        this.cachedCompatibility = compatibilityPayload;
+      }
+      const clientId = 'harmonyos:' + profile.deviceId;
+      const initialAvailability = gatewaySession.isForeground() ? 'foreground' : 'background';
+      const endpoint: XopcEndpointHello = {
+        principalId: profile.deviceId, endpointId: clientId, connectionInstanceId: this.crypto.uuid(),
+        displayName: 'xopc HarmonyOS', kind: 'mobile', platform: 'harmonyos', appVersion: xopcAppVersion(),
+        availability: initialAvailability, nonce: this.crypto.uuid(), signedAt: Date.now(), signature: '',
+        tools: compatibilityPayload.deviceStateToolsV1 === true
+          ? deviceToolCatalog(
+              compatibilityPayload.deviceLocationTasksV1 === true,
+              compatibilityPayload.mobileDeviceDataToolsV1 === true,
+              compatibilityPayload.mobileExtendedDeviceDataToolsV1 === true
+            )
+          : []
+      };
+      endpoint.signature = await this.crypto.sign(endpointProof(endpoint));
+      if (this.stopped || oldGeneration !== this.generation || this.socket !== oldSocket) return false;
+      await gatewaySession.verifyRoute(profile, ticket.origin);
+      if (this.stopped || oldGeneration !== this.generation || this.socket !== oldSocket) return false;
+      if (!this.isIdleForRouteMigration()) {
+        this.pendingP2pMigration = true;
+        return false;
+      }
+
+      const standby = webSocket.createWebSocket();
+      candidate = standby;
+      this.standbySocket = standby;
+      const bufferedAfterReady: string[] = [];
+      const helloTopics: Set<string> = new Set<string>();
+      let readyPayload: XopcReady | undefined;
+
+      const readyResult = await new Promise<XopcReady | null>((resolve: (value: XopcReady | null) => void): void => {
+        let settled = false;
+        const finish = (value: XopcReady | null): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        };
+        const timer = setTimeout((): void => { finish(null); }, 8000);
+        standby.on('open', (_error: BusinessError, _value: Object): void => {
+          if (settled || this.stopped || oldGeneration !== this.generation) { finish(null); return; }
+          const helloSubs = this.cursors.snapshot();
+          for (let i = 0; i < helloSubs.length; i++) {
+            helloTopics.add(helloSubs[i].topic);
+          }
+          const hello: XopcHello = {
+            ticket: response.payload.ticket, clientId, clientKind: XOPC_CLIENT_KIND,
+            subscriptions: helloSubs, endpoint,
+            capabilities: [
+              'endpoint.tools.v3',
+              'mobile.mcp-setup-card.v1',
+              'realtime.background-keepalive.v1',
+              'endpoint.background-tools.v1',
+              'realtime.direct-auth.v1',
+              'realtime.chat-commands.v1',
+              'realtime.catalog-hash.v1',
+              'browser.preview.v1',
+              'browser.managed.v1'
+            ],
+            providerCatalogHash: XopcRealtimeClient.catalogHash(APP_PROVIDER_JSON)
+          };
+          const frame: XopcFrame<Object> = {
+            protocolVersion: XOPC_REALTIME_PROTOCOL_VERSION,
+            messageId: this.crypto.uuid(),
+            kind: 'realtime.hello',
+            sentAt: Date.now(),
+            payload: hello
+          };
+          standby.send(JSON.stringify(frame)).catch((_err: Error): void => { finish(null); });
+        });
+        standby.on('message', (_error: BusinessError, value: string | ArrayBuffer): void => {
+          if (typeof value !== 'string' || value.length > 4 * 1024 * 1024) { finish(null); return; }
+          if (readyPayload !== undefined) {
+            bufferedAfterReady.push(value);
+            return;
+          }
+          try {
+            const parsed = JSON.parse(value) as XopcFrame<Object>;
+            if (parsed.protocolVersion === XOPC_REALTIME_PROTOCOL_VERSION && parsed.kind === 'realtime.ready' && parsed.payload) {
+              const payload = parsed.payload as XopcReady;
+              if (payload.endpoint?.turnToken && payload.endpoint.endpointId) {
+                readyPayload = payload;
+                finish(payload);
+                return;
+              }
+            }
+          } catch (_) {}
+          finish(null);
+        });
+        standby.on('close', (): void => { finish(null); });
+        standby.on('error', (): void => { finish(null); });
+
+        const socketUrl = gatewayWebSocketOrigin(ticket.origin) + '/api/realtime/v1/ws';
+        void connectionProof(socketUrl, response.payload.ticket).then((header: Record<string, string>): void => {
+          if (settled || this.stopped || oldGeneration !== this.generation) { finish(null); return; }
+          void standby.connect(socketUrl, { header }).catch((_err: Error): void => { finish(null); });
+        }).catch((_err: Error): void => { finish(null); });
+      });
+
+      if (!readyResult || this.stopped || oldGeneration !== this.generation || this.socket !== oldSocket) {
+        return false;
+      }
+
+      // Atomic swap: detach old socket silently, promote standby, keep transportPhase='connected'.
+      oldSocket.off('open'); oldSocket.off('message'); oldSocket.off('close'); oldSocket.off('error');
+      oldSocket.close().catch((_error: Error): void => {});
+      standby.off('open'); standby.off('message'); standby.off('close'); standby.off('error');
+
+      const nextGen = ++this.generation;
+      this.standbySocket = undefined;
+      candidate = undefined;
+      this.socket = standby;
+      this.socketOrigin = ticket.origin;
+      this.foregroundTimeoutMs = readyResult.heartbeatTimeoutMs > 0 ? readyResult.heartbeatTimeoutMs : 45000;
+      this.backgroundTimeoutMs = readyResult.backgroundHeartbeatTimeoutMs && readyResult.backgroundHeartbeatTimeoutMs > 0
+        ? readyResult.backgroundHeartbeatTimeoutMs : this.foregroundTimeoutMs;
+      this.claim = { type: 'endpoint', endpointId: readyResult.endpoint.endpointId, token: readyResult.endpoint.turnToken };
+      this.endpointEnvironment = new XopcEndpointEnvironment();
+      this.providerAccepted = false;
+      this.providerSequence = 0;
+      this.lastReportedForeground = undefined;
+      this.lastProviderReport = 0;
+      this.ready = true;
+      this.sessionEstablished = true;
+      this.failureCount = 0;
+      const now = Date.now();
+      this.connectedAtMs = now;
+      this.lastReceived = now;
+      this.lastPingSent = now;
+      this.clearProbe();
+      clearInterval(this.heartbeatTimer); this.heartbeatTimer = -1;
+      clearTimeout(this.errorRetryTimer); this.errorRetryTimer = -1;
+
+      standby.on('message', (_error: BusinessError, value: string | ArrayBuffer): void => {
+        if (nextGen !== this.generation) return;
+        if (typeof value !== 'string' || value.length > 4 * 1024 * 1024) {
+          this.retry(nextGen); return;
+        }
+        try { this.receive(value, nextGen); } catch (_) { this.retry(nextGen); }
+      });
+      standby.on('close', (_error: BusinessError, value: webSocket.CloseResult): void => {
+        if (nextGen !== this.generation) return;
+        hilog.info(0x0000, 'XopcRealtime', 'Socket closed: %{public}d', value.code);
+        if (value.code === 4409 || value.code === 4403 || value.code === 4401) {
+          this.clearBootstrapCache();
+        }
+        if (value.code === 4409) {
+          this.failBlocked('unsupported', 'WS_4409');
+        } else if (value.code === 4401 || value.code === 4403) {
+          this.failBlocked('authentication', 'WS_' + value.code);
+        } else if (value.code === 1009 || value.code === 4400) {
+          this.failBlocked('configuration', 'WS_' + value.code);
+        } else {
+          this.retry(nextGen);
+        }
+      });
+      standby.on('error', (_error: BusinessError): void => {
+        if (nextGen !== this.generation) return;
+        if (this.errorRetryTimer === -1) {
+          this.errorRetryTimer = setTimeout((): void => {
+            this.errorRetryTimer = -1;
+            this.retry(nextGen);
+          }, 50);
+        }
+      });
+      this.heartbeatTimer = setInterval((): void => {
+        if (nextGen !== this.generation || this.stopped) return;
+        const current = Date.now();
+        const foreground = gatewaySession.isForeground();
+        const inResumeGrace = foreground && this.foregroundResumedAtMs > this.lastReceived
+          && current - this.foregroundResumedAtMs < this.foregroundTimeoutMs;
+        const activeTimeout = (foreground && !inResumeGrace)
+          ? this.foregroundTimeoutMs
+          : Math.max(this.foregroundTimeoutMs, this.backgroundTimeoutMs);
+        if (this.probeTimer === -1 && current - this.lastReceived > activeTimeout) {
+          this.retry(nextGen);
+          return;
+        }
+        const pingInterval = foreground ? 15000 : 25000;
+        if (foreground && !inResumeGrace && this.probeTimer === -1 && this.lastPingSent > this.lastReceived
+          && current - this.lastReceived >= 20000 && current - this.lastPingSent >= 5000) {
+          this.probeRoute('application-active-probe');
+        } else if (current - this.lastPingSent >= pingInterval) {
+          this.lastPingSent = current;
+          this.send('realtime.ping', this.endpointEnvironment.ping(foreground));
+        }
+        this.publishProviderState(false);
+      }, 5000);
+
+      if (readyResult.catalogRequired !== false) {
+        this.send('provider.catalog.replace', JSON.parse(APP_PROVIDER_JSON) as Object);
+      }
+      // Subscribe any topics added during the standby handshake window so zero topics are missed.
+      const deltaSubs = this.cursors.snapshot().filter((sub): boolean => !helloTopics.has(sub.topic));
+      if (deltaSubs.length > 0) {
+        const deltaPayload: XopcSubscriptions = { subscriptions: deltaSubs };
+        this.send('realtime.subscribe', deltaPayload);
+      }
+      if (gatewaySession.isForeground()) {
+        this.send('realtime.ping', this.endpointEnvironment.ping(true));
+      }
+      xopcNetBridge.recordP2pPromoted();
+      this.handoffInProgress = false;
+      this.handoffOldSocketClosed = false;
+
+      // Drain any frames (e.g. realtime.subscribed / replayed events) that arrived right after ready.
+      for (let i = 0; i < bufferedAfterReady.length; i++) {
+        if (nextGen !== this.generation || this.stopped) break;
+        try { this.receive(bufferedAfterReady[i], nextGen); } catch (_) { this.retry(nextGen); break; }
+      }
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (candidate) {
+        candidate.off('open'); candidate.off('message'); candidate.off('close'); candidate.off('error');
+        candidate.close().catch((_err: Error): void => {});
+        if (this.standbySocket === candidate) this.standbySocket = undefined;
+      }
+      const oldClosedDuringHandoff = this.handoffOldSocketClosed;
+      this.handoffInProgress = false;
+      this.handoffOldSocketClosed = false;
+      if (oldClosedDuringHandoff && oldGeneration === this.generation && !this.stopped) {
+        this.retry(oldGeneration);
+      }
+    }
   }
 
   private release(): void {
@@ -735,6 +1046,14 @@ export class XopcRealtimeClient {
     this.clearProbe();
     const old = this.socket; this.socket = undefined;
     this.socketOrigin = '';
+    this.pendingP2pMigration = false;
+    this.handoffInProgress = false;
+    this.handoffOldSocketClosed = false;
+    const standby = this.standbySocket; this.standbySocket = undefined;
+    if (standby) {
+      standby.off('open'); standby.off('message'); standby.off('close'); standby.off('error');
+      standby.close().catch((_error: Error): void => {});
+    }
     if (old) {
       old.off('open'); old.off('message'); old.off('close'); old.off('error');
       old.close().catch((_error: Error): void => {});
@@ -743,6 +1062,9 @@ export class XopcRealtimeClient {
 
   private retry(generation: number): void {
     if (generation !== this.generation || this.stopped || this.reconnectTimer !== -1) return;
+    if (this.sessionEstablished && this.isP2pProxyOrigin(this.socketOrigin)) {
+      xopcNetBridge.recordP2pFallback();
+    }
     if (this.connectedAtMs > 0 && Date.now() - this.connectedAtMs >= BACKOFF_RESET_AFTER_MS) {
       this.failureCount = 0;
     }
@@ -887,6 +1209,10 @@ export class XopcRealtimeClient {
       socket.on('close', (_error: BusinessError, value: webSocket.CloseResult): void => {
         if (generation !== this.generation) return;
         hilog.info(0x0000, 'XopcRealtime', 'Socket closed: %{public}d', value.code);
+        if (this.handoffInProgress && value.code === 4001) {
+          this.handoffOldSocketClosed = true;
+          return;
+        }
         if (value.code === 4409 || value.code === 4403 || value.code === 4401) {
           this.clearBootstrapCache();
         }
@@ -1020,11 +1346,30 @@ export class XopcRealtimeClient {
         this.send('provider.catalog.replace', JSON.parse(APP_PROVIDER_JSON) as Object);
       }
       this.setTransport('connected', undefined, undefined, undefined, undefined, false);
+      if (this.isP2pProxyOrigin(this.socketOrigin)) {
+        xopcNetBridge.recordP2pPromoted();
+      }
       if (gatewaySession.isForeground()) this.send('realtime.ping', this.endpointEnvironment.ping(true));
     } else if (frame.kind === 'realtime.pong') {
       const rttMs = Math.max(0, Date.now() - this.lastPingSent);
       if (this.lastPingSent > 0 && rttMs <= 10000) {
-        xopcNetBridge.recordSample(rttMs, false);
+        const prof = gatewaySession.currentProfile();
+        const socketOnP2p = this.isP2pProxyOrigin(this.socketOrigin);
+        let matchedRouteId: string | undefined;
+        if (prof && Array.isArray(prof.routes)) {
+          if (socketOnP2p) {
+            matchedRouteId = prof.routes.find((r): boolean => r.kind === 'p2p' || r.p2pLink !== undefined)?.id;
+          } else {
+            matchedRouteId = prof.routes.find((r): boolean => r.url === this.socketOrigin)?.id
+              ?? prof.routes.find((r): boolean => r.id === prof.activeRouteId && r.kind !== 'p2p' && r.p2pLink === undefined)?.id;
+          }
+        }
+        const routeKey = matchedRouteId ?? this.socketOrigin;
+        if (routeKey) {
+          xopcNetBridge.recordRouteOutcome(routeKey, rttMs, false);
+        } else {
+          xopcNetBridge.recordSample(rttMs, false);
+        }
       }
       this.endpointEnvironment.acknowledge((frame.payload as XopcPongPayload).environmentSequence);
     } else if (frame.kind === 'endpoint.message') {

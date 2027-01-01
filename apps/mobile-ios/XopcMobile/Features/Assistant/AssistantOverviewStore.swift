@@ -19,7 +19,7 @@ struct AssistantPendingItem: Decodable, Identifiable, Sendable {
 
 private struct AssistantPendingPage: Decodable { let items: [AssistantPendingItem] }
 
-struct AssistantOverviewWork: Decodable, Identifiable, Sendable {
+struct AssistantOverviewWork: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let title: String
     let status: String
@@ -27,8 +27,8 @@ struct AssistantOverviewWork: Decodable, Identifiable, Sendable {
     let attention: Attention?
     let presentation: Presentation?
 
-    struct Attention: Decodable, Sendable { let kind: String }
-    struct Presentation: Decodable, Sendable { let status: String }
+    struct Attention: Decodable, Equatable, Sendable { let kind: String }
+    struct Presentation: Decodable, Equatable, Sendable { let status: String }
 
     var resolvedStatus: String {
         if let presented = presentation?.status, !presented.isEmpty {

@@ -152,6 +152,7 @@ private struct AssistantStatusMarqueeText: View {
 
 private struct AssistantWorkPillFill: View {
     @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let animate: Bool
     @State private var highlighted = false
 
@@ -177,7 +178,7 @@ private struct AssistantWorkPillFill: View {
                 highlighted = true
             }
         } else {
-            withAnimation(.none) {
+            MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) {
                 highlighted = false
             }
         }
@@ -346,9 +347,17 @@ struct AssistantChatActivityBar: View {
         do {
             let page = try await GatewayClient(configuration: configuration).assistantOverviewWork(offset: 0, limit: 1)
             guard !Task.isCancelled else { return }
-            currentWork = page.current
-            inboxPendingCount = page.inboxPendingCount ?? 0
-            visibleTaskID = AssistantChatActivityPresentation.resolvedSlideID(currentID: visibleTaskID, items: working)
+            if currentWork != page.current {
+                currentWork = page.current
+            }
+            let nextInbox = page.inboxPendingCount ?? 0
+            if inboxPendingCount != nextInbox {
+                inboxPendingCount = nextInbox
+            }
+            let nextSlideID = AssistantChatActivityPresentation.resolvedSlideID(currentID: visibleTaskID, items: working)
+            if visibleTaskID != nextSlideID {
+                visibleTaskID = nextSlideID
+            }
         } catch {
             // Keep the last snapshot until the next refresh tick.
         }

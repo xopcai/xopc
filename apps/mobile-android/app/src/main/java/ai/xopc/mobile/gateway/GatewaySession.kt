@@ -316,28 +316,58 @@ class GatewaySession internal constructor(
             true
           }.getOrDefault(false)
           if (healthy) return false
+          XopcNetBridge.recordP2pFallback()
           if (!skipP2pReprobe) reprobeP2pNetwork()
         } else {
-          // Currently on HTTPS fallback: probe P2P in background and allow a cellular hole-punch
-          // observation window before deciding whether to upgrade.
+          // Respect anti-flapping cooldown before probing P2P again.
+          if (XopcNetBridge.p2pFlapCooldownRemainingMs() > 0L) return false
+          // Stability-gated make-before-break evaluation: require 2 consecutive clean P2P probes
+          // separated by the stability interval (overlapping with cellular hole-punch observation)
+          // and verify steady P2P RTT is competitive with the active HTTPS route before promoting.
           if (!skipP2pReprobe) reprobeP2pNetwork()
           val canUpgrade = runCatching {
-            val startedAt = System.currentTimeMillis()
             val bearer = token()
-            val origin = verifyRoute(current, p2pRoute, bearer)
-            withLoopbackHealing(current, origin) { http.request(origin, "/api/health", "GET", "", bearer) }
-            val elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
-            XopcNetBridge.recordRouteOutcome(p2pRoute.id, rttMs = elapsedMs, failed = false)
-            var isDirect = linkTransport.peerPath(peer)?.selectedKind in DIRECT_P2P_PATH_KINDS
+            val probe1Start = System.currentTimeMillis()
+            val origin1 = verifyRoute(current, p2pRoute, bearer)
+            withLoopbackHealing(current, origin1) { http.request(origin1, "/api/health", "GET", "", bearer) }
+            val rtt1 = (System.currentTimeMillis() - probe1Start).coerceAtLeast(1L)
+            XopcNetBridge.recordRouteOutcome(p2pRoute.id, rttMs = rtt1, failed = false)
+
+            val observeStart = System.currentTimeMillis()
+            var pathKind = linkTransport.peerPath(peer)?.selectedKind
+            var isDirect = pathKind in DIRECT_P2P_PATH_KINDS
             if (environment != NetworkEnvironment.WIFI && !isDirect) {
               val windowMs = XopcNetBridge.p2pObservationWindowMs(environment)
-              val deadline = System.currentTimeMillis() + windowMs
+              val deadline = observeStart + windowMs
               while (!isDirect && System.currentTimeMillis() < deadline) {
                 Thread.sleep(400L)
-                isDirect = linkTransport.peerPath(peer)?.selectedKind in DIRECT_P2P_PATH_KINDS
+                pathKind = linkTransport.peerPath(peer)?.selectedKind
+                isDirect = pathKind in DIRECT_P2P_PATH_KINDS
               }
             }
-            environment == NetworkEnvironment.WIFI || isDirect
+            if (environment != NetworkEnvironment.WIFI && !isDirect) {
+              return@runCatching false
+            }
+            val elapsedObserve = System.currentTimeMillis() - observeStart
+            val remainingStabilityMs = XopcNetBridge.P2P_STABILITY_PROBE_INTERVAL_MS - elapsedObserve
+            if (remainingStabilityMs > 0L) {
+              Thread.sleep(remainingStabilityMs)
+            }
+
+            val probe2Start = System.currentTimeMillis()
+            val origin2 = verifyRoute(current, p2pRoute, bearer)
+            withLoopbackHealing(current, origin2) { http.request(origin2, "/api/health", "GET", "", bearer) }
+            val rtt2 = (System.currentTimeMillis() - probe2Start).coerceAtLeast(1L)
+            XopcNetBridge.recordRouteOutcome(p2pRoute.id, rttMs = rtt2, failed = false)
+
+            val finalPath = linkTransport.peerPath(peer)?.selectedKind ?: pathKind
+            XopcNetBridge.evaluateP2pUpgradeGate(
+              env = environment,
+              p2pRouteId = p2pRoute.id,
+              p2pPath = finalPath,
+              probeRttsMs = listOf(rtt1, rtt2),
+              activeHttpsRouteId = previousRouteId,
+            ).allowed
           }.getOrElse { error ->
             if (error is InterruptedException) {
               Thread.currentThread().interrupt()
@@ -377,6 +407,16 @@ class GatewaySession internal constructor(
   fun disconnect() {
     verifiedRoutes.clear()
     linkTransport.close()
+  }
+
+  /** Returns the resolved loopback proxy origin for the active P2P route (for make-before-break handoff). */
+  internal fun resolvePreferredP2pOrigin(expectedGatewayId: String): String? {
+    val current = synchronized(this) { profile } ?: return null
+    if (current.gatewayId != expectedGatewayId || current.isCloud) return null
+    val active = current.routes.firstOrNull { it.id == current.activeRouteId } ?: return null
+    if (active.kind != "p2p" || current.p2pLink == null) return null
+    val bearer = token()
+    return verifyRoute(current, active, bearer)
   }
 
   /** Returns the live XOPC Link path snapshot for the active Gateway when using its P2P route. */
@@ -543,7 +583,7 @@ class GatewaySession internal constructor(
             mutationId, durationSeconds, reqHeaders)
         }
       } catch (failure: GatewayHttpException) {
-        if (failure.status != 401) throw failure
+        if (!isGatewayAuth401(failure)) throw failure
         synchronized(tokenLock) { invalidateAccessTokenLocked(active, auth.bearer) }
         auth = voiceAuth()
         withLoopbackHealing(active, auth.origin) {
@@ -573,7 +613,7 @@ class GatewaySession internal constructor(
           http.writeProductMedia(currentAuth.origin, path, method, currentAuth.bearer, contentType, parts, reqHeaders)
         }
       } catch (error: GatewayHttpException) {
-        if (error.status != 401) throw error
+        if (!isGatewayAuth401(error)) throw error
         synchronized(tokenLock) {
           if (expected == null || profile?.gatewayId == expected) {
             invalidateAccessTokenLocked(active, currentAuth.bearer)
@@ -617,7 +657,7 @@ class GatewaySession internal constructor(
           )
         }
       } catch (error: GatewayHttpException) {
-        if (error.status != 401) throw error
+        if (!isGatewayAuth401(error)) throw error
         synchronized(tokenLock) {
           if (expected == null || profile?.gatewayId == expected) {
             invalidateAccessTokenLocked(active, currentAuth.bearer)
@@ -644,7 +684,7 @@ class GatewaySession internal constructor(
           http.transcribeAudioWithHeaders(auth.origin, auth.bearer, bytes, language, reqHeaders)
         }
       } catch (failure: GatewayHttpException) {
-        if (failure.status != 401) throw failure
+        if (!isGatewayAuth401(failure)) throw failure
         synchronized(tokenLock) { invalidateAccessTokenLocked(active, auth.bearer) }
         auth = voiceAuth()
         withLoopbackHealing(active, auth.origin) {
@@ -705,7 +745,7 @@ class GatewaySession internal constructor(
             http.requestWithHeaders(origin, "/api/health", "GET", "", bearer, emptyMap())
           }
         } catch (error: GatewayHttpException) {
-          if (error.status != 401) throw error
+          if (!isGatewayAuth401(error)) throw error
           bearer = synchronized(tokenLock) {
             check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
             invalidateAccessTokenLocked(current, bearer)
@@ -1149,7 +1189,7 @@ class GatewaySession internal constructor(
           http.requestWithHeaders(origin, path, method, body, bearer, reqHeaders)
         }
       } catch (error: GatewayHttpException) {
-        if (error.status != 401) throw error
+        if (!isGatewayAuth401(error)) throw error
         bearer = synchronized(tokenLock) {
           check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
           invalidateAccessTokenLocked(current, bearer)
@@ -1192,7 +1232,7 @@ class GatewaySession internal constructor(
             http.requestWithHeaders(origin, path, method, body, activeBearer, reqHeaders)
           }
         } catch (error: GatewayHttpException) {
-          if (error.status != 401) throw error
+          if (!isGatewayAuth401(error)) throw error
           activeBearer = synchronized(tokenLock) {
             check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
             invalidateAccessTokenLocked(current, activeBearer)
@@ -1328,7 +1368,7 @@ class GatewaySession internal constructor(
           try {
             withLoopbackHealing(current, origin) { request(origin, access, reqHeaders) }
           } catch (error: GatewayHttpException) {
-            if (error.status != 401) throw error
+            if (!isGatewayAuth401(error)) throw error
             access = synchronized(tokenLock) {
               check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
               invalidateAccessTokenLocked(current, access)
@@ -1385,7 +1425,7 @@ class GatewaySession internal constructor(
           http.postBytesWithHeaders(origin, "/api/voice/speech", body, bearer, reqHeaders)
         }
       } catch (error: GatewayHttpException) {
-        if (error.status != 401) throw error
+        if (!isGatewayAuth401(error)) throw error
         val (refreshedProfile, refreshedRoute) = synchronized(this) {
           val active = profile ?: throw IllegalStateException("NOT_PAIRED")
           check(active.gatewayId == current.gatewayId) { "GATEWAY_CHANGED" }
@@ -2164,6 +2204,17 @@ class GatewaySession internal constructor(
       "cell_quiescing",
       "service_waking",
     )
+    private val NON_GATEWAY_AUTH_401_CODES = setOf(
+      "hosted_share_auth_required",
+      "SHARE_AUTH_REQUIRED",
+      "INVALID_ENDPOINT",
+    )
+
+    internal fun isNonGatewayAuth401(error: GatewayHttpException): Boolean =
+      error.status == 401 && error.code in NON_GATEWAY_AUTH_401_CODES
+
+    internal fun isGatewayAuth401(error: GatewayHttpException): Boolean =
+      error.status == 401 && !isNonGatewayAuth401(error)
     @Volatile private var primarySessionRef: WeakReference<GatewaySession>? = null
     private val refreshLocks = ConcurrentHashMap<String, Any>()
     private val probeTasks = ConcurrentHashMap<String, FutureTask<GatewayProbe>>()

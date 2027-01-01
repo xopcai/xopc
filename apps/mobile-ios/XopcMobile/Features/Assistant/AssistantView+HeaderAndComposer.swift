@@ -281,11 +281,100 @@ extension AssistantView {
                         .mobileTextStyle(.secondary)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                    if !composerFocused && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !voiceMode {
+                        AssistantEmptyHeroIdeaCard { item in
+                            applyAssistantIdea(item, sendImmediately: false)
+                        }
+                        .padding(.top, 4)
+                    }
                 }
             }
             .padding(.vertical, 28)
             .frame(maxWidth: .infinity)
         }
+    }
+
+    var isAssistantColdStart: Bool {
+        isAssistantConversation
+            && state.messages.isEmpty
+            && mediaCards.isEmpty
+            && !state.isLoadingHistory
+    }
+
+    var hasActiveAssistantIdeaSlots: Bool {
+        guard let session = activeIdeaSlotSession,
+              !session.item.slots.isEmpty,
+              AssistantIdeasCatalog.hasSlots(in: draft) else { return false }
+        return true
+    }
+
+    var showsAssistantIdeasCollar: Bool {
+        guard showsFloatingHeader, isAssistantConversation,
+              !voiceMode, !isActionPanelExpanded,
+              state.runID == nil, !state.isSending,
+              state.clarification == nil, state.activePendingSecretRequest == nil
+        else { return false }
+        if hasActiveAssistantIdeaSlots {
+            return true
+        }
+        return !composerFocused && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func applyAssistantIdea(_ item: AssistantIdeaItem, sendImmediately: Bool) {
+        isActionPanelExpanded = false
+        voiceMode = false
+        if sendImmediately {
+            activeIdeaSlotSession = nil
+            composerFocused = false
+            send(overrideText: item.prompt)
+            return
+        }
+        draft = item.prompt
+        let initialSlot = AssistantIdeasCatalog.initialSlotIndex(for: item.prompt)
+        let caret = AssistantIdeasCatalog.caretOffset(for: item.prompt)
+        externalCaretRequest = ComposerCaretRequest(offset: caret)
+        if !item.slots.isEmpty, AssistantIdeasCatalog.hasSlots(in: item.prompt) {
+            let clampedSlot = min(initialSlot, item.slots.count - 1)
+            activeIdeaSlotSession = AssistantIdeaSlotSession(item: item, slotIndex: clampedSlot)
+        } else {
+            activeIdeaSlotSession = nil
+        }
+        Task { @MainActor in
+            await Task.yield()
+            if isActive, !sidebarOpen, !voiceMode, !state.isLoadingHistory {
+                composerFocused = true
+                await Task.yield()
+                if draft == item.prompt {
+                    externalCaretRequest = ComposerCaretRequest(offset: caret)
+                }
+            }
+        }
+    }
+
+    func applyAssistantIdeaSlotOption(_ option: String) {
+        guard let session = activeIdeaSlotSession else { return }
+        let replaced = AssistantIdeasCatalog.replaceSlot(
+            in: draft,
+            slotIndex: session.slotIndex,
+            value: option,
+            totalSlots: session.item.slots.count
+        )
+        draft = replaced.text
+        externalCaretRequest = ComposerCaretRequest(offset: replaced.caretOffset)
+        if let nextIndex = replaced.nextSlotIndex {
+            activeIdeaSlotSession = AssistantIdeaSlotSession(item: session.item, slotIndex: nextIndex)
+        } else {
+            activeIdeaSlotSession = nil
+        }
+        composerFocused = true
+    }
+
+    func openAssistantIdeaLink(_ href: String) {
+        guard let url = URL(string: href) else { return }
+        composerFocused = false
+        isActionPanelExpanded = false
+        voiceMode = false
+        openURL(url)
     }
 
     var suggestionKey: NextTurnObservationKey {

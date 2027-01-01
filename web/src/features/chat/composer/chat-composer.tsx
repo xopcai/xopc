@@ -29,6 +29,17 @@ import type { ComposerAddActions } from './composer-add-menu';
 import { ComposerToolbar } from '@/features/chat/composer/composer-toolbar';
 import type { PreparedApprovalPolicy } from '@/features/chat/composer/composer-approval-tier-control';
 import { AssistantComposerActions, AssistantComposerAttachButton } from '@/features/chat/composer/assistant-composer-controls';
+import {
+  findPromptSlots,
+  getSlotSelectionRange,
+  initialSlotIndex,
+  nextSlotIndex,
+  replaceSlotAt,
+  resolveActiveSlotSession,
+  type ActiveIdeaSlotSession,
+  type AssistantIdeaItem,
+} from '@/features/assistant/assistant-ideas';
+import { AssistantIdeasTray } from '@/features/assistant/assistant-ideas-tray';
 import { readLocalSessionDraft } from '../session/local-session-drafts';
 import { wireFollowUpAttachmentsToComposer } from '@/features/chat/composer/follow-up-attachments-wire';
 import { MAX_PENDING_FOLLOW_UPS } from '@/features/chat/follow-up/pending-follow-up.types';
@@ -126,6 +137,8 @@ function isSingleDroppedDirectory(dataTransfer: DataTransfer | null | undefined)
 
 export const ChatComposer = memo(function ChatComposer({
   personal = false,
+  personalColdStart = false,
+  onNavigateToPath,
   placeholder,
   nextTurnSuggestionsEnabled = false,
   onTouchNextTurnSuggestionChange,
@@ -192,6 +205,8 @@ export const ChatComposer = memo(function ChatComposer({
   schedule,
 }: {
   personal?: boolean;
+  personalColdStart?: boolean;
+  onNavigateToPath?: (path: string) => void;
   placeholder?: string;
   nextTurnSuggestionsEnabled?: boolean;
   onTouchNextTurnSuggestionChange?: (suggestion: TouchNextTurnSuggestion | null) => void;
@@ -479,6 +494,9 @@ export const ChatComposer = memo(function ChatComposer({
   const onComposerWireInput = useCallback((wire: string, caret: number) => {
     clearEscAbortArm();
     onWireInputClearWalk(wire, caret);
+    if (personal && findPromptSlots(wire).length === 0) {
+      setSlotState((current) => (current ? null : current));
+    }
     const document = parseUserTurnDocument(wire);
     const inlineIds = new Set(document ? userTurnDocumentRefIds(document) : []);
     const current = contextRefsRef.current;
@@ -487,7 +505,7 @@ export const ChatComposer = memo(function ChatComposer({
       contextRefsRef.current = next;
       setContextRefs(next);
     }
-  }, [clearEscAbortArm, onWireInputClearWalk, setContextRefs]);
+  }, [clearEscAbortArm, onWireInputClearWalk, personal, setContextRefs]);
 
   const agentRunActive = useSidebarSessionAgentRun(conversationId ?? '');
   const stoppingRun = stopping || inputControl?.phase === 'stopping';
@@ -742,6 +760,7 @@ export const ChatComposer = memo(function ChatComposer({
     onCommitEditFollowUp,
     pendingFollowUpsCount: pendingFollowUps.length,
     resetEditor: () => {
+      setSlotState(null);
       editor.resetEditor();
     },
     clearAttachments: att.clearAttachments,
@@ -815,6 +834,130 @@ export const ChatComposer = memo(function ChatComposer({
     touchSuggestionDisabled,
   ]);
 
+  const slotScopeKey = `${conversationId ?? ''}:${personal ? '1' : '0'}`;
+  const [slotState, setSlotState] = useState<{ scopeKey: string; session: ActiveIdeaSlotSession } | null>(null);
+  const activeSlotSession = slotState?.scopeKey === slotScopeKey ? slotState.session : null;
+
+  const resolvedSlotSession = useMemo(
+    () => (personal ? resolveActiveSlotSession(activeSlotSession, editor.value) : null),
+    [activeSlotSession, editor.value, personal],
+  );
+
+  const handleApplyPersonalIdea = useCallback(
+    (item: AssistantIdeaItem, directSend: boolean) => {
+      if (item.navigateHref) {
+        setSlotState(null);
+        onNavigateToPath?.(item.navigateHref);
+        return;
+      }
+      if (directSend && !disabled && !sendDisabled && !runBusy) {
+        setSlotState(null);
+        const source = editor.editorRef.current?.getBoundingClientRect();
+        const dispatched = onSendRef.current(item.prompt, [], thinkingLevelRef.current, [], {
+          submittedAt: performance.now(),
+          onDispatched: onPersonalSendDispatched && source
+            ? (receipt) => onPersonalSendDispatched(receipt, source, {
+                text: item.prompt,
+                attachments: [],
+                contextRefs: [],
+                thinkingLevel: thinkingLevelRef.current,
+              })
+            : undefined,
+        });
+        commitAcceptedSend(dispatched, (targetConversationId) => {
+          editor.resetEditor();
+          onClearReplyTo?.();
+          onUserTextCommitted?.(item.prompt, targetConversationId);
+        });
+        return;
+      }
+      const matches = findPromptSlots(item.prompt);
+      if (item.slots?.length && matches.length > 0) {
+        const initIdx = Math.min(
+          initialSlotIndex(item.prompt),
+          item.slots.length - 1,
+          matches.length - 1,
+        );
+        const range = getSlotSelectionRange(item.prompt, initIdx);
+        setSlotState({ scopeKey: slotScopeKey, session: { item, slotIndex: initIdx } });
+        editor.resetEditor({
+          nextText: item.prompt,
+          caretOffset: range?.start ?? item.prompt.length,
+          selectionEnd: range?.end,
+          focus: true,
+        });
+      } else {
+        setSlotState(null);
+        editor.resetEditor({ nextText: item.prompt, focus: true });
+      }
+    },
+    [disabled, editor, onClearReplyTo, onNavigateToPath, onPersonalSendDispatched, onUserTextCommitted, runBusy, sendDisabled, slotScopeKey],
+  );
+
+  const handleSelectPersonalSlotOption = useCallback(
+    (option: string) => {
+      const current = resolveActiveSlotSession(activeSlotSession, editor.valueRef.current);
+      if (!current?.item.slots?.length) {
+        setSlotState(null);
+        return;
+      }
+      const replaced = replaceSlotAt(editor.valueRef.current, current.slotIndex, option);
+      if (!replaced) {
+        setSlotState(null);
+        return;
+      }
+      const nextMatches = findPromptSlots(replaced.nextText);
+      const total = Math.min(current.item.slots.length, nextMatches.length);
+      if (current.slotIndex + 1 < total) {
+        const nextIdx = current.slotIndex + 1;
+        const range = getSlotSelectionRange(replaced.nextText, nextIdx);
+        setSlotState({ scopeKey: slotScopeKey, session: { item: current.item, slotIndex: nextIdx } });
+        editor.resetEditor({
+          nextText: replaced.nextText,
+          caretOffset: range?.start ?? replaced.caretOffset,
+          selectionEnd: range?.end,
+          focus: true,
+        });
+      } else {
+        setSlotState(null);
+        editor.resetEditor({
+          nextText: replaced.nextText,
+          caretOffset: replaced.nextText.length,
+          focus: true,
+        });
+      }
+    },
+    [activeSlotSession, editor, slotScopeKey],
+  );
+
+  const cyclePersonalIdeaSlot = useCallback(
+    (direction: 1 | -1) => {
+      const current = resolveActiveSlotSession(activeSlotSession, editor.valueRef.current);
+      if (!current?.item.slots?.length) return false;
+      const matches = findPromptSlots(editor.valueRef.current);
+      const total = Math.min(current.item.slots.length, matches.length);
+      if (total <= 1) return false;
+      const nextIdx = nextSlotIndex(current.slotIndex, total, direction);
+      const range = getSlotSelectionRange(editor.valueRef.current, nextIdx);
+      if (!range) return false;
+      setSlotState({ scopeKey: slotScopeKey, session: { item: current.item, slotIndex: nextIdx } });
+      editor.resetEditor({
+        nextText: editor.valueRef.current,
+        caretOffset: range.start,
+        selectionEnd: range.end,
+        focus: true,
+      });
+      return true;
+    },
+    [activeSlotSession, editor, slotScopeKey],
+  );
+
+  const dismissPersonalIdeaSlot = useCallback(() => {
+    if (!resolveActiveSlotSession(activeSlotSession, editor.valueRef.current)) return false;
+    setSlotState(null);
+    return true;
+  }, [activeSlotSession, editor.valueRef]);
+
   const kbdRef = useRef({} as ComposerKbdContext);
 
   kbdRef.current = {
@@ -836,6 +979,8 @@ export const ChatComposer = memo(function ChatComposer({
     adjustHeight: editor.adjustHeight,
     editorRef: editor.editorRef,
     tryInputHistoryArrow,
+    cycleIdeaSlot: personal ? cyclePersonalIdeaSlot : undefined,
+    onDismissIdeaSlot: personal ? dismissPersonalIdeaSlot : undefined,
     acceptEmptySuggestion:
       inlineNextTurnSuggestion && nextTurn.suggestion && suggestionEligible ? acceptNextTurnSuggestion :
       !runBusy && !disabled && !sendDisabled && !editingUserTurnId && !voice.voiceActive && welcomeSuggestion && onAcceptWelcomeSuggestion
@@ -897,6 +1042,19 @@ export const ChatComposer = memo(function ChatComposer({
       ) : null}
       {!hasDraft && !runBusyState && !editingUserTurnId && !editingFollowUpId && !voice.voiceActive && welcomeIdeas ? welcomeIdeas : null}
       {composerContext ? <ComposerContextBar {...composerContext} conversationId={conversationId} disabled={(composerContext.disabled ?? disabled) || sending || streaming} /> : null}
+      {personal && !composerContext && !editingUserTurnId && !editingFollowUpId && !voice.voiceActive ? (
+        <AssistantIdeasTray
+          language={language}
+          isColdStart={personalColdStart}
+          disabled={disabled}
+          canDirectSend={!disabled && !sendDisabled && !runBusy}
+          activeSlotSession={resolvedSlotSession}
+          onApplyIdea={handleApplyPersonalIdea}
+          onSelectSlotOption={handleSelectPersonalSlotOption}
+          onDismissSlotSession={() => setSlotState(null)}
+          onRestoreEditorFocus={() => editor.editorRef.current?.focus({ preventScroll: true })}
+        />
+      ) : null}
     <ComposerFrame
       className={personal ? 'rounded-[1.65rem]' : undefined}
       dragging={att.isDragging}

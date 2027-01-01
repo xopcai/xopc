@@ -34,13 +34,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -252,6 +258,8 @@ internal fun ChatPreviewPanel(preview: ChatPreviewSurface) {
   var promoting by remember(preview.id, preview.sourceHash) { mutableStateOf(false) }
   var promoted by remember(preview.id, preview.sourceHash) { mutableStateOf(false) }
   var promoteFailed by remember(preview.id, preview.sourceHash) { mutableStateOf(false) }
+  var submitting by remember(preview.id, preview.sourceHash) { mutableStateOf(false) }
+  var completed by remember(preview.id, preview.sourceHash) { mutableStateOf(false) }
 
   LaunchedEffect(preview.id, preview.sourceHash, retryToken) {
     loading = true
@@ -305,6 +313,33 @@ internal fun ChatPreviewPanel(preview: ChatPreviewSurface) {
     }
   }
 
+  val onComplete: () -> Unit = {
+    if (!submitting && !completed) {
+      val expectedId = preview.id
+      val expectedTitle = title
+      submitting = true
+      scope.launch {
+        try {
+          val path = "/api/chat-previews/${encodeRichUiPathSegment(expectedId)}/submit"
+          val body = JSONObject().put("summary", "Completed \"$expectedTitle\".").toString()
+          request(path, "POST", body)
+          if (latestPreview.id == expectedId) {
+            completed = true
+            sheetOpen = false
+          }
+        } catch (error: CancellationException) {
+          throw error
+        } catch (_: Exception) {
+          // Keep preview open if completion fails transiently.
+        } finally {
+          if (latestPreview.id == expectedId) {
+            submitting = false
+          }
+        }
+      }
+    }
+  }
+
   ChatA2uiCard("chat-preview-${preview.id}") {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -320,7 +355,18 @@ internal fun ChatPreviewPanel(preview: ChatPreviewSurface) {
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
       )
-      if (html != null) {
+      if (html != null && !completed) {
+        TextButton(
+          onClick = { retryToken += 1 },
+          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+          modifier = Modifier.testTag("chat-preview-reload-${preview.id}"),
+        ) {
+          Text(
+            text = stringResource(R.string.chat_preview_reload),
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.onSurfaceVariant,
+          )
+        }
         TextButton(
           onClick = { sheetOpen = true },
           contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -329,7 +375,7 @@ internal fun ChatPreviewPanel(preview: ChatPreviewSurface) {
           Text(
             text = stringResource(R.string.chat_preview_expand),
             style = MaterialTheme.typography.labelMedium,
-            color = colors.onSurfaceVariant,
+            color = colors.primary,
           )
         }
       }
@@ -361,6 +407,21 @@ internal fun ChatPreviewPanel(preview: ChatPreviewSurface) {
           }
         }
       }
+      sheetOpen -> {
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(themedCorners(GeneratedDesignTokens.RadiusMd))
+            .background(colors.surfaceContainerLow)
+            .padding(14.dp),
+        ) {
+          Text(
+            text = stringResource(R.string.chat_preview_expand),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+          )
+        }
+      }
       else -> {
         Box(
           modifier = Modifier
@@ -384,6 +445,42 @@ internal fun ChatPreviewPanel(preview: ChatPreviewSurface) {
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+      if (completed) {
+        Row(
+          modifier = Modifier
+            .clip(CircleShape)
+            .background(statusColors.successSoft)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag("chat-preview-completed-${preview.id}"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          ActionIcon(
+            R.drawable.action_check_circle,
+            color = statusColors.success,
+            size = 15.dp,
+          )
+          Text(
+            text = stringResource(R.string.chat_preview_completed),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = statusColors.success,
+          )
+        }
+      } else {
+        Button(
+          onClick = onComplete,
+          enabled = !submitting && !loading && html != null,
+          shape = themedCorners(GeneratedDesignTokens.RadiusMd),
+          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+          modifier = Modifier.testTag("chat-preview-complete-${preview.id}"),
+        ) {
+          Text(
+            text = stringResource(R.string.chat_preview_complete),
+            style = MaterialTheme.typography.labelMedium,
+          )
+        }
+      }
       if (promoted) {
         Row(
           modifier = Modifier
@@ -444,63 +541,112 @@ internal fun ChatPreviewPanel(preview: ChatPreviewSurface) {
   }
 
   if (sheetOpen && html != null) {
-    XopcBottomSheet(
-      preset = XopcSheetPreset.Large,
+    Dialog(
       onDismissRequest = { sheetOpen = false },
+      properties = DialogProperties(
+        usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false,
+      ),
     ) {
-      XopcSheetHeader(
-        title = title,
-        onClose = { sheetOpen = false },
-        closeTag = "chat-preview-sheet-close-${preview.id}",
-        trailing = {
-          if (promoted) {
-            Row(
-              modifier = Modifier
-                .clip(CircleShape)
-                .background(statusColors.successSoft)
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              ActionIcon(R.drawable.action_check_circle, color = statusColors.success, size = 14.dp)
-              Text(
-                text = stringResource(R.string.chat_preview_saved_as_app),
-                style = MaterialTheme.typography.labelSmall,
-                color = statusColors.success,
-              )
+      Surface(
+        modifier = Modifier
+          .fillMaxSize()
+          .systemBarsPadding(),
+        color = colors.surface,
+      ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+          XopcSheetHeader(
+            title = title,
+            onClose = { sheetOpen = false },
+            closeTag = "chat-preview-sheet-close-${preview.id}",
+            trailing = {
+              TextButton(
+                onClick = { retryToken += 1 },
+                modifier = Modifier.testTag("chat-preview-sheet-reload-${preview.id}"),
+              ) {
+                Text(
+                  text = stringResource(R.string.chat_preview_reload),
+                  style = MaterialTheme.typography.labelMedium,
+                )
+              }
+            },
+          )
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .weight(1f)
+              .background(colors.surfaceContainerLow),
+          ) {
+            SandboxedChatPreviewWebView(
+              html = html,
+              onHeightChanged = null,
+              onRenderCrash = {
+                sheetOpen = false
+                loadError = true
+              },
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
+          HorizontalDivider(color = colors.outlineVariant)
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            if (promoted) {
+              Row(
+                modifier = Modifier
+                  .weight(1f)
+                  .clip(themedCorners(GeneratedDesignTokens.RadiusMd))
+                  .background(statusColors.successSoft)
+                  .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+              ) {
+                ActionIcon(R.drawable.action_check_circle, color = statusColors.success, size = 15.dp)
+                Box(Modifier.size(6.dp))
+                Text(
+                  text = stringResource(R.string.chat_preview_saved_as_app),
+                  style = MaterialTheme.typography.labelMedium,
+                  color = statusColors.success,
+                )
+              }
+            } else {
+              FilledTonalButton(
+                onClick = onPromote,
+                enabled = !promoting,
+                shape = themedCorners(GeneratedDesignTokens.RadiusMd),
+                modifier = Modifier.weight(1f),
+              ) {
+                Text(
+                  text = if (promoting) {
+                    stringResource(R.string.chat_preview_saving_app)
+                  } else {
+                    stringResource(R.string.chat_preview_save_as_app)
+                  },
+                  style = MaterialTheme.typography.labelMedium,
+                )
+              }
             }
-          } else {
-            TextButton(
-              onClick = onPromote,
-              enabled = !promoting,
+            Button(
+              onClick = onComplete,
+              enabled = !submitting && !completed,
+              shape = themedCorners(GeneratedDesignTokens.RadiusMd),
+              modifier = Modifier.weight(1f),
             ) {
               Text(
-                text = if (promoting) {
-                  stringResource(R.string.chat_preview_saving_app)
+                text = if (completed) {
+                  stringResource(R.string.chat_preview_completed)
                 } else {
-                  stringResource(R.string.chat_preview_save_as_app)
+                  stringResource(R.string.chat_preview_complete)
                 },
                 style = MaterialTheme.typography.labelMedium,
               )
             }
           }
-        },
-      )
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .weight(1f)
-          .background(colors.surfaceContainerLow),
-      ) {
-        SandboxedChatPreviewWebView(
-          html = html,
-          onHeightChanged = null,
-          onRenderCrash = {
-            sheetOpen = false
-            loadError = true
-          },
-          modifier = Modifier.fillMaxSize(),
-        )
+        }
       }
     }
   }

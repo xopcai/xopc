@@ -20,4 +20,16 @@ class AssistantChatActivityTest {
     assertEquals(0, assistantChatNextSlideIndex(1, working.size))
     assertEquals(0, assistantChatNextSlideIndex(0, 1))
   }
+
+  @Test
+  fun cachesAssistantWorkSnapshotAcrossReturnTransitions() {
+    AssistantChatActivityCache.clear()
+    val running = AssistantWork("t-run", "Deep research", "running", "running", false, 10L)
+    val snapshot = AssistantActivitySnapshot(current = listOf(running), inboxPendingCount = 2)
+    AssistantChatActivityCache.put("ada-conv-1", snapshot)
+    assertEquals(snapshot, AssistantChatActivityCache.get("ada-conv-1"))
+    assertEquals(null, AssistantChatActivityCache.get(""))
+    AssistantChatActivityCache.clear()
+    assertEquals(null, AssistantChatActivityCache.get("ada-conv-1"))
+  }
 }

@@ -1,0 +1,1888 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ada PC 端「灵感胶囊 &amp; 电梯场景浮层」交互原型 · XOPC</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --canvas: #F5F5F7;
+      --rail: #FAFAFB;
+      --panel: #FFFFFF;
+      --overlay: #FFFFFF;
+      --grouped: #F7F8FA;
+      --inset: #E6E8EE;
+      --hover: #EFEFF2;
+      --active: #E7E8EC;
+      --edge: #E5E6EA;
+      --edge-strong: #CFD2D9;
+      --fg: #141518;
+      --secondary: #52555E;
+      --tertiary: #757A86;
+      --accent: #2C5FE8;
+      --accent-fg: #1F4FD1;
+      --accent-soft: rgba(44, 95, 232, 0.10);
+      --warning-fill: #FFF2D2;
+      --warning-fg: #734600;
+      --success-fill: #E6F5EC;
+      --success-fg: #176141;
+      --shadow-popover: 0 18px 46px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.06);
+      --shadow-composer: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+
+    [data-theme="dark"] {
+      --canvas: #141518;
+      --rail: #101114;
+      --panel: #1C1D22;
+      --overlay: #22242A;
+      --grouped: #17181C;
+      --inset: #272930;
+      --hover: #25272D;
+      --active: #2F323A;
+      --edge: #2F3239;
+      --edge-strong: #434752;
+      --fg: #F3F4F6;
+      --secondary: #A8ACB6;
+      --tertiary: #8F94A0;
+      --accent: #749AFF;
+      --accent-fg: #AEC4FF;
+      --accent-soft: rgba(116, 154, 255, 0.15);
+      --warning-fill: #352C22;
+      --warning-fg: #FFBC63;
+      --success-fill: #1A2F24;
+      --success-fg: #66D89A;
+      --shadow-popover: 0 22px 54px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.06);
+      --shadow-composer: 0 4px 16px rgba(0, 0, 0, 0.25);
+    }
+
+    html, body {
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "PingFang SC", sans-serif;
+      background: var(--canvas);
+      color: var(--fg);
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      display: flex;
+      height: 100vh;
+      width: 100vw;
+      overflow: hidden;
+    }
+
+    /* Left App Sidebar (xopc Desktop Console style) */
+    .sidebar {
+      width: 248px;
+      flex-shrink: 0;
+      background: var(--rail);
+      border-right: 1px solid var(--edge);
+      display: flex;
+      flex-direction: column;
+      padding: 14px 12px;
+      gap: 14px;
+    }
+
+    .window-dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 2px 6px 4px;
+    }
+    .dot-mac { width: 11px; height: 11px; border-radius: 99px; background: var(--inset); }
+
+    .nav-section { display: flex; flex-direction: column; gap: 3px; }
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--secondary);
+      cursor: default;
+    }
+    .nav-item.active {
+      background: var(--hover);
+      color: var(--fg);
+      font-weight: 600;
+    }
+    .nav-badge {
+      margin-left: auto;
+      font-size: 11px;
+      color: var(--accent-fg);
+      background: var(--accent-soft);
+      padding: 1px 7px;
+      border-radius: 99px;
+      font-weight: 600;
+    }
+
+    .demo-controls {
+      margin-top: auto;
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .demo-title {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      color: var(--accent-fg);
+    }
+    .ctrl-block { display: flex; flex-direction: column; gap: 5px; }
+    .ctrl-label { font-size: 11px; color: var(--tertiary); font-weight: 500; }
+    .seg {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 3px;
+      background: var(--grouped);
+      padding: 2.5px;
+      border-radius: 9px;
+    }
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--secondary);
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 5px 6px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background 150ms ease, color 150ms ease;
+    }
+    .seg button.active {
+      background: var(--panel);
+      color: var(--fg);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+    .shortcut-hints {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--secondary);
+      padding-top: 2px;
+      border-top: 1px solid var(--edge);
+    }
+    .kbd {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: var(--grouped);
+      border: 1px solid var(--edge);
+      color: var(--fg);
+    }
+    .status-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--secondary);
+      background: var(--grouped);
+      padding: 7px 9px;
+      border-radius: 9px;
+      line-height: 1.35;
+    }
+    .status-dot { width: 6px; height: 6px; border-radius: 99px; background: var(--accent); flex-shrink: 0; }
+
+    /* Main Ada Workspace */
+    .main-stage {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: var(--canvas);
+    }
+
+    /* Ada Centered Floating Header (matches web/src/features/assistant/assistant-page.tsx) */
+    .ada-top-header {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 14px 24px 8px;
+      flex-shrink: 0;
+    }
+    .ada-identity {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+    }
+    .ada-avatar-ring {
+      width: 58px;
+      height: 58px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ada-name { font-size: 15px; font-weight: 600; color: var(--fg); }
+    .ada-ticker { font-size: 12px; color: var(--tertiary); }
+
+    .header-actions {
+      position: absolute;
+      right: 20px;
+      top: 16px;
+      display: flex;
+      gap: 8px;
+    }
+    .icon-pill-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 999px;
+      border: 1px solid var(--edge);
+      background: var(--panel);
+      color: var(--secondary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .icon-pill-btn:hover { background: var(--hover); color: var(--fg); }
+
+    /* Chat Viewport */
+    .chat-viewport {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 10px 24px 22px;
+      display: flex;
+      flex-direction: column;
+    }
+    .chat-column {
+      width: 100%;
+      max-width: 760px;
+      margin: 0 auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .msg-list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      margin-top: auto;
+    }
+    .msg-row { display: flex; }
+    .msg-row.user { justify-content: flex-end; }
+    .msg-row.assistant { justify-content: flex-start; }
+    .msg-bubble {
+      max-width: 78%;
+      font-size: 14px;
+      line-height: 1.6;
+      padding: 11px 15px;
+      border-radius: 18px;
+    }
+    .msg-bubble.user {
+      background: var(--accent);
+      color: #FFFFFF;
+      border-bottom-right-radius: 6px;
+    }
+    .msg-bubble.assistant {
+      background: var(--panel);
+      color: var(--fg);
+      border: 1px solid var(--edge);
+      border-bottom-left-radius: 6px;
+    }
+    .msg-bubble.thinking {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--secondary);
+    }
+    .thinking .dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 99px;
+      background: var(--accent);
+      animation: pulse 1.1s infinite ease-in-out;
+    }
+    .thinking .dot:nth-child(2) { animation-delay: 0.16s; }
+    .thinking .dot:nth-child(3) { animation-delay: 0.32s; }
+    @keyframes pulse {
+      0%, 80%, 100% { opacity: 0.25; transform: scale(0.85); }
+      40% { opacity: 1; transform: scale(1); }
+    }
+
+    /* Cold-Start Empty State */
+    .empty-state {
+      margin: auto 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 10px;
+      padding: 20px 0 32px;
+    }
+    .empty-headline {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--fg);
+    }
+    .empty-sub {
+      font-size: 14px;
+      color: var(--secondary);
+      max-width: 460px;
+      line-height: 1.55;
+    }
+    .hero-card {
+      margin-top: 12px;
+      width: 100%;
+      max-width: 520px;
+      border: 1px solid var(--edge);
+      background: var(--panel);
+      border-radius: 16px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-align: left;
+      cursor: pointer;
+      transition: background 150ms ease, border-color 150ms ease, transform 140ms ease;
+    }
+    .hero-card:hover { background: var(--hover); border-color: var(--edge-strong); }
+    .hero-card:active { transform: scale(0.99); }
+    .hero-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .hero-copy { flex: 1; min-width: 0; }
+    .hero-title { font-size: 14px; font-weight: 600; color: var(--fg); }
+    .hero-desc { font-size: 12.5px; color: var(--secondary); margin-top: 2px; }
+    .hero-cta {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--accent-fg);
+      background: var(--accent-soft);
+      padding: 5px 11px;
+      border-radius: 99px;
+      flex-shrink: 0;
+    }
+
+    /* Bottom Composer Dock */
+    .composer-dock {
+      flex-shrink: 0;
+      padding: 0 24px 18px;
+    }
+    .composer-frame {
+      position: relative;
+      width: 100%;
+      max-width: 760px;
+      margin: 0 auto;
+    }
+
+    /* Nested Context Tray (mirrors web/src/features/chat/composer/composer-context-bar.tsx) */
+    .ideas-tray {
+      margin: 0 14px -12px;
+      padding: 6px 8px 16px;
+      border-radius: 16px 16px 0 0;
+      background: var(--grouped);
+      border: 1px solid var(--edge);
+      border-bottom: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      transition: opacity 160ms ease;
+    }
+    .ideas-tray::-webkit-scrollbar { display: none; }
+
+    .tray-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: var(--fg);
+      font-size: 12.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 140ms ease, color 140ms ease, transform 120ms ease;
+    }
+    .tray-pill:hover { background: var(--hover); }
+    .tray-pill:active { transform: scale(0.97); }
+    .tray-pill.primary {
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      font-weight: 600;
+    }
+    .tray-pill.primary.open {
+      background: var(--accent-soft);
+      border-color: transparent;
+      color: var(--accent-fg);
+    }
+    .tray-pill.slot-back {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      font-weight: 600;
+    }
+    .tray-pill.slot-opt {
+      background: var(--panel);
+      border: 1px solid var(--edge);
+    }
+    .tray-pill.slot-opt:hover {
+      border-color: var(--accent);
+      color: var(--accent-fg);
+    }
+    .pill-icon { display: inline-flex; color: var(--secondary); }
+    .pill-icon.accent { color: var(--accent-fg); }
+    .pill-kbd {
+      font-size: 10px;
+      color: var(--tertiary);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      margin-left: 1px;
+    }
+    .unread-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 99px;
+      background: var(--accent);
+    }
+    .tray-spacer { flex: 1; min-width: 8px; }
+    .tray-hint {
+      font-size: 11px;
+      color: var(--tertiary);
+      white-space: nowrap;
+      padding-right: 4px;
+    }
+    .tray-toggle-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: var(--tertiary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .tray-toggle-btn:hover { background: var(--hover); color: var(--fg); }
+
+    /* Main Composer Shell (rounded-[1.65rem] matches personal ChatComposer) */
+    .composer-card {
+      position: relative;
+      z-index: 2;
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 26px;
+      padding: 8px 10px;
+      box-shadow: var(--shadow-composer);
+      transition: border-color 150ms ease;
+    }
+    .composer-card:focus-within { border-color: var(--edge-strong); }
+
+    .composer-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+    }
+    .composer-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: var(--secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .composer-btn:hover { background: var(--hover); color: var(--fg); }
+
+    .composer-textarea {
+      flex: 1;
+      min-height: 38px;
+      max-height: 120px;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--fg);
+      font-family: inherit;
+      font-size: 14.5px;
+      line-height: 1.5;
+      padding: 8px 6px;
+      resize: none;
+    }
+    .composer-textarea::placeholder { color: var(--tertiary); }
+
+    .composer-clear {
+      width: 28px;
+      height: 28px;
+      margin-bottom: 5px;
+      border-radius: 999px;
+      border: none;
+      background: var(--grouped);
+      color: var(--secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .composer-clear:hover { background: var(--hover); color: var(--fg); }
+
+    .send-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 999px;
+      border: none;
+      background: var(--accent);
+      color: #FFFFFF;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: opacity 150ms ease, transform 120ms ease;
+    }
+    .send-btn:active { transform: scale(0.95); }
+    .send-btn.disabled {
+      background: var(--hover);
+      color: var(--tertiary);
+      cursor: default;
+    }
+
+    /* ===== PC Anchored Top Popover: Fixed-Height Left-Elevator + Right-2-Col Grid ===== */
+    .ideas-popover {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: calc(100% + 10px);
+      height: min(468px, 64vh);
+      background: var(--overlay);
+      border: 1px solid var(--edge);
+      border-radius: 20px;
+      box-shadow: var(--shadow-popover);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      z-index: 30;
+      opacity: 0;
+      transform: translateY(8px) scale(0.99);
+      pointer-events: none;
+      transition: opacity 180ms cubic-bezier(0.32, 0.72, 0, 1),
+                  transform 200ms cubic-bezier(0.32, 0.72, 0, 1);
+    }
+    .ideas-popover.open {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      pointer-events: auto;
+    }
+
+    /* Popover Header (Fixed) */
+    .pop-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--edge);
+      flex-shrink: 0;
+    }
+    .pop-title-group { display: flex; flex-direction: column; gap: 1px; }
+    .pop-title { font-size: 14.5px; font-weight: 600; color: var(--fg); }
+    .pop-sub { font-size: 11.5px; color: var(--tertiary); }
+
+    .pop-search-wrap {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      background: var(--grouped);
+      border: 1px solid var(--edge);
+      border-radius: 10px;
+      padding: 0 10px;
+      height: 32px;
+      width: 224px;
+      transition: border-color 140ms ease;
+    }
+    .pop-search-wrap:focus-within { border-color: var(--accent); }
+    .pop-search-input {
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--fg);
+      font-size: 12.5px;
+      width: 100%;
+      font-family: inherit;
+    }
+    .pop-search-input::placeholder { color: var(--tertiary); }
+
+    .pop-close {
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: var(--secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .pop-close:hover { background: var(--hover); color: var(--fg); }
+
+    /* Popover Body: Left Vertical Elevator Rail + Right Scrollable Floor Stream */
+    .pop-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+    }
+
+    .elevator-rail {
+      width: 148px;
+      flex-shrink: 0;
+      border-right: 1px solid var(--edge);
+      background: var(--rail);
+      padding: 10px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      overflow-y: auto;
+    }
+
+    .rail-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: none;
+      background: transparent;
+      color: var(--secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .rail-item:hover { background: var(--hover); color: var(--fg); }
+    .rail-item.active {
+      background: var(--accent-soft);
+      color: var(--accent-fg);
+      font-weight: 600;
+    }
+    .rail-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 99px;
+      background: currentColor;
+      opacity: 0.3;
+      flex-shrink: 0;
+    }
+    .rail-item.active .rail-dot { opacity: 1; }
+    .rail-count {
+      margin-left: auto;
+      font-size: 11px;
+      color: var(--tertiary);
+      font-variant-numeric: tabular-nums;
+    }
+    .rail-item.active .rail-count { color: var(--accent-fg); opacity: 0.85; }
+
+    .rail-footer {
+      margin-top: auto;
+      padding: 8px 8px 2px;
+      font-size: 11px;
+      color: var(--tertiary);
+      line-height: 1.45;
+    }
+
+    /* Right Continuous Floor Canvas */
+    .pop-scroll {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px 16px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .floor-section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .floor-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      padding: 0 2px;
+    }
+    .floor-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .floor-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 99px;
+      background: var(--tertiary);
+      opacity: 0.35;
+      transition: background 160ms ease, opacity 160ms ease;
+    }
+    .floor-section.active-floor .floor-dot { background: var(--accent); opacity: 1; }
+    .floor-sub { font-size: 11.5px; color: var(--tertiary); }
+
+    /* Desktop 2-Column Card Grid */
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+    }
+
+    .idea-card {
+      position: relative;
+      background: var(--grouped);
+      border: 1px solid transparent;
+      border-radius: 14px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      cursor: pointer;
+      text-align: left;
+      transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+    }
+    .idea-card:hover {
+      background: var(--panel);
+      border-color: var(--edge-strong);
+    }
+    .idea-card:active { transform: scale(0.99); }
+
+    .card-top {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+    }
+    .card-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .card-icon.accent { background: var(--accent-soft); color: var(--accent-fg); }
+    .card-icon.neutral { background: var(--inset); color: var(--secondary); }
+    .card-icon.warning { background: var(--warning-fill); color: var(--warning-fg); }
+    .card-icon.success { background: var(--success-fill); color: var(--success-fg); }
+
+    .card-meta { flex: 1; min-width: 0; }
+    .card-title { font-size: 13px; font-weight: 600; color: var(--fg); line-height: 1.35; }
+    .card-desc { font-size: 11.5px; color: var(--secondary); margin-top: 2px; line-height: 1.4; }
+
+    .card-direct-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      border: 1px solid var(--edge);
+      background: var(--panel);
+      color: var(--accent-fg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      opacity: 0.72;
+      transition: opacity 140ms ease, background 140ms ease, color 140ms ease;
+    }
+    .idea-card:hover .card-direct-btn { opacity: 1; }
+    .card-direct-btn:hover { background: var(--accent); color: #FFFFFF; border-color: var(--accent); }
+
+    .card-preview {
+      background: var(--panel);
+      border-radius: 9px;
+      padding: 7px 9px;
+      font-size: 11.5px;
+      line-height: 1.48;
+      color: var(--secondary);
+      border: 1px solid var(--edge);
+    }
+    .slot-token {
+      color: var(--accent-fg);
+      background: var(--accent-soft);
+      padding: 0 4px;
+      border-radius: 4px;
+      font-weight: 500;
+    }
+
+    .pop-footer-spacer {
+      text-align: center;
+      padding: 10px 0 92px;
+      font-size: 11.5px;
+      color: var(--tertiary);
+    }
+
+    .empty-search {
+      margin: auto;
+      text-align: center;
+      padding: 48px 20px;
+      color: var(--tertiary);
+      font-size: 13px;
+    }
+
+    .toast {
+      position: fixed;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #1C1D22;
+      color: #FFFFFF;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 8px 15px;
+      border-radius: 999px;
+      z-index: 60;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+    }
+
+    .hidden { display: none !important; }
+
+    @media (max-width: 860px) {
+      .sidebar { display: none; }
+      .card-grid { grid-template-columns: 1fr; }
+      .elevator-rail { width: 120px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell" id="app" data-theme="light">
+    <!-- Left Sidebar + Demo Controls -->
+    <aside class="sidebar">
+      <div class="window-dots">
+        <span class="dot-mac"></span><span class="dot-mac"></span><span class="dot-mac"></span>
+      </div>
+
+      <nav class="nav-section">
+        <div class="nav-item active">
+          <span>✦</span>
+          <span>Ada · 个人助理</span>
+          <span class="nav-badge" id="navBadge">2</span>
+        </div>
+        <div class="nav-item"><span>💬</span><span>对话</span></div>
+        <div class="nav-item"><span>📁</span><span>项目与进展</span></div>
+        <div class="nav-item"><span>📝</span><span>笔记</span></div>
+        <div class="nav-item"><span>🔌</span><span>能力中心</span></div>
+      </nav>
+
+      <div class="demo-controls">
+        <div class="demo-title">PC 原型控制台</div>
+
+        <div class="ctrl-block">
+          <div class="ctrl-label">对话阶段</div>
+          <div class="seg">
+            <button class="active" data-mode="active">日常对话中</button>
+            <button data-mode="cold">首次空态 (Day 0)</button>
+          </div>
+        </div>
+
+        <div class="ctrl-block">
+          <div class="ctrl-label">领口托盘</div>
+          <div class="seg">
+            <button class="active" data-collar="full">标准（含快捷）</button>
+            <button data-collar="minimal">极简单胶囊</button>
+          </div>
+        </div>
+
+        <div class="ctrl-block">
+          <div class="ctrl-label">外观主题</div>
+          <div class="seg">
+            <button class="active" data-theme-btn="light">浅色 Default</button>
+            <button data-theme-btn="dark">深色 Dark</button>
+          </div>
+        </div>
+
+        <div class="shortcut-hints">
+          <div><span class="kbd">⌘J</span> 打开 / 收起灵感电梯浮层</div>
+          <div><span class="kbd">Tab</span> 在已填入的 <code>「」</code> 槽位间跳转</div>
+          <div><span class="kbd">Esc</span> 关闭浮层或退出槽位快选</div>
+        </div>
+
+        <div class="status-line">
+          <span class="status-dot"></span>
+          <span id="statusText">点击「灵感 ⌄」或按 ⌘J 体验 PC 电梯浮层</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Ada Chat Stage -->
+    <main class="main-stage">
+      <header class="ada-top-header">
+        <div class="ada-identity">
+          <div class="ada-avatar-ring">
+            <svg width="30" height="30" viewBox="0 0 32 32" fill="none">
+              <defs>
+                <linearGradient id="pcLoopGrad" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#2F5EF6"/><stop offset="0.55" stop-color="#5B57FF"/><stop offset="1" stop-color="#2ED8FF"/>
+                </linearGradient>
+              </defs>
+              <path d="M16 5C9.9 5 5 9.9 5 16s4.9 11 11 11c4.2 0 7.9-2.4 9.7-5.9" stroke="url(#pcLoopGrad)" stroke-width="3.2" stroke-linecap="round"/>
+              <circle cx="24.5" cy="11.5" r="2.6" fill="#2ED8FF"/>
+            </svg>
+          </div>
+          <div class="ada-name">Ada</div>
+          <div class="ada-ticker" id="adaTicker">2 项任务跟进中 · 点击头像查看任务面板</div>
+        </div>
+
+        <div class="header-actions">
+          <button class="icon-pill-btn" title="语音通话">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+          </button>
+          <button class="icon-pill-btn" title="助理设置">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="chat-viewport" id="chatViewport">
+        <div class="chat-column" id="chatColumn"></div>
+      </section>
+
+      <!-- Bottom Composer Dock with Anchored Top Popover -->
+      <div class="composer-dock">
+        <div class="composer-frame" id="composerFrame">
+          <!-- Anchored Fixed-Height Elevator Popover -->
+          <section class="ideas-popover" id="ideasPopover" aria-label="灵感与场景">
+            <div class="pop-header">
+              <div class="pop-title-group">
+                <div class="pop-title">灵感与场景</div>
+                <div class="pop-sub">左侧切换或右侧下滑浏览全部分类，点选快速填入输入框</div>
+              </div>
+              <div class="pop-search-wrap">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="color:var(--tertiary);flex-shrink:0"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input type="text" class="pop-search-input" id="popSearchInput" placeholder="搜索场景或关键词…" />
+              </div>
+              <button class="pop-close" id="popCloseBtn" title="关闭 (Esc)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+
+            <div class="pop-body">
+              <nav class="elevator-rail" id="elevatorRail" aria-label="场景分类电梯"></nav>
+              <div class="pop-scroll" id="popScroll"></div>
+            </div>
+          </section>
+
+          <!-- Nested Context Tray (Project-bar style) -->
+          <div class="ideas-tray" id="ideasTray"></div>
+
+          <!-- Personal Chat Composer -->
+          <div class="composer-card">
+            <div class="composer-row">
+              <button class="composer-btn" title="添加附件或引用">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <textarea id="draftInput" class="composer-textarea" rows="1" placeholder="告诉 Ada 想推进什么，或按 ⌘J 打开灵感场景…"></textarea>
+              <button class="composer-clear hidden" id="clearDraftBtn" title="清空草稿">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+              <button class="composer-btn" title="语音输入">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+              </button>
+              <button class="send-btn disabled" id="sendBtn" title="发送 (Enter)">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+  <script>
+    (() => {
+      const ICONS = {
+        sparkles: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>`,
+        chevronDown: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+        chevronLeft: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>`,
+        search: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
+        checklist: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><path d="M4 6l1 1 2-2"/><path d="M4 12l1 1 2-2"/><path d="M4 18l1 1 2-2"/></svg>`,
+        doc: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>`,
+        bell: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`,
+        eye: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/></svg>`,
+        shield: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
+        clock: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>`,
+        calendar: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="17" rx="3"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`,
+        mic: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`,
+        user: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>`,
+        plug: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8h12z"/></svg>`,
+        sliders: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>`,
+        folder: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`,
+        send: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>`,
+        arrowUpRight: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>`,
+        collapse: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="11 17 6 12 11 7"/><polyline points="18 17 13 12 18 7"/></svg>`,
+        expand: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>`,
+      };
+
+      const ONBOARDING_FLOOR = {
+        id: 'onboarding',
+        label: '快速上手',
+        subtitle: '3 步让 Ada 更懂你',
+        items: [
+          {
+            id: 'ada-ob-profile',
+            shortLabel: '认识我',
+            icon: 'user',
+            tone: 'accent',
+            title: '1 分钟让 Ada 认识你',
+            desc: '3 个轻问题建立个人长期记忆与协作偏好',
+            prompt: '先通过 3 个简短问题了解我的工作角色、当前重点目标和沟通偏好，帮我建立长期记忆画像。',
+            directSend: true,
+          },
+          {
+            id: 'ada-ob-brief',
+            shortLabel: '开启早报',
+            icon: 'clock',
+            tone: 'accent',
+            title: '开启每日早报推送',
+            desc: '每天准点唤醒，整理热点与待办发到桌面和手机',
+            prompt: '帮我设一个自动化：每天「早上 8:30」，整理「AI 行业动态与我的待办」并推送早报给我。',
+            slots: [
+              { label: '时间', options: ['早上 8:30', '早上 9:00', '中午 12:30', '每周一早 9:00'] },
+              { label: '内容', options: ['AI 行业动态与我的待办', '今日日程与重点提醒', 'GitHub 与项目进展'] },
+            ],
+          },
+          {
+            id: 'ada-ob-connect',
+            shortLabel: '连常用工具',
+            icon: 'plug',
+            tone: 'neutral',
+            title: '连接日历 / 邮件 / GitHub',
+            desc: '一键授权后，Ada 能主动发现日程冲突与 PR 线索',
+            prompt: '帮我看看有哪些常用工具可以直接一键连接，并带我完成配置。',
+            navigateHref: '/capabilities/connectors',
+          },
+          {
+            id: 'ada-ob-workspace',
+            shortLabel: '熟悉工作区',
+            icon: 'folder',
+            tone: 'neutral',
+            title: '熟悉当前电脑项目并沉淀上下文',
+            desc: 'PC 端专属：快速梳理本地代码/文档目录并建项目记忆',
+            prompt: '帮我快速熟悉项目「」，整理背景、技术栈与关键约定并沉淀到项目上下文，给出 2-3 个可推进事项。',
+            slots: [
+              { label: '项目', options: ['xopc 移动端与桌面端', '当前工作目录', 'Q2 产品规划'] },
+            ],
+          },
+        ],
+      };
+
+      const STANDARD_FLOORS = [
+        {
+          id: 'delegate',
+          label: '交办任务',
+          subtitle: '派给后台执行并交付结构化成果',
+          items: [
+            {
+              id: 'ada-idea-research',
+              shortLabel: '派个调研',
+              icon: 'search',
+              tone: 'accent',
+              title: '调研一个主题并整理成对比清单',
+              desc: '联网深挖要点，自动沉淀为结构化笔记',
+              prompt: '帮我完成一件事：深度调研「」，整理一份包含核心差异与结论的对比清单并保存为笔记。',
+              slots: [{ label: '主题', options: ['PC 端 AI 助手交互范式', '主流代码 Agent 对比', '个人知识库工具选型'] }],
+            },
+            {
+              id: 'ada-idea-plan',
+              shortLabel: '拆解方案',
+              icon: 'checklist',
+              tone: 'neutral',
+              title: '把模糊目标拆成可执行行动方案',
+              desc: '理清里程碑、优先级与今天就能开始的第 1 步',
+              prompt: '帮我完成一件事：把「」这个目标拆解成 3 个阶段的可执行方案，并给出今天就能开始的第 1 步。',
+              slots: [{ label: '目标', options: ['两周内上线 PC 灵感场景库', '准备下周产品评审会', '建立个人周复盘习惯'] }],
+            },
+            {
+              id: 'ada-idea-summary',
+              shortLabel: '整理纪要',
+              icon: 'doc',
+              tone: 'neutral',
+              title: '把长文或会议记录整理成结构化结论',
+              desc: '提炼关键决策、责任人与下一步待办',
+              prompt: '帮我把接下来发给你的「」整理成结构化纪要，单独列出核心结论和待办清单。',
+              slots: [{ label: '材料类型', options: ['会议录音/草稿', '竞品调研链接', '群聊讨论记录'] }],
+            },
+            {
+              id: 'ada-idea-project',
+              shortLabel: '建个项目',
+              icon: 'folder',
+              tone: 'neutral',
+              title: '围绕持续目标建项目并拆解任务',
+              desc: '把分散的文档、对话与任务归拢到同一工作流',
+              prompt: '帮我围绕「」创建一个项目，梳理背景目标并拆解成清晰的可执行任务。',
+              slots: [{ label: '项目主题', options: ['Ada 多端引导升级', '2026 年度知识沉淀', '客户交付看板'] }],
+            },
+          ],
+        },
+        {
+          id: 'follow',
+          label: '替我盯着',
+          subtitle: '持续跟进，只在重要变化时提醒',
+          items: [
+            {
+              id: 'ada-idea-follow',
+              shortLabel: '替我盯着',
+              icon: 'bell',
+              tone: 'accent',
+              title: '持续跟进一件事，有进展再提醒我',
+              desc: '无需反复追问，到点或状态变化主动汇报',
+              prompt: '帮我持续跟进「」，重点留意「」，有新进展或到截止前主动提醒我。',
+              slots: [
+                { label: '事项', options: ['下周发版验收进度', '客户合同回签状态', '核心 PR 评审意见'] },
+                { label: '关注点', options: ['阻塞风险与负责人回复', '状态变更', '截止前 24 小时提醒'] },
+              ],
+            },
+            {
+              id: 'ada-idea-watch',
+              shortLabel: '盯紧动态',
+              icon: 'eye',
+              tone: 'warning',
+              title: '添加关注规则，长期盯紧某个主题',
+              desc: '自动过滤噪音，只在需要决策时通知',
+              prompt: '以后重点帮我盯着「」相关的动态，只在我需要决策或有重大变化时提醒我。',
+              slots: [{ label: '关注主题', options: ['竞品桌面端大版本更新', '核心客户工单与反馈', '模型 API 新特性'] }],
+            },
+            {
+              id: 'ada-idea-risk',
+              shortLabel: '巡检风险',
+              icon: 'shield',
+              tone: 'warning',
+              title: '排查本周项目的潜在延期风险',
+              desc: '结合项目任务与近期进展提前预警阻塞点',
+              prompt: '帮我巡检一下「」本周的推进状态，找出可能延期的阻塞点并给出处理建议。',
+              slots: [{ label: '范围', options: ['所有进行中的项目', '移动端与 PC 发版项目', '我负责的高优任务'] }],
+            },
+          ],
+        },
+        {
+          id: 'schedule',
+          label: '定时简报',
+          subtitle: '准点唤醒自动整理，同步桌面与手机',
+          items: [
+            {
+              id: 'ada-idea-brief',
+              shortLabel: '定时早报',
+              icon: 'clock',
+              tone: 'neutral',
+              title: '设一个准点唤醒的定时简报',
+              desc: '每天或每周自动汇总并推送精简摘要',
+              prompt: '帮我设一个自动化：每「天早上 8:30」，帮我汇总「」并推送简短摘要给我。',
+              slots: [
+                { label: '频率', options: ['天早上 8:30', '周一早上 9:00', '天晚上 9:00', '周五下午 5:00'] },
+                { label: '主题', options: ['今日日程与待处理事项', 'AI 产品与模型新动态', '项目本周关键变化'] },
+              ],
+            },
+            {
+              id: 'ada-idea-weekly',
+              shortLabel: '每周复盘',
+              icon: 'calendar',
+              tone: 'success',
+              title: '每周五自动整理本周进展与周报草稿',
+              desc: '沉淀工作成果，顺手生成简洁周报',
+              prompt: '帮我设一个每周自动化：每周五「下午 5:30」，汇总我本周完成的任务与推进的项目，生成一份简洁周报草稿。',
+              slots: [{ label: '时间', options: ['下午 5:30', '下午 4:00', '周日晚上 8:00'] }],
+            },
+          ],
+        },
+        {
+          id: 'daily',
+          label: '效率日常',
+          subtitle: '随手梳理思路、日程与个人记忆',
+          items: [
+            {
+              id: 'ada-idea-today',
+              shortLabel: '梳理今日',
+              icon: 'calendar',
+              tone: 'neutral',
+              title: '梳理今天安排并预留专注时段',
+              desc: '结合待办与日程，给出合理的节奏建议',
+              prompt: '帮我梳理一下今天和明天的重点安排，指出最容易延误的事项，并建议 2 段不被打扰的专注时间。',
+              directSend: true,
+            },
+            {
+              id: 'ada-idea-note',
+              shortLabel: '记个灵感',
+              icon: 'mic',
+              tone: 'neutral',
+              title: '随手倾倒零散想法，整理成清晰笔记',
+              desc: '直接说或贴草稿，Ada 自动归类保存',
+              prompt: '我刚想到一个关于「」的想法，先发几句零散草稿，帮我整理成条理清晰的笔记：',
+              slots: [{ label: '主题', options: ['产品新交互', '下阶段 OKR', '一篇分享提纲'] }],
+            },
+            {
+              id: 'ada-idea-profile',
+              shortLabel: '认识我',
+              icon: 'user',
+              tone: 'accent',
+              title: '让 Ada 了解我的工作方式与偏好',
+              desc: '3 个轻问题建立记忆，以后回复更合拍',
+              prompt: '先通过 3 个简短问题了解我的工作角色、当前重点目标和沟通偏好，帮我建立长期记忆画像。',
+              directSend: true,
+            },
+          ],
+        },
+        {
+          id: 'setup',
+          label: '连接进阶',
+          subtitle: '扩展工具授权与长期协作约定',
+          items: [
+            {
+              id: 'ada-idea-connect',
+              shortLabel: '连常用工具',
+              icon: 'plug',
+              tone: 'accent',
+              title: '一键接入日历、邮件或 GitHub',
+              desc: '授权后 Ada 能直接查日程、读邮件并追踪 PR',
+              prompt: '帮我看看有哪些常用工具可以直接一键连接，并带我完成配置。',
+              navigateHref: '/capabilities/connectors',
+            },
+            {
+              id: 'ada-idea-habit',
+              shortLabel: '教新习惯',
+              icon: 'sliders',
+              tone: 'neutral',
+              title: '给 Ada 定制一条专属协作约定',
+              desc: '定制汇报格式、提醒时间或回复风格',
+              prompt: '记住一条长期协作习惯：以后当我让你处理「」时，默认按「」的方式回复我。',
+              slots: [
+                { label: '场景', options: ['每日早报', '调研对比', '会议纪要'] },
+                { label: '习惯', options: ['先给 3 条核心结论，再附细节', '控制在一屏内看完', '附带明确下一步建议'] },
+              ],
+            },
+          ],
+        },
+      ];
+
+      const INITIAL_MESSAGES = [
+        {
+          role: 'assistant',
+          text: '早安！移动端三端的「灵感胶囊 + 双向电梯导航」都已验证通过。今天需要我帮你推进 PC 端方案，还是先梳理一下今天下午的评审议题？',
+        },
+        {
+          role: 'user',
+          text: '先看下 PC 端的灵感场景交互，不要像手机那样盖住全屏，最好边看对话边选。',
+        },
+        {
+          role: 'assistant',
+          text: '好的！PC 端推荐做成「输入框上方嵌套胶囊托盘 + 锚定式定高双栏电梯浮层」：\n• 左侧固定电梯目录，右侧双列卡片连续下滑，支持实时搜索与 ⌘J 快捷键\n• 填入「」模板后，托盘就地变身槽位快选栏，支持 Tab 快速切槽位',
+        },
+      ];
+
+      const state = {
+        mode: 'active',
+        collarMode: 'full',
+        theme: 'light',
+        popoverOpen: true,
+        searchQuery: '',
+        activeFloorId: 'delegate',
+        messages: [...INITIAL_MESSAGES],
+        activeSlotSession: null,
+        isThinking: false,
+        jumpLockUntil: 0,
+      };
+
+      const els = {
+        app: document.getElementById('app'),
+        chatViewport: document.getElementById('chatViewport'),
+        chatColumn: document.getElementById('chatColumn'),
+        ideasTray: document.getElementById('ideasTray'),
+        ideasPopover: document.getElementById('ideasPopover'),
+        popSearchInput: document.getElementById('popSearchInput'),
+        popCloseBtn: document.getElementById('popCloseBtn'),
+        elevatorRail: document.getElementById('elevatorRail'),
+        popScroll: document.getElementById('popScroll'),
+        draftInput: document.getElementById('draftInput'),
+        clearDraftBtn: document.getElementById('clearDraftBtn'),
+        sendBtn: document.getElementById('sendBtn'),
+        adaTicker: document.getElementById('adaTicker'),
+        navBadge: document.getElementById('navBadge'),
+        statusText: document.getElementById('statusText'),
+        toast: document.getElementById('toast'),
+      };
+
+      let toastTimer = null;
+      function showToast(msg) {
+        els.toast.textContent = msg;
+        els.toast.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2000);
+      }
+      function setStatus(text) { els.statusText.textContent = text; }
+
+      function getFloors() {
+        const base = state.mode === 'cold' ? [ONBOARDING_FLOOR, ...STANDARD_FLOORS] : STANDARD_FLOORS;
+        const q = state.searchQuery.trim().toLowerCase();
+        if (!q) return base;
+        return base
+          .map((floor) => ({
+            ...floor,
+            items: floor.items.filter((item) =>
+              item.title.toLowerCase().includes(q)
+              || item.desc.toLowerCase().includes(q)
+              || item.prompt.toLowerCase().includes(q)
+              || floor.label.toLowerCase().includes(q)
+            ),
+          }))
+          .filter((floor) => floor.items.length > 0);
+      }
+
+      function allItemsById() {
+        const map = new Map();
+        [ONBOARDING_FLOOR, ...STANDARD_FLOORS].forEach((f) => f.items.forEach((it) => map.set(it.id, it)));
+        return map;
+      }
+
+      function getSlotMatches(text) {
+        const res = [];
+        const re = /「([^」]*)」/g;
+        let m;
+        while ((m = re.exec(text)) !== null) {
+          res.push({ start: m.index, end: m.index + m[0].length, inner: m[1] });
+        }
+        return res;
+      }
+
+      function initialSlotIndex(text) {
+        const matches = getSlotMatches(text);
+        const emptyIdx = matches.findIndex((m) => m.inner.length === 0);
+        return emptyIdx >= 0 ? emptyIdx : 0;
+      }
+
+      function highlightPrompt(text) {
+        return text
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/「([^」]*)」/g, (_, inner) =>
+            `<span class="slot-token">${inner ? `「${inner}」` : '「待填入」'}</span>`
+          );
+      }
+
+      function autoResize() {
+        els.draftInput.style.height = 'auto';
+        els.draftInput.style.height = Math.min(els.draftInput.scrollHeight, 120) + 'px';
+      }
+
+      function syncButtons() {
+        const has = els.draftInput.value.trim().length > 0;
+        els.sendBtn.classList.toggle('disabled', !has || state.isThinking);
+        els.clearDraftBtn.classList.toggle('hidden', !has);
+      }
+
+      function focusSlotCaret(text, slotIdx) {
+        const matches = getSlotMatches(text);
+        els.draftInput.focus();
+        const target = matches[slotIdx] || matches[0];
+        if (target) {
+          if (target.inner.length === 0) {
+            els.draftInput.setSelectionRange(target.start + 1, target.start + 1);
+          } else {
+            els.draftInput.setSelectionRange(target.start + 1, target.end - 1);
+          }
+        } else {
+          els.draftInput.setSelectionRange(text.length, text.length);
+        }
+      }
+
+      function renderChat() {
+        els.adaTicker.textContent = state.mode === 'cold'
+          ? '个人助理 · 随时交办任务、跟进事项或定制简报'
+          : '2 项任务跟进中 · 点击头像查看任务面板';
+        els.navBadge.classList.toggle('hidden', state.mode === 'cold');
+
+        if (state.mode === 'cold' && state.messages.length === 0) {
+          els.chatColumn.innerHTML = `
+            <div class="empty-state">
+              <div class="empty-headline">你好，我是 Ada</div>
+              <div class="empty-sub">把需要持续推进的事交给我——调研整理、替你盯进展、准点发简报。<br/>直接输入，或按 ⌘J 从下方场景库快速开始。</div>
+              <button class="hero-card" id="heroCardBtn">
+                <div class="hero-icon">${ICONS.user}</div>
+                <div class="hero-copy">
+                  <div class="hero-title">1 分钟让我认识你</div>
+                  <div class="hero-desc">3 个轻问题建立长期记忆画像，后续协作更懂你的节奏</div>
+                </div>
+                <span class="hero-cta">立即开始</span>
+              </button>
+            </div>
+          `;
+          document.getElementById('heroCardBtn').addEventListener('click', () => {
+            applyIdea(ONBOARDING_FLOOR.items[0], false);
+          });
+          return;
+        }
+
+        els.chatColumn.innerHTML = `<div class="msg-list">${state.messages.map((m) => `
+          <div class="msg-row ${m.role}">
+            <div class="msg-bubble ${m.role}">${m.text.replace(/\n/g, '<br/>')}</div>
+          </div>
+        `).join('')}${state.isThinking ? `
+          <div class="msg-row assistant">
+            <div class="msg-bubble assistant thinking">
+              <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+              <span style="font-size:12.5px;margin-left:3px">Ada 正在整理并安排…</span>
+            </div>
+          </div>
+        ` : ''}</div>`;
+        els.chatViewport.scrollTop = els.chatViewport.scrollHeight;
+      }
+
+      function renderTray() {
+        const session = state.activeSlotSession;
+        const hasSlots = session && session.item.slots && session.item.slots.length > 0 && getSlotMatches(els.draftInput.value).length > 0;
+
+        if (hasSlots) {
+          const idx = Math.min(session.slotIndex, session.item.slots.length - 1);
+          const slot = session.item.slots[idx];
+          const step = session.item.slots.length > 1 ? ` (${idx + 1}/${session.item.slots.length})` : '';
+
+          els.ideasTray.innerHTML = `
+            <button class="tray-pill slot-back" id="slotBackBtn" title="退出槽位快选 (Esc)">
+              ${ICONS.chevronLeft}
+              <span>填入${slot.label}${step}</span>
+            </button>
+            ${slot.options.map((opt, i) => `
+              <button class="tray-pill slot-opt" data-slot-opt="${i}">${opt}</button>
+            `).join('')}
+            <div class="tray-spacer"></div>
+            <span class="tray-hint">Tab 下一槽位 · Esc 退出</span>
+          `;
+
+          document.getElementById('slotBackBtn').addEventListener('click', () => {
+            state.activeSlotSession = null;
+            renderTray();
+            setStatus('已退出槽位快选，恢复灵感托盘');
+          });
+          els.ideasTray.querySelectorAll('[data-slot-opt]').forEach((b) => {
+            b.addEventListener('click', () => replaceSlotOption(idx, slot.options[Number(b.dataset.slotOpt)]));
+          });
+          return;
+        }
+
+        const byId = allItemsById();
+        const quickIds = state.mode === 'cold'
+          ? ['ada-ob-profile', 'ada-ob-brief', 'ada-idea-follow', 'ada-idea-research']
+          : ['ada-idea-research', 'ada-idea-follow', 'ada-idea-brief', 'ada-idea-today'];
+        const quickItems = state.collarMode === 'minimal' ? [] : quickIds.map((id) => byId.get(id)).filter(Boolean);
+
+        els.ideasTray.innerHTML = `
+          <button class="tray-pill primary ${state.popoverOpen ? 'open' : ''}" id="openPopoverBtn" title="打开灵感与场景 (⌘J)">
+            <span class="pill-icon accent">${ICONS.sparkles}</span>
+            <span>灵感</span>
+            ${state.mode === 'cold' ? '<span class="unread-dot"></span>' : ''}
+            <span class="pill-kbd">⌘J</span>
+            <span class="pill-icon">${ICONS.chevronDown}</span>
+          </button>
+          ${quickItems.map((it) => `
+            <button class="tray-pill" data-quick-id="${it.id}" title="${it.prompt}">
+              <span class="pill-icon">${ICONS[it.icon] || ICONS.sparkles}</span>
+              <span>${it.shortLabel}</span>
+            </button>
+          `).join('')}
+          <div class="tray-spacer"></div>
+          <button class="tray-toggle-btn" id="trayCompactToggle" title="${state.collarMode === 'minimal' ? '展开快捷场景胶囊' : '收起快捷场景胶囊'}">
+            ${state.collarMode === 'minimal' ? ICONS.expand : ICONS.collapse}
+          </button>
+        `;
+
+        document.getElementById('openPopoverBtn').addEventListener('click', () => togglePopover());
+        document.getElementById('trayCompactToggle').addEventListener('click', () => {
+          state.collarMode = state.collarMode === 'minimal' ? 'full' : 'minimal';
+          document.querySelectorAll('[data-collar]').forEach((b) => {
+            b.classList.toggle('active', b.dataset.collar === state.collarMode);
+          });
+          renderTray();
+          setStatus(state.collarMode === 'minimal' ? '托盘已收起为极简单胶囊' : '托盘已展开快捷场景胶囊');
+        });
+        els.ideasTray.querySelectorAll('[data-quick-id]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const it = byId.get(b.dataset.quickId);
+            if (it) applyIdea(it, false);
+          });
+        });
+      }
+
+      function replaceSlotOption(slotIdx, value) {
+        const text = els.draftInput.value;
+        const matches = getSlotMatches(text);
+        const target = matches[slotIdx] || matches[0];
+        if (!target) return;
+
+        const nextText = text.slice(0, target.start) + `「${value}」` + text.slice(target.end);
+        els.draftInput.value = nextText;
+        autoResize();
+        syncButtons();
+
+        const total = state.activeSlotSession?.item?.slots?.length || 1;
+        if (slotIdx + 1 < total) {
+          state.activeSlotSession = { ...state.activeSlotSession, slotIndex: slotIdx + 1 };
+          renderTray();
+          focusSlotCaret(nextText, slotIdx + 1);
+          setStatus(`已填入「${value}」，自动跳转下一槽位`);
+        } else {
+          state.activeSlotSession = null;
+          renderTray();
+          els.draftInput.focus();
+          els.draftInput.setSelectionRange(nextText.length, nextText.length);
+          setStatus('模板补全完成，按 Enter 即可发送！');
+        }
+      }
+
+      function applyIdea(item, directSend) {
+        if (item.navigateHref) {
+          closePopover();
+          showToast('已跳转至能力中心 · 连接器配置页');
+          setStatus('导航型场景 → 能力中心连接器');
+          return;
+        }
+        closePopover();
+        els.draftInput.value = item.prompt;
+        autoResize();
+        syncButtons();
+
+        if (directSend) {
+          state.activeSlotSession = null;
+          renderTray();
+          sendMessage();
+          return;
+        }
+
+        const initIdx = initialSlotIndex(item.prompt);
+        if (item.slots && item.slots.length > 0 && getSlotMatches(item.prompt).length > 0) {
+          state.activeSlotSession = { item, slotIndex: Math.min(initIdx, item.slots.length - 1) };
+          renderTray();
+          focusSlotCaret(item.prompt, state.activeSlotSession.slotIndex);
+          setStatus(`已填入「${item.shortLabel}」· 托盘已切为槽位快选（支持 Tab 切换）`);
+        } else {
+          state.activeSlotSession = null;
+          renderTray();
+          els.draftInput.focus();
+          els.draftInput.setSelectionRange(item.prompt.length, item.prompt.length);
+          setStatus(`已填入「${item.title}」`);
+        }
+      }
+
+      /* ===== Desktop Elevator Popover ===== */
+      function setActiveFloorUI(floorId, announce = false) {
+        if (state.activeFloorId === floorId && !announce) return;
+        state.activeFloorId = floorId;
+        els.elevatorRail.querySelectorAll('.rail-item').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.floor === floorId);
+        });
+        els.popScroll.querySelectorAll('.floor-section').forEach((sec) => {
+          sec.classList.toggle('active-floor', sec.dataset.floor === floorId);
+        });
+        if (announce) {
+          const found = getFloors().find((f) => f.id === floorId);
+          if (found) setStatus(`电梯联动：当前楼层「${found.label}」`);
+        }
+      }
+
+      function jumpToFloor(floorId) {
+        const target = els.popScroll.querySelector(`.floor-section[data-floor="${floorId}"]`);
+        if (!target) return;
+        state.jumpLockUntil = Date.now() + 450;
+        setActiveFloorUI(floorId, true);
+        els.popScroll.scrollTo({ top: Math.max(0, target.offsetTop - 12), behavior: 'smooth' });
+      }
+
+      function handleElevatorScroll() {
+        if (Date.now() < state.jumpLockUntil) return;
+        const sc = els.popScroll;
+        const sections = Array.from(sc.querySelectorAll('.floor-section'));
+        if (!sections.length) return;
+        if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 24) {
+          const lastId = sections[sections.length - 1].dataset.floor;
+          if (lastId !== state.activeFloorId) setActiveFloorUI(lastId, true);
+          return;
+        }
+        const probeY = sc.scrollTop + 32;
+        let current = sections[0].dataset.floor;
+        for (const s of sections) {
+          if (s.offsetTop <= probeY) current = s.dataset.floor;
+          else break;
+        }
+        if (current !== state.activeFloorId) setActiveFloorUI(current, true);
+      }
+
+      function renderPopover() {
+        const floors = getFloors();
+        if (!floors.length) {
+          els.elevatorRail.innerHTML = `<div class="rail-footer">无匹配分类</div>`;
+          els.popScroll.innerHTML = `<div class="empty-search">没有找到匹配「${state.searchQuery}」的场景，直接按 Esc 回输入框告诉 Ada 即可。</div>`;
+          return;
+        }
+
+        if (!floors.some((f) => f.id === state.activeFloorId)) {
+          state.activeFloorId = floors[0].id;
+        }
+
+        els.elevatorRail.innerHTML = floors.map((f) => `
+          <button class="rail-item ${f.id === state.activeFloorId ? 'active' : ''}" data-floor="${f.id}">
+            <span class="rail-dot"></span>
+            <span>${f.label}</span>
+            <span class="rail-count">${f.items.length}</span>
+          </button>
+        `).join('') + `<div class="rail-footer">悬停卡片可一键直发<br/>点击卡片填入编辑</div>`;
+
+        els.elevatorRail.querySelectorAll('[data-floor]').forEach((b) => {
+          b.addEventListener('click', () => jumpToFloor(b.dataset.floor));
+        });
+
+        const total = floors.reduce((sum, f) => sum + f.items.length, 0);
+        els.popScroll.innerHTML = floors.map((f) => `
+          <section class="floor-section ${f.id === state.activeFloorId ? 'active-floor' : ''}" data-floor="${f.id}">
+            <div class="floor-head">
+              <div class="floor-title"><span class="floor-dot"></span>${f.label}</div>
+              <div class="floor-sub">${f.subtitle}</div>
+            </div>
+            <div class="card-grid">
+              ${f.items.map((it) => `
+                <div class="idea-card" data-card-id="${it.id}">
+                  <div class="card-top">
+                    <div class="card-icon ${it.tone}">${ICONS[it.icon] || ICONS.sparkles}</div>
+                    <div class="card-meta">
+                      <div class="card-title">${it.title}</div>
+                      <div class="card-desc">${it.desc}</div>
+                    </div>
+                    ${it.directSend
+                      ? `<button class="card-direct-btn" data-direct-id="${it.id}" title="直接发送">${ICONS.send}</button>`
+                      : (it.navigateHref ? `<span class="card-direct-btn" style="border:none;background:transparent">${ICONS.arrowUpRight}</span>` : '')}
+                  </div>
+                  ${it.navigateHref ? '' : `<div class="card-preview">${highlightPrompt(it.prompt)}</div>`}
+                </div>
+              `).join('')}
+            </div>
+          </section>
+        `).join('') + `<div class="pop-footer-spacer">已展示全部 ${total} 个场景 · 也可以直接输入告诉 Ada</div>`;
+
+        const byId = allItemsById();
+        els.popScroll.querySelectorAll('[data-direct-id]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const it = byId.get(btn.dataset.directId);
+            if (it) applyIdea(it, true);
+          });
+        });
+        els.popScroll.querySelectorAll('[data-card-id]').forEach((card) => {
+          card.addEventListener('click', () => {
+            const it = byId.get(card.dataset.cardId);
+            if (it) applyIdea(it, false);
+          });
+        });
+      }
+
+      function openPopover() {
+        state.popoverOpen = true;
+        state.searchQuery = '';
+        els.popSearchInput.value = '';
+        renderPopover();
+        els.popScroll.scrollTop = 0;
+        els.ideasPopover.classList.add('open');
+        renderTray();
+        setStatus('已打开 PC 电梯浮层 · 试试左侧跳转或右侧滚动');
+      }
+
+      function closePopover() {
+        if (!state.popoverOpen) return;
+        state.popoverOpen = false;
+        els.ideasPopover.classList.remove('open');
+        renderTray();
+      }
+
+      function togglePopover() {
+        if (state.popoverOpen) closePopover();
+        else openPopover();
+      }
+
+      function sendMessage() {
+        const text = els.draftInput.value.trim();
+        if (!text || state.isThinking) return;
+        state.messages.push({ role: 'user', text });
+        els.draftInput.value = '';
+        state.activeSlotSession = null;
+        state.isThinking = true;
+        autoResize();
+        syncButtons();
+        renderTray();
+        renderChat();
+        setStatus('已发送给 Ada，正在响应…');
+
+        setTimeout(() => {
+          let reply = '收到！已按你的要求安排推进，稍后有结果会第一时间同步给你。';
+          if (text.includes('记忆画像')) {
+            reply = '太好了！我们用 3 个轻问题快速对齐：\n1. 你平时最常处理的工作领域是什么？\n2. 这两周最想优先推进的一件核心事项是什么？\n3. 汇报时更偏好简洁要点，还是完整推理过程？';
+          } else if (text.includes('自动化') || text.includes('周报')) {
+            reply = '已为你创建定时简报 ✅ 将按设定周期准点唤醒，结果同步推送到桌面端与手机。需要现在先试跑一次吗？';
+          } else if (text.includes('持续跟进') || text.includes('盯着') || text.includes('巡检')) {
+            reply = '已加入「正在跟进」列表 📌 我会持续留意相关动态，只在有关键变化或临近节点时主动提醒你。';
+          } else if (text.includes('调研') || text.includes('拆解')) {
+            reply = '明白！我已启动后台调研与整理任务，完成后会自动沉淀成结构化笔记并通知你查看。';
+          }
+          state.isThinking = false;
+          state.messages.push({ role: 'assistant', text: reply });
+          syncButtons();
+          renderChat();
+          setStatus('闭环完成 · 按 ⌘J 可随时再次唤起灵感电梯浮层');
+        }, 720);
+      }
+
+      // Wire events
+      els.popScroll.addEventListener('scroll', handleElevatorScroll, { passive: true });
+      els.popCloseBtn.addEventListener('click', closePopover);
+      els.popSearchInput.addEventListener('input', () => {
+        state.searchQuery = els.popSearchInput.value;
+        renderPopover();
+        els.popScroll.scrollTop = 0;
+      });
+
+      els.draftInput.addEventListener('input', () => {
+        autoResize();
+        syncButtons();
+        if (state.activeSlotSession && getSlotMatches(els.draftInput.value).length === 0) {
+          state.activeSlotSession = null;
+          renderTray();
+        }
+      });
+
+      els.draftInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Tab' && state.activeSlotSession) {
+          const matches = getSlotMatches(els.draftInput.value);
+          if (matches.length > 1) {
+            e.preventDefault();
+            const nextIdx = (state.activeSlotSession.slotIndex + 1) % state.activeSlotSession.item.slots.length;
+            state.activeSlotSession = { ...state.activeSlotSession, slotIndex: nextIdx };
+            renderTray();
+            focusSlotCaret(els.draftInput.value, nextIdx);
+            setStatus(`Tab 切换至第 ${nextIdx + 1} 个槽位`);
+          }
+          return;
+        }
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          sendMessage();
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+          e.preventDefault();
+          togglePopover();
+        } else if (e.key === 'Escape') {
+          if (state.popoverOpen) {
+            closePopover();
+            els.draftInput.focus();
+          } else if (state.activeSlotSession) {
+            state.activeSlotSession = null;
+            renderTray();
+            setStatus('已按 Esc 退出槽位快选');
+          }
+        }
+      });
+
+      document.addEventListener('click', (e) => {
+        if (state.popoverOpen && !els.ideasPopover.contains(e.target) && !els.ideasTray.contains(e.target)) {
+          closePopover();
+        }
+      });
+
+      els.clearDraftBtn.addEventListener('click', () => {
+        els.draftInput.value = '';
+        state.activeSlotSession = null;
+        autoResize();
+        syncButtons();
+        renderTray();
+      });
+
+      els.sendBtn.addEventListener('click', sendMessage);
+
+      // Demo controls
+      document.querySelectorAll('[data-mode]').forEach((b) => {
+        b.addEventListener('click', () => {
+          document.querySelectorAll('[data-mode]').forEach((x) => x.classList.remove('active'));
+          b.classList.add('active');
+          state.mode = b.dataset.mode;
+          state.activeSlotSession = null;
+          state.messages = state.mode === 'cold' ? [] : [...INITIAL_MESSAGES];
+          els.draftInput.value = '';
+          autoResize();
+          syncButtons();
+          renderChat();
+          renderTray();
+          renderPopover();
+          els.popScroll.scrollTop = 0;
+          setStatus(state.mode === 'cold' ? '已切至 Day 0 空态 · 首层含「快速上手」与 PC 工作区引导' : '已切至日常对话态');
+        });
+      });
+
+      document.querySelectorAll('[data-collar]').forEach((b) => {
+        b.addEventListener('click', () => {
+          document.querySelectorAll('[data-collar]').forEach((x) => x.classList.remove('active'));
+          b.classList.add('active');
+          state.collarMode = b.dataset.collar;
+          renderTray();
+        });
+      });
+
+      document.querySelectorAll('[data-theme-btn]').forEach((b) => {
+        b.addEventListener('click', () => {
+          document.querySelectorAll('[data-theme-btn]').forEach((x) => x.classList.remove('active'));
+          b.classList.add('active');
+          els.app.dataset.theme = b.dataset.themeBtn;
+        });
+      });
+
+      // Init (start with Popover open so user sees the PC elevator layout immediately)
+      renderChat();
+      renderTray();
+      renderPopover();
+      els.ideasPopover.classList.add('open');
+      syncButtons();
+    })();
+  </script>
+</body>
+</html>

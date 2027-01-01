@@ -4,6 +4,11 @@ import { gatewaySession } from '../service/gatewaySession';
 
 const ASSISTANT_ACTIVITY_REFRESH_MS: number = 10000;
 
+function assistantWorkSnapshotSignature(items: XopcAssistantWorkItem[]): string {
+  return items.map((item: XopcAssistantWorkItem): string =>
+    `${item.id}|${item.title}|${assistantWorkStatus(item)}|${item.updatedAt}|${item.prompt?.id ?? ''}`).join('\n');
+}
+
 @ObservedV2
 export class XopcAssistantChatActivityViewModel {
   @Trace private current: XopcAssistantWorkItem[] = [];
@@ -14,6 +19,7 @@ export class XopcAssistantChatActivityViewModel {
   private generation: number = 0;
   private timer: number = -1;
   private loading: boolean = false;
+  private currentSignature: string = '';
 
   @Computed get attention(): XopcAssistantWorkItem[] { return this.current.filter(assistantWorkNeedsAttention); }
 
@@ -26,8 +32,9 @@ export class XopcAssistantChatActivityViewModel {
     this.stop();
     const revision = gatewaySession.connectionRevision();
     if (conversationId !== this.conversationId || revision !== this.connectionRevision) {
-      this.current = [];
-      this.inboxPendingCount = 0;
+      if (this.current.length > 0) this.current = [];
+      this.currentSignature = '';
+      if (this.inboxPendingCount !== 0) this.inboxPendingCount = 0;
     }
     this.conversationId = conversationId;
     this.connectionRevision = revision;
@@ -48,8 +55,9 @@ export class XopcAssistantChatActivityViewModel {
     const generation = this.generation;
     const revision = gatewaySession.connectionRevision();
     if (revision !== this.connectionRevision) {
-      this.current = [];
-      this.inboxPendingCount = 0;
+      if (this.current.length > 0) this.current = [];
+      this.currentSignature = '';
+      if (this.inboxPendingCount !== 0) this.inboxPendingCount = 0;
       this.connectionRevision = revision;
     }
     this.loading = true;
@@ -58,8 +66,15 @@ export class XopcAssistantChatActivityViewModel {
       const page = await this.repository.work(0, 1);
       gatewaySession.assertConnection(revision);
       if (generation === this.generation) {
-        this.current = page.current;
-        this.inboxPendingCount = page.inboxPendingCount ?? 0;
+        const nextSignature = assistantWorkSnapshotSignature(page.current);
+        if (nextSignature !== this.currentSignature) {
+          this.currentSignature = nextSignature;
+          this.current = page.current;
+        }
+        const nextInbox = page.inboxPendingCount ?? 0;
+        if (this.inboxPendingCount !== nextInbox) {
+          this.inboxPendingCount = nextInbox;
+        }
       }
     } catch (_) {
       // Retry on the next refresh and keep the last snapshot from this connection.

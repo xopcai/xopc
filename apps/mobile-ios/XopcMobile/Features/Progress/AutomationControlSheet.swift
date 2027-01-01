@@ -241,7 +241,7 @@ private extension AutomationControlSheet {
 
     private var nextRunLabel: String {
         guard automation.enabled else {
-            return AppLocalization.string("已暂停", locale: locale)
+            return AppLocalization.string(automation.isCompletedOneTimeTask ? "已完成" : "已暂停", locale: locale)
         }
         if let next = automation.state?.nextRunAtMs, next > 0 {
             return formatRunTimestamp(next)

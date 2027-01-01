@@ -4,7 +4,6 @@ import * as Popover from '@radix-ui/react-popover';
 import {
   Archive,
   ArchiveRestore,
-  ArrowLeft,
   ArrowRight,
   AudioLines,
   Bookmark,
@@ -43,6 +42,7 @@ import {
 } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
+import useSWRInfinite from 'swr/infinite';
 import { useDebounce } from 'use-debounce';
 
 import { APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
@@ -51,6 +51,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { htmlLangAttribute } from '@/lib/locale-default';
+import { useInfiniteScroll } from '@/lib/use-infinite-scroll';
 import { LibrarySectionSwitcher } from '@/features/space/library-section-switcher';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -163,11 +164,20 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const query = notesHomeQuery(params, debouncedSearch);
-  const page = (query.offset ?? 0) / NOTES_HOME_PAGE_SIZE;
+  const baseQuery = useMemo(() => {
+    const { offset: _ignoredOffset, ...rest } = query;
+    return rest;
+  }, [query]);
 
-  const { data, error, isLoading, mutate } = useSWR(
-    token ? ['notes-home', token, query] : null,
-    () => listNotes(query),
+  const { data, error, isLoading, isValidating, mutate, size, setSize } = useSWRInfinite(
+    (index, previous: Awaited<ReturnType<typeof listNotes>> | null) => {
+      if (!token) return null;
+      const nextOffset = index * NOTES_HOME_PAGE_SIZE;
+      if (previous && (!previous.items.length || nextOffset >= previous.total)) return null;
+      return ['notes-home', token, baseQuery, nextOffset] as const;
+    },
+    ([, , q, nextOffset]) => listNotes({ ...q, offset: nextOffset }),
+    { revalidateFirstPage: false },
   );
   const {
     data: projectData,
@@ -206,9 +216,23 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
   );
   const selectedProject = projects.find((p) => p.id === projectId);
   const currentProjectLabel = selectedProject?.name ?? h.projectNotes;
-  const notes = useMemo(() => data?.items ?? [], [data?.items]);
-  const total = data?.total ?? 0;
+  const notes = useMemo(() => {
+    const items = data?.flatMap((pageData) => pageData.items) ?? [];
+    return [...new Map(items.map((item) => [item.id, item])).values()];
+  }, [data]);
+  const total = data?.[0]?.total ?? 0;
+  const hasMore = Boolean(
+    data?.length
+    && data.at(-1)?.items.length
+    && data.length * NOTES_HOME_PAGE_SIZE < total,
+  );
+  const loadingMore = Boolean(isValidating && data && size > data.length);
   const loading = isLoading || search !== debouncedSearch;
+  const { sentinelRef: loadMoreSentinelRef, supported: infiniteScrollSupported } = useInfiniteScroll({
+    enabled: !loading && !error && hasMore && !isValidating && !loadingMore,
+    onLoadMore: () => { void setSize(size + 1); },
+    resetKey: `${size}:${data?.length ?? 0}`,
+  });
 
   const timeLabels: NoteTimeLabels = useMemo(
     () => ({
@@ -1248,7 +1272,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
             </div>
           ) : null}
 
-          {error ? (
+          {error && notes.length === 0 ? (
             <div className="py-10 text-center" role="alert">
               <p className="text-xs text-danger">{h.loadFailed}</p>
               <button
@@ -1662,6 +1686,37 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                   </ul>
                 </section>
               ))}
+              {!loading && hasMore ? (
+                <>
+                  <div ref={loadMoreSentinelRef} className="h-1" aria-hidden />
+                  {loadingMore ? (
+                    <div className="space-y-2 px-1 py-2" aria-busy="true" aria-label={zh ? '正在加载更多笔记' : 'Loading more notes'}>
+                      {[0, 1].map((key) => <Skeleton key={key} className="h-16 w-full rounded-xl" />)}
+                    </div>
+                  ) : error ? (
+                    <div className="flex flex-col items-center gap-1.5 py-2 text-center" role="alert">
+                      <p className="text-xs text-fg-muted">{zh ? '加载更多笔记失败' : 'Failed to load more notes'}</p>
+                      <button
+                        type="button"
+                        className={cn(quietButton, 'px-3')}
+                        onClick={() => void mutate().catch(() => undefined)}
+                      >
+                        {h.retry}
+                      </button>
+                    </div>
+                  ) : !infiniteScrollSupported ? (
+                    <div className="flex justify-center py-2">
+                      <button
+                        type="button"
+                        className={cn(quietButton, 'px-3')}
+                        onClick={() => void setSize(size + 1)}
+                      >
+                        {zh ? '加载更多' : 'Load more'}
+                      </button>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
             </div>
           )}
         </div>
@@ -1691,50 +1746,6 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
           </div>
         ) : null}
 
-        {/* Stream Footer: Pagination (only when multi-page) */}
-        {!loading && !error && (total > NOTES_HOME_PAGE_SIZE || page > 0) ? (
-          <div
-            className="flex shrink-0 items-center justify-between gap-2 border-t border-edge-subtle px-3 py-2 text-xs text-fg-muted"
-            aria-live="polite"
-          >
-            <span>{n.noteCount.replace('{{count}}', String(total))}</span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                aria-label={h.previousPage}
-                disabled={page === 0}
-                className={cn(quietButton, 'min-h-7 px-1.5')}
-                onClick={() =>
-                  setParams((current) => {
-                    const next = new URLSearchParams(current);
-                    next.set('page', String(page - 1));
-                    return next;
-                  })
-                }
-              >
-                <ArrowLeft className="size-3.5" aria-hidden />
-              </button>
-              <span className="tabular-nums">
-                {page + 1} / {Math.max(1, Math.ceil(total / NOTES_HOME_PAGE_SIZE))}
-              </span>
-              <button
-                type="button"
-                aria-label={h.nextPage}
-                disabled={(page + 1) * NOTES_HOME_PAGE_SIZE >= total}
-                className={cn(quietButton, 'min-h-7 px-1.5')}
-                onClick={() =>
-                  setParams((current) => {
-                    const next = new URLSearchParams(current);
-                    next.set('page', String(page + 1));
-                    return next;
-                  })
-                }
-              >
-                <ArrowRight className="size-3.5" aria-hidden />
-              </button>
-            </div>
-          </div>
-        ) : null}
         </div>
       </div>
 

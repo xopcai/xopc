@@ -148,10 +148,16 @@ struct CapabilitiesView: View {
     let onShareDeviceFile: (MessageAttachment) async throws -> Void
     let onPairDevice: () -> Void
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let category: CapabilityCategory
     @State private var query = ""
     @State private var searchOpen = false
-    @State private var scrollPosition: String?
+    @State private var activeConnectionSection: String?
+    @State private var connectionElevatorTarget: String?
+    @State private var connectionElevatorUnlockTask: Task<Void, Never>?
+    @State private var activeMarketSection: String?
+    @State private var marketElevatorTarget: String?
+    @State private var marketElevatorUnlockTask: Task<Void, Never>?
     @State private var page: CapabilityCatalogPage?
     @State private var failed = false
     @State private var request: Task<Void, Never>?
@@ -269,7 +275,13 @@ struct CapabilitiesView: View {
         .onAppear { load() }
         .onChange(of: locale.identifier) { reloadCatalog() }
         .onChange(of: configuration) { reloadCatalog() }
-        .onDisappear { cancelRequest() }
+        .onDisappear {
+            cancelRequest()
+            connectionElevatorUnlockTask?.cancel()
+            connectionElevatorUnlockTask = nil
+            marketElevatorUnlockTask?.cancel()
+            marketElevatorUnlockTask = nil
+        }
         .sheet(item: $detail, onDismiss: {
             guard let prompt = pendingChatPrompt else { return }
             pendingChatPrompt = nil
@@ -326,51 +338,127 @@ struct CapabilitiesView: View {
         category == .connections || category == .agents
     }
 
-    private var catalogPage: some View {
-        VStack(spacing: 0) {
-            if hasBottomCreateDock,
-               !searchOpen,
-               !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            {
-                HStack {
-                    ActiveSearchChip(
-                        query: query,
-                        chipID: "capability-active-search-chip",
-                        clearID: "capability-active-search-clear",
-                        onEdit: { searchOpen = true },
-                        onClear: { query = "" }
-                    )
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-                .padding(.bottom, 8)
-            }
-            ScrollViewReader { scroll in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        Color.clear.frame(height: 0).id("capability-top").accessibilityHidden(true)
-                        catalogContent
-                    }
-                    .scrollTargetLayout()
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 16)
-                }
-                .background {
-                    // Cancel pressed rows when a sideways drag ends inside the button.
-                    HorizontalSwipeCapture(reserveBackEdge: true, respectsHorizontalScroll: true) { _, _ in }
-                }
-                .accessibilityIdentifier("capability-catalog-\(category.id)")
-                .scrollPosition(id: $scrollPosition)
-                .onChange(of: query) { _, _ in
-                    scrollPosition = "capability-top"
-                    scroll.scrollTo("capability-top", anchor: .top)
-                }
-                .scrollDismissesKeyboard(.interactively)
+    private var connectionSections: [CapabilityCategorySection] {
+        guard category == .connections else { return [] }
+        return CapabilityElevatorLogic.connectionSections(
+            items: matches,
+            includeInstalledSection: true,
+            installedTitle: AppLocalization.string("connect_apps_mine", locale: locale),
+            fallbackCategoryTitle: localized("其他", "Other")
+        )
+    }
+
+    private var connectionElevatorTabs: [ElevatorTab] {
+        connectionSections.map { section in
+            ElevatorTab(
+                id: section.id,
+                title: section.title,
+                accessibilityID: "capability-connection-tab-\(section.id)"
+            )
+        }
+    }
+
+    private func jumpConnectionSection(_ id: String, using scroll: ScrollViewProxy) {
+        activeConnectionSection = id
+        connectionElevatorTarget = id
+        connectionElevatorUnlockTask?.cancel()
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+            scroll.scrollTo("elevator-section-\(id)", anchor: .top)
+        }
+        connectionElevatorUnlockTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(420)) } catch { return }
+            if connectionElevatorTarget == id {
+                connectionElevatorTarget = nil
             }
         }
     }
 
-    @ViewBuilder private var catalogContent: some View {
+    private func clearConnectionElevatorLock() {
+        guard connectionElevatorTarget != nil else { return }
+        connectionElevatorUnlockTask?.cancel()
+        connectionElevatorUnlockTask = nil
+        connectionElevatorTarget = nil
+    }
+
+    private var catalogPage: some View {
+        let sections = connectionSections
+        let sectionIDs = sections.map(\.id)
+        let effectiveActive = activeConnectionSection.flatMap { sectionIDs.contains($0) ? $0 : nil } ?? sectionIDs.first
+        return ScrollViewReader { scroll in
+            VStack(spacing: 0) {
+                if category == .connections, !sections.isEmpty {
+                    ElevatorCategoryBar(
+                        tabs: connectionElevatorTabs,
+                        activeID: effectiveActive,
+                        horizontalPadding: 18,
+                        verticalPadding: 6
+                    ) { id in
+                        jumpConnectionSection(id, using: scroll)
+                    }
+                    .accessibilityIdentifier("capability-connections-elevator-bar")
+                }
+                if hasBottomCreateDock,
+                   !searchOpen,
+                   !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                {
+                    HStack {
+                        ActiveSearchChip(
+                            query: query,
+                            chipID: "capability-active-search-chip",
+                            clearID: "capability-active-search-clear",
+                            onEdit: { searchOpen = true },
+                            onClear: { query = "" }
+                        )
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                    .padding(.bottom, 8)
+                }
+                GeometryReader { viewport in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            Color.clear.frame(height: 0).id("capability-top").accessibilityHidden(true)
+                            catalogContent(connectionSections: sections)
+                        }
+                        .elevatorContentBounds(space: "connections-elevator")
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 16)
+                    }
+                    .coordinateSpace(name: "connections-elevator")
+                    .onElevatorUserScrollStart { clearConnectionElevatorLock() }
+                    .onPreferenceChange(ElevatorSectionFramesKey.self) { frames in
+                        guard category == .connections, !sectionIDs.isEmpty, connectionElevatorTarget == nil else { return }
+                        if let resolved = CapabilityElevatorLogic.resolveActiveSection(
+                            orderedIDs: sectionIDs,
+                            frames: frames,
+                            viewportHeight: viewport.size.height
+                        ), resolved != activeConnectionSection {
+                            activeConnectionSection = resolved
+                        }
+                    }
+                    .background {
+                        // Cancel pressed rows when a sideways drag ends inside the button.
+                        HorizontalSwipeCapture(reserveBackEdge: true, respectsHorizontalScroll: true) { _, _ in }
+                    }
+                    .accessibilityIdentifier("capability-catalog-\(category.id)")
+                    .onChange(of: query) { _, _ in
+                        clearConnectionElevatorLock()
+                        activeConnectionSection = sectionIDs.first
+                        scroll.scrollTo("capability-top", anchor: .top)
+                    }
+                    .onChange(of: sectionIDs) { _, ids in
+                        if let current = activeConnectionSection, ids.contains(current) {
+                            return
+                        }
+                        activeConnectionSection = ids.first
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func catalogContent(connectionSections: [CapabilityCategorySection]) -> some View {
         let loading = request != nil || (page == nil && !failed)
         let groups = Dictionary(grouping: matches, by: \.group)
         if loading, page == nil {
@@ -399,6 +487,33 @@ struct CapabilitiesView: View {
             }
             .accessibilityIdentifier("capability-empty")
         }
+        if category == .connections, !connectionSections.isEmpty {
+            connectionCategorySectionsView(connectionSections)
+        } else {
+            defaultGroupedCatalogView(groups)
+        }
+    }
+
+    private func connectionCategorySectionsView(_ sections: [CapabilityCategorySection]) -> some View {
+        ForEach(sections) { section in
+            VStack(alignment: .leading, spacing: 10) {
+                Text(verbatim: section.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, 14)
+                    .padding(.bottom, 2)
+                    .padding(.leading, 4)
+                ForEach(section.items) { item in
+                    catalogRow(item).id("capability-item-\(item.id)")
+                }
+            }
+            .id("elevator-section-\(section.id)")
+            .elevatorSectionBounds(id: section.id, space: "connections-elevator")
+        }
+    }
+
+    private func defaultGroupedCatalogView(_ groups: [String: [CapabilityCatalogItem]]) -> some View {
         ForEach(["attention", "assistant", "expert", "connected", "installed", "configured", "disabled", "available"], id: \.self) { group in
             if let rows = groups[group] {
                 Text(groupTitle(group))
@@ -432,7 +547,7 @@ struct CapabilitiesView: View {
         }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return needle.isEmpty ? rows : rows.filter { item in
-            [item.name, item.id, item.description ?? ""].contains { $0.localizedCaseInsensitiveContains(needle) }
+            [item.name, item.id, item.description ?? "", item.storeCategoryLabel ?? ""].contains { $0.localizedCaseInsensitiveContains(needle) }
         }
     }
 
@@ -730,45 +845,126 @@ private extension CapabilitiesView {
         [String(market), query, marketCategory, String(marketRevision), locale.identifier]
     }
 
+    var marketSections: [CapabilityCategorySection] {
+        guard market, !marketLoading, !marketFailed, let result = marketResult else { return [] }
+        return CapabilityElevatorLogic.skillStoreSections(
+            items: result.items,
+            categories: result.categories,
+            fallbackCategoryTitle: localized("其他", "Other")
+        )
+    }
+
+    var marketElevatorTabs: [ElevatorTab] {
+        marketSections.map { section in
+            ElevatorTab(
+                id: section.id,
+                title: section.title,
+                accessibilityID: "skill-market-tab-\(section.id)"
+            )
+        }
+    }
+
+    func jumpMarketSection(_ id: String, using scroll: ScrollViewProxy) {
+        activeMarketSection = id
+        marketElevatorTarget = id
+        marketElevatorUnlockTask?.cancel()
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+            scroll.scrollTo("skill-section-\(id)", anchor: .top)
+        }
+        marketElevatorUnlockTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(420)) } catch { return }
+            if marketElevatorTarget == id {
+                marketElevatorTarget = nil
+            }
+        }
+    }
+
+    func clearMarketElevatorLock() {
+        guard marketElevatorTarget != nil else { return }
+        marketElevatorUnlockTask?.cancel()
+        marketElevatorUnlockTask = nil
+        marketElevatorTarget = nil
+    }
+
     var skillLibrary: some View {
-        VStack(spacing: 8) {
-            if !searchOpen, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                HStack {
-                    ActiveSearchChip(
-                        query: query,
-                        chipID: "capability-active-search-chip",
-                        clearID: "capability-active-search-clear",
-                        onEdit: { searchOpen = true },
-                        onClear: { query = "" }
-                    )
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-            }
-            if market, let result = marketResult {
-                ScrollView(.horizontal, showsIndicators: false) {
+        let sections = marketSections
+        let sectionIDs = sections.map(\.id)
+        let effectiveActive = activeMarketSection.flatMap { sectionIDs.contains($0) ? $0 : nil } ?? sectionIDs.first
+        return ScrollViewReader { scroll in
+            VStack(spacing: 0) {
+                if !searchOpen, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     HStack {
-                        skillChip("", AppLocalization.string("connect_apps_tab_all", locale: locale))
-                        ForEach(result.categories) { skillChip($0.id, $0.label) }
-                    }.padding(.horizontal, 18)
-                }
-            }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    if saveFailed {
-                        MobileInlineBanner(message: AppLocalization.string("skill_save_failed", locale: locale), tone: .danger)
+                        ActiveSearchChip(
+                            query: query,
+                            chipID: "capability-active-search-chip",
+                            clearID: "capability-active-search-clear",
+                            onEdit: { searchOpen = true },
+                            onClear: { query = "" }
+                        )
+                        Spacer(minLength: 0)
                     }
-                    skillContent
+                    .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                    .padding(.bottom, 6)
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 4)
-                .padding(.bottom, 16)
+                if market, !sections.isEmpty {
+                    ElevatorCategoryBar(
+                        tabs: marketElevatorTabs,
+                        activeID: effectiveActive,
+                        horizontalPadding: 18,
+                        verticalPadding: 6
+                    ) { id in
+                        jumpMarketSection(id, using: scroll)
+                    }
+                    .accessibilityIdentifier("skill-market-elevator-bar")
+                } else if market, !marketLoading, !marketFailed, let result = marketResult {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            skillChip("", AppLocalization.string("connect_apps_tab_all", locale: locale))
+                            ForEach(result.categories) { skillChip($0.id, $0.label) }
+                        }.padding(.horizontal, 18).padding(.vertical, 6)
+                    }
+                }
+                GeometryReader { viewport in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            Color.clear.frame(height: 0).id("skill-market-top").accessibilityHidden(true)
+                            if saveFailed {
+                                MobileInlineBanner(message: AppLocalization.string("skill_save_failed", locale: locale), tone: .danger)
+                            }
+                            skillContent(marketSections: sections)
+                        }
+                        .elevatorContentBounds(space: "skill-market-elevator")
+                        .padding(.horizontal, 18)
+                        .padding(.top, 4)
+                        .padding(.bottom, 16)
+                    }
+                    .coordinateSpace(name: "skill-market-elevator")
+                    .onElevatorUserScrollStart { clearMarketElevatorLock() }
+                    .onPreferenceChange(ElevatorSectionFramesKey.self) { frames in
+                        guard market, !sectionIDs.isEmpty, marketElevatorTarget == nil else { return }
+                        if let resolved = CapabilityElevatorLogic.resolveActiveSection(
+                            orderedIDs: sectionIDs,
+                            frames: frames,
+                            viewportHeight: viewport.size.height
+                        ), resolved != activeMarketSection {
+                            activeMarketSection = resolved
+                        }
+                    }
+                    .id(marketKey)
+                    .accessibilityIdentifier("capability-catalog-skills")
+                    .scrollDismissesKeyboard(.interactively)
+                }
             }
-            .id(marketKey)
-            .accessibilityIdentifier("capability-catalog-skills")
-            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: sectionIDs) { _, ids in
+                if let current = activeMarketSection, ids.contains(current) {
+                    return
+                }
+                activeMarketSection = ids.first
+            }
         }
         .task(id: marketKey) {
+            clearMarketElevatorLock()
+            activeMarketSection = nil
             marketLoadMoreTask?.cancel()
             marketLoadMoreTask = nil
             marketLoadingMore = false
@@ -807,6 +1003,7 @@ private extension CapabilitiesView {
             }
         }
         .onDisappear {
+            clearMarketElevatorLock()
             marketLoadMoreTask?.cancel()
             marketLoadMoreTask = nil
             marketLoadingMore = false
@@ -858,63 +1055,100 @@ private extension CapabilitiesView {
         .accessibilityAddTraits(marketCategory == id ? .isSelected : [])
     }
 
-    @ViewBuilder var skillContent: some View {
+    @ViewBuilder func skillContent(marketSections: [CapabilityCategorySection]) -> some View {
         let rows = market ? marketResult?.items ?? [] : matches
         let error = market ? marketFailed : failed
         if market ? (marketLoading || (marketResult == nil && !marketFailed)) : (page == nil && !failed) {
             ProgressListSkeleton()
         } else {
-            if error || (market && marketResult?.incomplete == true) {
-                MobileInlineBanner(message: AppLocalization.string(error ? "capability_load_failed" : "capability_partial", locale: locale),
-                                   tone: .warning, actionLabel: AppLocalization.string("capability_retry", locale: locale))
-                {
-                    if market {
-                        marketRevision += 1
-                    } else {
-                        load(refresh: true)
-                    }
-                }
-            }
+            skillStatusBanner(error: error)
             if market, error {
                 Button("skill_search_store", action: openSkillMarket)
             } else {
-                if !market, !rows.isEmpty {
-                    HStack {
-                        Text("skill_enabled")
-                        Text("\(rows.filter { $0.group != "disabled" }.count) / \(rows.count)")
-                    }.font(.subheadline.weight(.medium)).foregroundStyle(mobileTheme.secondary)
-                }
-                if rows.isEmpty, !error {
-                    Text(LocalizedStringKey(query.isEmpty ? "capability_empty" : "capability_no_matches"))
-                        .foregroundStyle(mobileTheme.secondary).padding(.vertical, 16)
-                }
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
-                    skillRow(item)
-                        .onAppear {
-                            if market, marketHasMore, !marketLoadMoreFailed, index >= rows.count - 2 {
-                                loadMoreMarket()
-                            }
-                        }
-                }
+                skillRowsContent(rows: rows, marketSections: marketSections, error: error)
                 if !market, !query.isEmpty || rows.isEmpty {
                     Button("skill_search_store") { selectSkills(true, keepQuery: true) }
                 }
-                if market, marketHasMore {
-                    if marketLoadingMore {
-                        ProgressView()
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .accessibilityIdentifier("skill-market-loading-more")
-                    } else if marketLoadMoreFailed {
-                        Button("capability_retry") { loadMoreMarket() }
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .accessibilityIdentifier("skill-market-retry-more")
-                    } else {
-                        Color.clear
-                            .frame(height: 1)
-                            .id("skill-market-more-\(marketPage)")
-                            .onAppear { loadMoreMarket() }
+                skillMarketFooter
+            }
+        }
+    }
+
+    @ViewBuilder private func skillStatusBanner(error: Bool) -> some View {
+        if error || (market && marketResult?.incomplete == true) {
+            MobileInlineBanner(
+                message: AppLocalization.string(error ? "capability_load_failed" : "capability_partial", locale: locale),
+                tone: .warning,
+                actionLabel: AppLocalization.string("capability_retry", locale: locale)
+            ) {
+                if market {
+                    marketRevision += 1
+                } else {
+                    load(refresh: true)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func skillRowsContent(
+        rows: [CapabilityCatalogItem],
+        marketSections: [CapabilityCategorySection],
+        error: Bool
+    ) -> some View {
+        if !market, !rows.isEmpty {
+            HStack {
+                Text("skill_enabled")
+                Text("\(rows.filter { $0.group != "disabled" }.count) / \(rows.count)")
+            }.font(.subheadline.weight(.medium)).foregroundStyle(mobileTheme.secondary)
+        }
+        if rows.isEmpty, !error {
+            Text(LocalizedStringKey(query.isEmpty ? "capability_empty" : "capability_no_matches"))
+                .foregroundStyle(mobileTheme.secondary).padding(.vertical, 16)
+        }
+        if market, !marketSections.isEmpty {
+            ForEach(marketSections) { section in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: section.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 10)
+                        .padding(.bottom, 2)
+                        .padding(.leading, 4)
+                    ForEach(section.items) { item in
+                        skillRow(item)
                     }
                 }
+                .id("skill-section-\(section.id)")
+                .elevatorSectionBounds(id: section.id, space: "skill-market-elevator")
+            }
+        } else {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
+                skillRow(item)
+                    .onAppear {
+                        if market, marketHasMore, !marketLoadMoreFailed, index >= rows.count - 2 {
+                            loadMoreMarket()
+                        }
+                    }
+            }
+        }
+    }
+
+    @ViewBuilder private var skillMarketFooter: some View {
+        if market, marketHasMore {
+            if marketLoadingMore {
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityIdentifier("skill-market-loading-more")
+            } else if marketLoadMoreFailed {
+                Button("capability_retry") { loadMoreMarket() }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityIdentifier("skill-market-retry-more")
+            } else {
+                Color.clear
+                    .frame(height: 1)
+                    .id("skill-market-more-\(marketPage)")
+                    .onAppear { loadMoreMarket() }
             }
         }
     }

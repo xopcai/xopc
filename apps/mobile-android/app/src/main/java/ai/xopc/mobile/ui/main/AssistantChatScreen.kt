@@ -488,6 +488,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   var previewRequest by remember(connection.selectedConversationId) { mutableStateOf<MessagePreviewRequest?>(null) }
   var externalUrl by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
   val openLink: (String) -> Unit = { link ->
+    messageActionsId = null
     val target = messageLinkTarget(link)
     if (target != null && target.kind in setOf("file", "workspace_file")) {
       val conversationId = selectedMessageConversationId ?: "".takeIf { target.kind == "file" }
@@ -503,7 +504,13 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   val showConnectionWait = connection.connectionWait.gatewayId == connection.profile?.gatewayId &&
     connection.connectionWait.conversationId == connection.selectedConversationId &&
     connection.connectionWait.snapshot?.wait?.phase?.let { it != "ready" } == true
+
   val messageListState = readingPosition.listState
+  LaunchedEffect(messageListState.isScrollInProgress) {
+    if (messageListState.isScrollInProgress && messageActionsId != null) {
+      messageActionsId = null
+    }
+  }
   var positionedAtLatest by readingPosition.positionedAtLatest
   var followBottom by readingPosition.followBottom
   var waitingForUserScrollEnd by remember(readingPosition) { mutableStateOf(false) }
@@ -514,6 +521,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   var olderAnchor by remember(readingPosition) { mutableStateOf<Pair<String, Int>?>(null) }
   val messageDraggedState = messageListState.interactionSource.collectIsDraggedAsState()
   val density = LocalDensity.current
+  val imeVisible = WindowInsets.ime.getBottom(density) > 0
   val bottomGap = if (showConnectionWait) 104.dp else 12.dp
   val latestLabelGapPx = with(density) { 24.dp.roundToPx() }
   val latestMarkerPx = with(density) { 1.dp.roundToPx() }
@@ -592,6 +600,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     }
     lastTranscript = transcript
   }
+  var forceFollowAfterSend by remember(readingPosition) { mutableStateOf(false) }
   var observedSendSequence by remember(readingPosition) { mutableStateOf(connection.chatSendSequence) }
   fun contentBottomPx(layout: androidx.compose.foundation.lazy.LazyListLayoutInfo): Int =
     (layout.viewportEndOffset - layout.afterContentPadding).coerceAtLeast(0)
@@ -715,18 +724,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       job.start()
     }
   }
-  LaunchedEffect(readingPosition, connection.chatSendSequence) {
-    if (connection.chatSendSequence != observedSendSequence &&
-      connection.chatSendMessageId != null) {
-      jumpJob?.cancel()
-      jumpJob = null
-      waitingForUserScrollEnd = false
-      olderAnchor = null
-      followBottom = true
-      userScrolledTowardLatest = false
-    }
-    observedSendSequence = connection.chatSendSequence
-  }
   val timelineKeys = remember(timelineItems) { timelineItems.mapTo(hashSetOf()) { it.key } }
   val latestTimelineKeys by rememberUpdatedState(timelineKeys)
   val latestLeadingRows by rememberUpdatedState(leadingRows)
@@ -766,6 +763,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             return Offset.Zero
           }
           jumpJob?.cancel()
+          forceFollowAfterSend = false
           if (!latestConnection.historyLoadingOlder) olderAnchor = null
           followBottom = false
           positionedAtLatest = true
@@ -900,6 +898,27 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     followBottom = true
     userScrolledTowardLatest = false
   }
+  LaunchedEffect(readingPosition, connection.chatSendSequence) {
+    if (connection.chatSendSequence != observedSendSequence &&
+      connection.chatSendMessageId != null) {
+      jumpJob?.cancel()
+      jumpJob = null
+      waitingForUserScrollEnd = false
+      olderAnchor = null
+      if (!positionedAtLatest && latestConnection.messages.isEmpty()) {
+        positionedAtLatest = true
+      }
+      followBottom = true
+      userScrolledTowardLatest = false
+      if (messageListState.layoutInfo.totalItemsCount > latestRowIndexState) {
+        forceFollowAfterSend = false
+        scrollMessagesToBottom(force = true)
+      } else {
+        forceFollowAfterSend = true
+      }
+    }
+    observedSendSequence = connection.chatSendSequence
+  }
   val activeSuggestionIdState by rememberUpdatedState(activeNextTurnSuggestion?.id)
   LaunchedEffect(readingPosition, generatedMedia) {
     snapshotFlow {
@@ -914,7 +933,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         generatedMedia.items.isNotEmpty(), activeSuggestionIdState,
         latestRowIndexState,
         layout.totalItemsCount, layout.viewportSize.height, layout.beforeContentPadding, layout.afterContentPadding,
-        tailOverflow, timelineTailHeight, followBottom, waitingForUserScrollEnd,
+        tailOverflow, timelineTailHeight, followBottom, forceFollowAfterSend, waitingForUserScrollEnd,
         messageListState.isScrollInProgress, messageDraggedState.value)
     }.conflate().collect {
       // Layout info can change during a LazyColumn measure. Only the initial scroll forces a remeasure.
@@ -922,7 +941,11 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       val latest = latestConnection
       val layout = messageListState.layoutInfo
       if (!latest.historyLoading && !latest.historyLoadingOlder && layout.totalItemsCount > 0) {
-        scrollMessagesToBottom()
+        val forced = forceFollowAfterSend && layout.totalItemsCount > latestRowIndexState
+        scrollMessagesToBottom(force = forced)
+        if (forced) {
+          forceFollowAfterSend = false
+        }
       }
     }
   }
@@ -1204,6 +1227,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               modelLabel = activeModelSubtitle,
               projectTitle = activeProjectTitle,
               isZh = modelLanguage == "zh",
+              composerActive = composerFocused || composerHasText,
               onSelectAgent = { onAgentPickerOpenChange(true) },
               onSelectModel = { modelQuery = ""; modelPickerOpen = true; onReloadModels() },
               onSelectProject = {
@@ -1239,8 +1263,15 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           val replyAgentId = connection.selectedAgentId.ifBlank { selected?.agentId.orEmpty().ifBlank { connection.defaultAgentId } }
           val activeReplyAssistantName = connection.me.agent?.takeIf { isAssistantChat }?.displayName
             ?: connection.agents.firstOrNull { it.id == replyAgentId }?.let { agentDisplayName(it) }
-          val suppressPlacementAnim = olderAnchor != null || connection.historyLoadingOlder ||
-            (connection.activeRunId != null && (connection.liveText.isNotEmpty() || showStagedProgress || showAssistantWaiting))
+          val suppressPlacementAnim = shouldSuppressTimelinePlacementAnimation(
+            hasOlderAnchor = olderAnchor != null,
+            historyLoadingOlder = connection.historyLoadingOlder,
+            sending = connection.sending,
+            activeRunId = connection.activeRunId,
+            hasLiveText = connection.liveText.isNotEmpty(),
+            showStagedProgress = showStagedProgress,
+            showAssistantWaiting = showAssistantWaiting,
+          )
           val latestJumpJob by rememberUpdatedState(jumpJob)
           val latestFollowBottom by rememberUpdatedState(followBottom)
           val loadConversationMedia: suspend (ConversationMedia) -> ByteArray = remember(onLoadMessageMedia, selectedMessageConversationId) {
@@ -1467,36 +1498,110 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               {
                 val canStopThisRun = connection.activeRunId != null && actionsMessage.role == "assistant" &&
                   actionsMessage.turnId == connection.activeRunId
-                if (canStopThisRun) {
-                  MessageMenuItem(
-                    if (connection.stoppingRun) R.string.assistant_stopping else R.string.assistant_stop,
-                    R.drawable.action_close,
-                    "stop-run",
-                    enabled = !connection.stoppingRun,
-                  ) {
-                    messageActionsId = null
-                    onStopRun()
-                  }
-                }
                 val isPersistedMessage = actionsMessage.id in historyMessageIds
                 val actionStreaming = !actionsMessage.answerConfirmed ||
                   (connection.activeRunId != null && actionsMessage.sourceIds.any(liveMessageIds::contains) && actionsMessage.role == "assistant")
                 val actionFailed = actionsMessage.role == "user" && actionsMessage.id in failedQueuedIds
-                if (isMessageQuotable(actionsMessage, isStreaming = actionStreaming, isFailed = actionFailed)) {
-                  MessageMenuItem(R.string.assistant_reply, R.drawable.message_reply, "reply") {
-                    messageActionsId = null
-                    onQuoteMessage(buildMessageReplyTo(actionsMessage, activeReplyAssistantName))
-                  }
-                }
+                val quotable = isMessageQuotable(actionsMessage, isStreaming = actionStreaming, isFailed = actionFailed)
                 val hasAnyText = actionsMessage.text.isNotBlank()
                 val hasText = isPersistedMessage && hasAnyText
                 val codeText = remember(actionsMessage.text) { if (isPersistedMessage) extractMarkdownCodeBlocks(actionsMessage.text) else "" }
-                if (hasAnyText) {
-                  MessageMenuItem(R.string.assistant_copy, R.drawable.message_copy, "copy") {
-                    messageActionsId = null
-                    onCopyMessageText(actionsMessage.text)
+
+                val quickActions = buildList {
+                  if (hasAnyText) {
+                    add(
+                      ChatMessageQuickAction(
+                        id = "copy",
+                        label = R.string.assistant_copy,
+                        icon = R.drawable.message_copy,
+                      ) {
+                        messageActionsId = null
+                        onCopyMessageText(actionsMessage.text)
+                      },
+                    )
                   }
-                  MessageMenuItem(R.string.assistant_select_text, R.drawable.message_select_text, "select-text") {
+                  if (isPersistedMessage && actionsMessage.role == "assistant" && hasText &&
+                    actionsMessage.media.none { it.mimeType.startsWith("audio/") }) {
+                    val phase = if (reader.state.sourceId == actionsMessage.id) reader.state.phase else "idle"
+                    val label = when (phase) {
+                      "playing" -> R.string.assistant_pause
+                      "paused" -> R.string.assistant_resume
+                      else -> R.string.assistant_read_aloud
+                    }
+                    add(
+                      ChatMessageQuickAction(
+                        id = "read-aloud",
+                        label = label,
+                        icon = if (phase == "playing") R.drawable.message_pause else R.drawable.action_speaker,
+                        active = phase == "playing" || phase == "paused",
+                        enabled = reader.state.phase != "loading",
+                      ) {
+                        messageActionsId = null
+                        if (phase == "playing" || phase == "paused") reader.toggle()
+                        else speechChat?.let { chat ->
+                          generatedMedia.presentedVideo = null
+                          reader.showConversation(chat, speechReplies, speechLanguage, !voiceBusy, speechRowIds)
+                          reader.readFrom(chat, ChatSpeechReply(actionsMessage.id, actionsMessage.text))
+                        }
+                      },
+                    )
+                  }
+                  if (quotable) {
+                    add(
+                      ChatMessageQuickAction(
+                        id = "reply",
+                        label = R.string.assistant_reply,
+                        icon = R.drawable.message_reply,
+                      ) {
+                        messageActionsId = null
+                        onQuoteMessage(buildMessageReplyTo(actionsMessage, activeReplyAssistantName))
+                      },
+                    )
+                  }
+                  if (hasText && onAskInSideChat != null && actionsMessage.role == "assistant") {
+                    add(
+                      ChatMessageQuickAction(
+                        id = "side-chat",
+                        label = R.string.side_chat_ask_action,
+                        icon = R.drawable.chat_dock_conversations,
+                      ) {
+                        messageActionsId = null
+                        onAskInSideChat(actionsMessage.text, actionsMessage.id)
+                      },
+                    )
+                  }
+                  if (actionsMessage.role == "user" && hasText && actionsMessage.text.length <= 32_000 &&
+                    !actionsMessage.hasNonTextContent) {
+                    add(
+                      ChatMessageQuickAction(
+                        id = "reuse",
+                        label = R.string.assistant_reuse,
+                        icon = android.R.drawable.ic_menu_edit,
+                        enabled = !connection.sending && connection.pendingInput == null &&
+                          !connection.attachmentLoading && connection.draftAttachments.isEmpty() && connection.draftRefs.isEmpty(),
+                      ) {
+                        if (onReuseMessage(actionsMessage.id)) {
+                          messageActionsId = null
+                          onActionsOpenChange(false)
+                          onFocusDraft()
+                        }
+                      },
+                    )
+                  }
+                }
+
+                val hasListItems = hasAnyText || (isPersistedMessage && actionsMessage.role == "assistant")
+                ChatMessagePopoverQuickRow(quickActions)
+                if (quickActions.isNotEmpty() && hasListItems) {
+                  ChatMessagePopoverDivider()
+                }
+
+                if (hasAnyText) {
+                  ChatMessagePopoverListItem(
+                    label = R.string.assistant_select_text,
+                    icon = R.drawable.message_select_text,
+                    id = "select-text",
+                  ) {
                     messageActionsId = null
                     textSelectionRequest = ChatTextSelectionRequest(
                       text = actionsMessage.text,
@@ -1504,77 +1609,84 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                       allowSideChat = isPersistedMessage && actionsMessage.role == "assistant",
                     )
                   }
-                  if (hasText && onAskInSideChat != null && actionsMessage.role == "assistant") {
-                    MessageMenuItem(R.string.side_chat_ask_action, R.drawable.chat_dock_conversations, "side-chat") {
-                      messageActionsId = null
-                      onAskInSideChat(actionsMessage.text, actionsMessage.id)
-                    }
-                  }
                 }
                 if (isPersistedMessage && actionsMessage.role == "assistant") {
-                  val assistantIndex = connection.messages.indexOfFirst { it.id == actionsMessage.id }
-                  val source = connection.messages.take(assistantIndex.coerceAtLeast(0)).lastOrNull { it.role == "user" }
-                  if (source != null && source.text.isNotBlank() && !source.hasNonTextContent) {
-                    MessageMenuItem(R.string.assistant_regenerate, R.drawable.action_refresh, "regenerate",
-                      enabled = connection.activeRunId == null && !connection.sending && connection.pendingInput == null &&
-                        connection.realtimeStatus == "connected") {
-                      if (onRegenerateMessage(actionsMessage.id)) messageActionsId = null
-                    }
-                  }
-                  if (hasText && actionsMessage.media.none { it.mimeType.startsWith("audio/") }) {
-                    val phase = if (reader.state.sourceId == actionsMessage.id) reader.state.phase else "idle"
-                    val label = when (phase) {
-                      "playing" -> R.string.assistant_pause
-                      "paused" -> R.string.assistant_resume
-                      else -> R.string.assistant_read_aloud
-                    }
-                    MessageMenuItem(label, if (phase == "playing") R.drawable.message_pause else R.drawable.action_speaker,
-                      "read-aloud", enabled = reader.state.phase != "loading") {
-                      messageActionsId = null
-                      if (phase == "playing" || phase == "paused") reader.toggle()
-                      else speechChat?.let { chat ->
-                        generatedMedia.presentedVideo = null
-                        reader.showConversation(chat, speechReplies, speechLanguage, !voiceBusy, speechRowIds)
-                        reader.readFrom(chat, ChatSpeechReply(actionsMessage.id, actionsMessage.text))
-                      }
-                    }
-                  }
                   if (hasText) {
-                    MessageMenuItem(R.string.conversations_share, R.drawable.message_share, "share") {
-                      messageActionsId = null
-                      shareMessageText(context, actionsMessage.text)
-                    }
-                    MessageMenuItem(R.string.assistant_save_note, R.drawable.message_bookmark, "save-note",
-                      enabled = connection.savingMessageNoteId == null) {
+                    ChatMessagePopoverListItem(
+                      label = R.string.assistant_save_note,
+                      icon = R.drawable.message_bookmark,
+                      id = "save-note",
+                      enabled = connection.savingMessageNoteId == null,
+                    ) {
                       messageActionsId = null
                       onSaveMessageAsNote(actionsMessage.id)
                     }
                   }
+                  val assistantIndex = connection.messages.indexOfFirst { it.id == actionsMessage.id }
+                  val source = connection.messages.take(assistantIndex.coerceAtLeast(0)).lastOrNull { it.role == "user" }
+                  if (source != null && source.text.isNotBlank() && !source.hasNonTextContent) {
+                    ChatMessagePopoverListItem(
+                      label = R.string.assistant_regenerate,
+                      icon = R.drawable.action_refresh,
+                      id = "regenerate",
+                      enabled = connection.activeRunId == null && !connection.sending && connection.pendingInput == null &&
+                        connection.realtimeStatus == "connected",
+                    ) {
+                      if (onRegenerateMessage(actionsMessage.id)) messageActionsId = null
+                    }
+                  }
+                  if (hasText) {
+                    ChatMessagePopoverListItem(
+                      label = R.string.conversations_share,
+                      icon = R.drawable.message_share,
+                      id = "share",
+                    ) {
+                      messageActionsId = null
+                      shareMessageText(context, actionsMessage.text)
+                    }
+                  }
                   if (!actionsMessage.turnId.isNullOrBlank() && memoryRepository != null) {
-                    MessageMenuItem(R.string.assistant_memory_references, R.drawable.more_profile, "memory-refs") {
+                    ChatMessagePopoverListItem(
+                      label = R.string.assistant_memory_references,
+                      icon = R.drawable.more_profile,
+                      id = "memory-refs",
+                    ) {
                       messageActionsId = null
                       memoryReferencesTurnId = actionsMessage.turnId
                     }
                   }
-                  MessageMenuItem(R.string.assistant_message_detail, R.drawable.tab_notes, "detail") {
+                  ChatMessagePopoverListItem(
+                    label = R.string.assistant_message_detail,
+                    icon = R.drawable.tab_notes,
+                    id = "detail",
+                  ) {
                     messageActionsId = null
                     messageDetailId = actionsMessage.id
                   }
-                  if (codeText.isNotEmpty()) MessageMenuItem(R.string.assistant_copy_code, R.drawable.message_copy, "copy-code") {
-                    messageActionsId = null
-                    onCopyMessageText(codeText)
+                  if (codeText.isNotEmpty()) {
+                    ChatMessagePopoverListItem(
+                      label = R.string.assistant_copy_code,
+                      icon = R.drawable.message_copy,
+                      id = "copy-code",
+                    ) {
+                      messageActionsId = null
+                      onCopyMessageText(codeText)
+                    }
                   }
                 }
-                if (actionsMessage.role == "user" && hasText && actionsMessage.text.length <= 32_000 &&
-                  !actionsMessage.hasNonTextContent) {
-                  MessageMenuItem(R.string.assistant_reuse, android.R.drawable.ic_menu_edit, "reuse",
-                    enabled = !connection.sending && connection.pendingInput == null &&
-                      !connection.attachmentLoading && connection.draftAttachments.isEmpty() && connection.draftRefs.isEmpty()) {
-                    if (onReuseMessage(actionsMessage.id)) {
-                      messageActionsId = null
-                      onActionsOpenChange(false)
-                      onFocusDraft()
-                    }
+                if (canStopThisRun) {
+                  if (quickActions.isNotEmpty() || hasListItems) {
+                    XopcMenuDangerSeparator()
+                  }
+                  ChatMessagePopoverListItem(
+                    label = if (connection.stoppingRun) R.string.assistant_stopping else R.string.assistant_stop,
+                    icon = R.drawable.action_close,
+                    id = "stop-run",
+                    enabled = !connection.stoppingRun,
+                    destructive = true,
+                  ) {
+                    messageActionsId = null
+                    onStopRun()
                   }
                 }
               }
@@ -1643,8 +1755,18 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                 }
               }
             } else null,
+            readAloudPhase = if (reader.state.sourceId == message.id) reader.state.phase else "idle",
             isReadingAloud = reader.state.sourceId == message.id && reader.state.phase == "playing",
             canReadAloud = reader.state.phase != "loading",
+            dismissKeyboardIfNeeded = {
+              if (imeVisible) {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+                true
+              } else {
+                false
+              }
+            },
             highlighted = highlightedMessageRenderId == message.renderId,
             highlightRevision = highlightRevision,
             fallbackReplyAuthor = activeReplyAssistantName)
@@ -1975,7 +2097,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             access = assistantOverviewAccess,
             conversationId = assistant.conversationId,
             displayName = assistant.displayName,
-            active = !messageSearchOpen && !connection.chatError,
+            active = isActive && !messageSearchOpen && !connection.chatError,
             refreshKey = Pair(connection.activeRunId, connection.messages.size),
             onOpenAttention = { onOpenMessageTarget(ConversationTarget("tasks", "", "")) },
             onOpenTask = onOpenAssistantTask,
@@ -2517,148 +2639,220 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     val contextSummary = listOfNotNull(connection.context?.project?.title?.takeIf(String::isNotBlank),
       connection.context?.environment?.let { if (it.kind == "managed_worktree") "Worktree" else "Local" })
       .joinToString(" · ")
-    ChatOptionsPanel(stringResource(R.string.assistant_options), onClose = closeOptions) {
+    val isZh = modelLanguage == "zh"
+    ChatOptionsPanel(stringResource(R.string.assistant_options), height = 520.dp, onClose = closeOptions) {
       Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val fullTitle = selected?.takeIf { !it.isLocalDraft }?.title?.trim()
           ?.takeIf { it.isNotEmpty() && it != "新对话" && it != "New chat" }
         if (!isAssistantChat && fullTitle != null) {
-          Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).testTag("assistant-options-title"),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(if (modelLanguage == "zh") "当前对话" else "Conversation",
-              style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(fullTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium,
-              maxLines = 3, overflow = TextOverflow.Ellipsis)
+          Surface(
+            shape = themedCorners(14),
+            color = LocalChatColors.current.card,
+            modifier = Modifier.fillMaxWidth().testTag("assistant-options-title"),
+          ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(if (isZh) "当前对话" else "Conversation",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(fullTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium,
+                maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
           }
         }
+        val quickItems = buildList {
+          add(ChatOptionQuickItem(
+            label = stringResource(R.string.assistant_action_new_chat),
+            iconRes = R.drawable.action_new_chat,
+            tag = "assistant-new",
+            enabled = !connection.creatingConversation,
+            onClick = { optionsOpen = false; onCreateConversation() },
+          ))
+          if (connection.selectedConversationId != null) {
+            val shareId = connection.selectedConversationId
+            add(ChatOptionQuickItem(
+              label = stringResource(R.string.assistant_session_files),
+              iconRes = R.drawable.action_folder,
+              tag = "assistant-session-files",
+              onClick = {
+                optionsOpen = false; sessionFilesOpen = true
+                onLoadContextPanel("files", "", "")
+              },
+            ))
+            add(ChatOptionQuickItem(
+              label = stringResource(R.string.chat_assistant_search),
+              iconRes = R.drawable.action_search,
+              tag = "assistant-search",
+              onClick = { closeOptions(); onMessageSearchOpenChange(true) },
+            ))
+            if (connection.messages.any { it.role == "user" || it.role == "assistant" }) {
+              add(ChatOptionQuickItem(
+                label = stringResource(R.string.conversations_share),
+                iconRes = R.drawable.action_share,
+                tag = "assistant-share",
+                onClick = { closeOptions(); onShareConversation(shareId) },
+              ))
+            }
+          }
+        }
+        ChatOptionQuickStrip(quickItems)
         if (connection.selectedConversationId != null) {
           val shareId = connection.selectedConversationId
-          if (connection.messages.any { it.role == "user" || it.role == "assistant" }) {
-            ContextRow(stringResource(R.string.conversations_share), "", "assistant-share",
-              compact = true, flat = true) {
-              closeOptions()
-              onShareConversation(shareId)
-            }
-          }
-          ContextRow(stringResource(R.string.chat_assistant_search), "", "assistant-search",
-            iconRes = R.drawable.action_search, compact = true, flat = true) {
-            closeOptions(); onMessageSearchOpenChange(true)
-          }
-          ContextRow(stringResource(R.string.assistant_context), contextSummary, "assistant-context",
-            iconRes = R.drawable.action_folder, compact = true, flat = true) {
-            optionsOpen = false; contextInitialMode = "context"; contextInitialKind = "note"
-            contextOpen = true; onReloadContext()
-          }
-          if (!isTaskChatRoute && !isAutomationSetupRoute && !connection.automationConfigurationChat &&
-            selected?.isLocalDraft != true) {
-            val activeSchedule = connection.chatScheduleState
-              ?.takeIf { it.conversationId == shareId }
-              ?.schedule
-              ?.takeIf { !it.isDraft && it.status != "cancelled" }
-            val scheduleSubtitle = when {
-              activeSchedule == null -> ""
-              activeSchedule.isActive -> ChatScheduleRepository.formatScheduleCadence(activeSchedule.schedule, modelLanguage == "zh")
-              activeSchedule.isPaused -> stringResource(
-                if (activeSchedule.isWatch) R.string.chat_schedule_dock_paused_watch
-                else R.string.chat_schedule_dock_paused_direct,
-              )
-              else -> stringResource(R.string.chat_schedule_status_ended)
-            }
-            ContextRow(stringResource(R.string.chat_schedule_title), scheduleSubtitle, "assistant-schedule",
-              iconRes = R.drawable.action_clock, compact = true, flat = true) {
-              closeOptions()
-              onOpenScheduleSheet(ChatScheduleSheetRequest(conversationId = shareId))
-            }
-          }
           val assistant = connection.me.agent
           val isAssistantConversation = assistant?.state == "ready" &&
             assistant.conversationId == connection.selectedConversationId
-          if (!isAssistantConversation) {
-            ContextRow(stringResource(R.string.assistant_agent),
-              connection.agents.firstOrNull { it.id == connection.selectedAgentId }?.name
-                ?: connection.selectedAgentId, "assistant-agent", iconRes = R.drawable.tab_assistant,
-              compact = true, flat = true, enabled = !connection.creatingConversation) {
-              optionsOpen = false; onAgentPickerOpenChange(true)
-            }
-          }
-          ContextRow(stringResource(R.string.assistant_model),
-            connection.models.firstOrNull { it.id == connection.selectedModelId }?.localizedName(modelLanguage)
-              ?: connection.selectedModelId, "assistant-model", iconRes = R.drawable.action_waveform,
-            compact = true, flat = true, enabled = !connection.modelSaving) {
-            optionsOpen = false; modelQuery = ""; modelPickerOpen = true; onReloadModels()
-          }
           val selectedModel = connection.models.firstOrNull { it.id == connection.selectedModelId }
-          ContextRow(stringResource(R.string.assistant_thinking),
-            when (selectedModel?.thinkingMode) {
-              "levels", "toggle" -> thinkingLevelLabel(connection.thinkingLevel)
-              "fixed" -> stringResource(R.string.assistant_thinking_fixed)
-              else -> stringResource(R.string.assistant_thinking_unsupported)
-            }, "assistant-thinking", iconRes = R.drawable.action_waveform, compact = true, flat = true) {
-            optionsOpen = false; thinkingPickerOpen = true
-          }
+          val supportsThinkingInline = selectedModel?.thinkingMode in setOf("levels", "toggle") &&
+            selectedModel?.thinkingOptions.orEmpty().size > 1
+          val thinkingEnabled = !connection.modelsLoading && !connection.modelSaving && !connection.sending &&
+            connection.activeRunId == null && connection.pendingInput == null
           val fastTier = selectedModel?.fastServiceTier()
-          if (fastTier != null) {
-            val isFastEnabled = connection.serviceTier.isNotBlank() && connection.serviceTier != "default" &&
-              (connection.serviceTier == fastTier.id || selectedModel.serviceTiers.any { it.id == connection.serviceTier })
-            val isZh = modelLanguage == "zh"
-            val speedToken = Regex("""(\d+(?:\.\d+)?x)\s*speed""", RegexOption.IGNORE_CASE)
-              .find(fastTier.description)?.groupValues?.getOrNull(1) ?: "1.5x"
-            val fastSubtitle = if (isZh) "$speedToken 极速 · 消耗更多额度" else "$speedToken speed · More usage"
-            val toggleEnabled = !connection.modelsLoading && !connection.modelSaving && !connection.sending &&
-              connection.activeRunId == null && connection.pendingInput == null
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .testTag("assistant-fast-mode"),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              Column(Modifier.weight(1f)) {
-                Text(if (isZh) "极速模式" else "Fast mode", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                  fastSubtitle,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+
+          ChatOptionSectionLabel(if (isZh) "模型与对话" else "Model & Chat")
+          ChatOptionGroupCard {
+            if (!isAssistantConversation) {
+              ChatOptionRow(
+                title = stringResource(R.string.assistant_agent),
+                value = connection.agents.firstOrNull { it.id == connection.selectedAgentId }?.name
+                  ?: connection.selectedAgentId,
+                tag = "assistant-agent",
+                iconRes = R.drawable.tab_assistant,
+                enabled = !connection.creatingConversation,
+                onClick = { optionsOpen = false; onAgentPickerOpenChange(true) },
+              )
+              ChatOptionRowDivider()
+            }
+            ChatOptionRow(
+              title = stringResource(R.string.assistant_model),
+              value = selectedModel?.localizedName(modelLanguage) ?: connection.selectedModelId,
+              tag = "assistant-model",
+              iconRes = R.drawable.action_model_chip,
+              enabled = !connection.modelSaving,
+              onClick = { optionsOpen = false; modelQuery = ""; modelPickerOpen = true; onReloadModels() },
+            )
+            ChatOptionRowDivider()
+            ChatOptionThinkingRow(
+              title = stringResource(R.string.assistant_thinking),
+              summary = when (selectedModel?.thinkingMode) {
+                "levels", "toggle" -> thinkingLevelLabel(connection.thinkingLevel)
+                "fixed" -> stringResource(R.string.assistant_thinking_fixed)
+                else -> stringResource(R.string.assistant_thinking_unsupported)
+              },
+              options = selectedModel?.thinkingOptions.orEmpty(),
+              selectedLevel = connection.thinkingLevel,
+              supportsInline = supportsThinkingInline,
+              pickerEnabled = !connection.modelsLoading,
+              inlineEnabled = thinkingEnabled,
+              compactLabels = isZh,
+              levelLabel = { thinkingLevelLabel(it) },
+              onSelectLevel = { level -> onSelectThinking(level) },
+              onOpenPicker = { optionsOpen = false; thinkingPickerOpen = true },
+            )
+            if (fastTier != null) {
+              ChatOptionRowDivider()
+              val isFastEnabled = connection.serviceTier.isNotBlank() && connection.serviceTier != "default" &&
+                (connection.serviceTier == fastTier.id || selectedModel.serviceTiers.any { it.id == connection.serviceTier })
+              val speedToken = Regex("""(\d+(?:\.\d+)?x)\s*speed""", RegexOption.IGNORE_CASE)
+                .find(fastTier.description)?.groupValues?.getOrNull(1) ?: "1.5x"
+              val fastSubtitle = if (isZh) "$speedToken 极速 · 消耗更多额度" else "$speedToken speed · More usage"
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .heightIn(min = 52.dp)
+                  .alpha(if (thinkingEnabled) 1f else XopcDesignTokens.DisabledAlpha)
+                  .padding(horizontal = 14.dp, vertical = 8.dp)
+                  .testTag("assistant-fast-mode"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Icon(
+                  painterResource(R.drawable.action_bolt),
+                  contentDescription = null,
+                  modifier = Modifier.size(20.dp),
+                  tint = if (isFastEnabled) MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text(
+                    if (isZh) "极速模式" else "Fast mode",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                  )
+                  Text(
+                    fastSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                XopcSwitch(
+                  checked = isFastEnabled,
+                  enabled = thinkingEnabled,
+                  onCheckedChange = { checked ->
+                    onSelectServiceTier(if (checked) fastTier.id else "default")
+                  },
                 )
               }
-              XopcSwitch(
-                checked = isFastEnabled,
-                enabled = toggleEnabled,
-                onCheckedChange = { checked ->
-                  onSelectServiceTier(if (checked) fastTier.id else "default")
+            }
+          }
+
+          ChatOptionSectionLabel(if (isZh) "安全与会话" else "Safety & Session")
+          ChatOptionGroupCard {
+            ChatOptionRow(
+              title = if (isZh) "操作审批" else "Approval mode",
+              value = formatApprovalPolicySummary(
+                approvalTier = connection.approvalTier,
+                interactionMode = connection.interactionMode,
+                grantsCount = connection.approvalGrants.size,
+                isZh = isZh,
+              ),
+              tag = "assistant-approval-policy",
+              iconRes = approvalPolicyIconRes(connection.approvalTier, connection.interactionMode),
+              tone = approvalPolicyTone(connection.approvalTier, connection.interactionMode),
+              valueAsBadge = true,
+              onClick = {
+                optionsOpen = false
+                approvalPickerOpen = true
+                approvalPolicyActions.onReload()
+              },
+            )
+            ChatOptionRowDivider()
+            ChatOptionRow(
+              title = stringResource(R.string.assistant_context),
+              value = contextSummary,
+              tag = "assistant-context",
+              iconRes = R.drawable.action_layers,
+              onClick = {
+                optionsOpen = false; contextInitialMode = "context"; contextInitialKind = "note"
+                contextOpen = true; onReloadContext()
+              },
+            )
+            if (!isTaskChatRoute && !isAutomationSetupRoute && !connection.automationConfigurationChat &&
+              selected?.isLocalDraft != true) {
+              val activeSchedule = connection.chatScheduleState
+                ?.takeIf { it.conversationId == shareId }
+                ?.schedule
+                ?.takeIf { !it.isDraft && it.status != "cancelled" }
+              val scheduleSubtitle = when {
+                activeSchedule == null -> ""
+                activeSchedule.isActive -> ChatScheduleRepository.formatScheduleCadence(activeSchedule.schedule, isZh)
+                activeSchedule.isPaused -> stringResource(
+                  if (activeSchedule.isWatch) R.string.chat_schedule_dock_paused_watch
+                  else R.string.chat_schedule_dock_paused_direct,
+                )
+                else -> stringResource(R.string.chat_schedule_status_ended)
+              }
+              ChatOptionRowDivider()
+              ChatOptionRow(
+                title = stringResource(R.string.chat_schedule_title),
+                value = scheduleSubtitle,
+                tag = "assistant-schedule",
+                iconRes = R.drawable.action_clock,
+                onClick = {
+                  closeOptions()
+                  onOpenScheduleSheet(ChatScheduleSheetRequest(conversationId = shareId))
                 },
               )
             }
-          }
-          ContextRow(
-            if (modelLanguage == "zh") "操作审批" else "Approval mode",
-            formatApprovalPolicySummary(
-              approvalTier = connection.approvalTier,
-              interactionMode = connection.interactionMode,
-              grantsCount = connection.approvalGrants.size,
-              isZh = modelLanguage == "zh",
-            ),
-            "assistant-approval-policy",
-            compact = true,
-            flat = true,
-          ) {
-            optionsOpen = false
-            approvalPickerOpen = true
-            approvalPolicyActions.onReload()
-          }
-        }
-        ContextRow(stringResource(R.string.assistant_action_new_chat), "", "assistant-new",
-          iconRes = R.drawable.action_new_chat, compact = true, flat = true,
-          enabled = !connection.creatingConversation) {
-          optionsOpen = false; onCreateConversation()
-        }
-        if (connection.selectedConversationId != null) {
-          ContextRow(stringResource(R.string.assistant_session_files), "", "assistant-session-files",
-            iconRes = R.drawable.action_folder, compact = true, flat = true) {
-            optionsOpen = false; sessionFilesOpen = true
-            onLoadContextPanel("files", "", "")
           }
         }
       }

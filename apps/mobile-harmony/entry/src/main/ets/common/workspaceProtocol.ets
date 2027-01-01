@@ -101,6 +101,12 @@ export function automationFrequencyCategory(automation: XopcAutomation): XopcAut
   return 'custom';
 }
 
+export function isSystemManagedAutomation(automation?: XopcAutomation): boolean {
+  if (!automation) return false;
+  return automation.action?.kind === 'system'
+    || (automation.management !== undefined && automation.management.owner !== 'observation');
+}
+
 export function automationNeedsAttention(automation?: XopcAutomation): boolean {
   const status = automation?.state?.lastRunStatus;
   return status === 'failed' || status === 'timeout' || status === 'timed_out';
@@ -108,6 +114,16 @@ export function automationNeedsAttention(automation?: XopcAutomation): boolean {
 
 export function automationIsRunning(automation?: XopcAutomation): boolean {
   return !!(automation?.state?.runningRunId && automation.state.runningRunId.trim().length > 0);
+}
+
+export function isCompletedOneTimeAutomation(automation?: XopcAutomation): boolean {
+  if (!automation || automation.enabled) return false;
+  if (automation.trigger.kind !== 'schedule' || automation.trigger.schedule?.kind !== 'once') return false;
+  if (automationIsRunning(automation)) return false;
+  if (automation.state?.lastRunStatus !== 'succeeded') return false;
+  const scheduledAt = automation.trigger.schedule.at ? Date.parse(automation.trigger.schedule.at) : Number.NaN;
+  if (!Number.isFinite(scheduledAt)) return true;
+  return (automation.state?.lastRunAtMs ?? 0) >= scheduledAt;
 }
 
 export function isAutomationRunActive(status: string): boolean {

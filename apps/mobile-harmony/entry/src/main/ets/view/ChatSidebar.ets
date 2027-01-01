@@ -16,9 +16,12 @@ import {
   isAutomationRunSession,
   isAutomationSetupSession,
   matchesSidebarFilter,
+  resolveSidebarGroupIndicatorStatus,
+  resolveSidebarIndicatorStatus,
   resolveSidebarPinnedVisibility,
   resolveSidebarProjectVisibility,
   XopcSidebarGroupBy,
+  XopcSidebarIndicatorStatus,
   XopcSidebarPinnedVisibility,
   XopcSidebarProjectGroup,
   XopcSidebarProjectVisibility,
@@ -58,6 +61,72 @@ class XopcSidebarMenuAccessibility implements AttributeModifier<ButtonAttribute>
   applyNormalAttribute(button: ButtonAttribute): void {
     if (deviceInfo.sdkApiVersion >= 26) {
       button.accessibilityCustomActions([{ name: $r('app.string.sidebar_conversation_actions'), onAction: this.open }]);
+    }
+  }
+}
+
+@ComponentV2
+struct XopcSidebarStatusDot {
+  @Param status: XopcSidebarIndicatorStatus = 'none';
+  @Param active: boolean = true;
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Local expanded: boolean = false;
+
+  @Computed get shouldAnimate(): boolean {
+    return this.status === 'running' && this.active && this.layout.foreground && !this.layout.reduceMotion;
+  }
+
+  @Monitor('status', 'active', 'layout.foreground', 'layout.reduceMotion')
+  onMotionChanged(): void {
+    if (!this.shouldAnimate) {
+      this.expanded = false;
+    }
+  }
+
+  build() {
+    if (this.status === 'running') {
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.shouldAnimate) {
+          Column() {}
+            .width(6.5)
+            .height(6.5)
+            .borderRadius(3.25)
+            .backgroundColor(this.colors.accent)
+            .scale({ x: this.expanded ? 1.9 : 1, y: this.expanded ? 1.9 : 1 })
+            .opacity(this.expanded ? 0 : 0.7)
+            .animation({
+              duration: 1400,
+              curve: Curve.EaseOut,
+              iterations: -1,
+              playMode: PlayMode.Normal,
+            })
+            .onAppear((): void => {
+              this.expanded = true;
+            })
+            .onDisappear((): void => {
+              this.expanded = false;
+            })
+        } else {
+          Column() {}
+            .width(11)
+            .height(11)
+            .borderRadius(5.5)
+            .backgroundColor(this.colors.accent)
+            .opacity(0.26)
+        }
+        Column() {}.width(6.5).height(6.5).borderRadius(3.25).backgroundColor(this.colors.accent)
+      }
+        .width(10)
+        .height(10)
+        .accessibilityLevel('no')
+    } else if (this.status === 'completed') {
+      Stack({ alignContent: Alignment.Center }) {
+        Column() {}.width(7).height(7).borderRadius(3.5).backgroundColor(this.colors.success)
+      }
+        .width(10)
+        .height(10)
+        .accessibilityLevel('no')
     }
   }
 }
@@ -165,15 +234,17 @@ export struct XopcChatSidebar {
     return resolveSessionRowActiveRun(this.unreadFor(item), item.hasActiveRun, this.unreadSummaryLoaded);
   }
 
-  private hasLiveIndicatorFor(item: XopcSessionItem): boolean {
-    return this.hasActiveRunFor(item) || this.unreadCountFor(item) > 0;
+  private indicatorStatusFor(item: XopcSessionItem): XopcSidebarIndicatorStatus {
+    return resolveSidebarIndicatorStatus(this.hasActiveRunFor(item), this.unreadCountFor(item));
   }
 
-  private projectHasIndicator(sessions: XopcSessionItem[]): boolean {
+  private projectIndicatorStatus(sessions: XopcSessionItem[]): XopcSidebarIndicatorStatus {
+    let hasUnread = false;
     for (const item of sessions) {
-      if (this.hasLiveIndicatorFor(item)) return true;
+      if (this.hasActiveRunFor(item)) return 'running';
+      if (this.unreadCountFor(item) > 0) hasUnread = true;
     }
-    return false;
+    return resolveSidebarGroupIndicatorStatus(false, hasUnread);
   }
 
   private projectNameFor(item: XopcSessionItem): string {
@@ -195,7 +266,11 @@ export struct XopcChatSidebar {
     return $r('app.string.sidebar_period_older');
   }
 
-  private unreadDescriptionFor(item: XopcSessionItem): string {
+  private statusDescriptionFor(item: XopcSessionItem): string {
+    if (this.hasActiveRunFor(item)) {
+      return this.getUIContext().getHostContext()?.resourceManager
+        .getStringSync($r('app.string.sessions_replying').id) ?? '';
+    }
     const count = this.unreadCountFor(item);
     if (count <= 0) return '';
     return this.getUIContext().getHostContext()?.resourceManager
@@ -469,8 +544,8 @@ export struct XopcChatSidebar {
   @Builder
   spotlightRow(item: XopcSessionItem) {
     Row({ space: 8 }) {
-      if (this.hasLiveIndicatorFor(item)) {
-        Circle().width(6).height(6).fill(this.colors.accent).accessibilityLevel('no')
+      if (this.indicatorStatusFor(item) !== 'none') {
+        XopcSidebarStatusDot({ status: this.indicatorStatusFor(item), active: this.reveal > 0 })
       }
       Column({ space: 2 }) {
         Text(this.titleFor(item) || $r('app.string.sessions'))
@@ -776,8 +851,8 @@ export struct XopcChatSidebar {
   historyEntry(item: XopcSessionItem, showProjectSubtitle: boolean = false, customAnchorId: string = '') {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 8 }) {
-        if (this.hasLiveIndicatorFor(item)) {
-          Circle().width(6).height(6).fill(this.colors.accent).accessibilityLevel('no')
+        if (this.indicatorStatusFor(item) !== 'none') {
+          XopcSidebarStatusDot({ status: this.indicatorStatusFor(item), active: this.reveal > 0 })
         }
         Column({ space: 2 }) {
           Text(this.titleFor(item) || $r('app.string.sessions'))
@@ -812,7 +887,7 @@ export struct XopcChatSidebar {
         : this.selectedConversationId === item.key ? this.colors.accentSoft : Color.Transparent)
       .borderRadius(this.colors.corner(10)).padding({ left: 10, right: 10, top: 6, bottom: 6 })
       .accessibilitySelected(this.selectedConversationId === item.key)
-      .accessibilityDescription(this.unreadDescriptionFor(item))
+      .accessibilityDescription(this.statusDescriptionFor(item))
       .attributeModifier(new XopcSidebarMenuAccessibility((): void => {
         this.openMenu(item, customAnchorId || ('chat-sidebar-conversation-' + item.key), showProjectSubtitle);
       }))
@@ -854,8 +929,11 @@ export struct XopcChatSidebar {
             SymbolGlyph($r('sys.symbol.pin')).fontSize(11).fontColor([this.colors.tertiary]).accessibilityLevel('no')
           }
           if (this.display.isProjectCollapsed(group.project.id, index, activeProjectId)) {
-            if (this.projectHasIndicator(visibility.unpinnedSessions)) {
-              Circle().width(6).height(6).fill(this.colors.accent).accessibilityLevel('no')
+            if (this.projectIndicatorStatus(visibility.unpinnedSessions) !== 'none') {
+              XopcSidebarStatusDot({
+                status: this.projectIndicatorStatus(visibility.unpinnedSessions),
+                active: this.reveal > 0,
+              })
             }
             if (visibility.totalUnpinned > 0) {
               Text(String(visibility.totalUnpinned))

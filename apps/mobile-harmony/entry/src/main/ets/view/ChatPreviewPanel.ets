@@ -6,7 +6,7 @@ import {
   isInitialDataHtmlUrl,
   isSandboxedWebUrlAllowed,
 } from '../common/chatRichUi';
-import { xopcSheetOptions, xopcToast } from '../common/dialogActions';
+import { xopcToast } from '../common/dialogActions';
 import { XOPC_GENERATED_RADIUS_LG } from '../common/generatedTokens';
 import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
@@ -29,6 +29,10 @@ interface ChatPreviewRevisionReply {
 
 interface ChatPreviewPromoteBody {
   sourceHash: string;
+}
+
+interface ChatPreviewSubmitBody {
+  summary: string;
 }
 
 interface ChatPreviewPromotedApp {
@@ -198,6 +202,8 @@ export struct ChatPreviewPanel {
   @Local private promoting: boolean = false;
   @Local private promotedAppId: string = '';
   @Local private promoteFailed: boolean = false;
+  @Local private submitting: boolean = false;
+  @Local private completed: boolean = false;
   private mountedKey: string = '';
   private lifetime: number = 0;
   private loadSeq: number = 0;
@@ -234,6 +240,8 @@ export struct ChatPreviewPanel {
     this.promoting = false;
     this.promotedAppId = '';
     this.promoteFailed = false;
+    this.submitting = false;
+    this.completed = false;
     void this.fetchRevision();
   }
 
@@ -287,6 +295,26 @@ export struct ChatPreviewPanel {
     }
   }
 
+  private async completePreview(): Promise<void> {
+    if (this.submitting || this.completed || !this.preview.id) return;
+    const lifetime = this.lifetime;
+    this.submitting = true;
+    const path = '/api/chat-previews/' + encodeURIComponent(this.preview.id) + '/submit';
+    const title = this.preview.title.trim() || 'Interactive preview';
+    const body: ChatPreviewSubmitBody = { summary: 'Completed "' + title + '".' };
+    try {
+      await gatewaySession.request(path, 'POST', JSON.stringify(body));
+      if (this.lifetime !== lifetime) return;
+      this.completed = true;
+      this.sheetOpen = false;
+      xopcToast(this.getUIContext(), $r('app.string.chat_preview_completed'));
+    } catch (_) {
+      // Keep preview open if submission fails transiently.
+    } finally {
+      if (this.lifetime === lifetime) this.submitting = false;
+    }
+  }
+
   private displayTitle(): ResourceStr {
     const trimmed = this.preview.title.trim();
     return trimmed.length > 0 ? trimmed : $r('app.string.chat_preview_default_title');
@@ -319,6 +347,47 @@ export struct ChatPreviewPanel {
   @Builder
   private promoteActionRow(idSuffix: string) {
     Row({ space: 8 }) {
+      if (this.completed) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+            .fontSize(14)
+            .fontColor([this.colors.success])
+          Text($r('app.string.chat_preview_completed'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.success)
+        }
+        .id('chat-preview-completed-' + this.preview.id + '-' + idSuffix)
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .borderRadius(999)
+        .backgroundColor(this.colors.successSoft)
+        .alignItems(VerticalAlign.Center)
+      } else {
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 6 }) {
+            if (this.submitting) {
+              LoadingProgress().width(14).height(14).color('#FFFFFF')
+            } else {
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(13)
+                .fontColor(['#FFFFFF'])
+            }
+            Text($r('app.string.chat_preview_complete'))
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#FFFFFF')
+          }.alignItems(VerticalAlign.Center)
+        }
+        .id('chat-preview-complete-' + this.preview.id + '-' + idSuffix)
+        .height(36)
+        .padding({ left: 12, right: 12 })
+        .backgroundColor(this.colors.accent)
+        .borderRadius(this.colors.corner(10))
+        .clipShape(this.colors.cornerClip(10))
+        .enabled(!this.submitting && !this.loading && !this.loadFailed)
+        .clickEffect(xopcClickEffect())
+        .onClick((): void => { void this.completePreview(); })
+      }
       if (this.promotedAppId.length > 0) {
         Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
@@ -369,23 +438,32 @@ export struct ChatPreviewPanel {
 
   @Builder
   private previewSheet() {
-    Column({ space: 8 }) {
-      XopcSheetHeader({
-        heading: this.displayTitle(),
-        closeId: 'chat-preview-sheet-close-' + this.preview.id,
-        onClose: (): void => { this.sheetOpen = false; },
-      })
-      Row() {
-        this.promoteActionRow('sheet')
-      }.width('100%').padding({ left: 16, right: 16 })
-      if (this.promoteFailed) {
-        Text($r('app.string.chat_preview_save_failed'))
+    Column({ space: 0 }) {
+      Row({ space: 8 }) {
+        XopcSheetHeader({
+          heading: this.displayTitle(),
+          closeId: 'chat-preview-sheet-close-' + this.preview.id,
+          onClose: (): void => { this.sheetOpen = false; },
+        })
+          .layoutWeight(1)
+        Button($r('app.string.chat_preview_reload'), { type: ButtonType.Normal })
+          .id('chat-preview-sheet-reload-' + this.preview.id)
+          .height(32)
+          .padding({ left: 10, right: 10 })
+          .margin({ right: 12 })
           .fontSize(12)
-          .fontColor(this.colors.danger)
-          .padding({ left: 16, right: 16 })
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.secondary)
+          .backgroundColor(this.colors.input)
+          .borderRadius(this.colors.corner(8))
+          .clickEffect(xopcClickEffect())
+          .onClick((): void => { void this.fetchRevision(); })
       }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
       Column() {
-        if (!this.loading && !this.loadFailed) {
+        if (!this.loading && !this.loadFailed && !this.completed) {
           ChatPreviewWebCanvas({
             markup: this.markup,
             styles: this.styles,
@@ -399,6 +477,19 @@ export struct ChatPreviewPanel {
       .width('100%')
       .layoutWeight(1)
       .clip(true)
+
+      if (this.promoteFailed) {
+        Text($r('app.string.chat_preview_save_failed'))
+          .fontSize(12)
+          .fontColor(this.colors.danger)
+          .padding({ left: 16, right: 16, top: 6 })
+      }
+      Row() {
+        this.promoteActionRow('sheet')
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 10, bottom: 16 })
+      .border({ width: { top: 1 }, color: this.colors.divider })
     }
     .width('100%')
     .height('100%')
@@ -415,22 +506,33 @@ export struct ChatPreviewPanel {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
-        if (!this.loading && !this.loadFailed) {
+        if (!this.loading && !this.loadFailed && !this.completed) {
+          Button($r('app.string.chat_preview_reload'), { type: ButtonType.Normal })
+            .id('chat-preview-reload-' + this.preview.id)
+            .height(30)
+            .padding({ left: 8, right: 8 })
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.secondary)
+            .backgroundColor(this.colors.input)
+            .borderRadius(this.colors.corner(8))
+            .clickEffect(xopcClickEffect())
+            .onClick((): void => { void this.fetchRevision(); })
           Button({ type: ButtonType.Normal }) {
             Row({ space: 4 }) {
               SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
                 .fontSize(12)
-                .fontColor([this.colors.secondary])
-              Text($r('app.string.chat_a2ui_expand'))
+                .fontColor([this.colors.accent])
+              Text($r('app.string.chat_preview_fullscreen'))
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(this.colors.secondary)
+                .fontColor(this.colors.accent)
             }.alignItems(VerticalAlign.Center)
           }
           .id('chat-preview-expand-' + this.preview.id)
           .height(30)
           .padding({ left: 8, right: 8 })
-          .backgroundColor(this.colors.input)
+          .backgroundColor(this.colors.accentSoft)
           .borderRadius(this.colors.corner(8))
           .clickEffect(xopcClickEffect())
           .onClick((): void => { this.sheetOpen = true; })
@@ -498,6 +600,10 @@ export struct ChatPreviewPanel {
     .padding(14)
     .backgroundColor(this.colors.chat.card)
     .borderRadius(this.colors.corner(XOPC_GENERATED_RADIUS_LG))
-    .bindSheet($$this.sheetOpen, this.previewSheet, xopcSheetOptions('large'))
+    .bindContentCover($$this.sheetOpen, this.previewSheet, {
+      modalTransition: ModalTransition.DEFAULT,
+      enableSafeArea: true,
+      onWillDismiss: (_action: DismissContentCoverAction): void => { this.sheetOpen = false; },
+    })
   }
 }

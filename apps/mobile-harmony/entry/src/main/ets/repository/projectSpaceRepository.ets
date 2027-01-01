@@ -1,7 +1,7 @@
 import { gatewaySession } from '../service/gatewaySession';
-import { XopcProject, XopcProjectResult, XopcTaskList, XopcAutomationList, XopcWorkspaceItem } from '../model/workspace';
+import { XopcProject, XopcProjectResult, XopcTaskList, XopcAutomation, XopcAutomationList, XopcWorkspaceItem } from '../model/workspace';
 import { XopcNoteIndexEntry, XopcNoteList } from '../model/note';
-import { taskItem, automationItem } from '../common/workspaceProtocol';
+import { taskItem, automationItem, isSystemManagedAutomation } from '../common/workspaceProtocol';
 import { XopcSessionItem } from '../model/chat';
 import { localSessionStore } from '../service/localSessionStore';
 import { XopcLocalSession } from '../model/sessionCommand';
@@ -46,6 +46,8 @@ export class XopcProjectSpaceRepository {
   async automations(id: string): Promise<XopcWorkspaceItem[]> {
     const result = JSON.parse(await gatewaySession.request('/api/automations?projectId=' + encodeURIComponent(id))) as XopcAutomationList;
     if (!Array.isArray(result.automations)) throw new Error('INVALID_AUTOMATION_LIST');
-    return result.automations.map(automationItem);
+    return result.automations
+      .filter((automation: XopcAutomation): boolean => !isSystemManagedAutomation(automation))
+      .map(automationItem);
   }
 }

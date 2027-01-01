@@ -97,6 +97,7 @@ extension GatewayClient {
 
 private struct UserMutationResult: Decodable {}
 private struct ShareRenewRequest: Encodable { let ttlMs: Int64 }
+private struct LocalShareExtendRequest: Encodable { let extendTtlMs: Int64 }
 private struct HostedNoteShareRequest: Encodable {
     let expectedNoteVersion: Int64
     let ttlMs: Int64
@@ -772,19 +773,61 @@ extension GatewayClient {
     }
 
     func fetchShares() async throws -> [MobileShare] {
-        let result: HostedPublicationListEnvelope = try await request(path: "/api/hosted-publications")
-        return result.payload.publications.map(MobileShare.init(hosted:))
+        try await fetchShareList().shares
     }
 
-    func revokeShare(id: String) async throws {
-        let segment = try pathSegment(id)
-        let _: UserMutationResult = try await request(path: "/api/hosted-publications/\(segment)", method: "DELETE")
+    func fetchShareList() async throws -> ShareListResult {
+        var hostedConnected = true
+        let hostedShares: [MobileShare]
+        do {
+            let result: HostedPublicationListEnvelope = try await request(path: "/api/hosted-publications")
+            hostedShares = result.payload.publications.map(MobileShare.init(hosted:))
+        } catch GatewayClientError.hostedShareAuthRequired {
+            hostedConnected = false
+            hostedShares = []
+        }
+
+        let localShares: [MobileShare]
+        if configuration.isCloud {
+            localShares = []
+        } else {
+            do {
+                let result: MobileShareListEnvelope = try await request(path: "/api/shares")
+                localShares = result.payload.shares
+            } catch let GatewayClientError.http(statusCode, _) where [403, 404, 501].contains(statusCode) {
+                localShares = []
+            }
+        }
+
+        var seen = Set<String>()
+        let merged = (hostedShares + localShares).filter { seen.insert($0.id).inserted }
+        return ShareListResult(shares: merged, hostedConnected: hostedConnected)
     }
 
-    func extendShare(id: String, days: Int) async throws {
+    func revokeShare(_ share: MobileShare) async throws {
+        try await revokeShare(id: share.id, hosted: share.isHosted)
+    }
+
+    func revokeShare(id: String, hosted: Bool = true) async throws {
         let segment = try pathSegment(id)
-        let body = try encoder.encode(ShareRenewRequest(ttlMs: Int64(days) * 86_400_000))
-        let _: UserMutationResult = try await request(path: "/api/hosted-publications/\(segment)/renew", method: "POST", body: body)
+        let path = hosted ? "/api/hosted-publications/\(segment)" : "/api/shares/\(segment)"
+        let _: UserMutationResult = try await request(path: path, method: "DELETE")
+    }
+
+    func extendShare(_ share: MobileShare, days: Int) async throws {
+        try await extendShare(id: share.id, days: days, hosted: share.isHosted)
+    }
+
+    func extendShare(id: String, days: Int, hosted: Bool = true) async throws {
+        let segment = try pathSegment(id)
+        let ttlMs = Int64(days) * 86_400_000
+        if hosted {
+            let body = try encoder.encode(ShareRenewRequest(ttlMs: ttlMs))
+            let _: UserMutationResult = try await request(path: "/api/hosted-publications/\(segment)/renew", method: "POST", body: body)
+        } else {
+            let body = try encoder.encode(LocalShareExtendRequest(extendTtlMs: ttlMs))
+            let _: UserMutationResult = try await request(path: "/api/shares/\(segment)", method: "PATCH", body: body)
+        }
     }
 
     func shareNote(noteID: String, expectedNoteVersion: Int64, ttlMs: Int64 = 86_400_000) async throws -> HostedNotePublicationRecord {

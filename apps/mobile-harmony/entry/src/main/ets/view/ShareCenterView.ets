@@ -130,9 +130,27 @@ export struct XopcShareCenterView {
           }
         } else if (!this.model.loaded) {
           ListItem() { XopcListSkeleton() }
-        } else if (!this.model.visibleItems(activeOnly).length) {
-          ListItem() {
-            XopcEmptyHint({ message: activeOnly ? $r('app.string.share_no_active') : $r('app.string.share_empty'), centered: true })
+        } else {
+          if (!this.model.hostedConnected) {
+            ListItem() {
+              Row({ space: 12 }) {
+                Text(this.model.isCloud
+                  ? $r('app.string.share_hosted_disconnected_cloud')
+                  : $r('app.string.share_hosted_disconnected'))
+                  .fontSize(13).fontColor(this.colors.secondary).layoutWeight(1)
+                Button($r('app.string.refresh'), { type: ButtonType.Normal })
+                  .fontSize(13).fontColor(this.colors.accent)
+                  .backgroundColor(Color.Transparent)
+                  .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+                  .enabled(!this.model.loading && !this.model.busyId)
+                  .onClick((): void => { void this.model.load(); })
+              }.width('100%').padding(14).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+            }
+          }
+          if (!this.model.visibleItems(activeOnly).length) {
+            ListItem() {
+              XopcEmptyHint({ message: activeOnly ? $r('app.string.share_no_active') : $r('app.string.share_empty'), centered: true })
+            }
           }
         }
         ForEach(this.model.visibleItems(activeOnly), (item: XopcShareItem) => {

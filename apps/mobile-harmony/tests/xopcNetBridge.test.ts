@@ -64,4 +64,44 @@ describe('XopcNetBridge weak-network QoS policy', () => {
     expect(snap.p2pDirectRequestRatio).toBe(0.5);
     expect(snap.publicRelayRequestRatio).toBe(0.5);
   });
+
+  it('enforces P2P upgrade stability gate, RTT comparison, and anti-flapping cooldown', () => {
+    const bridge = new XopcNetBridge();
+    bridge.updateOsState('cellular', false, 1000);
+    bridge.recordRouteOutcome('frp', 80, false, 1100);
+
+    // Single probe rejected
+    const single = bridge.evaluateP2pUpgradeGate('p2p', 'direct_ipv6', [45], 'cellular', 'frp', undefined, 1200);
+    expect(single.allowed).toBe(false);
+    expect(single.reason).toBe('insufficient_probes');
+
+    // Cold-start improvement [340 -> 28] accepted
+    const warm = bridge.evaluateP2pUpgradeGate('p2p', 'direct_ipv6', [340, 28], 'cellular', 'frp', undefined, 1300);
+    expect(warm.allowed).toBe(true);
+    expect(warm.steadyP2pRttMs).toBe(28);
+
+    // Sharp regression spike [40 -> 320] rejected
+    const jitter = bridge.evaluateP2pUpgradeGate('p2p', 'direct_ipv6', [40, 320], 'cellular', 'frp', undefined, 1400);
+    expect(jitter.allowed).toBe(false);
+    expect(jitter.reason).toBe('unstable_jitter');
+
+    // Significantly slower than healthy 80ms HTTPS rejected
+    const slow = bridge.evaluateP2pUpgradeGate('p2p', 'direct_ipv6', [190, 185], 'cellular', 'frp', undefined, 1500);
+    expect(slow.allowed).toBe(false);
+    expect(slow.reason).toBe('slower_than_https');
+
+    // Anti-flapping: premature fallback within 60s enforces 120s cooldown
+    bridge.recordP2pPromoted(10000);
+    expect(bridge.recordP2pFallback(30000)).toBe(120000);
+    const cooled = bridge.evaluateP2pUpgradeGate('p2p', 'direct_ipv6', [25, 22], 'cellular', 'frp', undefined, 40000);
+    expect(cooled.allowed).toBe(false);
+    expect(cooled.reason).toBe('anti_flap_cooldown');
+    expect(bridge.shouldAttemptP2pPromotion(true, false, 40000)).toBe(false);
+    expect(bridge.nextP2pPromotionDelayMs(0, 40000)).toBe(110000);
+
+    // Network switch to Wi-Fi clears anti-flapping cooldown immediately
+    bridge.updateOsState('wifi', false, 45000);
+    const afterWifi = bridge.evaluateP2pUpgradeGate('p2p', 'direct_lan', [20, 18], 'wifi', 'frp', undefined, 45100);
+    expect(afterWifi.allowed).toBe(true);
+  });
 });

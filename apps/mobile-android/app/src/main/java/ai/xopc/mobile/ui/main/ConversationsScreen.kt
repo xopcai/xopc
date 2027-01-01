@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
@@ -555,7 +556,8 @@ internal fun ConversationsScreen(
           ) {
             items(matches, key = { it.first }) { (id, name) ->
               Card(onClick = { closeSearch(); groupId = id; groupName = name },
-                modifier = Modifier.fillMaxWidth().testTag("sessions-group-$id"), shape = themedCorners(16)) {
+                modifier = Modifier.fillMaxWidth().testTag("sessions-group-$id"), shape = themedCorners(16),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Row(
                   Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                   verticalAlignment = Alignment.CenterVertically,
@@ -660,7 +662,6 @@ internal fun ConversationsScreen(
               })
             val showExpandedTasks = taskGroup != null && taskExpanded && !selecting &&
               connection.conversationSearch.isBlank() && taskGroup.items.isNotEmpty()
-            val isFirstInGroup = itemIndex == 0
             val isLastSessionInGroup = itemIndex == group.items.lastIndex
             val rowAgentId = conversation.agentId?.takeIf { it.isNotBlank() } ?: connection.defaultAgentId
             val rowAgent = agentsById[rowAgentId]
@@ -684,8 +685,8 @@ internal fun ConversationsScreen(
               )
               ConversationCard(conversation, showTime = true,
                 groupId = group.id,
-                isFirst = isFirstInGroup,
-                isLast = isLastSessionInGroup && !showExpandedTasks,
+                isFirst = true,
+                isLast = !showExpandedTasks,
                 agentAvatar = connection.agentAvatars[rowAgentId],
                 agentAvatarRef = rowAgent?.avatar.orEmpty(),
                 agentId = rowAgentId,
@@ -712,13 +713,27 @@ internal fun ConversationsScreen(
                   if (selecting) selectedIds = if (conversation.id in selectedIds)
                     selectedIds - conversation.id else selectedIds + conversation.id
                   else onSelectConversation(conversation.id)
+                },
+                modifier = if (!showExpandedTasks && !isLastSessionInGroup) {
+                  Modifier.padding(bottom = XopcDesignTokens.ItemGap)
+                } else {
+                  Modifier
                 })
             }
             if (showExpandedTasks) {
               taskGroup.items.forEachIndexed { taskIndex, child ->
-                val isLastTask = isLastSessionInGroup && taskIndex == taskGroup.items.lastIndex
+                val isLastTask = taskIndex == taskGroup.items.lastIndex
                 item(key = "task-${conversation.id}-${child.taskId}") {
-                  ConversationTaskRow(child, isLast = isLastTask, onOpen = { id -> onSelectTaskChild(child.taskId, id) })
+                  ConversationTaskRow(
+                    child,
+                    isLast = isLastTask,
+                    modifier = if (isLastTask && !isLastSessionInGroup) {
+                      Modifier.padding(bottom = XopcDesignTokens.ItemGap)
+                    } else {
+                      Modifier
+                    },
+                    onOpen = { id -> onSelectTaskChild(child.taskId, id) },
+                  )
                 }
               }
             }
@@ -852,7 +867,7 @@ internal fun ConversationCard(conversation: ConversationSummary, showTime: Boole
     onLongClickLabel = if (onMenu != null) stringResource(R.string.conversations_more_actions) else null),
     shape = shape,
     color = if (selected) MaterialTheme.colorScheme.primaryContainer
-      else MaterialTheme.colorScheme.surfaceContainer) {
+      else MaterialTheme.colorScheme.surface) {
     Column(modifier = Modifier.fillMaxWidth()) {
       Column(modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -993,7 +1008,12 @@ internal fun ConversationCard(conversation: ConversationSummary, showTime: Boole
 }
 
 @Composable
-internal fun ConversationTaskRow(child: ConversationTaskChild, isLast: Boolean = true, onOpen: (String) -> Unit) {
+internal fun ConversationTaskRow(
+  child: ConversationTaskChild,
+  isLast: Boolean = true,
+  modifier: Modifier = Modifier,
+  onOpen: (String) -> Unit,
+) {
   val status = child.runStatus ?: child.status
   val label = when (status) {
     "running", "verifying" -> stringResource(R.string.conversations_task_running)
@@ -1005,7 +1025,7 @@ internal fun ConversationTaskRow(child: ConversationTaskChild, isLast: Boolean =
     else -> status
   }
   val shape = themedGroupItemCorners(16, isFirst = false, isLast = isLast)
-  Surface(modifier = Modifier.fillMaxWidth().clip(shape), shape = shape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+  Surface(modifier = modifier.fillMaxWidth().clip(shape), shape = shape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
     Column(modifier = Modifier.fillMaxWidth()) {
       Row(modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
         .clickable(enabled = child.activeConversationId != null) {

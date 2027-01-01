@@ -234,74 +234,70 @@ struct SpacesHubView: View {
 
 private extension SpacesHubView {
     var spacesHubScrollContent: some View {
-        VStack(spacing: 0) {
-            if !searchOpen, hasActiveSearch {
-                HStack {
-                    ActiveSearchChip(
-                        query: searchQuery,
-                        chipID: "spaces-hub-active-search-chip",
-                        clearID: "spaces-hub-active-search-clear",
-                        onEdit: {
-                            MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
-                                searchOpen = true
-                            }
-                        },
-                        onClear: { searchText = "" }
-                    )
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-                .padding(.bottom, 8)
-            }
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    if let errorMessage {
-                        errorBanner(errorMessage)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                if !searchOpen, hasActiveSearch {
+                    HStack {
+                        ActiveSearchChip(
+                            query: searchQuery,
+                            chipID: "spaces-hub-active-search-chip",
+                            clearID: "spaces-hub-active-search-clear",
+                            onEdit: {
+                                MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                                    searchOpen = true
+                                }
+                            },
+                            onClear: { searchText = "" }
+                        )
+                        Spacer(minLength: 0)
                     }
+                }
 
-                    if hasActiveSearch {
-                        if filteredSpaces.isEmpty, filteredStoreApps.isEmpty {
-                            MobileEmptyState(
-                                message: AppLocalization.string("没有匹配的应用", locale: locale),
-                                systemImage: "magnifyingglass",
-                                actionLabel: AppLocalization.string("清除搜索", locale: locale)
-                            ) {
-                                searchText = ""
-                            }
-                        } else {
-                            if !filteredSpaces.isEmpty {
-                                mySpacesSection
-                            }
-                            if !filteredStoreApps.isEmpty {
-                                exploreStoreSection
-                            }
+                if let errorMessage {
+                    errorBanner(errorMessage)
+                }
+
+                if hasActiveSearch {
+                    if filteredSpaces.isEmpty, filteredStoreApps.isEmpty {
+                        MobileEmptyState(
+                            message: AppLocalization.string("没有匹配的应用", locale: locale),
+                            systemImage: "magnifyingglass",
+                            actionLabel: AppLocalization.string("清除搜索", locale: locale)
+                        ) {
+                            searchText = ""
                         }
                     } else {
-                        creatorStudioCard
-
-                        if !buildTracker.activeCreationJobs.isEmpty {
-                            activeBuildsSection
-                        }
-
-                        if !spaces.isEmpty {
+                        if !filteredSpaces.isEmpty {
                             mySpacesSection
                         }
-
-                        if !storeApps.isEmpty {
-                            if !featuredStoreApps.isEmpty {
-                                spotlightSection
-                            }
+                        if !filteredStoreApps.isEmpty {
                             exploreStoreSection
                         }
                     }
+                } else {
+                    creatorStudioCard
+
+                    if !buildTracker.activeCreationJobs.isEmpty {
+                        activeBuildsSection
+                    }
+
+                    if !spaces.isEmpty {
+                        mySpacesSection
+                    }
+
+                    if !storeApps.isEmpty {
+                        if !featuredStoreApps.isEmpty {
+                            spotlightSection
+                        }
+                        exploreStoreSection
+                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, draggedSpace != nil ? 140 : 24)
             }
-            .scrollDisabled(draggedSpace != nil)
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, draggedSpace != nil ? 140 : 24)
         }
+        .scrollDisabled(draggedSpace != nil)
         .background(mobileTheme.canvas)
     }
 

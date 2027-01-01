@@ -12,6 +12,7 @@ extension GatewayClient {
                 let (data, httpResponse) = try await executeSelfHostedAttempt(signed)
                 if try await shouldRetrySelfHostedResponse(
                     httpResponse,
+                    data: data,
                     retryTransient: retryTransient,
                     retryDelays: retryDelays,
                     state: &state
@@ -92,11 +93,13 @@ extension GatewayClient {
 
     private func shouldRetrySelfHostedResponse(
         _ httpResponse: HTTPURLResponse,
+        data: Data,
         retryTransient: Bool,
         retryDelays: [Double],
         state: inout SelfHostedRequestState
     ) async throws -> Bool {
         if httpResponse.statusCode == 401,
+           !isNonGatewayAuth401(data: data),
            !state.refreshedAuth,
            await refreshSelfHostedConnection(recovering: false, requireMultipleRoutes: false, state: &state)
         {

@@ -9,6 +9,7 @@ import {
   productReferenceDeepLink,
   productReferenceOpenRoute,
   productReferenceRoute,
+  readRichUiDelivery,
   type ProductDeliveryEnvelope,
 } from './product-delivery.js';
 
@@ -49,6 +50,7 @@ describe('product delivery contract', () => {
       snapshot: { sourceHash: 'a'.repeat(64) },
     } });
     expect(inline?.presentation).toMatchObject({ kind: 'inline_app', preferredHeight: 520 });
+    expect(readRichUiDelivery({ delivery: inline })).toEqual(inline);
     expect(parseProductDeliveryEnvelope({ version: 2, operation: 'opened', presentation: {
       kind: 'inline_app', preferredHeight: 520,
       reference: { kind: 'note', id: 'note-1', title: 'No', capabilities: [] },
@@ -65,6 +67,7 @@ describe('product delivery contract', () => {
       sourceHash: 'c'.repeat(64),
     } });
     expect(preview?.presentation).toMatchObject({ kind: 'inline_preview', sourceHash: 'c'.repeat(64) });
+    expect(readRichUiDelivery({ delivery: preview })).toEqual(preview);
     expect(parseProductDeliveryEnvelope({ version: 2, operation: 'created', presentation: {
       kind: 'inline_preview', preferredHeight: 480,
       reference: { kind: 'chat_preview', id: crypto.randomUUID(), title: 'Login', revision: 'd'.repeat(64), capabilities: [] },

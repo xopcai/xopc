@@ -37,6 +37,26 @@ enum class SidebarSessionFilter(val key: String) {
   }
 }
 
+internal enum class SidebarConversationIndicator {
+  None,
+  Running,
+  Completed;
+
+  companion object {
+    fun resolve(isRunning: Boolean, unreadCount: Int): SidebarConversationIndicator = when {
+      isRunning -> Running
+      unreadCount > 0 -> Completed
+      else -> None
+    }
+
+    fun resolveGroup(hasRunning: Boolean, hasUnread: Boolean): SidebarConversationIndicator = when {
+      hasRunning -> Running
+      hasUnread -> Completed
+      else -> None
+    }
+  }
+}
+
 data class SidebarProjectCollapseState(
   val collapsed: Set<String> = emptySet(),
   val expanded: Set<String> = emptySet(),

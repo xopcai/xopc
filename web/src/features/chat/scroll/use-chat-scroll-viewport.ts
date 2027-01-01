@@ -105,6 +105,12 @@ export function useChatScrollViewport({
   const replyBudgetRef = useRef(0);
   const replyExtentRef = useRef(0);
   const virtualMeasurementObserverRef = useRef<MutationObserver | null>(null);
+  const virtualTailClampRef = useRef<{
+    scroller: HTMLElement;
+    overriddenHeight: string;
+    maxExtent: number | null;
+    release: () => void;
+  } | null>(null);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const readingAnchorRef = useRef<ChatScrollAnchor | null>(null);
   const readingAnchorDirtyRef = useRef(false);
@@ -277,6 +283,7 @@ export function useChatScrollViewport({
   );
 
   const stopFollowing = useCallback(() => {
+    virtualTailClampRef.current?.release();
     cancelMomentumScrollRef.current?.();
     cancelMomentumScrollRef.current = null;
     const el = scrollRef.current;
@@ -331,7 +338,68 @@ export function useChatScrollViewport({
     updateAtBottom(isNearChatBottom(el));
   }, [recordScrollPosition, scrollToEnd, updateAtBottom, updateReplySpace]);
 
+  const releaseStaleVirtualTailClamp = useCallback(() => {
+    const clamp = virtualTailClampRef.current;
+    if (!clamp) return;
+    const footer = replySpaceRef.current;
+    const heightSettled = clamp.scroller.style.height !== clamp.overriddenHeight;
+    const contentExceededClamp = clamp.maxExtent !== null && footer !== null
+      && (footer.getBoundingClientRect().bottom - clamp.scroller.getBoundingClientRect().top) > clamp.maxExtent + 0.5;
+    if (!clamp.scroller.isConnected || heightSettled || contentExceededClamp) {
+      clamp.release();
+    }
+  }, []);
+
+  const reconcileVirtualTailExtent = useCallback(() => {
+    const viewport = scrollRef.current;
+    if (!viewport || !followingRef.current || !chatVirtualScroll(viewport)) return false;
+    virtualTailClampRef.current?.release();
+    const footer = replySpaceRef.current;
+    const scroller = footer?.closest<HTMLElement>('[data-virtuoso-scroller]');
+    if (!footer || !scroller) return false;
+    updateReplySpace();
+    const itemList = scroller.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]');
+    const unmountedBelow = itemList ? (Number.parseFloat(itemList.style.paddingBottom) || 0) : 0;
+    const bounds = scroller.getBoundingClientRect();
+    const extent = footer.getBoundingClientRect().bottom - bounds.top;
+    let maxExtent: number | null = null;
+    if (extent > bounds.height + 0.5) {
+      scroller.style.minHeight = `${extent}px`;
+    } else if (unmountedBelow <= 0.5 && extent > 0 && bounds.height > 0 && extent < bounds.height - 0.5) {
+      scroller.style.maxHeight = `${extent}px`;
+      maxExtent = extent;
+      tailCollapseSettlingUntilRef.current = performance.now() + TAIL_COLLAPSE_SETTLE_MS;
+    } else {
+      return false;
+    }
+    const overriddenHeight = scroller.style.height;
+    scrollChatToEnd(viewport);
+    measuredScrollHeightRef.current = viewport.scrollHeight;
+    measuredClientHeightRef.current = viewport.clientHeight;
+    recordScrollPosition(viewport);
+    updateAtBottom(isNearChatBottom(viewport));
+    let released = false;
+    let frame = 0;
+    const reset = () => {
+      if (released) return;
+      released = true;
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      scroller.style.minHeight = '';
+      scroller.style.maxHeight = '';
+      if (virtualTailClampRef.current?.release === reset) {
+        virtualTailClampRef.current = null;
+      }
+    };
+    virtualTailClampRef.current = { scroller, overriddenHeight, maxExtent, release: reset };
+    frame = requestAnimationFrame(() => { frame = requestAnimationFrame(reset); });
+    return true;
+  }, [recordScrollPosition, updateAtBottom, updateReplySpace]);
+
   const scheduleResize = useCallback(() => {
+    releaseStaleVirtualTailClamp();
     const el = scrollRef.current;
     if (el && followingRef.current) {
       if (hasActiveLocalHeightMotion(el)) {
@@ -355,7 +423,7 @@ export function useChatScrollViewport({
       resizeFrameRef.current = null;
       onResize();
     });
-  }, [onResize, recordScrollPosition, scrollToEnd, syncShrinkWhileFollowing]);
+  }, [onResize, recordScrollPosition, releaseStaleVirtualTailClamp, scrollToEnd, syncShrinkWhileFollowing]);
 
   const registerListContentRef = useCallback(
     (el: HTMLDivElement | null) => {
@@ -376,10 +444,17 @@ export function useChatScrollViewport({
       // Consume reply space on text commits before Virtuoso measures the combined extent.
       // Follow its resulting height commit before paint without starting another index seek.
       const measurements = new MutationObserver(records => {
+        releaseStaleVirtualTailClamp();
         if (!followingRef.current) return;
         const viewport = scrollRef.current;
         if (!viewport || !chatVirtualScroll(viewport)) return;
         const replySpaceChanged = updateReplySpace();
+        const itemListMutated = records.some(record => record.target instanceof HTMLElement
+          && record.target.dataset.testid === 'virtuoso-item-list'
+          && (record.type === 'childList' || record.type === 'attributes'));
+        if (itemListMutated && reconcileVirtualTailExtent()) {
+          return;
+        }
         if (replySpaceChanged || records.some(record => record.target instanceof HTMLElement
           && record.target.hasAttribute('data-virtuoso-scroller'))) {
           if (viewport.scrollHeight < measuredScrollHeightRef.current - 0.5) {
@@ -395,11 +470,12 @@ export function useChatScrollViewport({
       virtualMeasurementObserverRef.current = measurements;
       syncVirtualMeasurementObserver(followingRef.current);
     },
-    [recordScrollPosition, scheduleResize, syncShrinkWhileFollowing, syncVirtualMeasurementObserver, updateReplySpace],
+    [reconcileVirtualTailExtent, recordScrollPosition, releaseStaleVirtualTailClamp, scheduleResize, syncShrinkWhileFollowing, syncVirtualMeasurementObserver, updateReplySpace],
   );
 
   useEffect(() => {
     return () => {
+      virtualTailClampRef.current?.release();
       resizeObserverRef.current?.disconnect();
       virtualMeasurementObserverRef.current?.disconnect();
       if (resizeFrameRef.current !== null) {
@@ -512,6 +588,7 @@ export function useChatScrollViewport({
 
   useLayoutEffect(() => {
     if (!hasToken || showSessionLoading) return;
+    virtualTailClampRef.current?.release();
     listScrollMetricsRef.current = { first: undefined, len: 0, scrollHeight: 0 };
     prevMessageCountRef.current = chatMessages.length;
     measuredScrollHeightRef.current = 0;
@@ -544,8 +621,9 @@ export function useChatScrollViewport({
     } else {
       setFollowing(true);
       scrollToEnd({ force: true });
+      reconcileVirtualTailExtent();
     }
-  }, [conversationId, hasToken, showSessionLoading, recordScrollPosition, setFollowing, scrollToEnd, updateAtBottom, linkedOriginPath]);
+  }, [conversationId, hasToken, showSessionLoading, reconcileVirtualTailExtent, recordScrollPosition, setFollowing, scrollToEnd, updateAtBottom, linkedOriginPath]);
 
   useLayoutEffect(() => {
     if (showSessionLoading) return;
@@ -571,30 +649,18 @@ export function useChatScrollViewport({
     if (count > prevCount || contentGrew || replySpaceChanged || streamCompleted) {
       scrollToEnd();
     }
-    if (!streamCompleted && !sendingQuestion) return;
-    // A long question or final wrapped line can commit in a nested layout update.
-    // Bridge the gap until Virtuoso measures it, before the first paint.
+    if (!streamCompleted && !sendingQuestion && count <= prevCount) return;
+    // Newly appended rows and final wrapped lines can differ from Virtuoso's
+    // defaultItemHeight estimate until ResizeObserver runs on a later frame.
+    // Reconcile the scroller extent in both directions before the first paint.
     if (!viewport || !chatVirtualScroll(viewport)) return;
     let cancelled = false;
-    let release: (() => void) | undefined;
     queueMicrotask(() => {
-      if (cancelled || !followingRef.current) return;
-      const footer = replySpaceRef.current;
-      const scroller = footer?.closest<HTMLElement>('[data-virtuoso-scroller]');
-      if (!footer || !scroller) return;
-      updateReplySpace();
-      const bounds = scroller.getBoundingClientRect();
-      const extent = footer.getBoundingClientRect().bottom - bounds.top;
-      if (extent <= bounds.height + 0.5) return;
-      scroller.style.minHeight = `${extent}px`;
-      scrollChatToEnd(viewport);
-      recordScrollPosition(viewport);
-      const reset = () => { scroller.style.minHeight = ''; };
-      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(reset); });
-      release = () => { cancelAnimationFrame(frame); reset(); };
+      if (cancelled) return;
+      reconcileVirtualTailExtent();
     });
-    return () => { cancelled = true; release?.(); };
-  }, [chatMessages, streaming, showSessionLoading, recordScrollPosition, scrollToEnd, syncShrinkWhileFollowing, updateReplySpace]);
+    return () => { cancelled = true; };
+  }, [chatMessages, streaming, showSessionLoading, reconcileVirtualTailExtent, scrollToEnd, syncShrinkWhileFollowing, updateReplySpace]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -745,10 +811,12 @@ export function useChatScrollViewport({
     const onVirtualScrollMounted = () => {
       chatVirtualScroll(root)?.setFollowing?.(followingRef.current);
       if (!followingRef.current) return;
-      scrollChatToEnd(root);
-      measuredScrollHeightRef.current = root.scrollHeight;
-      measuredClientHeightRef.current = root.clientHeight;
-      recordScrollPosition(root);
+      if (!reconcileVirtualTailExtent()) {
+        scrollChatToEnd(root);
+        measuredScrollHeightRef.current = root.scrollHeight;
+        measuredClientHeightRef.current = root.clientHeight;
+        recordScrollPosition(root);
+      }
       tailCollapseSettlingUntilRef.current = performance.now() + TAIL_COLLAPSE_SETTLE_MS;
       scheduleResize();
     };
@@ -798,7 +866,7 @@ export function useChatScrollViewport({
       window.removeEventListener('pointerup', endScrollbarDrag, true);
       window.removeEventListener('pointercancel', endScrollbarDrag, true);
     };
-  }, [hasToken, showSessionLoading, recordScrollPosition, stopFollowing, scheduleResize, updateAtBottom]);
+  }, [hasToken, showSessionLoading, reconcileVirtualTailExtent, recordScrollPosition, stopFollowing, scheduleResize, updateAtBottom]);
 
   useLayoutEffect(() => {
     if (!hasToken) return;

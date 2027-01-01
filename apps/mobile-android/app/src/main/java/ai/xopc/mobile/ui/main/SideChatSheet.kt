@@ -517,42 +517,80 @@ internal fun SideChatModalSheet(
               onDismissMenu = { messageActionsId = null },
               menuContent = messageActionsId?.takeIf { it == row.renderId }?.let {
                 {
-                  if (isRunning && row.role == "assistant") {
-                    MessageMenuItem(
-                      if (stopping) R.string.assistant_stopping else R.string.assistant_stop,
-                      R.drawable.action_close,
-                      "stop-run",
-                      enabled = !stopping,
-                    ) {
-                      messageActionsId = null
-                      onAbort()
+                  val quickActions = buildList {
+                    if (row.text.isNotBlank()) {
+                      add(
+                        ChatMessageQuickAction(
+                          id = "copy",
+                          label = R.string.assistant_copy,
+                          icon = R.drawable.message_copy,
+                        ) {
+                          messageActionsId = null
+                          copyText(row.text)
+                        },
+                      )
+                      if (row.role == "assistant") {
+                        add(
+                          ChatMessageQuickAction(
+                            id = "quote",
+                            label = R.string.side_chat_quote_to_main,
+                            icon = R.drawable.message_reply,
+                          ) {
+                            messageActionsId = null
+                            onQuoteToMainChat(row.text)
+                            onCollapse()
+                          },
+                        )
+                      }
                     }
                   }
+                  ChatMessagePopoverQuickRow(quickActions)
+                  if (quickActions.isNotEmpty() && row.text.isNotBlank()) {
+                    ChatMessagePopoverDivider()
+                  }
                   if (row.text.isNotBlank()) {
-                    MessageMenuItem(R.string.assistant_copy, R.drawable.message_copy, "copy") {
-                      messageActionsId = null
-                      copyText(row.text)
-                    }
-                    MessageMenuItem(R.string.assistant_select_text, R.drawable.message_select_text, "select-text") {
+                    ChatMessagePopoverListItem(
+                      label = R.string.assistant_select_text,
+                      icon = R.drawable.message_select_text,
+                      id = "select-text",
+                    ) {
                       messageActionsId = null
                       selectingTextSnapshot = row.text
                     }
                     if (row.role == "assistant") {
-                      MessageMenuItem(R.string.side_chat_quote_to_main, R.drawable.message_reply, "quote") {
-                        messageActionsId = null
-                        onQuoteToMainChat(row.text)
-                        onCollapse()
-                      }
-                      MessageMenuItem(R.string.conversations_share, R.drawable.message_share, "share") {
+                      ChatMessagePopoverListItem(
+                        label = R.string.conversations_share,
+                        icon = R.drawable.message_share,
+                        id = "share",
+                      ) {
                         messageActionsId = null
                         shareMessageText(context, row.text)
                       }
                       if (codeText.isNotEmpty()) {
-                        MessageMenuItem(R.string.assistant_copy_code, R.drawable.message_copy, "copy-code") {
+                        ChatMessagePopoverListItem(
+                          label = R.string.assistant_copy_code,
+                          icon = R.drawable.message_copy,
+                          id = "copy-code",
+                        ) {
                           messageActionsId = null
                           copyText(codeText)
                         }
                       }
+                    }
+                  }
+                  if (isRunning && row.role == "assistant") {
+                    if (row.text.isNotBlank()) {
+                      XopcMenuDangerSeparator()
+                    }
+                    ChatMessagePopoverListItem(
+                      label = if (stopping) R.string.assistant_stopping else R.string.assistant_stop,
+                      icon = R.drawable.action_close,
+                      id = "stop-run",
+                      enabled = !stopping,
+                      destructive = true,
+                    ) {
+                      messageActionsId = null
+                      onAbort()
                     }
                   }
                 }

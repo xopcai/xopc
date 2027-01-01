@@ -402,20 +402,25 @@ private extension AppState {
               profileID == activeGatewayProfileID,
               !gatewayConfiguration.isCloud,
               GatewayPairingService.shared.p2pLink(profileID: profileID) != nil,
-              !GatewayPairingService.shared.isRoutePinned(profileID: profileID),
-              !GatewayPairingService.shared.isOnP2pRoute(profileID: profileID)
+              !GatewayPairingService.shared.isRoutePinned(profileID: profileID)
         else { return }
 
         let attempt = p2pPromotionAttempt
         p2pPromotionTask = Task { [weak self] in
+            guard let self else { return }
+            let routeOnP2p = GatewayPairingService.shared.isOnP2pRoute(profileID: profileID)
+            let realtimeOnP2p = await DeviceEndpointPool.shared.isProfileRealtimeOnP2p(profileID: profileID)
+            if routeOnP2p && realtimeOnP2p {
+                p2pPromotionAttempt = 0
+                return
+            }
             let delay = await XopcNetBridge.shared.nextP2pPromotionDelay(attempt: attempt)
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let self,
+            guard !Task.isCancelled,
                   isAppForeground,
                   activeGatewayProfileID == profileID,
                   !gatewayConfiguration.isCloud,
-                  !GatewayPairingService.shared.isRoutePinned(profileID: profileID),
-                  !GatewayPairingService.shared.isOnP2pRoute(profileID: profileID)
+                  !GatewayPairingService.shared.isRoutePinned(profileID: profileID)
             else { return }
 
             let idle = await DeviceEndpointPool.shared.isProfileIdleForRouteMigration(profileID: profileID)
@@ -424,13 +429,25 @@ private extension AppState {
                 busy: !idle
             )
             if canAttempt {
-                await evaluateBestRouteForActiveProfile(
-                    profileID: profileID,
-                    environment: lastNetworkEnvironment,
-                    forceFailover: false
-                )
+                if GatewayPairingService.shared.isOnP2pRoute(profileID: profileID) {
+                    if XopcLinkLoopback.guardToken(for: gatewayConfiguration.baseURL) != nil {
+                        let preferredClient = GatewayClient(configuration: gatewayConfiguration, session: XopcLinkLoopback.session)
+                        _ = await DeviceEndpointPool.shared.migrateProfileToPreferredClientIfIdle(
+                            profileID: profileID,
+                            nextClient: preferredClient
+                        )
+                    }
+                } else {
+                    await evaluateBestRouteForActiveProfile(
+                        profileID: profileID,
+                        environment: lastNetworkEnvironment,
+                        forceFailover: false
+                    )
+                }
             }
-            if !GatewayPairingService.shared.isOnP2pRoute(profileID: profileID) {
+            let nowRouteOnP2p = GatewayPairingService.shared.isOnP2pRoute(profileID: profileID)
+            let nowRealtimeOnP2p = await DeviceEndpointPool.shared.isProfileRealtimeOnP2p(profileID: profileID)
+            if !(nowRouteOnP2p && nowRealtimeOnP2p) {
                 p2pPromotionAttempt += 1
                 schedulePeriodicP2pPromotionIfNeeded(profileID: profileID)
             } else {

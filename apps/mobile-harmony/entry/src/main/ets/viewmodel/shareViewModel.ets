@@ -9,6 +9,8 @@ export class XopcShareViewModel {
   @Trace error: string = '';
   @Trace activeOnly: boolean = false;
   @Trace loaded: boolean = false;
+  @Trace hostedConnected: boolean = true;
+  @Trace isCloud: boolean = false;
   private service: XopcShareService = shareService;
   private generation: number = 0;
 
@@ -18,18 +20,25 @@ export class XopcShareViewModel {
   }
   async load(): Promise<void> {
     if (this.loading || this.busyId) return;
-    const generation = ++this.generation; this.loading = true; this.error = '';
+    const generation = ++this.generation;
+    this.loading = true;
+    this.error = '';
+    this.isCloud = this.service.isCloudSession();
     try {
-      const items = await this.service.list();
-      if (generation === this.generation) { this.items = items; this.loaded = true; }
+      const result = await this.service.listWithStatus();
+      if (generation === this.generation) {
+        this.items = result.items;
+        this.hostedConnected = result.hostedConnected;
+        this.loaded = true;
+      }
     } catch (error) { if (generation === this.generation) this.error = (error as Error).message; }
     finally { if (generation === this.generation) this.loading = false; }
   }
   async revoke(item: XopcShareItem): Promise<boolean> {
-    return this.mutate(item, () => this.service.revoke(item.id));
+    return this.mutate(item, () => this.service.revoke(item.id, item.hosted !== false));
   }
   async extend(item: XopcShareItem, ttlMs: number): Promise<boolean> {
-    return this.mutate(item, () => this.service.extend(item.id, ttlMs));
+    return this.mutate(item, () => this.service.extend(item.id, ttlMs, item.hosted !== false));
   }
   private async mutate(item: XopcShareItem, action: () => Promise<void>): Promise<boolean> {
     if (this.busyId || this.loading || item.revoked || item.expired) return false;
@@ -38,8 +47,11 @@ export class XopcShareViewModel {
     try {
       await action();
       if (generation !== this.generation) return false;
-      const items = await this.service.list();
-      if (generation === this.generation) this.items = items;
+      const result = await this.service.listWithStatus();
+      if (generation === this.generation) {
+        this.items = result.items;
+        this.hostedConnected = result.hostedConnected;
+      }
       return true;
     } catch (error) {
       if (generation === this.generation) this.error = (error as Error).message;

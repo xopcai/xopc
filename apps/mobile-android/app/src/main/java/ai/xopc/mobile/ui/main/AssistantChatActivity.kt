@@ -8,6 +8,7 @@ import ai.xopc.mobile.theme.LocalChatColors
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -60,6 +61,34 @@ private val ASSISTANT_WORK_PILL_MAX_WIDTH = 180.dp
 private val ASSISTANT_WORK_PILL_HEIGHT = 32.dp
 private val ASSISTANT_WORK_TOUCH_HEIGHT = 44.dp
 
+internal data class AssistantActivitySnapshot(
+  val current: List<AssistantWork> = emptyList(),
+  val inboxPendingCount: Int = 0,
+)
+
+internal object AssistantChatActivityCache {
+  private val snapshots = LinkedHashMap<String, AssistantActivitySnapshot>(8, 0.75f, true)
+
+  @Synchronized
+  fun get(conversationId: String): AssistantActivitySnapshot? =
+    conversationId.takeIf(String::isNotBlank)?.let(snapshots::get)
+
+  @Synchronized
+  fun put(conversationId: String, snapshot: AssistantActivitySnapshot) {
+    if (conversationId.isBlank()) return
+    snapshots[conversationId] = snapshot
+    while (snapshots.size > 8) {
+      val oldest = snapshots.entries.iterator().next().key
+      snapshots.remove(oldest)
+    }
+  }
+
+  @Synchronized
+  fun clear() {
+    snapshots.clear()
+  }
+}
+
 internal fun assistantChatWorkingItems(current: List<AssistantWork>): List<AssistantWork> =
   current.filter(AssistantWork::isWorking)
 
@@ -81,16 +110,31 @@ internal fun AssistantChatActivityBar(
   modifier: Modifier = Modifier,
 ) {
   val motionAllowed = rememberMotionAllowed()
-  var currentWork by remember(access, conversationId) { mutableStateOf<List<AssistantWork>>(emptyList()) }
-  var inboxPendingCount by remember(access, conversationId) { mutableStateOf(0) }
+  val cachedSnapshot = remember(access, conversationId) {
+    if (access == null) null else AssistantChatActivityCache.get(conversationId)
+  }
+  var currentWork by remember(access, conversationId) {
+    mutableStateOf(cachedSnapshot?.current ?: emptyList())
+  }
+  var inboxPendingCount by remember(access, conversationId) {
+    mutableStateOf(cachedSnapshot?.inboxPendingCount ?: 0)
+  }
 
   LaunchedEffect(access, conversationId, active, refreshKey) {
     if (access == null || !active || conversationId.isBlank()) return@LaunchedEffect
     while (isActive) {
       try {
         val page = runInterruptible(Dispatchers.IO) { access.work(offset = 0, limit = 1) }
-        currentWork = page.current
-        inboxPendingCount = page.inboxPendingCount
+        AssistantChatActivityCache.put(
+          conversationId,
+          AssistantActivitySnapshot(current = page.current, inboxPendingCount = page.inboxPendingCount),
+        )
+        if (currentWork != page.current) {
+          currentWork = page.current
+        }
+        if (inboxPendingCount != page.inboxPendingCount) {
+          inboxPendingCount = page.inboxPendingCount
+        }
       } catch (e: CancellationException) {
         throw e
       } catch (_: Exception) {
@@ -183,7 +227,7 @@ private fun AssistantWorkCarouselPill(
   animate: Boolean,
   onOpenTask: (String) -> Unit,
 ) {
-  val pulseAlpha = if (animate) {
+  val activePulseAlpha = if (animate) {
     val transition = rememberInfiniteTransition(label = "assistant-work-pill")
     transition.animateFloat(
       initialValue = 0f,
@@ -197,6 +241,11 @@ private fun AssistantWorkCarouselPill(
   } else {
     0f
   }
+  val pulseAlpha by animateFloatAsState(
+    targetValue = activePulseAlpha,
+    animationSpec = tween(durationMillis = if (animate) 0 else XopcMotionTokens.ExitMs),
+    label = "assistant-work-pill-settle",
+  )
 
   Box(
     contentAlignment = Alignment.Center,

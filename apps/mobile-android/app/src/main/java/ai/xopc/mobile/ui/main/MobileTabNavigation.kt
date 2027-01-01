@@ -718,6 +718,7 @@ internal data class MobileNavSnapshot(
 internal class MobileTabNavState(initial: MobileNavSnapshot = MobileNavSnapshot()) {
   var snapshot by mutableStateOf(initial)
     private set
+  var composerFocusConversationId by mutableStateOf<String?>(null)
 
   val selectedTab: MobileTab get() = snapshot.selectedTab
   val stacks: Map<MobileTab, List<MobileRoute>> get() = snapshot.stacks
@@ -861,6 +862,7 @@ internal class MobileTabNavState(initial: MobileNavSnapshot = MobileNavSnapshot(
     initialTab: MobileTab = MobileTab.Conversations,
     initialTitle: String? = null,
   ) {
+    composerFocusConversationId = null
     snapshot = snapshot.resetForGatewaySwitch(initialConversationId, initialAgentId, initialTab, initialTitle)
   }
 

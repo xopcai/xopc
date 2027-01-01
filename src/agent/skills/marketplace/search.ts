@@ -12,6 +12,7 @@ export interface SkillsMarketplaceSearchResult {
   source: SkillsMarketplaceSearchSource;
   name: string;
   description: string;
+  category?: string;
   iconUrl?: string;
   author: string;
   downloads: number;
@@ -99,6 +100,7 @@ function fromStorePackage(
   locale?: 'zh-CN' | 'en',
 ): SkillsMarketplaceSearchResult {
   const labels = locale ? item.localizations?.[locale] : undefined;
+  const category = item.category?.trim() || item.categories?.find((entry) => entry.trim())?.trim();
   const sourceRepo = item.publisher?.sourceRepository ?? null;
   const securityStatus = item.origin === 'xopc_official' || item.publisher?.verification === 'verified'
     ? 'pass' as const
@@ -109,6 +111,7 @@ function fromStorePackage(
     source: 'store',
     name: labels?.displayName?.trim() || item.name,
     description: labels?.description?.trim() || item.description,
+    ...(category ? { category } : {}),
     ...(item.branding?.iconUrl ? { iconUrl: item.branding.iconUrl } : {}),
     author: item.author.username,
     downloads: boundedNumber(item.downloads),

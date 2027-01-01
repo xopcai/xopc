@@ -11,6 +11,25 @@ const ROUTE_CIRCUIT_OPEN_MS: i64 = 15_000;
 const ROUTE_CIRCUIT_FAILURE_THRESHOLD: u32 = 2;
 pub const P2P_CELLULAR_OBSERVATION_WINDOW_MS: u64 = 2_000;
 pub const P2P_PROMOTION_BACKOFF_MS: [u64; 4] = [30_000, 60_000, 180_000, 300_000];
+pub const P2P_STABILITY_REQUIRED_PROBES: usize = 2;
+pub const P2P_STABILITY_PROBE_INTERVAL_MS: u64 = 1_200;
+pub const P2P_MAX_REGRESSION_JITTER_MS: u64 = 180;
+pub const P2P_MAX_STEADY_RTT_MS: u64 = 1_200;
+pub const P2P_QUALITY_RATIO_MAX: f64 = 1.25;
+pub const P2P_QUALITY_SLACK_MS: u64 = 40;
+pub const P2P_HTTPS_DEGRADED_RTT_MS: u64 = 400;
+pub const P2P_PREMATURE_FALLBACK_WINDOW_MS: i64 = 60_000;
+pub const P2P_STABLE_TENURE_RESET_MS: i64 = 300_000;
+pub const P2P_ANTI_FLAP_BACKOFF_MS: [i64; 3] = [120_000, 300_000, 600_000];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct P2pUpgradeDecision {
+    pub allowed: bool,
+    pub reason: String,
+    pub steady_p2p_rtt_ms: Option<u64>,
+    pub cooldown_remaining_ms: u64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -142,6 +161,9 @@ pub struct RouteDirector {
     pinned_route: bool,
     health: HashMap<String, RouteHealth>,
     traffic: HashMap<TrafficBucket, RouteTrafficCounter>,
+    last_p2p_promoted_at_ms: Option<i64>,
+    p2p_flap_count: u32,
+    p2p_flap_cooldown_until_ms: Option<i64>,
 }
 
 impl RouteDirector {
@@ -181,7 +203,45 @@ impl RouteDirector {
         for entry in self.health.values_mut() {
             entry.circuit_open_until_ms = None;
             entry.consecutive_failures = 0;
+            entry.ewma_rtt_ms = None;
         }
+        self.reset_p2p_flap_state();
+    }
+
+    pub fn record_p2p_promoted(&mut self, now_ms: i64) {
+        self.last_p2p_promoted_at_ms = Some(now_ms);
+    }
+
+    pub fn record_p2p_fallback(&mut self, now_ms: i64) {
+        if let Some(promoted_at) = self.last_p2p_promoted_at_ms.take() {
+            let tenure = now_ms.saturating_sub(promoted_at);
+            if tenure < P2P_PREMATURE_FALLBACK_WINDOW_MS {
+                self.p2p_flap_count = self.p2p_flap_count.saturating_add(1);
+                let idx = (self.p2p_flap_count.saturating_sub(1) as usize)
+                    .min(P2P_ANTI_FLAP_BACKOFF_MS.len() - 1);
+                self.p2p_flap_cooldown_until_ms = Some(now_ms + P2P_ANTI_FLAP_BACKOFF_MS[idx]);
+            } else if tenure >= P2P_STABLE_TENURE_RESET_MS {
+                self.p2p_flap_count = 0;
+                self.p2p_flap_cooldown_until_ms = None;
+            }
+        }
+    }
+
+    pub fn reset_p2p_flap_state(&mut self) {
+        self.last_p2p_promoted_at_ms = None;
+        self.p2p_flap_count = 0;
+        self.p2p_flap_cooldown_until_ms = None;
+    }
+
+    pub fn p2p_flap_cooldown_remaining_ms(&self, now_ms: i64) -> u64 {
+        self.p2p_flap_cooldown_until_ms
+            .map(|until| until.saturating_sub(now_ms).max(0) as u64)
+            .unwrap_or(0)
+    }
+
+    pub fn next_p2p_promotion_delay_ms_with_cooldown(&self, attempt: u32, now_ms: i64) -> u64 {
+        let base = Self::next_p2p_promotion_delay_ms(attempt);
+        base.max(self.p2p_flap_cooldown_remaining_ms(now_ms))
     }
 
     pub fn record_success(&mut self, route_id: &str, rtt_ms: u64) {
@@ -364,6 +424,97 @@ impl RouteDirector {
             realtime_stagger_ms,
             p2p_circuit_open,
             p2p_observation_window_ms: Self::p2p_observation_window_ms(env),
+        }
+    }
+
+    /// Stability-gated, quality-compared, anti-flapping P2P upgrade policy.
+    /// Requires 2 consecutive clean probes without sharp RTT regression and verifies P2P is
+    /// competitive with (or rescues a degraded) active HTTPS route.
+    pub fn evaluate_p2p_upgrade_gate(
+        &self,
+        env: NetworkEnvironment,
+        p2p_path: P2pPathKind,
+        probe_rtts_ms: &[u64],
+        active_https_rtt_ms: Option<u64>,
+        https_quality: NetworkQuality,
+        now_ms: i64,
+    ) -> P2pUpgradeDecision {
+        let reject = |reason: &str, steady: Option<u64>, cooldown: u64| P2pUpgradeDecision {
+            allowed: false,
+            reason: reason.to_string(),
+            steady_p2p_rtt_ms: steady,
+            cooldown_remaining_ms: cooldown,
+        };
+
+        if self.pinned_route {
+            return reject("route_pinned", None, 0);
+        }
+        let cooldown = self.p2p_flap_cooldown_remaining_ms(now_ms);
+        if cooldown > 0 {
+            return reject("anti_flap_cooldown", None, cooldown);
+        }
+        if let Some(active) = self.active_route()
+            && active.kind.is_p2p()
+        {
+            return reject("already_on_p2p", None, 0);
+        }
+        if let Some(p2p) = self.routes.iter().find(|r| r.kind.is_p2p())
+            && self.is_circuit_open(&p2p.id, now_ms)
+        {
+            return reject("p2p_circuit_open", None, 0);
+        }
+        if env != NetworkEnvironment::Wifi && !p2p_path.is_direct() {
+            return reject("cellular_non_direct", None, 0);
+        }
+        if probe_rtts_ms.len() < P2P_STABILITY_REQUIRED_PROBES {
+            return reject("insufficient_probes", probe_rtts_ms.last().copied(), 0);
+        }
+
+        let first = probe_rtts_ms[probe_rtts_ms.len() - 2];
+        let steady = probe_rtts_ms[probe_rtts_ms.len() - 1];
+
+        // Allow cold-start improvement (first >> steady), but reject sharp regression spikes.
+        let allowed_regression = P2P_MAX_REGRESSION_JITTER_MS.max(first);
+        if steady > first.saturating_add(allowed_regression) {
+            return reject("unstable_jitter", Some(steady), 0);
+        }
+
+        let baseline_https_rtt = active_https_rtt_ms.or_else(|| {
+            self.active_route()
+                .and_then(|active| self.health.get(&active.id))
+                .and_then(|h| h.ewma_rtt_ms)
+        });
+
+        let https_degraded = https_quality == NetworkQuality::Poor
+            || baseline_https_rtt.is_some_and(|rtt| rtt >= P2P_HTTPS_DEGRADED_RTT_MS);
+
+        if let Some(https_rtt) = baseline_https_rtt
+            && https_rtt > 0
+        {
+            let max_allowed = if https_degraded {
+                https_rtt.saturating_add(P2P_QUALITY_SLACK_MS)
+            } else {
+                let ratio_cap = ((https_rtt as f64) * P2P_QUALITY_RATIO_MAX).round() as u64;
+                ratio_cap.max(https_rtt.saturating_add(P2P_QUALITY_SLACK_MS))
+            };
+            if steady > max_allowed {
+                return reject("slower_than_https", Some(steady), 0);
+            }
+        } else if steady > P2P_MAX_STEADY_RTT_MS && https_quality != NetworkQuality::Poor {
+            return reject("p2p_rtt_too_high", Some(steady), 0);
+        }
+
+        P2pUpgradeDecision {
+            allowed: true,
+            reason: if https_degraded {
+                "rescue_degraded_https".to_string()
+            } else if p2p_path.is_direct() {
+                "stable_direct_p2p".to_string()
+            } else {
+                "stable_wifi_p2p".to_string()
+            },
+            steady_p2p_rtt_ms: Some(steady),
+            cooldown_remaining_ms: 0,
         }
     }
 

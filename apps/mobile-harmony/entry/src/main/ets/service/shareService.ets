@@ -1,8 +1,9 @@
+import { isHostedShareAuth401 } from '../common/protocol';
 import { gatewaySession } from './gatewaySession';
 import {
   XopcHostedNotePublicationEnvelope, XopcHostedPublicationKind, XopcHostedPublicationListEnvelope, XopcHostedPublicationRecord,
   XopcSessionSharePreview, XopcSessionSharePreviewEnvelope, XopcShareItem, XopcShareKind, XopcShareListEnvelope,
-  XopcShareResult, XopcShareResultEnvelope
+  XopcShareListResult, XopcShareResult, XopcShareResultEnvelope
 } from '../model/share';
 
 interface XopcNoteShareRequest { expectedNoteVersion: number; ttlMs: number; }
@@ -16,6 +17,18 @@ interface XopcSessionShareRequest {
   attachmentIds: string[];
 }
 interface XopcShareRenewRequest { ttlMs: number; }
+interface XopcLocalShareExtendRequest { extendTtlMs: number; }
+interface XopcHttpLikeError { status?: number; body?: string; }
+
+function readHttpErrorStatus(error: Object): number {
+  const candidate = error as XopcHttpLikeError;
+  return typeof candidate.status === 'number' ? candidate.status : 0;
+}
+
+function readHttpErrorBody(error: Object): string {
+  const candidate = error as XopcHttpLikeError;
+  return typeof candidate.body === 'string' ? candidate.body : '';
+}
 
 export function validShareUrl(value: string | undefined | null): boolean {
   return !!value && (value.startsWith('https://') || value.startsWith('http://'));
@@ -56,27 +69,116 @@ function mapHostedPublicationToItem(pub: XopcHostedPublicationRecord): XopcShare
     expired,
     description: pub.description ?? null,
     snapshotRevision: pub.revision ?? undefined,
+    hosted: true,
+  };
+}
+
+function mapLocalShareToItem(item: XopcShareItem): XopcShareItem {
+  return {
+    id: item.id,
+    kind: item.kind,
+    fileName: item.fileName || item.id,
+    shareUrl: item.shareUrl ?? '',
+    lanUrl: item.lanUrl ?? null,
+    reachability: item.reachability,
+    reachabilityHint: item.reachabilityHint ?? null,
+    createdAt: item.createdAt,
+    expiresAt: item.expiresAt,
+    downloadCount: item.downloadCount,
+    viewCount: item.viewCount,
+    maxViews: item.maxViews ?? null,
+    revoked: item.revoked,
+    expired: item.expired,
+    description: item.description ?? null,
+    workspaceRelativePath: item.workspaceRelativePath,
+    sourceVersion: item.sourceVersion,
+    snapshotRevision: item.snapshotRevision,
+    messageCount: item.messageCount,
+    attachmentCount: item.attachmentCount,
+    hosted: false,
   };
 }
 
 export class XopcShareService {
+  isCloudSession(): boolean {
+    return typeof gatewaySession.isCloudSession === 'function' && gatewaySession.isCloudSession();
+  }
+
   async list(): Promise<XopcShareItem[]> {
-    const envelope = JSON.parse(await gatewaySession.request('/api/hosted-publications')) as XopcHostedPublicationListEnvelope;
-    if (!envelope.ok || !Array.isArray(envelope.payload?.publications)) throw new Error('INVALID_SHARE_LIST');
-    return envelope.payload.publications
-      .filter((item: XopcHostedPublicationRecord): boolean => !!item?.id)
-      .map(mapHostedPublicationToItem);
+    const result = await this.listWithStatus();
+    return result.items;
   }
 
-  async revoke(id: string): Promise<void> {
+  async listWithStatus(): Promise<XopcShareListResult> {
+    let hostedConnected = true;
+    let hostedItems: XopcShareItem[] = [];
+    try {
+      const envelope = JSON.parse(await gatewaySession.request('/api/hosted-publications')) as XopcHostedPublicationListEnvelope;
+      if (!envelope.ok || !Array.isArray(envelope.payload?.publications)) throw new Error('INVALID_SHARE_LIST');
+      hostedItems = envelope.payload.publications
+        .filter((item: XopcHostedPublicationRecord): boolean => !!item?.id)
+        .map(mapHostedPublicationToItem);
+    } catch (error) {
+      const errObj = error as Object;
+      if (isHostedShareAuth401(readHttpErrorStatus(errObj), readHttpErrorBody(errObj))) {
+        hostedConnected = false;
+        hostedItems = [];
+      } else {
+        throw error as Error;
+      }
+    }
+
+    let localItems: XopcShareItem[] = [];
+    if (!this.isCloudSession()) {
+      try {
+        const localEnvelope = JSON.parse(await gatewaySession.request('/api/shares')) as XopcShareListEnvelope;
+        if (localEnvelope.ok && Array.isArray(localEnvelope.payload?.shares)) {
+          localItems = localEnvelope.payload.shares
+            .filter((item: XopcShareItem): boolean => !!item?.id)
+            .map(mapLocalShareToItem);
+        }
+      } catch (error) {
+        const status = readHttpErrorStatus(error as Object);
+        if (status !== 403 && status !== 404 && status !== 501) {
+          throw error as Error;
+        }
+      }
+    }
+
+    const seen = new Set<string>();
+    const merged: XopcShareItem[] = [];
+    for (let i = 0; i < hostedItems.length; i++) {
+      const item = hostedItems[i];
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    for (let i = 0; i < localItems.length; i++) {
+      const item = localItems[i];
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    return { items: merged, hostedConnected };
+  }
+
+  async revoke(id: string, hosted: boolean = true): Promise<void> {
     if (!id) throw new Error('INVALID_SHARE_ID');
-    await gatewaySession.request('/api/hosted-publications/' + encodeURIComponent(id), 'DELETE');
+    const path = hosted ? '/api/hosted-publications/' + encodeURIComponent(id) : '/api/shares/' + encodeURIComponent(id);
+    await gatewaySession.request(path, 'DELETE');
   }
 
-  async extend(id: string, ttlMs: number): Promise<void> {
+  async extend(id: string, ttlMs: number, hosted: boolean = true): Promise<void> {
     if (!id || !Number.isFinite(ttlMs) || ttlMs <= 0) throw new Error('INVALID_SHARE_EXTENSION');
-    const body: XopcShareRenewRequest = { ttlMs };
-    await gatewaySession.request('/api/hosted-publications/' + encodeURIComponent(id) + '/renew', 'POST', JSON.stringify(body));
+    if (hosted) {
+      const body: XopcShareRenewRequest = { ttlMs };
+      await gatewaySession.request('/api/hosted-publications/' + encodeURIComponent(id) + '/renew', 'POST', JSON.stringify(body));
+    } else {
+      const body: XopcLocalShareExtendRequest = { extendTtlMs: ttlMs };
+      await gatewaySession.request('/api/shares/' + encodeURIComponent(id), 'PATCH', JSON.stringify(body));
+    }
   }
 
   async note(noteId: string, version: number): Promise<XopcShareResult> {

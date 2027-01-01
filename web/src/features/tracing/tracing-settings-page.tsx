@@ -1,7 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import useSWR from 'swr';
+import useSWRInfinite from 'swr/infinite';
 
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { NumberInput } from '@/components/ui/number-input';
@@ -12,6 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { SecretInput } from '@/components/ui/secret-input';
 import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/settings-page-layout';
 import { useAutosave } from '@/lib/use-autosave';
+import { useInfiniteScroll } from '@/lib/use-infinite-scroll';
 import { useLocaleStore } from '@/stores/locale-store';
 import { traceRequest, traceUrl, type TraceDetail, type TraceRecord, type TraceSettings, type TraceStatus, type TracingConfig } from './tracing-api';
 
@@ -48,22 +50,41 @@ export function TracingSettingsPage() {
   const [identity, setIdentity] = useState({ conversationId: '', runId: '', agentId: '' });
   const [view, setView] = useState<'records' | 'settings'>('records');
   const [pageSize, setPageSize] = useState('10');
-  const [pageCursors, setPageCursors] = useState<string[]>(['']);
-  const [pageIndex, setPageIndex] = useState(0);
   const [rangeEnd, setRangeEnd] = useState(() => Date.now() + 1);
-  const cursor = pageCursors[pageIndex];
   const [selected, setSelected] = useState<string>();
-  function resetPages() {
-    setPageCursors(['']);
-    setPageIndex(0);
-    setRangeEnd(Date.now() + 1);
-  }
+  const resultsRef = useRef<HTMLDivElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
-  const query = new URLSearchParams({ limit: pageSize, from: String(rangeEnd - Number(days) * 86400000), to: String(rangeEnd) });
-  if (filter) query.set('status', filter); if (cursor) query.set('cursor', cursor);
-  for (const [key, value] of Object.entries(identity)) if (value) query.set(key, value);
-  const path = `traces?${query}`;
-  const list = useSWR<{ traces: TraceRecord[]; nextCursor: string | null }>(traceUrl(path), () => traceRequest(path), { refreshInterval: cursor ? 0 : 10000 });
+  const list = useSWRInfinite<{ traces: TraceRecord[]; nextCursor: string | null }>(
+    (index, previous) => {
+      if (index > 0 && !previous?.nextCursor) return null;
+      const query = new URLSearchParams({ limit: pageSize, from: String(rangeEnd - Number(days) * 86400000), to: String(rangeEnd) });
+      if (filter) query.set('status', filter);
+      if (index > 0 && previous?.nextCursor) query.set('cursor', previous.nextCursor);
+      for (const [key, value] of Object.entries(identity)) if (value) query.set(key, value);
+      return traceUrl(`traces?${query}`);
+    },
+    (url: string) => {
+      const marker = url.indexOf('traces?');
+      return traceRequest(marker >= 0 ? url.slice(marker) : url);
+    },
+    { refreshInterval: pages => (pages?.length ?? 0) > 1 ? 0 : 10000, revalidateFirstPage: false },
+  );
+  function resetPages() {
+    setRangeEnd(Date.now() + 1);
+    void list.setSize(1);
+  }
+  const traces = useMemo(() => {
+    const flattened = list.data?.flatMap(pageData => pageData.traces) ?? [];
+    return [...new Map(flattened.map(row => [row.traceId, row])).values()];
+  }, [list.data]);
+  const hasMoreTraces = Boolean(list.data?.at(-1)?.nextCursor);
+  const loadingMoreTraces = Boolean(list.isValidating && list.data && list.size > list.data.length);
+  const { sentinelRef: tracesSentinelRef, supported: infiniteScrollSupported } = useInfiniteScroll({
+    enabled: view === 'records' && hasMoreTraces && !list.isLoading && !loadingMoreTraces && !list.error,
+    onLoadMore: () => { void list.setSize(list.size + 1); },
+    rootRef: resultsRef,
+    resetKey: `${list.size}:${list.data?.length ?? 0}`,
+  });
   const detail = useSWR<TraceDetail>(selected ? traceUrl(`traces/${selected}`) : null, () => traceRequest<TraceDetail>(`traces/${selected}`));
   function edit(change: (config: TracingConfig) => void) { if (!cfg) return; const next = structuredClone(cfg); change(next); setDraft(next); }
   async function action(fn: () => Promise<void>, success = t('Saved', '已保存')) {
@@ -190,27 +211,24 @@ export function TracingSettingsPage() {
         </div>
       </details>
       <details className="text-xs text-fg-muted"><summary className="w-fit cursor-pointer rounded focus-visible:outline-accent">{t('About costs', '费用说明')}</summary><p className="mt-2 leading-5">{t('Amounts are shown in USD. Cloud charges use Credits receipts.', '金额以美元显示，Cloud 扣费以 Credits 凭证为准。')} <a className="text-accent-fg hover:underline" href="#/settings/usage">{t('View usage', '查看用量')}</a></p></details>
-      <div role="region" aria-label={t('Execution results', '执行结果')} aria-busy={list.isValidating} className="h-[24rem] min-h-0 overflow-y-auto overscroll-contain rounded-lg border border-edge sm:h-[28rem]">
-        {list.error && <div role="alert" className="space-y-3 p-4 text-sm"><p>{t('Unable to load execution records.', '无法加载执行记录。')}</p><Button variant="ghost" onClick={() => void list.mutate()} disabled={list.isValidating}>{t('Retry loading records', '重新加载记录')}</Button></div>}
+      <div ref={resultsRef} role="region" aria-label={t('Execution results', '执行结果')} aria-busy={list.isValidating} className="h-[24rem] min-h-0 overflow-y-auto overscroll-contain rounded-lg border border-edge sm:h-[28rem]">
+        {list.error && !traces.length && <div role="alert" className="space-y-3 p-4 text-sm"><p>{t('Unable to load execution records.', '无法加载执行记录。')}</p><Button variant="ghost" onClick={() => void list.mutate()} disabled={list.isValidating}>{t('Retry loading records', '重新加载记录')}</Button></div>}
         {!list.data && !list.error ? <div className="space-y-3 p-3">{[0, 1, 2, 3, 4].map(item => <Skeleton key={item} className="h-16" />)}</div> : <div className="divide-y divide-edge">
-          {list.data?.traces.length === 0 && <p className="flex h-48 items-center justify-center px-4 text-sm text-fg-muted">{t('No traces in this range', '此时间范围内暂无记录')}</p>}
-          {list.data?.traces.map(row => <button key={row.traceId} onClick={() => setSelected(row.traceId)} className="flex w-full flex-col gap-2 px-3 py-3 text-left text-sm hover:bg-surface-hover sm:flex-row sm:items-center sm:justify-between">
+          {!list.error && traces.length === 0 && <p className="flex h-48 items-center justify-center px-4 text-sm text-fg-muted">{t('No traces in this range', '此时间范围内暂无记录')}</p>}
+          {traces.map(row => <button key={row.traceId} onClick={() => setSelected(row.traceId)} className="flex w-full flex-col gap-2 px-3 py-3 text-left text-sm hover:bg-surface-hover sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0"><p className="truncate font-medium">{row.name}{row.attributes['xopc.agentId'] ? ` · ${row.attributes['xopc.agentId']}` : ''}</p><p className="truncate text-xs text-fg-muted">{new Date(row.startedAt).toLocaleString(zh ? 'zh-CN' : 'en-US')} · {row.traceId}</p>{row.stats && <p className="text-xs text-fg-muted">{row.stats.generations} {t('model calls', '次模型调用')} · {row.stats.tokens} tokens · {row.stats.unknownCostCalls > 0 ? `${t('Cost pending', '费用待确认')}${row.stats.knownCostUsd > 0 ? ` · ${t('known portion', '已知部分')} ${row.stats.knownCostUsd.toFixed(4)}` : ''}` : `$${row.stats.knownCostUsd.toFixed(4)}`}</p>}</div>
             <span className="shrink-0 text-xs text-fg-muted">{t(row.status, ({ running: '运行中', success: '成功', error: '失败', cancelled: '已取消', suspended: '已暂停', interrupted: '已中断' } as Record<string, string>)[row.status] ?? row.status)} · {row.endedAt ? `${Math.round(row.endedAt - row.startedAt)} ms` : '—'}{row.partialReason ? ` · ${t('Partial', '部分记录')}` : ''}</span>
           </button>)}
+          {hasMoreTraces ? <>
+            <div ref={tracesSentinelRef} className="h-1" aria-hidden />
+            {loadingMoreTraces ? <div className="space-y-2 p-3" aria-busy="true">{[0, 1].map(item => <Skeleton key={item} className="h-16" />)}</div>
+            : list.error ? <div role="alert" className="flex items-center justify-between gap-2 p-3 text-sm"><p>{t('Unable to load execution records.', '无法加载执行记录。')}</p><Button variant="ghost" onClick={() => void list.mutate()}>{t('Retry loading records', '重新加载记录')}</Button></div>
+            : !infiniteScrollSupported ? <div className="flex justify-center p-3"><Button variant="ghost" onClick={() => void list.setSize(list.size + 1)}>{t('Load more', '加载更多')}</Button></div> : null}
+          </> : null}
         </div>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p aria-live="polite" className="text-xs text-fg-muted">{t(`Page ${pageIndex + 1} · ${list.data?.traces.length ?? 0} records`, `第 ${pageIndex + 1} 页 · ${list.data?.traces.length ?? 0} 条`)}</p>
-        <div className="flex gap-2">
-          <Button disabled={pageIndex === 0 || list.isValidating} onClick={() => setPageIndex(index => Math.max(0, index - 1))}>{t('Previous page', '上一页')}</Button>
-          <Button disabled={!list.data?.nextCursor || list.isValidating} onClick={() => {
-            const next = list.data?.nextCursor;
-            if (!next) return;
-            setPageCursors(previous => [...previous.slice(0, pageIndex + 1), next]);
-            setPageIndex(index => index + 1);
-          }}>{t('Next page', '下一页')}</Button>
-        </div>
+        <p aria-live="polite" className="text-xs text-fg-muted">{t(`${traces.length} records loaded`, `已加载 ${traces.length} 条记录`)}</p>
       </div>
     </section>}
     <Dialog.Root open={Boolean(selected)} onOpenChange={open => { if (!open) setSelected(undefined); }}><Dialog.Portal><Dialog.Overlay className="fixed inset-0 z-[90] bg-black/40" /><Dialog.Content className="fixed left-1/2 top-1/2 z-[91] flex h-[min(44rem,calc(100vh-2rem))] w-[min(64rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay p-4">

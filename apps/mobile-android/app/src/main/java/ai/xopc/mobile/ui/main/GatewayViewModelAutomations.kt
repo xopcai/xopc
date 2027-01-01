@@ -10,20 +10,28 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.flow.update
 
 fun GatewayViewModel.loadShares() {
-  val gatewayId = mutableState.value.profile?.gatewayId ?: return
+  val profile = mutableState.value.profile ?: return
+  val gatewayId = profile.gatewayId
   if (mutableState.value.shares.busyId != null) return
   sharesJob?.cancel()
   val revision = ++sharesRevision
   mutableState.update { state ->
     val previous = state.shares.takeIf { it.gatewayId == gatewayId }
-      ?: ShareCenterUiState(gatewayId = gatewayId)
-    state.copy(shares = previous.copy(loading = true, error = false))
+      ?: ShareCenterUiState(gatewayId = gatewayId, isCloud = profile.isCloud)
+    state.copy(shares = previous.copy(loading = true, error = false, isCloud = profile.isCloud))
   }
   sharesJob = viewModelScope.launch {
     try {
-      val items = runInterruptible(Dispatchers.IO) { shareRepository.list() }
+      val result = runInterruptible(Dispatchers.IO) { shareRepository.listWithStatus() }
       if (sharesRevision == revision && mutableState.value.profile?.gatewayId == gatewayId)
-        mutableState.update { it.copy(shares = it.shares.copy(items = items, loading = false)) }
+        mutableState.update {
+          it.copy(shares = it.shares.copy(
+            items = result.items,
+            loading = false,
+            hostedConnected = result.hostedConnected,
+            isCloud = profile.isCloud,
+          ))
+        }
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) {
       if (sharesRevision == revision && mutableState.value.profile?.gatewayId == gatewayId)
@@ -40,7 +48,7 @@ fun GatewayViewModel.closeShareCenter() {
 }
 
 fun GatewayViewModel.revokeShare(id: String) = mutateShare(id) { item ->
-  shareRepository.revoke(item.id)
+  shareRepository.revoke(item)
   item.copy(revoked = true)
 }
 
@@ -68,10 +76,10 @@ internal fun GatewayViewModel.mutateShare(id: String, mutation: (ShareItem) -> S
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) { /* Re-read before reporting an uncertain write as failed. */ }
     try {
-      val latest = runInterruptible(Dispatchers.IO) { shareRepository.list() }
+      val latest = runInterruptible(Dispatchers.IO) { shareRepository.listWithStatus() }
       if (revision == sharesRevision && mutableState.value.profile?.gatewayId == gatewayId)
         mutableState.update { state -> state.copy(shares = state.shares.copy(
-          items = latest, error = confirmed == null)) }
+          items = latest.items, hostedConnected = latest.hostedConnected, error = confirmed == null)) }
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) {
       if (revision == sharesRevision && mutableState.value.profile?.gatewayId == gatewayId)

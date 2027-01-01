@@ -15,6 +15,8 @@ import {
   automationMatchesSearch,
   automationNeedsAttention,
   formatAutomationTimestamp,
+  isCompletedOneTimeAutomation,
+  isSystemManagedAutomation,
   sanitizeAutomationPreview,
 } from '../common/workspaceProtocol';
 import { XopcMobileRoute } from '../model/home';
@@ -87,7 +89,9 @@ export struct XopcAutomationsTabView {
       this.onBackHandler((): boolean => this.handleRootBack());
     }
     const cached = this.repository.cachedList('automations');
-    if (cached) this.items = cached.items;
+    if (cached) {
+      this.items = cached.items.filter((item: XopcWorkspaceItem): boolean => !isSystemManagedAutomation(item.automation));
+    }
     void this.load(false);
   }
 
@@ -177,7 +181,7 @@ export struct XopcAutomationsTabView {
     try {
       const page = await this.repository.list('automations', '');
       if (generation !== this.generation || this.disposed) return;
-      this.items = page.items;
+      this.items = page.items.filter((item: XopcWorkspaceItem): boolean => !isSystemManagedAutomation(item.automation));
     } catch (error) {
       if (generation === this.generation && !this.disposed) this.error = (error as Error).message;
     } finally {
@@ -202,8 +206,8 @@ export struct XopcAutomationsTabView {
     if (applySearch && !automationMatchesSearch(item, this.search)) return false;
     if (key === 'all') return true;
     if (key === 'attention') return automationNeedsAttention(item.automation);
-    if (key === 'running') return item.enabled === true;
-    if (key === 'paused') return item.enabled !== true;
+    if (key === 'running') return item.enabled === true && !automationNeedsAttention(item.automation);
+    if (key === 'paused') return item.enabled !== true && !isCompletedOneTimeAutomation(item.automation);
     return true;
   }
 
@@ -502,7 +506,13 @@ export struct XopcAutomationsTabView {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
-        if (automationNeedsAttention(item.automation)) {
+        if (automationIsRunning(item.automation)) {
+          Text($r('app.string.automation_status_running'))
+            .fontSize(12.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.accent)
+            .maxLines(1)
+        } else if (automationNeedsAttention(item.automation)) {
           Row({ space: 5 }) {
             Column() {}.width(6).height(6).borderRadius(3).backgroundColor(this.colors.danger).accessibilityLevel('no')
             Text($r('app.string.automation_status_attention'))
@@ -511,14 +521,14 @@ export struct XopcAutomationsTabView {
               .fontColor(this.colors.danger)
               .maxLines(1)
           }.alignItems(VerticalAlign.Center)
-        } else if (automationIsRunning(item.automation)) {
-          Text($r('app.string.status_running'))
-            .fontSize(12.5)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.accent)
-            .maxLines(1)
         } else if (item.enabled) {
           Text($r('app.string.automation_status_active'))
+            .fontSize(12.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.tertiary)
+            .maxLines(1)
+        } else if (isCompletedOneTimeAutomation(item.automation)) {
+          Text($r('app.string.automation_status_completed'))
             .fontSize(12.5)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.colors.tertiary)

@@ -22,7 +22,7 @@ export function createSkillsPanelHandler(service: GatewayService, skillMarket: S
       const category = z.string().trim().max(160).parse(command.values.category ?? '') || undefined;
       const page = z.coerce.number().int().min(1).max(10000).parse(command.values.page ?? '1');
       const locale = c.req.query('locale')?.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
-      const [categories, result] = await Promise.all([
+      const [categories, firstResult] = await Promise.all([
         service.marketplace.fetchSkillsCategories(locale).then(({ items }) => {
           const labels = new Map<string, string>();
           for (const entry of items) {
@@ -33,20 +33,53 @@ export function createSkillsPanelHandler(service: GatewayService, skillMarket: S
         }).catch(() => null),
         skillMarket.search(c, command.values.query ?? '', { category, page, locale }),
       ]);
-      if (result.incomplete && !result.items.length) {
+      if (firstResult.incomplete && !firstResult.items.length) {
         throw new McpDraftError(500, t('技能市场暂时不可用，请重试。', 'Skill store unavailable. Try again.'));
       }
-      const items = result.items.flatMap((row): MobileCapabilityRow[] => {
+      const queryText = command.values.query ?? '';
+      let rawItems = firstResult.items;
+      let incomplete = firstResult.incomplete;
+      let totalPages = firstResult.totalPages ?? 1;
+      if (!category && page === 1 && totalPages > 1) {
+        const prefetchUntil = Math.min(totalPages, 6);
+        const extraPages = await Promise.all(
+          Array.from({ length: prefetchUntil - 1 }, (_, index) =>
+            skillMarket.search(c, queryText, { page: index + 2, locale }).catch(() => null),
+          ),
+        );
+        const seenIds = new Set(rawItems.map(row => row.id));
+        const merged = [...rawItems];
+        for (const extra of extraPages) {
+          if (!extra) {
+            incomplete = true;
+            continue;
+          }
+          if (extra.incomplete) incomplete = true;
+          for (const row of extra.items) {
+            if (!seenIds.has(row.id)) {
+              seenIds.add(row.id);
+              merged.push(row);
+            }
+          }
+        }
+        rawItems = merged;
+        totalPages = 1;
+      }
+      const categoryLabels = new Map((categories ?? []).map(entry => [entry.id, entry.label]));
+      const items = rawItems.flatMap((row): MobileCapabilityRow[] => {
         if (!row.installedId && !row.selection) return [];
+        const storeCategory = row.category?.trim() || undefined;
+        const storeCategoryLabel = storeCategory ? (categoryLabels.get(storeCategory) ?? storeCategory) : undefined;
         return [{
           id: row.id, name: row.name, description: row.description, iconUrl: row.iconUrl,
           group: row.installedId ? 'installed' : 'available',
           targetId: row.installedId ?? 'marketplace:install:' + row.selection,
+          ...(storeCategory ? { storeCategory, storeCategoryLabel } : {}),
         }];
       });
       return {
-        items, categories: categories ?? [], incomplete: !categories || result.incomplete,
-        totalPages: result.totalPages ?? 1,
+        items, categories: categories ?? [], incomplete: !categories || incomplete,
+        totalPages,
       };
     }
     if (id.startsWith('marketplace:install:')) {

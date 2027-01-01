@@ -103,12 +103,32 @@ internal fun sanitizeAutomationPreview(description: String, instruction: String)
   return clean(instruction)
 }
 
+internal fun visibleUserAutomations(items: List<AutomationSummary>): List<AutomationSummary> =
+  items.filterNot { it.isSystemManaged }
+
 internal fun automationNeedsAttention(item: AutomationSummary): Boolean =
   item.lastRunStatus in setOf("failed", "timeout", "timed_out")
 
+internal fun isCompletedOneTimeAutomation(item: AutomationSummary): Boolean {
+  if (item.enabled) return false
+  val scheduledAt = item.onceAtMs ?: return false
+  if (!item.runningRunId.isNullOrBlank()) return false
+  if (item.lastRunStatus != "succeeded") return false
+  return (item.lastRunAtMs ?: 0L) >= scheduledAt
+}
+
+@StringRes
+internal fun automationStatusRes(item: AutomationSummary): Int = when {
+  !item.runningRunId.isNullOrBlank() -> R.string.automation_status_running
+  automationNeedsAttention(item) -> R.string.automation_attention
+  item.enabled -> R.string.automation_status_active
+  isCompletedOneTimeAutomation(item) -> R.string.automation_status_completed
+  else -> R.string.automation_paused
+}
+
 internal fun automationMatchesFilter(item: AutomationSummary, filter: String): Boolean = when (filter) {
   "enabled" -> item.enabled && !automationNeedsAttention(item)
-  "paused" -> !item.enabled
+  "paused" -> !item.enabled && !isCompletedOneTimeAutomation(item)
   "attention" -> automationNeedsAttention(item)
   else -> true
 }
@@ -205,6 +225,7 @@ internal fun AutomationHeaderActionPill(
   modifier: Modifier = Modifier,
 ) {
   var filterOpen by remember { mutableStateOf(false) }
+  val visibleItems = remember(items) { visibleUserAutomations(items) }
   val scheme = MaterialTheme.colorScheme
   val filterActive = filter != "all"
   val options = listOf(
@@ -274,7 +295,7 @@ internal fun AutomationHeaderActionPill(
     ) {
       options.forEach { (key, labelRes) ->
         val isSelected = filter == key
-        val count = if (key == "all") items.size else items.count { automationMatchesFilter(it, key) }
+        val count = if (key == "all") visibleItems.size else visibleItems.count { automationMatchesFilter(it, key) }
         Row(
           modifier = Modifier
             .fillMaxWidth()
@@ -471,11 +492,12 @@ internal fun AutomationListContent(
       if (motionAllowed) listState.animateScrollToItem(0) else listState.scrollToItem(0)
     }
   }
-  val previewsById = remember(state.items) {
-    state.items.associate { it.id to sanitizeAutomationPreview(it.description, it.instruction) }
+  val visibleItems = remember(state.items) { visibleUserAutomations(state.items) }
+  val previewsById = remember(visibleItems) {
+    visibleItems.associate { it.id to sanitizeAutomationPreview(it.description, it.instruction) }
   }
-  val shown = remember(state.items, previewsById, query, filter) {
-    state.items.filter { item ->
+  val shown = remember(visibleItems, previewsById, query, filter) {
+    visibleItems.filter { item ->
       if (!automationMatchesFilter(item, filter)) return@filter false
       if (query.isEmpty()) return@filter true
       val preview = previewsById[item.id].orEmpty()
@@ -494,7 +516,7 @@ internal fun AutomationListContent(
   }
   Box(modifier = Modifier.fillMaxSize()) {
     XopcPullToRefreshBox(
-      isRefreshing = state.listLoading && state.items.isNotEmpty(),
+      isRefreshing = state.listLoading && visibleItems.isNotEmpty(),
       onRefresh = onRefresh,
       modifier = Modifier.fillMaxSize(),
     ) {
@@ -506,7 +528,7 @@ internal fun AutomationListContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(top = headerTopPadding + 4.dp, bottom = bottomContentPadding),
       ) {
-        if (state.listLoading && state.items.isEmpty()) {
+        if (state.listLoading && visibleItems.isEmpty()) {
           item(key = "automation-loading") {
             XopcListSkeleton(modifier = Modifier.testTag("automation-list-loading"), rows = 4)
           }
@@ -551,7 +573,7 @@ internal fun AutomationListContent(
           )
         }
         if (state.listLoaded && !state.listError) {
-          if (filter == "all" && query.isBlank() && state.items.isEmpty()) {
+          if (filter == "all" && query.isBlank() && visibleItems.isEmpty()) {
             item(key = "automation-empty") {
               AutomationEmptyNotice()
             }
@@ -568,7 +590,7 @@ internal fun AutomationListContent(
             }
           }
         }
-        if (query.isEmpty() && (!state.listLoading || state.items.isNotEmpty())) {
+        if (query.isEmpty() && (!state.listLoading || visibleItems.isNotEmpty())) {
           item(key = "automation-starters") {
             AutomationStarterSection(
               projectScoped = false,
@@ -747,20 +769,6 @@ private fun AutomationTaskCard(
           modifier = Modifier.weight(1f).padding(end = 8.dp),
         )
         when {
-          attention -> Text(
-            text = "● ${stringResource(R.string.automation_attention)}",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
-            color = scheme.error,
-            maxLines = 1,
-          )
-          !item.enabled -> Text(
-            text = stringResource(R.string.automation_paused),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
-            color = scheme.onSurfaceVariant.copy(alpha = 0.65f),
-            maxLines = 1,
-          )
           activelyRunning -> Text(
             text = stringResource(R.string.automation_status_running),
             style = MaterialTheme.typography.labelMedium,
@@ -768,11 +776,32 @@ private fun AutomationTaskCard(
             color = scheme.primary,
             maxLines = 1,
           )
-          else -> Text(
+          attention -> Text(
+            text = "● ${stringResource(R.string.automation_attention)}",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = scheme.error,
+            maxLines = 1,
+          )
+          item.enabled -> Text(
             text = stringResource(R.string.automation_status_active),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Medium,
             color = scheme.onSurfaceVariant,
+            maxLines = 1,
+          )
+          isCompletedOneTimeAutomation(item) -> Text(
+            text = stringResource(R.string.automation_status_completed),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+            maxLines = 1,
+          )
+          else -> Text(
+            text = stringResource(R.string.automation_paused),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = scheme.onSurfaceVariant.copy(alpha = 0.65f),
             maxLines = 1,
           )
         }

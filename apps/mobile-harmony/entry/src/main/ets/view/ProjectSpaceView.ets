@@ -8,6 +8,11 @@ import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcMobileRoute } from '../model/home';
 import { XopcNoteIndexEntry } from '../model/note';
 import { isTerminalTaskStatus } from '../common/taskManagement';
+import {
+  automationIsRunning,
+  automationNeedsAttention,
+  isCompletedOneTimeAutomation,
+} from '../common/workspaceProtocol';
 import { XopcWorkspaceItem } from '../model/workspace';
 import { XopcSessionItem } from '../model/chat';
 import { XopcProjectSpaceViewModel } from '../viewmodel/projectSpaceViewModel';
@@ -114,6 +119,14 @@ export struct XopcProjectSpaceView {
       .onClick((): void => { this.go('notes', item.id); }, SEGMENTED_PAGE_TAP_SLOP_VP)
   }
 
+  private automationStatusResource(item: XopcWorkspaceItem): Resource {
+    if (automationIsRunning(item.automation)) return $r('app.string.automation_status_running');
+    if (automationNeedsAttention(item.automation)) return $r('app.string.automation_status_attention');
+    if (item.enabled) return $r('app.string.automation_status_active');
+    if (isCompletedOneTimeAutomation(item.automation)) return $r('app.string.automation_status_completed');
+    return $r('app.string.automation_status_paused');
+  }
+
   @Builder
   automationCard(item: XopcWorkspaceItem) {
     Button({ type: ButtonType.Normal }) {
@@ -122,7 +135,7 @@ export struct XopcProjectSpaceView {
         Column({ space: 5 }) {
           Text(item.title).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
-          Text(item.enabled ? $r('app.string.enabled') : $r('app.string.paused'))
+          Text(this.automationStatusResource(item))
             .fontSize(12).fontColor(this.colors.secondary)
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])

@@ -58,6 +58,7 @@ struct InlineSelectableMarkdownTextView: UIViewRepresentable {
         view.onReply = config.onReply
         view.onShareSelection = config.onShareSelection
         view.onOpenMoreActions = config.onOpenMoreActions
+        view.onTapBubble = config.onTapBubble
         view.onOpenLink = onOpenLink
 
         let signature = contentSignature
@@ -103,7 +104,7 @@ struct InlineSelectableMarkdownTextView: UIViewRepresentable {
     }
 }
 
-final class InlineMarkdownTextView: UITextView, UITextViewDelegate {
+final class InlineMarkdownTextView: UITextView, UITextViewDelegate, UIGestureRecognizerDelegate {
     var segmentID = UUID()
     var renderedSignature: String?
     var blockRanges: [NSRange] = []
@@ -117,18 +118,118 @@ final class InlineMarkdownTextView: UITextView, UITextViewDelegate {
     var onReply: (() -> Void)?
     var onShareSelection: (String) -> Void = { _ in }
     var onOpenMoreActions: () -> Void = {}
+    var onTapBubble: (() -> Void)?
     var onOpenLink: (URL) -> Void = { _ in }
 
     private var suppressSelectionReport = false
+    private var hadSelectionAtTouchDown = false
+    private var wasScrollDeceleratingAtTouchDown = false
+    private var touchDownWindowPoint: CGPoint?
+    private lazy var bubbleTapRecognizer: UITapGestureRecognizer = {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleBubbleTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        return tap
+    }()
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
         delegate = self
+        addGestureRecognizer(bubbleTapRecognizer)
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         delegate = self
+        addGestureRecognizer(bubbleTapRecognizer)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        hadSelectionAtTouchDown = selectedRange.length > 0
+        wasScrollDeceleratingAtTouchDown = enclosingScrollView()?.isDecelerating == true
+        touchDownWindowPoint = touches.first?.location(in: nil)
+        super.touchesBegan(touches, with: event)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === bubbleTapRecognizer else { return false }
+        if otherGestureRecognizer is UIPanGestureRecognizer || otherGestureRecognizer is UILongPressGestureRecognizer {
+            return false
+        }
+        return true
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === bubbleTapRecognizer else { return false }
+        if otherGestureRecognizer.name == "xopc.swipeToReply.pan"
+            || otherGestureRecognizer.name == "xopc.horizontalSwipe.sidebar"
+        {
+            return true
+        }
+        if let scroll = otherGestureRecognizer.view as? UIScrollView,
+           scroll !== self,
+           otherGestureRecognizer === scroll.panGestureRecognizer
+        {
+            return true
+        }
+        return false
+    }
+
+    @objc private func handleBubbleTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended,
+              let onTapBubble,
+              !hadSelectionAtTouchDown,
+              !wasScrollDeceleratingAtTouchDown,
+              selectedRange.length == 0
+        else { return }
+        if let start = touchDownWindowPoint {
+            let end = recognizer.location(in: nil)
+            if hypot(end.x - start.x, end.y - start.y) > 10 {
+                return
+            }
+        }
+        if let scroll = enclosingScrollView(), scroll.isDragging || scroll.isDecelerating {
+            return
+        }
+        let point = recognizer.location(in: self)
+        guard !hasLink(at: point) else { return }
+        onTapBubble()
+    }
+
+    private func enclosingScrollView() -> UIScrollView? {
+        var current = superview
+        while let view = current {
+            if let scroll = view as? UIScrollView, scroll.isScrollEnabled {
+                return scroll
+            }
+            current = view.superview
+        }
+        return nil
+    }
+
+    private func hasLink(at point: CGPoint) -> Bool {
+        guard let attributed = attributedText, attributed.length > 0 else { return false }
+        guard let position = closestPosition(to: point) else { return false }
+        let offset = offset(from: beginningOfDocument, to: position)
+        let candidateIndices = [offset, offset - 1].filter { $0 >= 0 && $0 < attributed.length }
+        for index in candidateIndices {
+            guard attributed.attribute(.link, at: index, effectiveRange: nil) != nil else { continue }
+            guard let start = self.position(from: beginningOfDocument, offset: index),
+                  let end = self.position(from: start, offset: 1),
+                  let range = textRange(from: start, to: end)
+            else { continue }
+            let rect = firstRect(for: range).insetBy(dx: -4, dy: -4)
+            if rect.contains(point) {
+                return true
+            }
+        }
+        return false
     }
 
     override func layoutSubviews() {

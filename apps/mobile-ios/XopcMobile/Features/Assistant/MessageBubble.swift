@@ -106,8 +106,10 @@ struct MessageBubble: View {
     var canStopRun = false
     var isStoppingRun = false
     var onStopRun: (() -> Void)?
+    var dismissKeyboardIfNeeded: (() -> Bool)?
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var parentOpenURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var previewHeight: CGFloat = 184
@@ -135,6 +137,9 @@ struct MessageBubble: View {
     @State private var copiedWholeMessage = false
     @State private var copyFeedbackTask: Task<Void, Never>?
     @State private var inlineShareItem: InlineSharePayload?
+    @State private var frameBox = BubbleFrameBox()
+    @State private var presentedAnchorRect: CGRect = .zero
+    @State private var lastKeyboardDismissUptime: TimeInterval = 0
 
     var body: some View {
         if !message.text.isEmpty || !message.references.isEmpty || !message.attachments.isEmpty
@@ -217,11 +222,41 @@ struct MessageBubble: View {
                 }
             }
             .environment(\.chatTextSelectionEnabled, false)
-            .modifier(MessageContextMenu(enabled: hasMessageActions && !usesDirectInlineSelection, onOpen: { isActionsPresented = true }) {
-                messageMenuActions
-            })
-            if showsAssistantFooterBar {
-                assistantFooterBar
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                if frame.width > 0, frame.height > 0 {
+                    frameBox.rect = frame
+                }
+            }
+            .scaleEffect(isActionsPresented && !reduceMotion ? 1.012 : 1.0)
+            .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: isActionsPresented)
+            .modifier(MessageBubbleTapAndPressModifier(
+                tapEnabled: hasMessageActions && !showsPreview && !hasInlineSelection,
+                longPressEnabled: hasMessageActions && !usesDirectInlineSelection && !hasInlineSelection,
+                onTap: { openMessageActions(triggeredByLongPress: false) },
+                onLongPress: { openMessageActions(triggeredByLongPress: true) }
+            ))
+            .background {
+                if hasMessageActions {
+                    MessageActionPopoverPresenter(
+                        isPresented: $isActionsPresented,
+                        anchorRect: presentedAnchorRect,
+                        alignTrailing: message.role == "user",
+                        quickActions: popoverQuickActions,
+                        listActions: popoverListActions
+                    )
+                    .allowsHitTesting(false)
+                }
+            }
+            if showsInlineSelectionBar {
+                inlineSelectionToolbar
+            } else if showsSpeakingPill {
+                MessageSpeakingPill(
+                    isPlaying: readAloud.sourceID == message.id && readAloud.state == .playing,
+                    isLoading: readAloud.sourceID == message.id && readAloud.state == .loading,
+                    isZh: locale.language.languageCode?.identifier == "zh",
+                    messageID: message.id,
+                    onToggle: toggleReadAloud
+                )
             }
         }
         .padding(.top, showsReaction ? ChatAppearance.reactionTopClearance : 0)
@@ -242,9 +277,16 @@ struct MessageBubble: View {
         .onChange(of: message.id) {
             displayedAssistantText = nil
             peakStreamingBubbleWidth = 0
+            isActionsPresented = false
             resetInlineSelectionState()
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active, isActionsPresented {
+                isActionsPresented = false
+            }
+        }
         .onDisappear {
+            isActionsPresented = false
             copyFeedbackTask?.cancel()
             copyFeedbackTask = nil
         }
@@ -311,10 +353,6 @@ struct MessageBubble: View {
                 parentOpenURL(url)
                 return .handled
             })
-        }
-        .confirmationDialog("消息操作", isPresented: $isActionsPresented, titleVisibility: .visible) {
-            messageMenuActions
-            Button("取消", role: .cancel) {}
         }
         .sheet(item: $inlineShareItem) { payload in
             InlineActivityShareSheet(text: payload.text)
@@ -406,8 +444,54 @@ struct MessageBubble: View {
             && !message.text.isEmpty && message.voiceCallSummary == nil
     }
 
-    private var showsAssistantFooterBar: Bool {
-        message.role == "assistant" && !showsPreview && !isActivelyStreamingAssistant && hasMessageActions
+    private var showsInlineSelectionBar: Bool {
+        message.role == "assistant" && !showsPreview && !isActivelyStreamingAssistant && hasInlineSelection
+    }
+
+    private var isReadAloudActiveForThisMessage: Bool {
+        readAloud.sourceID == message.id
+            && (readAloud.state == .playing || readAloud.state == .paused || readAloud.state == .loading)
+    }
+
+    private var showsSpeakingPill: Bool {
+        message.role == "assistant" && !showsPreview && !isActivelyStreamingAssistant
+            && !hasInlineSelection && isReadAloudActiveForThisMessage
+    }
+
+    private var canReadAloudThisMessage: Bool {
+        !message.text.isEmpty
+            && !message.attachments.contains(where: \.isAudio)
+            && !ChatSpeechText.chunks(from: message.text).isEmpty
+    }
+
+    private func toggleReadAloud() {
+        readAloud.toggle(
+            id: message.id,
+            text: message.text,
+            locale: locale,
+            gateway: GatewayClient(configuration: configuration),
+            conversationID: conversationID
+        )
+    }
+
+    private func openMessageActions(triggeredByLongPress: Bool) {
+        guard hasMessageActions, !hasInlineSelection, !isActionsPresented else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if !triggeredByLongPress, now - lastKeyboardDismissUptime < 0.25 {
+            return
+        }
+        if let dismissKeyboardIfNeeded, dismissKeyboardIfNeeded() {
+            lastKeyboardDismissUptime = now
+            if !triggeredByLongPress {
+                return
+            }
+        }
+        if triggeredByLongPress {
+            let haptic = UIImpactFeedbackGenerator(style: .light)
+            haptic.impactOccurred(intensity: 0.7)
+        }
+        presentedAnchorRect = frameBox.rect
+        isActionsPresented = true
     }
 
     private func resetInlineSelectionState() {
@@ -466,147 +550,76 @@ struct MessageBubble: View {
                 inlineShareItem = InlineSharePayload(text: text)
             },
             onOpenMoreActions: {
-                isActionsPresented = true
+                openMessageActions(triggeredByLongPress: false)
+            },
+            onTapBubble: {
+                openMessageActions(triggeredByLongPress: false)
             }
         )
     }
 
     @ViewBuilder
-    private var assistantFooterBar: some View {
+    private var inlineSelectionToolbar: some View {
         let isZh = locale.language.languageCode?.identifier == "zh"
-        Group {
-            if hasInlineSelection {
-                HStack(spacing: 6) {
-                    Text(isZh ? "已选 \(inlineSelectedText.count) 字" : "\(inlineSelectedText.count) selected")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(mobileTheme.secondary)
-                        .lineLimit(1)
+        HStack(spacing: 6) {
+            Text(isZh ? "已选 \(inlineSelectedText.count) 字" : "\(inlineSelectedText.count) selected")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(mobileTheme.secondary)
+                .lineLimit(1)
 
-                    if inlineCanExpandParagraph {
-                        Button(isZh ? "选此段" : "Paragraph") {
-                            sendInlineSelectionCommand(.selectParagraph)
-                        }
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(mobileTheme.foreground)
-                        .padding(.horizontal, 8)
-                        .frame(height: 26)
-                        .background(mobileTheme.input, in: .capsule)
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("chat-inline-select-paragraph-\(message.id)")
-                    }
-
-                    Button(inlineIsAllSelected ? (isZh ? "取消" : "Clear") : (isZh ? "全选" : "All")) {
-                        sendInlineSelectionCommand(inlineIsAllSelected ? .clearSelection : .selectAll)
-                    }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(mobileTheme.foreground)
-                    .padding(.horizontal, 8)
-                    .frame(height: 26)
-                    .background(mobileTheme.input, in: .capsule)
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("chat-inline-select-all-\(message.id)")
-
-                    Button {
-                        UIPasteboard.general.string = inlineSelectedText
-                        sendInlineSelectionCommand(.clearSelection)
-                        triggerCopyFeedback()
-                    } label: {
-                        Label(isZh ? "复制" : "Copy", systemImage: "doc.on.doc")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(mobileTheme.onAction)
-                            .padding(.horizontal, 10)
-                            .frame(height: 26)
-                            .background(mobileTheme.action, in: .capsule)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("chat-inline-select-copy-\(message.id)")
-
-                    Button {
-                        sendInlineSelectionCommand(.clearSelection)
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(mobileTheme.secondary)
-                            .frame(width: 26, height: 26)
-                            .background(mobileTheme.input, in: .circle)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isZh ? "取消选择" : "Clear selection")
-                    .accessibilityIdentifier("chat-inline-select-clear-\(message.id)")
+            if inlineCanExpandParagraph {
+                Button(isZh ? "选此段" : "Paragraph") {
+                    sendInlineSelectionCommand(.selectParagraph)
                 }
-                .accessibilityIdentifier("chat-inline-selection-toolbar-\(message.id)")
-            } else {
-                HStack(spacing: 2) {
-                    if !message.text.isEmpty {
-                        Button {
-                            UIPasteboard.general.string = message.text
-                            triggerCopyFeedback()
-                        } label: {
-                            Image(systemName: copiedWholeMessage ? "checkmark" : "doc.on.doc")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(copiedWholeMessage ? mobileTheme.action : mobileTheme.secondary)
-                                .frame(width: 30, height: 30)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(isZh ? "复制" : "Copy")
-                        .accessibilityIdentifier("chat-quick-copy-\(message.id)")
-
-                        if !message.attachments.contains(where: \.isAudio), !ChatSpeechText.chunks(from: message.text).isEmpty {
-                            let isPlaying = readAloud.sourceID == message.id && readAloud.state == .playing
-                            Button {
-                                readAloud.toggle(
-                                    id: message.id,
-                                    text: message.text,
-                                    locale: locale,
-                                    gateway: GatewayClient(configuration: configuration),
-                                    conversationID: conversationID
-                                )
-                            } label: {
-                                Image(systemName: isPlaying ? "pause" : "speaker.wave.2")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(isPlaying ? mobileTheme.action : mobileTheme.secondary)
-                                    .frame(width: 30, height: 30)
-                                    .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!canReadAloud || readAloud.state == .loading)
-                            .accessibilityLabel(isPlaying ? (isZh ? "暂停朗读" : "Pause") : (isZh ? "朗读" : "Read aloud"))
-                            .accessibilityIdentifier("chat-quick-read-\(message.id)")
-                        }
-
-                        if let onAskInSideChat {
-                            Button {
-                                onAskInSideChat(message.text)
-                            } label: {
-                                Image(systemName: "bubble.left.and.bubble.right")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(mobileTheme.secondary)
-                                    .frame(width: 30, height: 30)
-                                    .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(isZh ? "侧边追问" : "Ask in side chat")
-                            .accessibilityIdentifier("chat-quick-side-chat-\(message.id)")
-                        }
-                    }
-
-                    Menu {
-                        messageMenuActions
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(mobileTheme.secondary)
-                            .frame(width: 30, height: 30)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isZh ? "更多操作" : "More actions")
-                    .accessibilityIdentifier("chat-more-\(message.id)")
-                }
-                .accessibilityIdentifier("chat-assistant-footer-\(message.id)")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(mobileTheme.foreground)
+                .padding(.horizontal, 8)
+                .frame(height: 26)
+                .background(mobileTheme.input, in: .capsule)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-inline-select-paragraph-\(message.id)")
             }
+
+            Button(inlineIsAllSelected ? (isZh ? "取消" : "Clear") : (isZh ? "全选" : "All")) {
+                sendInlineSelectionCommand(inlineIsAllSelected ? .clearSelection : .selectAll)
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(mobileTheme.foreground)
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(mobileTheme.input, in: .capsule)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-inline-select-all-\(message.id)")
+
+            Button {
+                UIPasteboard.general.string = inlineSelectedText
+                sendInlineSelectionCommand(.clearSelection)
+                triggerCopyFeedback()
+            } label: {
+                Label(isZh ? "复制" : "Copy", systemImage: "doc.on.doc")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(mobileTheme.onAction)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(mobileTheme.action, in: .capsule)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-inline-select-copy-\(message.id)")
+
+            Button {
+                sendInlineSelectionCommand(.clearSelection)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(mobileTheme.secondary)
+                    .frame(width: 26, height: 26)
+                    .background(mobileTheme.input, in: .circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isZh ? "取消选择" : "Clear selection")
+            .accessibilityIdentifier("chat-inline-select-clear-\(message.id)")
         }
+        .accessibilityIdentifier("chat-inline-selection-toolbar-\(message.id)")
         .frame(height: 30, alignment: .leading)
         .padding(.leading, 4)
         .padding(.top, 2)
@@ -620,58 +633,220 @@ struct MessageBubble: View {
         isSelectingText = true
     }
 
-    @ViewBuilder
-    private var messageMenuActions: some View {
+    private var popoverQuickActions: [MessagePopoverQuickAction] {
+        let isZh = locale.language.languageCode?.identifier == "zh"
+        var items: [MessagePopoverQuickAction] = []
+
         if message.role == "assistant" {
-            if canStopRun, let onStopRun {
-                Button(role: .destructive, action: onStopRun) {
-                    Label(
-                        AppLocalization.string(isStoppingRun ? "正在停止" : "停止回答", locale: locale),
-                        systemImage: "stop.circle"
-                    )
-                }
-                .disabled(isStoppingRun)
-                .accessibilityIdentifier("chat-stop-run-\(message.id)")
-            }
             if message.isPending {
                 if !message.text.isEmpty {
-                    Button("复制", systemImage: "doc.on.doc") {
-                        UIPasteboard.general.string = displayedAssistantText ?? message.text
-                    }
-                    .accessibilityIdentifier("chat-copy-\(message.id)")
-                    Button("选择文本", systemImage: "text.cursor") { presentTextSelection() }
-                        .accessibilityIdentifier("chat-select-text-\(message.id)")
+                    let snapshot = displayedAssistantText ?? message.text
+                    items.append(MessagePopoverQuickAction(
+                        id: "copy",
+                        title: isZh ? "复制" : "Copy",
+                        systemImage: "doc.on.doc",
+                        accessibilityIdentifier: "chat-copy-\(message.id)"
+                    ) {
+                        UIPasteboard.general.string = snapshot
+                        triggerCopyFeedback()
+                    })
+                    items.append(MessagePopoverQuickAction(
+                        id: "select-text",
+                        title: isZh ? "选词" : "Select",
+                        systemImage: "text.cursor",
+                        accessibilityIdentifier: "chat-select-text-\(message.id)"
+                    ) {
+                        presentTextSelection()
+                    })
                 }
-            } else {
-                if let onReply, message.canQuote {
-                    Button(AppLocalization.string("引用回复", locale: locale), systemImage: "arrowshape.turn.up.left") {
-                        onReply(message)
-                    }
-                    .accessibilityIdentifier("chat-reply-\(message.id)")
-                }
-                assistantMenuActions
+                return items
             }
-        }
-        if message.role == "user" {
-            if let onReply, message.canQuote {
-                Button(AppLocalization.string("引用回复", locale: locale), systemImage: "arrowshape.turn.up.left") {
-                    onReply(message)
-                }
-                .accessibilityIdentifier("chat-reply-\(message.id)")
-            }
+
             if !message.text.isEmpty {
-                Button("复制", systemImage: "doc.plaintext") {
+                items.append(MessagePopoverQuickAction(
+                    id: "copy",
+                    title: isZh ? "复制" : "Copy",
+                    systemImage: copiedWholeMessage ? "checkmark" : "doc.on.doc",
+                    isActive: copiedWholeMessage,
+                    accessibilityIdentifier: "chat-copy-\(message.id)"
+                ) {
                     UIPasteboard.general.string = message.text
-                }
-                .accessibilityIdentifier("chat-user-copy-\(message.id)")
-                Button("选择文本", systemImage: "text.cursor") { presentTextSelection() }
-                    .accessibilityIdentifier("chat-user-select-text-\(message.id)")
-                if message.attachments.isEmpty, message.references.isEmpty {
-                    Button("再次编辑", systemImage: "pencil") { onReuseUserText(message.text) }
-                        .accessibilityIdentifier("chat-user-reuse-\(message.id)")
+                    triggerCopyFeedback()
+                })
+
+                if canReadAloudThisMessage {
+                    let isPlaying = readAloud.sourceID == message.id && readAloud.state == .playing
+                    let isPaused = readAloud.sourceID == message.id && readAloud.state == .paused
+                    items.append(MessagePopoverQuickAction(
+                        id: "read-aloud",
+                        title: isPlaying ? (isZh ? "暂停" : "Pause") : isPaused ? (isZh ? "继续" : "Resume") : (isZh ? "朗读" : "Read"),
+                        systemImage: isPlaying ? "pause" : "speaker.wave.2",
+                        isActive: isPlaying || isPaused,
+                        isDisabled: !canReadAloud || readAloud.state == .loading,
+                        accessibilityIdentifier: "chat-read-aloud-\(message.id)",
+                        action: toggleReadAloud
+                    ))
                 }
             }
+
+            if let onReply, message.canQuote {
+                items.append(MessagePopoverQuickAction(
+                    id: "reply",
+                    title: isZh ? "引用" : "Reply",
+                    systemImage: "arrowshape.turn.up.left",
+                    accessibilityIdentifier: "chat-reply-\(message.id)"
+                ) {
+                    onReply(message)
+                })
+            }
+
+            if !message.text.isEmpty {
+                if let onAskInSideChat {
+                    items.append(MessagePopoverQuickAction(
+                        id: "side-chat",
+                        title: isZh ? "追问" : "Side chat",
+                        systemImage: "bubble.left.and.bubble.right",
+                        accessibilityIdentifier: "chat-side-chat-\(message.id)"
+                    ) {
+                        onAskInSideChat(message.text)
+                    })
+                } else if let onQuoteToMainChat {
+                    items.append(MessagePopoverQuickAction(
+                        id: "quote-main",
+                        title: isZh ? "引用到主对话" : "To main",
+                        systemImage: "arrow.uturn.left",
+                        accessibilityIdentifier: "side-chat-quote-\(message.id)"
+                    ) {
+                        onQuoteToMainChat(message.text)
+                    })
+                }
+            }
+            return items
         }
+
+        if message.role == "user" {
+            if !message.text.isEmpty {
+                items.append(MessagePopoverQuickAction(
+                    id: "user-copy",
+                    title: isZh ? "复制" : "Copy",
+                    systemImage: "doc.on.doc",
+                    accessibilityIdentifier: "chat-user-copy-\(message.id)"
+                ) {
+                    UIPasteboard.general.string = message.text
+                    triggerCopyFeedback()
+                })
+            }
+            if let onReply, message.canQuote {
+                items.append(MessagePopoverQuickAction(
+                    id: "user-reply",
+                    title: isZh ? "引用" : "Reply",
+                    systemImage: "arrowshape.turn.up.left",
+                    accessibilityIdentifier: "chat-reply-\(message.id)"
+                ) {
+                    onReply(message)
+                })
+            }
+            if !message.text.isEmpty, message.attachments.isEmpty, message.references.isEmpty {
+                items.append(MessagePopoverQuickAction(
+                    id: "user-reuse",
+                    title: isZh ? "再编辑" : "Edit",
+                    systemImage: "pencil",
+                    accessibilityIdentifier: "chat-user-reuse-\(message.id)"
+                ) {
+                    onReuseUserText(message.text)
+                })
+            }
+        }
+        return items
+    }
+
+    private var popoverListActions: [MessagePopoverListAction] {
+        let isZh = locale.language.languageCode?.identifier == "zh"
+        var items: [MessagePopoverListAction] = []
+
+        if message.role == "assistant" {
+            if !message.isPending {
+                if !message.text.isEmpty {
+                    items.append(MessagePopoverListAction(
+                        id: "select-text",
+                        title: isZh ? "选择文本" : "Select Text",
+                        systemImage: "text.cursor",
+                        accessibilityIdentifier: "chat-select-text-\(message.id)"
+                    ) {
+                        presentTextSelection()
+                    })
+                    items.append(MessagePopoverListAction(
+                        id: "save-note",
+                        title: isZh ? "保存到笔记" : "Save to Notes",
+                        systemImage: "bookmark",
+                        isDisabled: isSavingNote,
+                        accessibilityIdentifier: "chat-save-note-\(message.id)"
+                    ) {
+                        Task { await saveAsNote() }
+                    })
+                    items.append(MessagePopoverListAction(
+                        id: "share",
+                        title: isZh ? "分享" : "Share",
+                        systemImage: "square.and.arrow.up",
+                        accessibilityIdentifier: "chat-share-\(message.id)"
+                    ) {
+                        inlineShareItem = InlineSharePayload(text: message.text)
+                    })
+                }
+                if let turnId = message.turnId, !turnId.isEmpty {
+                    items.append(MessagePopoverListAction(
+                        id: "memory-refs",
+                        title: isZh ? "参考记忆" : "Memory References",
+                        systemImage: "brain",
+                        accessibilityIdentifier: "chat-memory-refs-\(message.id)"
+                    ) {
+                        isMemoryRefsPresented = true
+                    })
+                }
+                items.append(MessagePopoverListAction(
+                    id: "detail",
+                    title: isZh ? "消息详情" : "Message Details",
+                    systemImage: "info.circle",
+                    accessibilityIdentifier: "chat-detail-\(message.id)"
+                ) {
+                    isDetailPresented = true
+                })
+                if !codeBlocks.isEmpty {
+                    items.append(MessagePopoverListAction(
+                        id: "copy-code",
+                        title: isZh ? "复制代码" : "Copy Code",
+                        systemImage: "chevron.left.forwardslash.chevron.right",
+                        accessibilityIdentifier: "chat-copy-code-\(message.id)"
+                    ) {
+                        UIPasteboard.general.string = codeBlocks
+                    })
+                }
+            }
+            if canStopRun, let onStopRun {
+                items.append(MessagePopoverListAction(
+                    id: "stop-run",
+                    title: AppLocalization.string(isStoppingRun ? "正在停止" : "停止回答", locale: locale),
+                    systemImage: "stop.circle",
+                    isDestructive: true,
+                    isDisabled: isStoppingRun,
+                    accessibilityIdentifier: "chat-stop-run-\(message.id)",
+                    action: onStopRun
+                ))
+            }
+            return items
+        }
+
+        if message.role == "user", !message.text.isEmpty {
+            items.append(MessagePopoverListAction(
+                id: "user-select-text",
+                title: isZh ? "选择文本" : "Select Text",
+                systemImage: "text.cursor",
+                accessibilityIdentifier: "chat-user-select-text-\(message.id)"
+            ) {
+                presentTextSelection()
+            })
+        }
+        return items
     }
 
     @ViewBuilder private func productResult(_ result: HistoryProductReference) -> some View {
@@ -820,67 +995,6 @@ struct MessageBubble: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(authorLabel): \(previewText)")
                 .accessibilityIdentifier("chat-reply-quote-\(message.id)")
-        }
-    }
-
-    @ViewBuilder
-    private var assistantMenuActions: some View {
-        if !message.text.isEmpty {
-            Button("复制", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = message.text
-            }
-            .accessibilityIdentifier("chat-copy-\(message.id)")
-            Button("选择文本", systemImage: "text.cursor") { presentTextSelection() }
-                .accessibilityIdentifier("chat-select-text-\(message.id)")
-            if let onQuoteToMainChat {
-                Button(
-                    locale.language.languageCode?.identifier == "zh" ? "引用到主对话" : "Quote to main chat",
-                    systemImage: "arrow.uturn.left"
-                ) {
-                    onQuoteToMainChat(message.text)
-                }
-                .accessibilityIdentifier("side-chat-quote-\(message.id)")
-            }
-            if let onAskInSideChat {
-                Button(
-                    locale.language.languageCode?.identifier == "zh" ? "侧边追问" : "Ask in side chat",
-                    systemImage: "bubble.left.and.bubble.right"
-                ) {
-                    onAskInSideChat(message.text)
-                }
-                .accessibilityIdentifier("chat-side-chat-\(message.id)")
-            }
-            Button("保存到笔记", systemImage: "bookmark") { Task { await saveAsNote() } }
-                .disabled(isSavingNote)
-                .accessibilityIdentifier("chat-save-note-\(message.id)")
-            if !message.attachments.contains(where: \.isAudio), !ChatSpeechText.chunks(from: message.text).isEmpty {
-                Button {
-                    readAloud.toggle(id: message.id, text: message.text, locale: locale,
-                                     gateway: GatewayClient(configuration: configuration), conversationID: conversationID)
-                } label: {
-                    Label {
-                        Text(readAloud.sourceID == message.id && readAloud.state == .playing
-                            ? LocalizedStringResource("暂停朗读")
-                            : readAloud.sourceID == message.id && readAloud.state == .paused
-                            ? LocalizedStringResource("继续朗读") : LocalizedStringResource("朗读"))
-                    } icon: {
-                        Image(systemName: readAloud.sourceID == message.id && readAloud.state == .playing ? "pause" : "speaker.wave.2")
-                    }
-                }
-                .disabled(!canReadAloud || readAloud.state == .loading)
-                .accessibilityIdentifier("chat-read-aloud-\(message.id)")
-            }
-            ShareLink(item: message.text) { Label("分享", systemImage: "square.and.arrow.up") }
-        }
-        if let turnId = message.turnId, !turnId.isEmpty {
-            Button("参考记忆", systemImage: "brain") { isMemoryRefsPresented = true }
-                .accessibilityIdentifier("chat-memory-refs-\(message.id)")
-        }
-        Button("消息详情", systemImage: "info.circle") { isDetailPresented = true }
-        if !codeBlocks.isEmpty {
-            Button("复制代码", systemImage: "chevron.left.forwardslash.chevron.right") {
-                UIPasteboard.general.string = codeBlocks
-            }
         }
     }
 
@@ -1166,18 +1280,29 @@ private struct InlineActivityShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_: UIActivityViewController, context _: Context) {}
 }
 
-private struct MessageContextMenu<Items: View>: ViewModifier {
-    let enabled: Bool
-    let onOpen: () -> Void
-    @ViewBuilder let items: () -> Items
+private final class BubbleFrameBox {
+    var rect: CGRect = .zero
+}
+
+private struct MessageBubbleTapAndPressModifier: ViewModifier {
+    let tapEnabled: Bool
+    let longPressEnabled: Bool
+    let onTap: () -> Void
+    let onLongPress: () -> Void
 
     func body(content: Content) -> some View {
-        if enabled {
-            content
-                .contentShape(.rect)
-                .contextMenu(menuItems: items)
-                .accessibilityHint("长按显示消息操作")
-                .accessibilityAction(named: Text("消息操作"), onOpen)
+        let base = content
+            .contentShape(.rect)
+            .accessibilityAction(named: Text("消息操作"), onTap)
+
+        if tapEnabled && longPressEnabled {
+            base
+                .onTapGesture(perform: onTap)
+                .onLongPressGesture(minimumDuration: 0.35, perform: onLongPress)
+        } else if tapEnabled {
+            base.onTapGesture(perform: onTap)
+        } else if longPressEnabled {
+            base.onLongPressGesture(minimumDuration: 0.35, perform: onLongPress)
         } else {
             content
         }

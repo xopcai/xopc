@@ -1123,6 +1123,13 @@ describe('chat history isolation', () => {
       expect(chat.cachedHistory).toBe(false);
       expect(chat.hasOlder).toBe(true);
       expect(chat.rows.map((r) => r.text)).toEqual(['cached question']);
+      const rowsBeforeUnchanged = chat.rows;
+      mocks.history.mockResolvedValueOnce({
+        session: { key: 'one', transcriptId: 't1', name: 'Long chat', messages: [] },
+        pagination: { hasMore: false, revision: 20, syncMode: 'unchanged', syncToken: 'v1:t1:20:20:500:0-0' },
+      });
+      await chat.loadHistory(false);
+      expect(chat.rows).toBe(rowsBeforeUnchanged);
 
       // Now receive a delta with only the new assistant reply.
       const deltaReply = {

@@ -5,7 +5,7 @@ import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { vibrator } from '@kit.SensorServiceKit';
 import { xopcConfirmDialog, xopcContextMenuOptions, xopcHandoffDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import { xopcHaptic } from '../common/haptics';
-import { XOPC_MOTION_EXIT_MS, XOPC_MOTION_MICRO_MS, XOPC_MOTION_STANDARD_MS, xopcClickEffect, xopcComposerSpring, xopcFadeTransition, xopcMotionDuration, xopcPopTransition, xopcSnapSpring, xopcStandardCurve, xopcWithMotion } from '../common/motionTokens';
+import { XOPC_MOTION_EXIT_MS, XOPC_MOTION_MICRO_MS, XOPC_MOTION_STANDARD_MS, xopcClickEffect, xopcComposerSpring, xopcFadeTransition, xopcFloatingMenuTransition, xopcMotionDuration, xopcPopTransition, xopcSnapSpring, xopcStandardCurve, xopcWithMotion } from '../common/motionTokens';
 import { XopcTaskChatHeader } from './TaskChatHeader';
 import { XopcWorkspaceItem } from '../model/workspace';
 import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
@@ -152,6 +152,16 @@ import {
 import { XopcSideChatSelection, XopcSideChatView } from '../model/sideChat';
 import { sideChatStore, XopcSideChatStore } from '../viewmodel/sideChatStore';
 import { XopcSideChatSettingsSheet } from './SideChatSettingsSheet';
+import {
+  AssistantIdeaItem,
+  AssistantIdeaSlotSession,
+  PendingAssistantIdeaAction,
+  assistantIdeaCaretOffset,
+  assistantIdeaHasSlots,
+  assistantIdeaInitialSlotIndex,
+  assistantIdeaReplaceSlot,
+} from '../common/assistantIdeas';
+import { XopcAssistantIdeasCollar, XopcAssistantIdeasSheet } from './AssistantIdeasViews';
 import { XopcSideChatSheet } from './SideChatSheet';
 import { XopcChatComplianceNotice } from './ComplianceDisclosure';
 import { complianceStore } from '../service/complianceStore';
@@ -186,6 +196,10 @@ export struct XopcChatView {
   @Local generatedVideoOpen: boolean = false;
   @Local pinPlayingMusic: boolean = false;
   @Local generatedMusic: XopcGeneratedMusicPlayback = generatedMusicPlayback;
+  @Local adaIdeasSheetOpen: boolean = false;
+  @Local activeIdeaSlotSession?: AssistantIdeaSlotSession = undefined;
+  @Local compactIdeasCollar: boolean = false;
+  private pendingAssistantIdeaAction?: PendingAssistantIdeaAction = undefined;
   private removeTakeoverLifecycleListener?: () => void;
   private locatedMusicRevision: number = 0;
   private generatedPlaybackScope: string = '';
@@ -657,6 +671,8 @@ export struct XopcChatView {
   @Local inlineSelectedCount: number = 0;
   @Local copiedMessageId: string = '';
   @Local inlineMoreMenuRowId: string = '';
+  private lastComposerDismissedAt: number = 0;
+  private lastBubbleChildHandledAt: number = 0;
   private copiedMessageTimer: number = -1;
   private pendingUserMenuAction: string = '';
   private pendingAssistantMenuAction: string = '';
@@ -1278,8 +1294,11 @@ export struct XopcChatView {
     this.focusComposerOnMount = true; this.focusMountedComposer();
   }
 
-  @Monitor('chat.rows', 'chat.liveRow', 'chat.liveActivityRow', 'chat.streaming', 'chat.thinking', 'chat.tool', 'chat.loading', 'generatedMediaGroups', 'activePage')
+  @Monitor('chat.rows', 'chat.liveRow', 'chat.liveActivityRow', 'chat.runId', 'chat.streaming', 'chat.thinking', 'chat.tool', 'chat.loading', 'generatedMediaGroups', 'activePage')
   onMessageChange(): void {
+    this.syncMessageScroll(false);
+  }
+  private syncMessageScroll(immediate: boolean): void {
     this.renderKeys.update(this.chat.selectedId, this.chat.rows, this.chat.liveRow);
     this.trackUnseenAssistantReply();
     this.updateJumpButton();
@@ -1287,7 +1306,7 @@ export struct XopcChatView {
       || this.loadingOlder || (this.chat.loading && !this.chat.cachedHistory)) return;
     if (this.scrollTimer !== -1) return;
     const conversationId = this.chat.selectedId;
-    const delayMs = this.initialScrollPending && this.initialScrollAttempts === 0 ? 0 : 16;
+    const delayMs = immediate || (this.initialScrollPending && this.initialScrollAttempts === 0) ? 0 : 16;
     this.scrollTimer = setTimeout((): void => {
       this.scrollTimer = -1;
       if (this.visible && this.activePage && conversationId === this.chat.selectedId && !this.loadingOlder && !this.messageScrollFromUser) {
@@ -1427,9 +1446,25 @@ export struct XopcChatView {
     }
   }
   private followAfterSend(): void {
-    this.resetMessagePosition();
+    clearTimeout(this.scrollTimer);
+    this.scrollTimer = -1;
+    this.messageScrollFromUser = false;
+    this.jumpingToBottom = false;
+    this.scrolledTowardLatest = false;
+    this.showJumpBottom = false;
+    this.unseenReplyCount = 0;
+    this.olderGeneration++;
+    this.loadingOlder = false;
+    this.olderFailed = false;
+    const alreadyPinnedAtBottom = this.atBottom && !this.initialScrollPending && !this.timelineConcealed;
+    this.atBottom = true;
+    this.timelineConcealed = false;
+    if (!alreadyPinnedAtBottom) {
+      this.initialScrollPending = true;
+      this.initialScrollAttempts = 0;
+    }
     this.saveReadingPosition();
-    this.onMessageChange();
+    this.syncMessageScroll(true);
   }
   private onMessageRowLayoutChange(rowId: string, previous: Area, current: Area): void {
     if (Number(previous.height) !== Number(current.height) &&
@@ -1438,6 +1473,9 @@ export struct XopcChatView {
   private onMessageScrollSource(source: ScrollSource): void {
     this.messageScrollFromUser = source === ScrollSource.DRAG || source === ScrollSource.FLING
       || source === ScrollSource.OTHER_USER_INPUT || source === ScrollSource.SCROLL_BAR || source === ScrollSource.SCROLL_BAR_FLING;
+    if (this.messageScrollFromUser && this.inlineMoreMenuRowId) {
+      this.inlineMoreMenuRowId = '';
+    }
   }
   private onMessageScroll(offset: number, state: ScrollState): void {
     if (this.messageScrollFromUser) this.jumpingToBottom = false;
@@ -1741,6 +1779,7 @@ export struct XopcChatView {
   }
 
   private startSwipeReply(row: XopcChatRow, event: GestureEvent): void {
+    if (this.inlineMoreMenuRowId) this.inlineMoreMenuRowId = '';
     const finger = event.fingerList?.[0];
     const rowHeight = Number(event.target?.area?.height ?? 0);
     const touchY = finger ? Number(finger.localY) : undefined;
@@ -1774,7 +1813,7 @@ export struct XopcChatView {
     const finger = event.fingerInfos?.[0] ?? event.fingerList[0];
     const viewportWidth = this.messageViewportWidth > 0 ? this.messageViewportWidth : this.sidebarSwipeWidth;
     if (!finger || event.source !== SourceType.TouchScreen || !this.activePage
-      || !!this.selectingMessageId || !!this.inlineSelectingRowId || this.panelOpen || this.voiceHeld
+      || !!this.selectingMessageId || !!this.inlineSelectingRowId || !!this.inlineMoreMenuRowId || this.panelOpen || this.voiceHeld
       || !isQuotableChatRow(row)
       || !canStartSwipeToReplyPan(
         finger.globalX - event.offsetX - this.messageViewportLeftX,
@@ -1838,6 +1877,8 @@ export struct XopcChatView {
   }
 
   private jumpToQuotedMessage(messageId: string): void {
+    this.lastBubbleChildHandledAt = Date.now();
+    this.inlineMoreMenuRowId = '';
     const idx = findPresentationRowIndexByReplyId(this.presentationRows, messageId);
     if (idx < 0) {
       xopcToast(this.getUIContext(), $r('app.string.chat_reply_not_loaded'));
@@ -1864,6 +1905,8 @@ export struct XopcChatView {
   }
 
   private navigateChatRoute(route: XopcMobileRoute): void {
+    this.lastBubbleChildHandledAt = Date.now();
+    this.inlineMoreMenuRowId = '';
     if (route.page === 'tasks' && route.itemId) this.onNavigate({ page: 'task-chat', itemId: route.itemId });
     else this.onNavigate(route);
   }
@@ -1903,6 +1946,7 @@ export struct XopcChatView {
 
   aboutToAppear(): void {
     this.visible = this.activePage;
+    this.compactIdeasCollar = appSettings.readPreference('ada.ideas.compactCollar') === '1';
     if (this.visible) { this.bindBack(); }
     this.appliedRequestRevision = this.requestRevision;
     this.chat.taskId = this.taskId;
@@ -2072,13 +2116,24 @@ export struct XopcChatView {
   @Local desktopReselecting: boolean = false;
   private desktopTargetTimer: number = -1;
   private desktopTargetEpoch: number = 0;
+  private desktopTargetConversationId: string = '';
 
   private observeDesktopTarget(): void {
     clearTimeout(this.desktopTargetTimer);
-    this.desktopChatTarget = undefined;
+    const id = this.chat.selectedId;
+    if (!id || this.embedded || this.taskId) {
+      this.desktopTargetConversationId = '';
+      this.desktopChatTarget = undefined;
+      this.desktopTargetEpoch++;
+      return;
+    }
+    if (this.desktopTargetConversationId !== id) {
+      this.desktopTargetConversationId = id;
+      this.desktopChatTarget = undefined;
+    }
     const epoch = ++this.desktopTargetEpoch;
-    if (this.activePage && this.chat.selectedId && !this.embedded && !this.taskId) {
-      void this.refreshDesktopTarget(this.chat.selectedId, epoch);
+    if (this.activePage) {
+      void this.refreshDesktopTarget(id, epoch);
     }
   }
 
@@ -2261,7 +2316,6 @@ export struct XopcChatView {
     if (!this.activePage) { clearTimeout(this.composerFocusTimer); this.focusComposerOnMount = false; this.saveDraft(); this.palette.close(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.setPanel(false); this.sheetOpen = false; this.scheduleSheetOpen = false; this.options.pause(); this.prompt.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); this.stopTaskRefresh(); this.chat.deactivate(); }
     else { this.bindBack(); this.chat.activate(); this.onHistoryReady(); this.onMessageChange(); this.options.resume(); this.prompt.resume(); if (this.layout.foreground) { this.connectionWait.onReturn(); this.scheduleVm.resume(); void this.sideChats.syncAll(); if (this.taskId) this.startTaskRefresh(); } }
     this.syncBrowserLiveObservation();
-    if (this.activePage && this.layout.foreground) void this.sideChats.syncAll();
   }
   @Monitor('requestRevision', 'chat.sending', 'activePage')
   onTargetChange(): void {
@@ -2494,13 +2548,14 @@ export struct XopcChatView {
     }
     const onEnqueued = (): void => {
       if (this.focusedStarterCard) this.completeFocusedStarterOnSend();
-      this.followAfterSend();
+      this.activeIdeaSlotSession = undefined;
       if (this.draft === text) this.draft = '';
       this.pendingCaretOffset = -1;
       if (this.attachments === files) this.attachments = [];
       if (this.refs === refs) this.refs = [];
       if (this.replyTo === replyTo) this.replyTo = undefined;
       this.palette.close(); this.saveDraft(); this.setPanel(false);
+      this.followAfterSend();
     };
     const sent = replyTo
       ? await this.chat.send(text, files, refs, onEnqueued, replyTo)
@@ -2998,23 +3053,143 @@ export struct XopcChatView {
     XopcAnimatedChatSkeleton({ topClearance: this.overlayHeaderHeight })
   }
 
+  private openMessageMenu(row: XopcChatRow, fromLongPress: boolean): void {
+    const canOpen = row.role === 'user'
+      ? (!!row.text || isQuotableChatRow(row))
+      : ((!row.live || !!this.chat.runId) && this.selectingMessageId !== row.id);
+    if (!canOpen) return;
+    if (this.swipeRowId || this.messageScrollFromUser || this.voiceHeld) return;
+    const now = Date.now();
+    if (!fromLongPress) {
+      if (this.inlineSelectingRowId === row.id) return;
+      if (now - this.lastComposerDismissedAt < 250 || now - this.lastBubbleChildHandledAt < 250) return;
+    }
+    if (this.inlineMoreMenuRowId === row.id) return;
+    if (this.composerFocused || this.panelOpen) {
+      this.lastComposerDismissedAt = now;
+      this.dismissComposer();
+      if (!fromLongPress) return;
+    }
+    this.inlineMoreMenuRowId = row.id;
+  }
+
+  private userPopoverQuickActions(row: XopcChatRow): XopcChatMessageMenuAction[] {
+    const actions: XopcChatMessageMenuAction[] = [];
+    if (row.text) {
+      actions.push({ id: 'copy', label: $r('app.string.chat_copy'), symbol: $r('sys.symbol.doc_plaintext'), enabled: true });
+    }
+    if (isQuotableChatRow(row)) {
+      actions.push({ id: 'reply', label: $r('app.string.chat_reply'), symbol: $r('sys.symbol.arrowshape_turn_up_left'), enabled: true });
+    }
+    if (row.text) {
+      actions.push({
+        id: 'edit',
+        label: !this.chat.runId && this.isLatestUser(row) && row.turnId
+          ? $r('app.string.chat_edit_latest') : $r('app.string.chat_reuse'),
+        symbol: $r('sys.symbol.square_and_pencil'),
+        enabled: true,
+      });
+    }
+    return actions;
+  }
+
+  private assistantPopoverQuickActions(row: XopcChatRow): XopcChatMessageMenuAction[] {
+    const all = this.assistantMenuActions(row);
+    const quickIds = this.chat.runId && row.live
+      ? ['copy', 'select']
+      : ['copy', 'read', 'reply', 'side-chat'];
+    const result: XopcChatMessageMenuAction[] = [];
+    for (let i = 0; i < quickIds.length; i++) {
+      const found = all.find((item: XopcChatMessageMenuAction): boolean => item.id === quickIds[i]);
+      if (found) result.push(found);
+    }
+    return result;
+  }
+
+  private assistantPopoverListActions(row: XopcChatRow): XopcChatMessageMenuAction[] {
+    const all = this.assistantMenuActions(row);
+    const quickIds = this.chat.runId && row.live
+      ? ['copy', 'select']
+      : ['copy', 'read', 'reply', 'side-chat'];
+    return all.filter((item: XopcChatMessageMenuAction): boolean => !quickIds.includes(item.id));
+  }
+
+  @Builder
+  private messagePopoverQuickButton(action: XopcChatMessageMenuAction, active: boolean, onSelect: () => void) {
+    Column({ space: 4 }) {
+      SymbolGlyph(action.symbol)
+        .fontSize(17)
+        .fontColor([active ? this.colors.chat.action : this.colors.foreground])
+      Text(action.label)
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(active ? this.colors.chat.action : this.colors.foreground)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+      .id('chat-popover-quick-' + action.id)
+      .layoutWeight(1)
+      .padding({ top: 8, bottom: 7, left: 4, right: 4 })
+      .borderRadius(this.colors.corner(10))
+      .backgroundColor(active ? this.colors.accentSoft : Color.Transparent)
+      .opacity(action.enabled ? 1 : 0.4)
+      .enabled(action.enabled)
+      .alignItems(HorizontalAlign.Center)
+      .onClick(onSelect)
+  }
+
+  @Builder
+  private messagePopoverListItem(action: XopcChatMessageMenuAction, destructive: boolean, idPrefix: string, onSelect: () => void) {
+    Row({ space: 12 }) {
+      Text(action.label)
+        .fontSize(14)
+        .fontColor(destructive ? this.colors.danger : this.colors.foreground)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      SymbolGlyph(action.symbol)
+        .fontSize(16)
+        .fontColor([destructive ? this.colors.danger : this.colors.secondary])
+    }
+      .id(idPrefix + action.id)
+      .width('100%')
+      .constraintSize({ minHeight: 42 })
+      .padding({ left: 14, right: 14, top: 9, bottom: 9 })
+      .alignItems(VerticalAlign.Center)
+      .opacity(action.enabled ? 1 : 0.4)
+      .enabled(action.enabled)
+      .onClick(onSelect)
+  }
+
   @Builder
   userMessageMenu(row: XopcChatRow) {
-    Menu() {
-      if (isQuotableChatRow(row)) {
-        MenuItem({ content: $r('app.string.chat_reply') })
-          .onClick((): void => { this.pendingUserMenuAction = 'reply'; })
+    Column() {
+      Row({ space: 2 }) {
+        ForEach(this.userPopoverQuickActions(row), (action: XopcChatMessageMenuAction) => {
+          this.messagePopoverQuickButton(action, false, (): void => {
+            this.pendingUserMenuAction = action.id;
+            this.inlineMoreMenuRowId = '';
+          })
+        }, (action: XopcChatMessageMenuAction): string => action.id)
       }
+        .width('100%')
+        .padding({ left: 6, right: 6, top: 6, bottom: 6 })
       if (row.text) {
-        MenuItem({ content: $r('app.string.chat_copy') })
-          .onClick((): void => { this.pendingUserMenuAction = 'copy'; })
-        MenuItem({ content: $r('app.string.chat_select_text') })
-          .onClick((): void => { this.pendingUserMenuAction = 'select'; })
-        MenuItem({ content: !this.chat.runId && this.isLatestUser(row) && row.turnId
-          ? $r('app.string.chat_edit_latest') : $r('app.string.chat_reuse') })
-          .onClick((): void => { this.pendingUserMenuAction = 'edit'; })
+        Divider().strokeWidth(0.5).color(this.colors.border).margin({ left: 10, right: 10 })
+        this.messagePopoverListItem(
+          { id: 'select', label: $r('app.string.chat_select_text'), symbol: $r('sys.symbol.doc_text'), enabled: true },
+          false,
+          'chat-user-menu-',
+          (): void => {
+            this.pendingUserMenuAction = 'select';
+            this.inlineMoreMenuRowId = '';
+          },
+        )
       }
     }
+      .id('chat-user-menu')
+      .width(248)
+      .padding({ bottom: 4 })
   }
 
   private openTextSelection(text: string, messageId: string, allowSideChat: boolean): void {
@@ -3074,11 +3249,18 @@ export struct XopcChatView {
     return !!chatAnswerText(row).trim();
   }
 
-  private showsAssistantFooterBar(row: XopcChatRow): boolean {
+  private isRowSpeakingActive(row: XopcChatRow): boolean {
+    return this.reader.sourceId === row.id
+      && (this.reader.state === 'playing' || this.reader.state === 'paused' || this.reader.state === 'loading');
+  }
+
+  private showsAssistantStatusStrip(row: XopcChatRow): boolean {
     if (row.role !== 'assistant' || row.live) return false;
     const isPreview = chatMessagePreviewEligible(row.id, this.latestMessageId, this.preferences.collapseLongMessages)
       && chatMessageNeedsPreview(row);
-    return !isPreview;
+    if (isPreview) return false;
+    return (this.inlineSelectingRowId === row.id && this.inlineSelectedCount > 0)
+      || this.isRowSpeakingActive(row);
   }
 
   private triggerQuickCopy(row: XopcChatRow): void {
@@ -3102,6 +3284,7 @@ export struct XopcChatView {
       this.inlineSelectedCount = selectedText.length;
       this.pauseAutomaticScroll();
     } else if (this.inlineSelectingRowId === rowId && this.inlineSelectingSegmentId === segmentId) {
+      this.lastBubbleChildHandledAt = Date.now();
       this.inlineSelectingRowId = '';
       this.inlineSelectingSegmentId = '';
       this.inlineSelectedCount = 0;
@@ -3109,107 +3292,90 @@ export struct XopcChatView {
   }
 
   @Builder
-  private assistantFooterBar(row: XopcChatRow) {
-    Row({ space: 6 }) {
-      if (this.inlineSelectingRowId === row.id && this.inlineSelectedCount > 0) {
+  private assistantStatusStrip(row: XopcChatRow) {
+    if (this.inlineSelectingRowId === row.id && this.inlineSelectedCount > 0) {
+      Row({ space: 6 }) {
         Text(appSettings.effectiveLanguage().startsWith('zh')
           ? ('已选 ' + this.inlineSelectedCount.toString() + ' 字')
           : (this.inlineSelectedCount.toString() + ' selected'))
           .fontSize(12)
           .fontColor(this.colors.secondary)
-      } else {
-        if (chatAnswerText(row).trim()) {
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph(this.copiedMessageId === row.id ? $r('sys.symbol.checkmark') : $r('sys.symbol.doc_plaintext'))
-              .fontSize(15)
-              .fontColor([this.copiedMessageId === row.id ? this.colors.chat.action : this.colors.secondary])
-          }
-            .id('chat-assistant-copy-' + row.id)
-            .width(30)
-            .height(30)
-            .padding(0)
-            .backgroundColor(Color.Transparent)
-            .accessibilityText($r('app.string.chat_copy'))
-            .onClick((): void => { this.triggerQuickCopy(row); })
-
-          if (!(row.media || []).some((file: XopcHistoryMedia): boolean => file.mimeType.startsWith('audio/'))) {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph(this.reader.sourceId === row.id && this.reader.state === 'playing'
-                ? $r('sys.symbol.pause') : $r('sys.symbol.speaker_wave_2'))
-                .fontSize(15)
-                .fontColor([this.reader.sourceId === row.id && this.reader.state === 'playing'
-                  ? this.colors.chat.action : this.colors.secondary])
-            }
-              .id('chat-assistant-read-' + row.id)
-              .width(30)
-              .height(30)
-              .padding(0)
-              .backgroundColor(Color.Transparent)
-              .enabled(this.reader.state !== 'loading')
-              .accessibilityText($r('app.string.chat_read_aloud'))
-              .onClick((): void => { void this.messageAction('read', row); })
-          }
-
-          if (this.canOpenSideChat) {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.ellipsis_bubble'))
-                .fontSize(15)
-                .fontColor([this.colors.secondary])
-            }
-              .id('chat-assistant-side-chat-' + row.id)
-              .width(30)
-              .height(30)
-              .padding(0)
-              .backgroundColor(Color.Transparent)
-              .enabled(!this.sideChats.creating)
-              .accessibilityText($r('app.string.side_chat_ask_action'))
-              .onClick((): void => {
-                const content = chatAnswerText(row);
-                if (content) {
-                  void this.launchNewSideChat([{ id: 'msg-' + row.id, type: 'message', messageId: row.id, role: row.role, content }]);
-                }
-              })
-          }
-        }
-
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.ellipsis_circle'))
-            .fontSize(15)
-            .fontColor([this.colors.secondary])
-        }
-          .id('chat-assistant-more-' + row.id)
-          .width(30)
-          .height(30)
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          .accessibilityText($r('app.string.more'))
-          .bindMenu(this.inlineMoreMenuRowId === row.id, this.assistantMessageMenu(row), {
-            aboutToAppear: (): void => { this.beginMessageMenu(); },
-            onDisappear: (): void => {
-              this.inlineMoreMenuRowId = '';
-              this.finishAssistantMenu(row);
-            },
-          })
-          .onClick((): void => {
-            this.inlineMoreMenuRowId = row.id;
-          })
       }
+        .id('chat-inline-selection-toolbar-' + row.id)
+        .height(28)
+        .padding({ left: 4, top: 2 })
+        .alignItems(VerticalAlign.Center)
+    } else if (this.isRowSpeakingActive(row)) {
+      Row({ space: 6 }) {
+        SymbolGlyph(this.reader.state === 'playing' ? $r('sys.symbol.speaker_wave_2') : $r('sys.symbol.pause'))
+          .fontSize(13)
+          .fontColor([this.colors.chat.action])
+        Text(this.reader.state === 'loading'
+          ? (appSettings.effectiveLanguage().startsWith('zh') ? '准备朗读…' : 'Loading audio…')
+          : this.reader.state === 'playing'
+            ? (appSettings.effectiveLanguage().startsWith('zh') ? '正在朗读' : 'Reading aloud')
+            : (appSettings.effectiveLanguage().startsWith('zh') ? '已暂停' : 'Paused'))
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.chat.action)
+        if (this.reader.state !== 'loading') {
+          Text(this.reader.state === 'playing' ? $r('app.string.pause') : $r('app.string.resume'))
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.onAccent)
+            .backgroundColor(this.colors.chat.action)
+            .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+            .borderRadius(99)
+        }
+      }
+        .id('chat-speaking-pill-' + row.id)
+        .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+        .margin({ left: 4, top: 4 })
+        .borderRadius(99)
+        .backgroundColor(this.colors.accentSoft)
+        .alignItems(VerticalAlign.Center)
+        .enabled(this.reader.state !== 'loading')
+        .onClick((): void => { void this.messageAction('read', row); })
     }
-      .id('chat-assistant-footer-' + row.id)
-      .height(30)
-      .padding({ left: 4, top: 2 })
-      .alignItems(VerticalAlign.Center)
   }
 
   @Builder
   assistantMessageMenu(row: XopcChatRow) {
-    Menu() {
-      ForEach(this.assistantMenuActions(row), (action: XopcChatMessageMenuAction) => {
-        MenuItem({ content: action.label, symbolStartIcon: new SymbolGlyphModifier(action.symbol) })
-          .id('chat-assistant-menu-' + action.id).enabled(action.enabled)
-          .onClick((): void => { this.pendingAssistantMenuAction = action.id; })
+    Column() {
+      if (this.assistantPopoverQuickActions(row).length > 0) {
+        Row({ space: 2 }) {
+          ForEach(this.assistantPopoverQuickActions(row), (action: XopcChatMessageMenuAction) => {
+            this.messagePopoverQuickButton(
+              action,
+              action.id === 'read' && this.isRowSpeakingActive(row),
+              (): void => {
+                this.pendingAssistantMenuAction = action.id;
+                this.inlineMoreMenuRowId = '';
+              },
+            )
+          }, (action: XopcChatMessageMenuAction): string => action.id)
+        }
+          .width('100%')
+          .padding({ left: 6, right: 6, top: 6, bottom: 6 })
+      }
+      if (this.assistantPopoverQuickActions(row).length > 0 && this.assistantPopoverListActions(row).length > 0) {
+        Divider().strokeWidth(0.5).color(this.colors.border).margin({ left: 10, right: 10 })
+      }
+      ForEach(this.assistantPopoverListActions(row), (action: XopcChatMessageMenuAction) => {
+        this.messagePopoverListItem(
+          action,
+          action.id === 'stop',
+          'chat-assistant-menu-',
+          (): void => {
+            this.pendingAssistantMenuAction = action.id;
+            this.inlineMoreMenuRowId = '';
+          },
+        )
       }, (action: XopcChatMessageMenuAction): string => action.id)
-    }.id('chat-assistant-menu').width(232)
+    }
+      .id('chat-assistant-menu')
+      .width(256)
+      .padding({ bottom: 4 })
   }
 
   private playGeneratedMedia(card: XopcGeneratedMediaCard, openPlayer: boolean = false): void {
@@ -3469,11 +3635,23 @@ export struct XopcChatView {
                   .overlay(this.messageHighlightOverlay(item.item.id, 18))
                   .onClick((): void => {
                     if (chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages)
-                      && chatMessageNeedsPreview(item.item)) this.openMessageDetail(item.item);
+                      && chatMessageNeedsPreview(item.item)) {
+                      this.openMessageDetail(item.item);
+                      return;
+                    }
+                    this.openMessageMenu(item.item, false);
                   }, CHAT_MESSAGE_TAP_SLOP_VP)
-                  .bindContextMenu((item.item.text || isQuotableChatRow(item.item)) ? this.userMessageMenu(item.item) : undefined, ResponseType.LongPress, xopcContextMenuOptions({
+                  .gesture(LongPressGesture({ duration: 350 }).onAction((): void => {
+                    this.openMessageMenu(item.item, true);
+                  }))
+                  .bindContextMenu(this.inlineMoreMenuRowId === item.item.id && (!!item.item.text || isQuotableChatRow(item.item)),
+                    this.userMessageMenu(item.item), xopcContextMenuOptions({
+                    transition: xopcFloatingMenuTransition(this.layout.reduceMotion),
                     aboutToAppear: (): void => { this.beginMessageMenu(); },
-                    onDisappear: (): void => { this.finishUserMenu(item.item); },
+                    onDisappear: (): void => {
+                      if (this.inlineMoreMenuRowId === item.item.id) this.inlineMoreMenuRowId = '';
+                      this.finishUserMenu(item.item);
+                    },
                   }))
                   if (this.reactionFor(item.item)) {
                     Stack({ alignContent: Alignment.TopStart }) {
@@ -3509,7 +3687,8 @@ export struct XopcChatView {
                       this.handleInlineSelectionChange(item.item.id, segmentId, selectedText);
                     },
                     onInlineReply: (): void => { this.beginReplyToRow(item.item, true); },
-                    onInlineMoreActions: (): void => { this.inlineMoreMenuRowId = item.item.id; },
+                    onInlineMoreActions: (): void => { this.openMessageMenu(item.item, false); },
+                    onInlineTapBubble: (): void => { this.openMessageMenu(item.item, false); },
                     onEndSelection: (): void => { if (this.selectingMessageId === item.item.id) this.selectingMessageId = ''; },
                     previewEligible: chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages),
                     onShowMore: (row: XopcChatRow): void => { this.openMessageDetail(row); },
@@ -3533,7 +3712,11 @@ export struct XopcChatView {
                   .onClick((): void => {
                     if (this.selectingMessageId !== item.item.id
                       && chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages)
-                      && chatMessageNeedsPreview(item.item)) this.openMessageDetail(item.item);
+                      && chatMessageNeedsPreview(item.item)) {
+                      this.openMessageDetail(item.item);
+                      return;
+                    }
+                    this.openMessageMenu(item.item, false);
                   }, CHAT_MESSAGE_TAP_SLOP_VP)
                   .onTouch((event: TouchEvent): void => {
                     const touch = event.touches[0];
@@ -3541,13 +3724,22 @@ export struct XopcChatView {
                       this.assistantMenuTouch = { rowId: item.item.id, x: touch.windowX, y: touch.windowY };
                     }
                   })
-                  .bindContextMenu((!item.item.live || !!this.chat.runId) && this.selectingMessageId !== item.item.id && !this.usesDirectInlineSelection(item.item)
-                    ? this.assistantMessageMenu(item.item) : undefined, ResponseType.LongPress, xopcContextMenuOptions({
-                    aboutToAppear: (): void => { this.beginMessageMenu(); },
-                    onDisappear: (): void => { this.finishAssistantMenu(item.item); },
+                  .gesture(LongPressGesture({ duration: 350 }).onAction((): void => {
+                    if (!this.usesDirectInlineSelection(item.item)) {
+                      this.openMessageMenu(item.item, true);
+                    }
                   }))
-                if (this.showsAssistantFooterBar(item.item)) {
-                  this.assistantFooterBar(item.item)
+                  .bindContextMenu(this.inlineMoreMenuRowId === item.item.id && (!item.item.live || !!this.chat.runId) && this.selectingMessageId !== item.item.id,
+                    this.assistantMessageMenu(item.item), xopcContextMenuOptions({
+                    transition: xopcFloatingMenuTransition(this.layout.reduceMotion),
+                    aboutToAppear: (): void => { this.beginMessageMenu(); },
+                    onDisappear: (): void => {
+                      if (this.inlineMoreMenuRowId === item.item.id) this.inlineMoreMenuRowId = '';
+                      this.finishAssistantMenu(item.item);
+                    },
+                  }))
+                if (this.showsAssistantStatusStrip(item.item)) {
+                  this.assistantStatusStrip(item.item)
                 }
               }.width('92%').constraintSize({ maxWidth: 640 }).alignItems(HorizontalAlign.Start)
               }
@@ -3756,6 +3948,7 @@ export struct XopcChatView {
       .parallelGesture(PanGesture({ fingers: 1, direction: PanDirection.Right, distance: CHAT_SIDEBAR_PAN_DISTANCE_VP })
         .tag(CHAT_SIDEBAR_PAN_TAG)
         .onActionStart((event: GestureEvent): void => {
+          this.inlineMoreMenuRowId = '';
           this.dismissComposer();
           this.onSidebarDragStart(event.offsetX);
         })
@@ -3913,6 +4106,9 @@ export struct XopcChatView {
       } else {
       Scroll() {
         Row({ space: 6 }) {
+          if (this.assistantConversation && this.showsAssistantIdeasCollar()) {
+            this.assistantIdeasCollarChips()
+          }
           if (this.focusedStarterBinding && (this.focusedStarterBinding.projectName || this.focusedStarterBinding.evidenceCount > 0)) {
             this.starterContextCollarChip(this.focusedStarterBinding)
           }
@@ -4011,7 +4207,7 @@ export struct XopcChatView {
   private judgeSidebarPan(event: PanGestureEvent, recognizers: GestureRecognizer[]): GestureJudgeResult {
     const finger = event.fingerInfos?.[0] ?? event.fingerList[0];
     if (!finger || event.source !== SourceType.TouchScreen || !this.sidebarSwipeEnabled || !this.activePage
-      || !!this.selectingMessageId || !!this.inlineSelectingRowId || this.textSelectionOpen
+      || !!this.selectingMessageId || !!this.inlineSelectingRowId || !!this.inlineMoreMenuRowId || this.textSelectionOpen
       || this.panelOpen || this.voiceHeld
       || !canStartChatSidebarPan(finger.globalX - event.offsetX, this.sidebarSwipeWidth, event.offsetX, event.offsetY)) {
       return GestureJudgeResult.REJECT;
@@ -4332,11 +4528,113 @@ export struct XopcChatView {
     return lower === 'running' || lower === 'queued';
   }
 
+  @Monitor('draft', 'chat.selectedId')
+  syncAssistantIdeaSlotState(): void {
+    if (this.activeIdeaSlotSession && !assistantIdeaHasSlots(this.draft)) {
+      this.activeIdeaSlotSession = undefined;
+    }
+  }
+
+  private consumePendingAssistantIdea(): void {
+    const action = this.pendingAssistantIdeaAction;
+    if (!action) return;
+    this.pendingAssistantIdeaAction = undefined;
+    if (action.kind === 'navigate' && action.href) {
+      this.openAssistantIdeaHref(action.href);
+    } else if (action.kind === 'directSend' && action.item) {
+      void this.applyAssistantIdea(action.item, true);
+    } else if (action.kind === 'prefill' && action.item) {
+      void this.applyAssistantIdea(action.item, false);
+    }
+  }
+
+  private isAssistantColdStart(): boolean {
+    return this.assistantConversation
+      && !this.chat.loading
+      && this.chat.rows.length === 0
+      && !this.chat.liveRow
+      && !this.chat.runId;
+  }
+
+  private hasActiveAssistantIdeaSlots(): boolean {
+    return this.assistantConversation
+      && !!this.activeIdeaSlotSession
+      && this.activeIdeaSlotSession.item.slots.length > 0
+      && assistantIdeaHasSlots(this.draft);
+  }
+
+  private showsAssistantIdeasCollar(): boolean {
+    if (!this.assistantConversation || this.embedded || this.showVoice || this.panelOpen) return false;
+    if (this.chat.runId || this.chat.sending || this.prompt.prompt || this.chat.activeSecretRequest) return false;
+    if (this.hasActiveAssistantIdeaSlots()) return true;
+    return !this.composerFocused && this.draft.trim().length === 0;
+  }
+
+  private async applyAssistantIdea(item: AssistantIdeaItem, sendImmediately: boolean): Promise<void> {
+    if (this.restoringDraft || !this.visible) return;
+    await this.voice.cancel();
+    if (this.disposed || !this.visible || this.restoringDraft) return;
+    this.showVoice = false;
+    this.setPanel(false);
+    if (sendImmediately) {
+      this.activeIdeaSlotSession = undefined;
+      this.draft = item.prompt;
+      this.cursor = item.prompt.length;
+      this.pendingCaretOffset = -1;
+      this.dismissComposer();
+      await this.send();
+      return;
+    }
+    const initialSlot = assistantIdeaInitialSlotIndex(item.prompt);
+    const caret = assistantIdeaCaretOffset(item.prompt);
+    this.draft = item.prompt;
+    this.cursor = caret;
+    this.pendingCaretOffset = caret;
+    this.activeIdeaSlotSession = item.slots.length > 0 && assistantIdeaHasSlots(item.prompt)
+      ? { item, slotIndex: Math.min(initialSlot, item.slots.length - 1) }
+      : undefined;
+    this.saveDraft();
+    if (this.composerFocused) {
+      this.editor.caretPosition(capabilityDisplayOffset(this.draftPresentation, caret));
+    } else {
+      this.focusComposerOnMount = true;
+      this.focusMountedComposer();
+    }
+  }
+
+  private applyAssistantIdeaSlotOption(option: string): void {
+    const session = this.activeIdeaSlotSession;
+    if (!session) return;
+    const replaced = assistantIdeaReplaceSlot(this.draft, session.slotIndex, option, session.item.slots.length);
+    this.draft = replaced.text;
+    this.cursor = replaced.caretOffset;
+    this.pendingCaretOffset = replaced.caretOffset;
+    this.activeIdeaSlotSession = replaced.nextSlotIndex >= 0
+      ? { item: session.item, slotIndex: replaced.nextSlotIndex }
+      : undefined;
+    this.saveDraft();
+    if (this.composerFocused) {
+      this.editor.caretPosition(capabilityDisplayOffset(this.draftPresentation, replaced.caretOffset));
+    } else {
+      this.focusComposerOnMount = true;
+      this.focusMountedComposer();
+    }
+  }
+
+  private openAssistantIdeaHref(href: string): void {
+    this.dismissComposer();
+    const tab = href.startsWith('/capabilities/') ? href.slice('/capabilities/'.length) : 'connections';
+    this.onNavigate({ page: 'capabilities', itemId: tab || 'connections' });
+  }
+
   private showsBottomContextCollar(): boolean {
     if (this.focusedStarterBinding && (this.focusedStarterBinding.projectName || this.focusedStarterBinding.evidenceCount > 0)) {
       return true;
     }
-    if (this.assistantConversation || this.embedded) return false;
+    if (this.assistantConversation) {
+      return this.showsAssistantIdeasCollar();
+    }
+    if (this.embedded) return false;
     const hasSideChats = this.sessionSideChats.length > 0;
     const hasContent = !!this.taskId || !!this.headerContextStrip || hasSideChats
       || !!this.desktopChatTarget?.deviceName || this.showsDraftQuickSetupCollar();
@@ -4387,6 +4685,34 @@ export struct XopcChatView {
     .hitTestBehavior(HitTestMode.Default)
     .accessibilityText(this.headerIdentity.accessibilitySummary)
     .onClick((): void => { this.dismissComposer(); this.openSheet('actions'); })
+  }
+
+  @Builder
+  assistantIdeasCollarChips() {
+    XopcAssistantIdeasCollar({
+      language: appSettings.effectiveLanguage(),
+      isColdStart: this.isAssistantColdStart(),
+      compactOnly: this.compactIdeasCollar,
+      activeSlotSession: this.hasActiveAssistantIdeaSlots() ? this.activeIdeaSlotSession : undefined,
+      onOpenSheet: (): void => {
+        this.dismissComposer();
+        this.setPanel(false);
+        this.adaIdeasSheetOpen = true;
+      },
+      onSelectQuickItem: (item: AssistantIdeaItem): void => {
+        void this.applyAssistantIdea(item, false);
+      },
+      onSelectSlotOption: (option: string): void => {
+        this.applyAssistantIdeaSlotOption(option);
+      },
+      onExitSlotSession: (): void => {
+        this.activeIdeaSlotSession = undefined;
+      },
+      onToggleCompact: (): void => {
+        this.compactIdeasCollar = !this.compactIdeasCollar;
+        appSettings.writePreference('ada.ideas.compactCollar', this.compactIdeasCollar ? '1' : '0');
+      },
+    })
   }
 
   @Builder
@@ -4611,6 +4937,14 @@ export struct XopcChatView {
         }))
       Column().id('chat-memory-refs-sheet-host').width('100%').height(0)
         .bindSheet($$this.memoryRefsSheetOpen, this.memoryReferencesSheet, xopcSheetOptions('medium'))
+      Column().id('chat-ada-ideas-sheet-host').width('100%').height(0)
+        .bindSheet($$this.adaIdeasSheetOpen, this.adaIdeasSheetBuilder, xopcSheetOptions('medium', {
+          onDisappear: (): void => {
+            if (!this.adaIdeasSheetOpen) {
+              this.consumePendingAssistantIdea();
+            }
+          },
+        }))
     }.width('100%').height('100%').backgroundColor(this.colors.chat.canvas)
       .bindSheet($$this.sheetOpen, this.optionsSheet, xopcSheetOptions('medium', { height: this.sheetHeight }))
     if (this.chatTopInset > 0) {
@@ -4771,6 +5105,18 @@ export struct XopcChatView {
       prefill: this.scheduleSheetPrefill,
       skillLabels: this.skillLabels,
       onClose: (): void => { this.scheduleSheetOpen = false; },
+    })
+  }
+
+  @Builder
+  adaIdeasSheetBuilder() {
+    XopcAssistantIdeasSheet({
+      language: appSettings.effectiveLanguage(),
+      isColdStart: this.isAssistantColdStart(),
+      onClose: (): void => { this.adaIdeasSheetOpen = false; },
+      onPrefill: (item: AssistantIdeaItem): void => { this.pendingAssistantIdeaAction = { kind: 'prefill', item }; },
+      onDirectSend: (item: AssistantIdeaItem): void => { this.pendingAssistantIdeaAction = { kind: 'directSend', item }; },
+      onNavigate: (href: string): void => { this.pendingAssistantIdeaAction = { kind: 'navigate', href }; },
     })
   }
 

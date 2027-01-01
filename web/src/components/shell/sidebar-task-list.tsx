@@ -274,13 +274,15 @@ const SidebarTaskListContent = memo(function SidebarTaskListContent({
   const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     noteSidebarScroll();
-    if (view === 'projects' && !archivedOnly) return;
     const lastScrollTop = previousScrollTop.current;
     previousScrollTop.current = el.scrollTop;
     if (el.scrollTop <= lastScrollTop) return;
 
     const bottom = el.getBoundingClientRect().top + el.clientHeight;
-    const controls = el.querySelectorAll<HTMLButtonElement>('button[data-sidebar-load-more]');
+    const selector = view === 'projects' && !archivedOnly
+      ? 'button[data-sidebar-projects-more]'
+      : 'button[data-sidebar-load-more]';
+    const controls = el.querySelectorAll<HTMLButtonElement>(selector);
     // Prefer the lowest control near the viewport edge when multiple groups are visible.
     for (const control of Array.from(controls).reverse()) {
       const bounds = control.getBoundingClientRect();

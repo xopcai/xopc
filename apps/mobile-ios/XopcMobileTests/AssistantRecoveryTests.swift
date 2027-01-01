@@ -419,6 +419,64 @@ extension AssistantRecoveryTests {
         #expect(await barrier.arrivedCount == 4)
     }
 
+    @Test func prepareSendUpdatesOptimisticStateSynchronouslyBeforeDelivery() async {
+        let state = AssistantState()
+        let conversation = ConversationSelection.existing(id: "ada-sync", title: "Ada", agentId: "ada")
+        var gateway = GatewayStub()
+        gateway.historyMessages = [
+            WireMessage(id: "m-1", messageId: nil, turnId: nil, role: "assistant",
+                        content: .text("你好"), deliveries: nil, rawContent: nil,
+                        toolCalls: nil, attachments: nil, media: nil, metadata: nil)
+        ]
+        await state.loadConversation(conversation, using: gateway)
+
+        var enqueuedID: String?
+        let prepared = state.prepareSend("发一条消息", to: conversation) { id in
+            enqueuedID = id
+        }
+
+        #expect(prepared != nil)
+        #expect(enqueuedID != nil)
+        #expect(state.isSending)
+        #expect(state.isRunActive)
+        #expect(state.messages.last?.text == "发一条消息")
+        #expect(state.messages.last?.isPending == true)
+
+        if let prepared {
+            _ = await state.deliverPreparedSend(prepared, using: gateway)
+        }
+        #expect(!state.isSending)
+    }
+
+    @Test func loadConversationSkipsReloadWhenTranscriptHydratesDuringActiveForegroundSend() async {
+        let state = AssistantState()
+        let conversation = ConversationSelection.existing(id: "ada-hydrate", title: "Ada", agentId: "ada")
+        let historyFetches = AsyncCounter()
+        var gateway = GatewayStub()
+        gateway.historyMessages = [
+            WireMessage(id: "m-1", messageId: nil, turnId: nil, role: "assistant",
+                        content: .text("初始消息"), deliveries: nil, rawContent: nil,
+                        toolCalls: nil, attachments: nil, media: nil, metadata: nil)
+        ]
+        gateway.historyDelay = { await historyFetches.increment() }
+        await state.loadConversation(conversation, using: gateway)
+        #expect(await historyFetches.value == 1)
+
+        let prepared = state.prepareSend("跟进一下", to: conversation)
+        #expect(prepared != nil)
+        #expect(state.isSending)
+
+        let hydrated = conversation.materialized(transcriptId: "transcript")
+        await state.loadConversation(hydrated, using: gateway)
+
+        #expect(await historyFetches.value == 1)
+        #expect(state.messages.last?.text == "跟进一下")
+
+        if let prepared {
+            _ = await state.deliverPreparedSend(prepared, using: gateway)
+        }
+    }
+
     private func recoveryDelta(_ text: String, offset: Int) -> RunStreamEvent {
         RunStreamEvent(name: "assistant_delta", sequence: offset + 1, messageId: "answer", delta: text,
                        offset: offset, status: nil, errorMessage: nil, toolName: nil, stage: nil)

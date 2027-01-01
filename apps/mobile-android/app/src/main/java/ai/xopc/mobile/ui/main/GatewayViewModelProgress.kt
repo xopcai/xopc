@@ -375,8 +375,9 @@ fun GatewayViewModel.createTaskWithChat() {
       if (mutableState.value.profile?.gatewayId == gatewayId) {
         mutableState.update { it.copy(creatingConversation = false,
           progress = it.progress.copy(creatingTaskChat = false)) }
-        selectConversation(draft.conversationId)
-        mutableState.update { it.copy(chatNavigationId = draft.conversationId) }
+        knownLocalDraftIds += draft.conversationId
+        selectConversationScoped(draft.conversationId, taskId = null, initialDraft = prompt)
+        mutableState.update { it.copy(chatNavigationId = draft.conversationId, chatNavigationFocusComposer = true) }
         loadConversations()
       }
     } catch (error: CancellationException) { throw error }

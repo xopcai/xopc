@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -219,5 +220,33 @@ describe('Personal AI message styling', () => {
     expect(container.querySelector('.assistant-markdown-content')?.textContent?.trim()).toBe('No problem.');
     render({ role: 'assistant', content: [{ type: 'text', text: 'NO_REPLY', presentation: 'answer' }] }, true, false);
     expect(container.querySelector('.assistant-markdown-content')).toBeNull();
+  });
+
+  it('applies the reply unfurl class synchronously before paint when Personal thinking transitions to text', () => {
+    render({ role: 'assistant', content: [], pendingResponseStatus: 'waiting' }, true, true);
+    expect(container.querySelector('.xopc-personal-thinking')).not.toBeNull();
+
+    // Flush synchronous commit + layout effects without running passive useEffect callbacks.
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      flushSync(() => {
+        root.render(
+          <ExtensionProvider><MemoryRouter>
+            <MessageBubble
+              message={{ role: 'assistant', content: [{ type: 'text', text: '你好！', presentation: 'answer' }] }}
+              personal
+              isStreaming
+              progress={null}
+              conversationId="personal-chat"
+            />
+          </MemoryRouter></ExtensionProvider>,
+        );
+      });
+      expect(container.querySelector('.xopc-personal-thinking')).toBeNull();
+      expect(container.querySelector('.xopc-reply-unfurl')).not.toBeNull();
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = true;
+    }
   });
 });

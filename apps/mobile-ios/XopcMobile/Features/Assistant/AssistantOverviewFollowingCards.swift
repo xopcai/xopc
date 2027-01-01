@@ -369,8 +369,14 @@ struct AssistantScheduleCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 MobileBadge(
-                    label: AppLocalization.resolve(schedule.enabled ? "已启用" : "已暂停", locale: locale),
-                    tone: schedule.enabled ? .success : .warning
+                    label: automationStatusLabel(schedule, locale: locale),
+                    tone: schedule.isRunningNow
+                        ? .info
+                        : (schedule.needsAttention
+                            ? .danger
+                            : (schedule.enabled
+                                ? .success
+                                : (schedule.isCompletedOneTimeTask ? .info : .warning)))
                 )
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))

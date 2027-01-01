@@ -79,6 +79,43 @@ class ChatScrollStabilityTest {
   }
 
   @Test
+  fun timelinePlacementAnimationsAreSuppressedDuringOptimisticSendBeforeRunIdArrives() {
+    assertTrue(
+      shouldSuppressTimelinePlacementAnimation(
+        hasOlderAnchor = false,
+        historyLoadingOlder = false,
+        sending = true,
+        activeRunId = null,
+        hasLiveText = false,
+        showStagedProgress = false,
+        showAssistantWaiting = true,
+      ),
+    )
+    assertTrue(
+      shouldSuppressTimelinePlacementAnimation(
+        hasOlderAnchor = false,
+        historyLoadingOlder = false,
+        sending = false,
+        activeRunId = "run-1",
+        hasLiveText = false,
+        showStagedProgress = false,
+        showAssistantWaiting = true,
+      ),
+    )
+    assertFalse(
+      shouldSuppressTimelinePlacementAnimation(
+        hasOlderAnchor = false,
+        historyLoadingOlder = false,
+        sending = false,
+        activeRunId = null,
+        hasLiveText = false,
+        showStagedProgress = false,
+        showAssistantWaiting = false,
+      ),
+    )
+  }
+
+  @Test
   fun boundedLruCacheEvictsLeastRecentlyUsedAndRejectsOversizedEntries() {
     val cache = BoundedMemoryLruCache<String, String>(maxCost = 10, costOf = { it.length })
     cache.put("a", "1234")

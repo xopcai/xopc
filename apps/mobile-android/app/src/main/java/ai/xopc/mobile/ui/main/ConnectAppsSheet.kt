@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -252,7 +254,10 @@ internal fun ConnectAppsSheet(
   val scope = rememberCoroutineScope()
 
   var view by remember { mutableStateOf(ConnectAppsView.Discover) }
-  var selectedCategory by remember { mutableStateOf("all") }
+  var activeSectionId by remember { mutableStateOf<String?>(null) }
+  var elevatorJumpTarget by remember { mutableStateOf<String?>(null) }
+  var elevatorJumpJob by remember { mutableStateOf<Job?>(null) }
+  var pendingJumpSectionId by remember { mutableStateOf<String?>(null) }
   val installedIds = summary.visibleConnectors.filter { it.group != "available" }.map { it.id }
   var previousIds by remember { mutableStateOf(installedIds) }
   var recentId by remember { mutableStateOf<String?>(null) }
@@ -262,19 +267,53 @@ internal fun ConnectAppsSheet(
   }
   var scopedList by remember { mutableStateOf(false) }
   var searchOpen by remember { mutableStateOf(false) }
-  val categories = listOf(
-    "all" to stringResource(R.string.connect_apps_tab_all),
-    "device" to stringResource(R.string.connect_apps_tab_device),
-  ) + connectorChips(summary.visibleConnectors)
-  LaunchedEffect(categories) {
-    if (categories.none { it.first == selectedCategory }) selectedCategory = "all"
-  }
   var discoverQuery by remember { mutableStateOf("") }
   var installedQuery by remember { mutableStateOf("") }
   var busyDeviceCap by remember { mutableStateOf<String?>(null) }
   var detailTarget by remember { mutableStateOf<ConnectAppsDetailTarget?>(null) }
 
   val activeQuery = if (view == ConnectAppsView.Discover) discoverQuery else installedQuery
+
+  val filteredDiscoverConnectors = summary.visibleConnectors.filter { matchesCapabilityQuery(it, discoverQuery) }
+  val discoverMine = filteredDiscoverConnectors.filter { it.group != "available" }.sortedByDescending { it.id == recentId }
+  val discoverAvailable = filteredDiscoverConnectors.filter { it.group == "available" }
+  val discoverCategorySections = if (discoverAvailable.isEmpty()) {
+    emptyList()
+  } else {
+    val grouped = buildConnectionElevatorSections(
+      items = discoverAvailable,
+      includeInstalledSection = false,
+      installedTitle = "",
+      fallbackCategoryTitle = if (isZh) "其他" else "Other",
+    )
+    if (grouped.isNotEmpty()) grouped
+    else listOf(CapabilityCategorySection(ELEVATOR_SECTION_AVAILABLE, stringResource(R.string.connect_apps_add_apps), discoverAvailable))
+  }
+  val filteredDiscoverDeviceCaps = summary.deviceCapabilities.filter { matchesDeviceCapabilityQuery(it, discoverQuery) }
+  val showDiscoverDeviceSection = filteredDiscoverDeviceCaps.isNotEmpty() ||
+    (discoverQuery.isBlank() && !summary.devicesFailed && summary.loaded)
+  val mineLabel = stringResource(R.string.connect_apps_mine)
+  val deviceLabel = stringResource(R.string.connect_apps_tab_device)
+  val discoverElevatorTabs = if (!summary.loaded) emptyList() else buildList {
+    if (discoverMine.isNotEmpty()) {
+      add(ElevatorTab(ELEVATOR_SECTION_INSTALLED, mineLabel, "connect-apps-chip-mine"))
+    }
+    discoverCategorySections.forEach { section ->
+      val tag = if (section.id == ELEVATOR_SECTION_AVAILABLE) "connect-apps-chip-all" else "connect-apps-chip-store-${section.id}"
+      add(ElevatorTab(section.id, section.title, tag))
+    }
+    if (showDiscoverDeviceSection) {
+      add(
+        ElevatorTab(
+          ELEVATOR_SECTION_DEVICE,
+          deviceLabel,
+          "connect-apps-chip-device",
+          showIndicatorDot = summary.hasAnyEnabledDeviceCapability,
+        ),
+      )
+    }
+  }
+  val discoverSectionIds = discoverElevatorTabs.map { it.id }
 
   fun toggleDeviceCapability(capability: DeviceCapability) {
     val current = summary.currentDevice ?: return
@@ -303,17 +342,81 @@ internal fun ConnectAppsSheet(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
-    val chipState = rememberLazyListState()
-    LaunchedEffect(view, selectedCategory, categories) {
-      if (view == ConnectAppsView.Discover) {
-        val index = categories.indexOfFirst { it.first == selectedCategory }
-        if (index >= 0 && chipState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
-          chipState.scrollToItem(index)
+    val hasDiscoverActiveSearch = !searchOpen && activeQuery.isNotBlank()
+    val discoverSectionStartIndices = LinkedHashMap<String, Int>()
+    if (view == ConnectAppsView.Discover && summary.loaded) {
+      var cursor = 0
+      if (hasDiscoverActiveSearch) cursor++
+      if (summary.hasAnySourceFailure) cursor++
+      if (discoverMine.isNotEmpty()) {
+        discoverSectionStartIndices[ELEVATOR_SECTION_INSTALLED] = cursor
+        cursor += 2
+      }
+      for (section in discoverCategorySections) {
+        discoverSectionStartIndices[section.id] = cursor
+        cursor += 1 + section.items.size
+      }
+      if (showDiscoverDeviceSection) {
+        discoverSectionStartIndices[ELEVATOR_SECTION_DEVICE] = cursor
+      }
+    }
+    val effectiveActiveSection = activeSectionId?.takeIf { it in discoverSectionIds } ?: discoverSectionIds.firstOrNull()
+
+    fun jumpToDiscoverSection(sectionId: String) {
+      val targetIndex = discoverSectionStartIndices[sectionId] ?: return
+      activeSectionId = sectionId
+      elevatorJumpTarget = sectionId
+      elevatorJumpJob?.cancel()
+      elevatorJumpJob = scope.launch {
+        try {
+          listState.animateScrollToItem(targetIndex)
+        } finally {
+          if (elevatorJumpTarget == sectionId) {
+            elevatorJumpTarget = null
+          }
         }
       }
     }
 
-    LaunchedEffect(view, selectedCategory, activeQuery) {
+    LaunchedEffect(discoverSectionIds, pendingJumpSectionId, view) {
+      if (view != ConnectAppsView.Discover) return@LaunchedEffect
+      val pending = pendingJumpSectionId
+      if (pending != null && pending in discoverSectionStartIndices) {
+        pendingJumpSectionId = null
+        jumpToDiscoverSection(pending)
+        return@LaunchedEffect
+      }
+      if (activeSectionId !in discoverSectionIds) {
+        activeSectionId = discoverSectionIds.firstOrNull()
+      }
+    }
+
+    LaunchedEffect(view, discoverSectionIds, discoverSectionStartIndices, listState) {
+      if (view != ConnectAppsView.Discover || discoverSectionIds.isEmpty()) return@LaunchedEffect
+      snapshotFlow {
+        Triple(listState.firstVisibleItemIndex, listState.canScrollForward, listState.canScrollBackward)
+      }.collect { (firstVisible, canForward, canBackward) ->
+        if (elevatorJumpTarget != null) return@collect
+        val resolved = resolveElevatorActiveSection(
+          orderedSectionIds = discoverSectionIds,
+          sectionStartIndices = discoverSectionStartIndices,
+          firstVisibleItemIndex = firstVisible,
+          canScrollForward = canForward,
+          canScrollBackward = canBackward,
+        )
+        if (resolved != null && resolved != activeSectionId) {
+          activeSectionId = resolved
+        }
+      }
+    }
+
+    LaunchedEffect(view, activeQuery) {
+      if (view == ConnectAppsView.Discover) {
+        if (pendingJumpSectionId != null) return@LaunchedEffect
+        elevatorJumpJob?.cancel()
+        elevatorJumpTarget = null
+        activeSectionId = discoverSectionIds.firstOrNull()
+      }
       listState.scrollToItem(0)
     }
 
@@ -409,47 +512,15 @@ internal fun ConnectAppsSheet(
           }
         }
 
-        // Category chips
-        LazyRow(
-          state = chipState,
-          modifier = Modifier.fillMaxWidth(),
-          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          items(categories, key = { it.first }) { (cat, label) ->
-            val isSelected = selectedCategory == cat
-            Surface(
-              onClick = { selectedCategory = cat },
-              shape = CircleShape,
-              color = if (isSelected) scheme.onSurface else scheme.surfaceContainer,
-              modifier = Modifier
-                .heightIn(min = 34.dp)
-                .semantics { selected = isSelected }
-                .testTag("connect-apps-chip-$cat"),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                if (cat == "device" && summary.hasAnyEnabledDeviceCapability) {
-                  Box(
-                    Modifier
-                      .size(6.dp)
-                      .clip(CircleShape)
-                      .background(statusColors.success),
-                  )
-                }
-                Text(
-                  text = label,
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                  color = if (isSelected) scheme.surface else scheme.onSurfaceVariant,
-                  maxLines = 1,
-                )
-              }
-            }
-          }
+        // Category elevator chips
+        if (discoverElevatorTabs.isNotEmpty()) {
+          ElevatorCategoryBar(
+            tabs = discoverElevatorTabs,
+            activeId = effectiveActiveSection,
+            onSelect = ::jumpToDiscoverSection,
+            modifier = Modifier.testTag("connect-apps-elevator-bar"),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+          )
         }
       } else {
         Row(
@@ -531,96 +602,53 @@ internal fun ConnectAppsSheet(
             )
           }
         } else if (view == ConnectAppsView.Discover) {
-          val filteredConnectors = summary.visibleConnectors.filter {
-            (selectedCategory == "all" || selectedCategory == "store-${it.storeCategory}") &&
-              matchesCapabilityQuery(it, discoverQuery)
-          }
-          val filteredDeviceCaps = summary.deviceCapabilities.filter { matchesDeviceCapabilityQuery(it, discoverQuery) }
           val hasQuery = discoverQuery.isNotBlank()
-          if (selectedCategory != "device") {
-            val partial = summary.connectorsFailed || (selectedCategory == "all" && summary.devicesFailed)
-            if (partial) {
-              item("all-partial-error") {
-                XopcInlineBanner(
-                  message = stringResource(R.string.capability_partial),
-                  tone = XopcBannerTone.Danger,
-                  actionLabel = stringResource(R.string.capability_retry),
-                  onAction = onRefresh,
-                )
-              }
+          val partial = summary.hasAnySourceFailure
+          if (partial) {
+            item("all-partial-error") {
+              XopcInlineBanner(
+                message = stringResource(R.string.capability_partial),
+                tone = XopcBannerTone.Danger,
+                actionLabel = stringResource(R.string.capability_retry),
+                onAction = onRefresh,
+              )
             }
-            val (mine, available) = filteredConnectors.partition { it.group != "available" }
-            if (mine.isNotEmpty()) {
-              item("mine-title") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                  ConnectAppsSectionHeader(stringResource(R.string.connect_apps_mine))
-                  if (mine.size > 4) {
-                    TextButton(onClick = { showMyApps(true) }) {
-                      Text(stringResource(R.string.connect_apps_view_all))
-                    }
-                  }
-                }
-              }
-              item("mine-$selectedCategory-$recentId") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                  items(mine.sortedByDescending { it.id == recentId }, key = { it.id }) { item ->
-                    ConnectAppTile(item, summary.connectorsOrigin) {
-                      openDetail(CapabilityCategory.Connections, item, summary.connectorsOrigin)
-                    }
+          }
+          if (discoverMine.isNotEmpty()) {
+            item("mine-title") {
+              Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                ConnectAppsSectionHeader(stringResource(R.string.connect_apps_mine))
+                if (discoverMine.size > 4) {
+                  TextButton(onClick = { showMyApps(true) }) {
+                    Text(stringResource(R.string.connect_apps_view_all))
                   }
                 }
               }
             }
-            if (available.isNotEmpty()) {
-              item("sec-connectors") { ConnectAppsSectionHeader(stringResource(R.string.connect_apps_add_apps)) }
-              items(available, key = { "all-conn:${it.id}" }) { item ->
-                ConnectAppCapabilityRow(
-                  item = item,
-                  category = CapabilityCategory.Connections,
-                  origin = summary.connectorsOrigin,
-                  onClick = { openDetail(CapabilityCategory.Connections, item, summary.connectorsOrigin) },
-                )
+            item("mine-$recentId") {
+              LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(discoverMine, key = { it.id }) { item ->
+                  ConnectAppTile(item, summary.connectorsOrigin) {
+                    openDetail(CapabilityCategory.Connections, item, summary.connectorsOrigin)
+                  }
+                }
               }
             }
-            if (selectedCategory == "all" && hasQuery && filteredDeviceCaps.isNotEmpty()) {
-              item("sec-device-search") {
-                ConnectAppsSectionHeader(stringResource(R.string.connect_apps_tab_device))
-              }
-              items(filteredDeviceCaps, key = { "all-dev:${it.name}" }) { cap ->
-                ConnectAppDeviceRow(
-                  capability = cap,
-                  isZh = isZh,
-                  busy = busyDeviceCap == cap.name,
-                  enabled = busyDeviceCap == null,
-                  onToggle = { toggleDeviceCapability(cap) },
-                )
-              }
+          }
+          discoverCategorySections.forEach { section ->
+            item("sec-cat-${section.id}") { ConnectAppsSectionHeader(section.title) }
+            items(section.items, key = { "all-conn:${it.id}" }) { item ->
+              ConnectAppCapabilityRow(
+                item = item,
+                category = CapabilityCategory.Connections,
+                origin = summary.connectorsOrigin,
+                onClick = { openDetail(CapabilityCategory.Connections, item, summary.connectorsOrigin) },
+              )
             }
-            if (
-              filteredConnectors.isEmpty() &&
-              (selectedCategory != "all" || !hasQuery || filteredDeviceCaps.isEmpty()) &&
-              !partial
-            ) {
-              item("all-empty") {
-                XopcEmptyState(
-                  message = stringResource(if (hasQuery) R.string.capability_no_matches else R.string.capability_empty),
-                  icon = R.drawable.action_search,
-                  actionLabel = if (hasQuery) stringResource(R.string.capability_clear) else null,
-                  onAction = if (hasQuery) ({ discoverQuery = "" }) else null,
-                  modifier = Modifier.padding(top = 24.dp),
-                )
-              }
-            }
-          } else {
-            if (summary.devicesFailed) {
-              item("device-error") {
-                XopcInlineBanner(
-                  message = stringResource(R.string.capability_load_failed),
-                  tone = XopcBannerTone.Danger,
-                  actionLabel = stringResource(R.string.capability_retry),
-                  onAction = onRefresh,
-                )
-              }
+          }
+          if (showDiscoverDeviceSection) {
+            item("sec-device-title") {
+              ConnectAppsSectionHeader(stringResource(R.string.connect_apps_tab_device))
             }
             item("device-header") {
               val deviceName = summary.currentDevice?.name?.takeIf(String::isNotBlank)
@@ -646,7 +674,7 @@ internal fun ConnectAppsSheet(
                 )
               }
             }
-            if (filteredDeviceCaps.isEmpty() && !summary.devicesFailed) {
+            if (filteredDiscoverDeviceCaps.isEmpty() && !summary.devicesFailed) {
               item("device-empty") {
                 XopcEmptyState(
                   message = stringResource(if (hasQuery) R.string.capability_no_matches else R.string.connect_apps_device_empty),
@@ -657,7 +685,7 @@ internal fun ConnectAppsSheet(
                 )
               }
             } else {
-              items(filteredDeviceCaps, key = { "dev:${it.name}" }) { cap ->
+              items(filteredDiscoverDeviceCaps, key = { "dev:${it.name}" }) { cap ->
                 ConnectAppDeviceRow(
                   capability = cap,
                   isZh = isZh,
@@ -668,11 +696,26 @@ internal fun ConnectAppsSheet(
               }
             }
           }
+          if (
+            discoverMine.isEmpty() &&
+            discoverCategorySections.isEmpty() &&
+            !showDiscoverDeviceSection &&
+            !partial
+          ) {
+            item("all-empty") {
+              XopcEmptyState(
+                message = stringResource(if (hasQuery) R.string.capability_no_matches else R.string.capability_empty),
+                icon = R.drawable.action_search,
+                actionLabel = if (hasQuery) stringResource(R.string.capability_clear) else null,
+                onAction = if (hasQuery) ({ discoverQuery = "" }) else null,
+                modifier = Modifier.padding(top = 24.dp),
+              )
+            }
+          }
         } else {
           // My apps
           val filteredConnectors = summary.visibleConnectors.filter {
-            it.group != "available" && (!scopedList || selectedCategory == "all" || selectedCategory == "store-${it.storeCategory}") &&
-              matchesCapabilityQuery(it, installedQuery)
+            it.group != "available" && matchesCapabilityQuery(it, installedQuery)
           }
           val filteredDeviceCaps = summary.enabledDeviceCapabilities.filter { !scopedList && matchesDeviceCapabilityQuery(it, installedQuery) }
           val hasQuery = installedQuery.isNotBlank()
@@ -794,7 +837,7 @@ internal fun ConnectAppsSheet(
         },
         onChanged = {
           if (target.item.id == "mcp:setup") {
-            selectedCategory = "all"
+            pendingJumpSectionId = discoverSectionIds.firstOrNull()
             view = ConnectAppsView.Discover
             discoverQuery = ""
             installedQuery = ""

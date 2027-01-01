@@ -1,0 +1,1032 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>chat_preview 全屏预览完整交互原型（PC 端 & 移动端）</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #f8fafc;
+      --panel: #ffffff;
+      --sub: #f1f5f9;
+      --sub-hover: #e2e8f0;
+      --edge: #e2e8f0;
+      --edge-strong: #cbd5e1;
+      --fg: #0f172a;
+      --muted: #64748b;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --accent-border: #bfdbfe;
+      --ok-bg: #ecfdf5;
+      --ok-fg: #059669;
+      --danger-bg: #fef2f2;
+      --danger-edge: #fecaca;
+      --danger-fg: #dc2626;
+      --scrim: rgba(15, 23, 42, 0.48);
+    }
+    [data-theme="dark"] {
+      --bg: #0b1120;
+      --panel: #111827;
+      --sub: #1e293b;
+      --sub-hover: #334155;
+      --edge: #273449;
+      --edge-strong: #3b4b66;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #60a5fa;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --accent-border: rgba(96, 165, 250, 0.35);
+      --ok-bg: rgba(16, 185, 129, 0.16);
+      --ok-fg: #34d399;
+      --danger-bg: rgba(239, 68, 68, 0.14);
+      --danger-edge: rgba(239, 68, 68, 0.32);
+      --danger-fg: #f87171;
+      --scrim: rgba(2, 6, 23, 0.72);
+    }
+    html, body { height: 100%; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", sans-serif;
+      color: var(--fg);
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .hidden { display: none !important; }
+    svg.ico { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+    svg.ico-sm { width: 14px; height: 14px; }
+
+    /* Top Prototype Control Bar */
+    .proto-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 9px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--edge);
+      flex-shrink: 0;
+    }
+    .bar-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .seg {
+      display: inline-flex;
+      background: var(--sub);
+      padding: 3px;
+      border-radius: 10px;
+      gap: 2px;
+    }
+    .seg-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .seg-btn.active {
+      background: var(--panel);
+      color: var(--fg);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+    .proto-hint { font-size: 12px; color: var(--muted); }
+    .ctrl-btn {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--edge);
+      background: var(--panel);
+      color: var(--fg);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .ctrl-btn:hover { background: var(--sub); }
+    .ctrl-btn.is-active { border-color: var(--danger-edge); background: var(--danger-bg); color: var(--danger-fg); }
+
+    .stage {
+      flex: 1;
+      min-height: 0;
+      padding: 16px;
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+      overflow: hidden;
+    }
+
+    /* Buttons matching xopc Console */
+    .btn-sec {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--edge);
+      background: var(--sub);
+      color: var(--fg);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .btn-sec:hover { background: var(--sub-hover); }
+    .btn-ico {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .btn-ico:hover { background: var(--sub); color: var(--fg); }
+    .btn-new {
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+    .btn-new:hover { color: var(--accent-hover); }
+
+    /* PC Shell */
+    .pc-shell {
+      position: relative;
+      width: 100%;
+      max-width: 1180px;
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 16px;
+      display: flex;
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+    }
+    .pc-chat {
+      flex: 1;
+      min-width: 0;
+      padding: 22px 26px;
+      overflow-y: auto;
+    }
+    .bubble-meta { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .bubble-text { font-size: 14px; line-height: 1.6; margin-bottom: 12px; color: var(--fg); }
+
+    .card {
+      max-width: 680px;
+      border: 1px solid var(--edge);
+      border-radius: 16px;
+      background: var(--panel);
+      overflow: hidden;
+    }
+    .card-hd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--edge);
+      background: var(--panel);
+    }
+    .card-title-wrap { min-width: 0; flex: 1; }
+    .card-title {
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .card-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .card-sub.is-err { color: var(--danger-fg); }
+    .card-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .card-body { padding: 16px; background: var(--bg); }
+
+    .error-ft {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      border-top: 1px solid var(--danger-edge);
+      background: var(--danger-bg);
+      color: var(--danger-fg);
+      font-size: 12px;
+    }
+    .done-summary {
+      padding: 12px 14px;
+      border-top: 1px solid var(--edge);
+      background: var(--bg);
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--fg);
+      white-space: pre-wrap;
+    }
+    .done-icon { color: var(--ok-fg); display: inline-flex; align-items: center; }
+
+    .placeholder {
+      max-width: 680px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 14px;
+      border: 1px dashed var(--edge-strong);
+      background: var(--bg);
+    }
+
+    /* PC Sidepane */
+    .pc-sidepane {
+      width: 45%;
+      border-left: 1px solid var(--edge);
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+    }
+    .pane-hd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--edge);
+    }
+    .pane-subbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--edge);
+    }
+    .pane-body { flex: 1; min-height: 0; padding: 16px; overflow-y: auto; }
+
+    /* PC Fullscreen Modal (96% x 94%) */
+    .pc-backdrop {
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      backdrop-filter: blur(3px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      z-index: 20;
+    }
+    .pc-modal {
+      width: 96%;
+      height: 94%;
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+    }
+    .modal-hd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--edge);
+      background: var(--panel);
+    }
+    .modal-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: var(--ok-bg);
+      color: var(--ok-fg);
+      font-weight: 500;
+    }
+    .badge.is-err { background: var(--danger-bg); color: var(--danger-fg); }
+    .esc-tag {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--sub);
+      color: var(--muted);
+    }
+    .modal-body {
+      flex: 1;
+      min-height: 0;
+      padding: 22px;
+      background: var(--bg);
+      overflow-y: auto;
+    }
+
+    /* Mobile Phone Frame */
+    .phone {
+      position: relative;
+      width: 382px;
+      height: 100%;
+      max-height: 760px;
+      background: var(--panel);
+      border: 8px solid #1e293b;
+      border-radius: 38px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 18px 44px rgba(15, 23, 42, 0.2);
+    }
+    .phone-status {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 18px 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--fg);
+      background: var(--panel);
+      flex-shrink: 0;
+    }
+    .phone-notch { width: 84px; height: 18px; background: #0f172a; border-radius: 99px; }
+    .phone-nav {
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--edge);
+      font-size: 14px;
+      font-weight: 600;
+      text-align: center;
+      flex-shrink: 0;
+    }
+    .phone-chat { flex: 1; padding: 14px; overflow-y: auto; background: var(--bg); }
+    .card-body-mob { padding: 12px; }
+    .mob-card-hd { padding: 9px 10px; gap: 6px; }
+    .mob-btn-sm { height: 30px; padding: 0 8px; font-size: 11px; }
+    .mob-ico-sm { width: 30px; height: 30px; }
+
+    /* Mobile Edge-to-Edge Fullscreen Sheet (100vw x 100dvh) */
+    .mob-fs {
+      position: absolute;
+      inset: 0;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      z-index: 30;
+    }
+    .mob-fs-hd {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      padding: 6px 8px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--edge);
+      flex-shrink: 0;
+    }
+    .mob-fs-title-wrap { flex: 1; min-width: 0; text-align: center; }
+    .mob-touch { width: 38px; height: 38px; }
+    .mob-fs-body { flex: 1; min-height: 0; padding: 16px; overflow-y: auto; }
+    .mob-fs-ft {
+      display: flex;
+      gap: 8px;
+      padding: 10px 12px 16px;
+      background: var(--panel);
+      border-top: 1px solid var(--edge);
+      flex-shrink: 0;
+    }
+    .btn-ghost-ft, .btn-pri-ft {
+      flex: 1;
+      height: 44px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn-ghost-ft { border: 1px solid var(--edge); background: var(--panel); color: var(--fg); }
+    .btn-pri-ft { border: 0; background: var(--accent); color: #fff; }
+    .mob-more-menu {
+      position: absolute;
+      right: 10px;
+      top: 48px;
+      min-width: 176px;
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 12px;
+      padding: 5px;
+      box-shadow: 0 12px 30px rgba(15, 23, 42, 0.22);
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .mob-menu-item {
+      border: 0;
+      background: transparent;
+      color: var(--fg);
+      font-size: 12px;
+      padding: 9px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-align: left;
+    }
+    .mob-menu-item:hover { background: var(--sub); }
+
+    /* Inner Demo App */
+    .demo-app { display: flex; flex-direction: column; gap: 14px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .demo-app.is-compact .kpi-grid { grid-template-columns: 1fr 1fr; }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .kpi-l { font-size: 11px; color: var(--muted); }
+    .kpi strong { font-size: 17px; }
+    .kpi strong.blue { color: var(--accent); }
+    .ctrl { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+    .ctrl b { color: var(--fg); }
+    .ratio-slider { width: 100%; accent-color: var(--accent); cursor: pointer; }
+    .bar-track { height: 9px; border-radius: 99px; background: var(--edge); overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--accent); transition: width 0.12s; }
+    .breakdown { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .demo-app.is-compact .breakdown { grid-template-columns: 1fr; }
+    .row-card {
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+    }
+    .row-card span { color: var(--muted); }
+    .demo-note {
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--muted);
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%);
+      background: #0f172a;
+      color: #ffffff;
+      font-size: 12px;
+      padding: 8px 16px;
+      border-radius: 99px;
+      z-index: 80;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+    }
+  </style>
+</head>
+<body data-theme="light">
+  <div class="proto-bar">
+    <div class="bar-group">
+      <div class="seg" role="tablist" aria-label="设备切换">
+        <button type="button" class="seg-btn active" data-set-device="pc" role="tab" aria-selected="true">PC 端</button>
+        <button type="button" class="seg-btn" data-set-device="mobile" role="tab" aria-selected="false">移动端</button>
+      </div>
+      <div class="proto-hint" id="protoHint"></div>
+    </div>
+    <div class="bar-group">
+      <button type="button" class="ctrl-btn" id="errToggleBtn">模拟运行错误</button>
+      <button type="button" class="ctrl-btn hidden" id="resetDoneBtn">重置为运行中</button>
+      <button type="button" class="ctrl-btn" id="themeBtn">切换深色</button>
+    </div>
+  </div>
+
+  <!-- PC Stage -->
+  <div class="stage" id="stagePc">
+    <div class="pc-shell">
+      <div class="pc-chat">
+        <div class="bubble-meta">AI 助手 · 刚刚</div>
+        <p class="bubble-text">已生成交互预览卡片，所有操作按钮均已补齐，可测试全屏、侧边栏、验收收工、导出与报错修复流程。</p>
+
+        <!-- PC Inline Active Card -->
+        <div class="card" id="pcInlineCard">
+          <div class="card-hd">
+            <div class="card-title-wrap">
+              <div class="card-title">月度预算分配器</div>
+              <div class="card-sub" data-status-text>运行正常</div>
+            </div>
+            <div class="card-actions">
+              <button type="button" class="btn-sec" data-act="finalize" title="验收结果并收起临时工坊">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+                验收收工
+              </button>
+              <button type="button" class="btn-ico" data-act="reload" title="重新加载预览" aria-label="重新加载预览">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M8 16H3v5"/></svg>
+              </button>
+              <button type="button" class="btn-ico" data-act="export" title="导出结构化数据 (JSON)" aria-label="导出结构化数据">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </button>
+              <button type="button" class="btn-ico" data-act="save" title="保存为应用" aria-label="保存为应用">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+              </button>
+              <button type="button" class="btn-ico btn-new" data-set-mode="fullscreen" title="全屏预览（新增）" aria-label="全屏预览">
+                <svg class="ico" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              </button>
+              <button type="button" class="btn-ico" data-set-mode="sidepane" title="在侧边工作区打开" aria-label="在侧边工作区打开">
+                <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/><path d="m10 9-3 3 3 3"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="card-body" id="pcInlineBody"></div>
+          <div class="error-ft hidden" data-error-bar>
+            <span>TypeError: Cannot read properties of undefined (reading 'budget')</span>
+            <button type="button" class="btn-sec" data-act="fix">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+              让 AI 修复
+            </button>
+          </div>
+        </div>
+
+        <!-- PC Done Card -->
+        <div class="card hidden" id="pcDoneCard">
+          <div class="card-hd">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+              <span class="done-icon"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span>
+              <div class="card-title-wrap">
+                <div class="card-title">月度预算分配器</div>
+                <div class="card-sub">已验收收工 · 结果已同步至对话上下文</div>
+              </div>
+            </div>
+            <div class="card-actions">
+              <button type="button" class="btn-ico" data-act="export" title="导出结构化数据 (JSON)">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </button>
+              <button type="button" class="btn-ico" data-act="save" title="保存为应用">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="done-summary" id="pcDoneSummary"></div>
+        </div>
+
+        <!-- PC Inline Placeholder when open in Sidepane or Fullscreen -->
+        <div class="placeholder hidden" id="pcPlaceholder">
+          <div>
+            <div class="card-title">月度预算分配器</div>
+            <div class="card-sub" id="pcPlaceholderText">已在全屏模式打开</div>
+          </div>
+          <button type="button" class="btn-sec" data-set-mode="inline">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="17" y1="7" x2="7" y2="17"/><polyline points="17 17 7 17 7 7"/></svg>
+            收回到对话流
+          </button>
+        </div>
+      </div>
+
+      <!-- PC Sidepane -->
+      <aside class="pc-sidepane hidden" id="pcSidepane">
+        <div class="pane-hd">
+          <span class="card-title">月度预算分配器</span>
+          <div class="card-actions">
+            <button type="button" class="btn-ico btn-new" data-set-mode="fullscreen" title="全屏预览（新增）">
+              <svg class="ico" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            </button>
+            <button type="button" class="btn-ico" data-set-mode="inline" title="收回到对话流">
+              <svg class="ico" viewBox="0 0 24 24"><line x1="17" y1="7" x2="7" y2="17"/><polyline points="17 17 7 17 7 7"/></svg>
+            </button>
+            <button type="button" class="btn-ico" data-set-mode="inline" title="关闭面板">
+              <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="pane-subbar">
+          <span class="card-sub" data-status-text>运行正常</span>
+          <div class="card-actions">
+            <button type="button" class="btn-sec" data-act="finalize">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+              验收收工
+            </button>
+            <button type="button" class="btn-ico" data-act="reload" title="重新加载预览">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M8 16H3v5"/></svg>
+            </button>
+            <button type="button" class="btn-ico" data-act="export" title="导出结构化数据 (JSON)">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </button>
+            <button type="button" class="btn-ico" data-act="save" title="保存为应用">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="pane-body" id="pcSidepaneBody"></div>
+        <div class="error-ft hidden" data-error-bar>
+          <span>TypeError: Cannot read properties of undefined</span>
+          <button type="button" class="btn-sec" data-act="fix">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+            让 AI 修复
+          </button>
+        </div>
+      </aside>
+
+      <!-- PC Fullscreen Modal (96vw x 94vh) -->
+      <div class="pc-backdrop hidden" id="pcFullscreen">
+        <div class="pc-modal" role="dialog" aria-modal="true" aria-label="PC 全屏预览">
+          <div class="modal-hd">
+            <div class="modal-title-row">
+              <span class="card-title">月度预算分配器</span>
+              <span class="badge" id="pcModalBadge">运行正常</span>
+              <span class="esc-tag">ESC 退出</span>
+            </div>
+            <div class="card-actions">
+              <button type="button" class="btn-sec" data-act="finalize">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+                验收收工
+              </button>
+              <button type="button" class="btn-ico" data-act="reload" title="重新加载预览">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M8 16H3v5"/></svg>
+              </button>
+              <button type="button" class="btn-ico" data-act="export" title="导出结构化数据 (JSON)">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </button>
+              <button type="button" class="btn-ico" data-act="save" title="保存为应用">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+              </button>
+              <button type="button" class="btn-ico" data-set-mode="sidepane" title="切到侧边工作区">
+                <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/><path d="m10 9-3 3 3 3"/></svg>
+              </button>
+              <button type="button" class="btn-ico" data-set-mode="inline" title="退出全屏 (ESC)">
+                <svg class="ico" viewBox="0 0 24 24"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="modal-body" id="pcModalBody"></div>
+          <div class="error-ft hidden" data-error-bar>
+            <span>TypeError: Cannot read properties of undefined (reading 'budget')</span>
+            <button type="button" class="btn-sec" data-act="fix">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+              让 AI 修复
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Stage -->
+  <div class="stage hidden" id="stageMobile">
+    <div class="phone">
+      <div class="phone-status">
+        <span>23:18</span>
+        <span class="phone-notch"></span>
+        <span>5G 100%</span>
+      </div>
+      <div class="phone-nav">xopc 对话</div>
+      <div class="phone-chat">
+        <p class="bubble-text">已生成交互预览，移动端操作栏同样补齐全部核心动作，点击「全屏」进入贴边全屏。</p>
+
+        <!-- Mobile Inline Active Card -->
+        <div class="card" id="mobInlineCard">
+          <div class="card-hd mob-card-hd">
+            <div class="card-title-wrap">
+              <div class="card-title">月度预算分配器</div>
+              <div class="card-sub" data-status-text>运行正常</div>
+            </div>
+            <div class="card-actions">
+              <button type="button" class="btn-sec mob-btn-sm" data-act="finalize" title="验收收工">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+                验收
+              </button>
+              <button type="button" class="btn-ico mob-ico-sm" data-act="reload" title="重新加载">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M8 16H3v5"/></svg>
+              </button>
+              <button type="button" class="btn-ico mob-ico-sm" data-act="save" title="保存为应用">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+              </button>
+              <button type="button" class="btn-ico mob-ico-sm btn-new" data-set-mode="fullscreen" title="全屏预览（新增）">
+                <svg class="ico" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="card-body card-body-mob" id="mobInlineBody"></div>
+          <div class="error-ft hidden" data-error-bar>
+            <span>脚本运行出错</span>
+            <button type="button" class="btn-sec mob-btn-sm" data-act="fix">让 AI 修复</button>
+          </div>
+        </div>
+
+        <!-- Mobile Done Card -->
+        <div class="card hidden" id="mobDoneCard">
+          <div class="card-hd mob-card-hd">
+            <div style="display:flex;align-items:center;gap:7px;min-width:0;flex:1;">
+              <span class="done-icon"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span>
+              <div class="card-title-wrap">
+                <div class="card-title">月度预算分配器</div>
+                <div class="card-sub">已验收收工 · 结果已同步</div>
+              </div>
+            </div>
+            <div class="card-actions">
+              <button type="button" class="btn-ico mob-ico-sm" data-act="export" title="导出 JSON">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </button>
+              <button type="button" class="btn-ico mob-ico-sm" data-act="save" title="保存为应用">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="done-summary" id="mobDoneSummary"></div>
+        </div>
+      </div>
+
+      <!-- Mobile Edge-to-Edge Fullscreen Sheet (100vw x 100dvh) -->
+      <div class="mob-fs hidden" id="mobFullscreen" role="dialog" aria-modal="true" aria-label="移动端全屏预览">
+        <div class="phone-status">
+          <span>23:18</span>
+          <span class="phone-notch"></span>
+          <span>5G 100%</span>
+        </div>
+        <div class="mob-fs-hd">
+          <button type="button" class="btn-ico mob-touch" data-set-mode="inline" aria-label="退出全屏" title="退出全屏">
+            <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+          <div class="mob-fs-title-wrap">
+            <div class="card-title">月度预算分配器</div>
+            <div class="card-sub" data-status-text>运行正常</div>
+          </div>
+          <div class="card-actions">
+            <button type="button" class="btn-ico mob-touch" data-act="reload" aria-label="重新加载" title="重新加载">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M8 16H3v5"/></svg>
+            </button>
+            <button type="button" class="btn-ico mob-touch" id="mobMoreBtn" aria-label="更多操作" title="更多操作">
+              <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+            </button>
+          </div>
+
+          <div class="mob-more-menu hidden" id="mobMoreMenu">
+            <button type="button" class="mob-menu-item" data-act="export">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              导出结构化数据 (JSON)
+            </button>
+            <button type="button" class="mob-menu-item" data-act="toggle-err">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+              切换报错状态预览
+            </button>
+          </div>
+        </div>
+        <div class="mob-fs-body" id="mobFsBody"></div>
+        <div class="error-ft hidden" data-error-bar>
+          <span>TypeError: budget undefined</span>
+          <button type="button" class="btn-sec mob-btn-sm" data-act="fix">让 AI 修复</button>
+        </div>
+        <div class="mob-fs-ft">
+          <button type="button" class="btn-ghost-ft" data-act="save">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            保存为应用
+          </button>
+          <button type="button" class="btn-pri-ft" data-act="finalize">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+            验收收工
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+  <script>
+    const state = { device: 'pc', mode: 'inline', budget: 12000, ratio: 60, failed: false, finalized: false };
+    const $ = (id) => document.getElementById(id);
+
+    let toastTimer = null;
+    function showToast(msg) {
+      $('toast').textContent = msg;
+      $('toast').classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => $('toast').classList.add('hidden'), 2000);
+    }
+
+    function buildExportJson() {
+      const essential = Math.round((state.budget * state.ratio) / 100);
+      return JSON.stringify({
+        title: '月度预算分配器',
+        totalBudget: state.budget,
+        essentialRatio: state.ratio,
+        essentialAmount: essential,
+        flexibleAmount: state.budget - essential,
+      }, null, 2);
+    }
+
+    function triggerDownloadJson() {
+      const blob = new Blob([buildExportJson()], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = '月度预算分配器.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function renderDemo(container, compact) {
+      const essential = Math.round((state.budget * state.ratio) / 100);
+      const flexible = state.budget - essential;
+      const housing = Math.round(essential * 0.55);
+      const food = essential - housing;
+      container.innerHTML = `
+        <div class="demo-app ${compact ? 'is-compact' : ''}">
+          <div class="kpi-grid">
+            <div class="kpi"><span class="kpi-l">月总预算</span><strong>¥${state.budget.toLocaleString()}</strong></div>
+            <div class="kpi"><span class="kpi-l">必要支出 (${state.ratio}%)</span><strong class="blue">¥${essential.toLocaleString()}</strong></div>
+            ${compact ? '' : `<div class="kpi"><span class="kpi-l">弹性/储蓄 (${100 - state.ratio}%)</span><strong>¥${flexible.toLocaleString()}</strong></div>`}
+          </div>
+          <div class="ctrl">
+            <label>拖动分配比例（切换全屏 / 侧边栏 / 内联时状态实时同步）：<b>${state.ratio}%</b></label>
+            <input type="range" min="20" max="85" value="${state.ratio}" class="ratio-slider" />
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:${state.ratio}%"></div></div>
+          ${compact ? '' : `
+            <div class="breakdown">
+              <div class="row-card"><span>房租 / 固定账单</span><b>¥${housing.toLocaleString()}</b></div>
+              <div class="row-card"><span>餐饮 / 日常通勤</span><b>¥${food.toLocaleString()}</b></div>
+              <div class="row-card"><span>储蓄与应急金</span><b>¥${Math.round(flexible * 0.6).toLocaleString()}</b></div>
+              <div class="row-card"><span>娱乐与自由支配</span><b>¥${(flexible - Math.round(flexible * 0.6)).toLocaleString()}</b></div>
+            </div>
+            <div class="demo-note">全屏模式下预览 iframe 占满 100% 剩余视口高度（解除内联 720px / 侧边栏 820px 上限），且完整保留「验收收工、重新加载、导出 JSON、保存为应用、报错让 AI 修复」全部操作。</div>
+          `}
+        </div>
+      `;
+      const slider = container.querySelector('.ratio-slider');
+      if (slider) {
+        slider.addEventListener('input', (e) => {
+          state.ratio = Number(e.target.value);
+          syncBodies();
+        });
+      }
+    }
+
+    function syncBodies() {
+      if (state.finalized) return;
+      if (state.device === 'pc') {
+        if (state.mode === 'inline') renderDemo($('pcInlineBody'), true);
+        else if (state.mode === 'sidepane') renderDemo($('pcSidepaneBody'), false);
+        else renderDemo($('pcModalBody'), false);
+      } else {
+        if (state.mode === 'fullscreen') renderDemo($('mobFsBody'), false);
+        else renderDemo($('mobInlineBody'), true);
+      }
+    }
+
+    function render() {
+      $('mobMoreMenu').classList.add('hidden');
+      document.querySelectorAll('[data-set-device]').forEach((btn) => {
+        const active = btn.dataset.setDevice === state.device;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+      });
+      $('stagePc').classList.toggle('hidden', state.device !== 'pc');
+      $('stageMobile').classList.toggle('hidden', state.device !== 'mobile');
+
+      $('errToggleBtn').classList.toggle('is-active', state.failed);
+      $('errToggleBtn').textContent = state.failed ? '恢复正常运行' : '模拟运行错误';
+      $('resetDoneBtn').classList.toggle('hidden', !state.finalized);
+
+      document.querySelectorAll('[data-status-text]').forEach((el) => {
+        el.textContent = state.failed ? '运行错误' : '运行正常';
+        el.classList.toggle('is-err', state.failed);
+      });
+      $('pcModalBadge').textContent = state.failed ? '运行错误' : '运行正常';
+      $('pcModalBadge').classList.toggle('is-err', state.failed);
+      document.querySelectorAll('[data-error-bar]').forEach((el) => {
+        el.classList.toggle('hidden', !state.failed || state.finalized);
+      });
+
+      const summary = `已完成「月度预算分配器」并保存当前结果。\n总预算 ¥${state.budget.toLocaleString()} · 必要支出 ${state.ratio}% (¥${Math.round(state.budget * state.ratio / 100).toLocaleString()}) · 弹性/储蓄 ${100 - state.ratio}%`;
+      $('pcDoneSummary').textContent = summary;
+      $('mobDoneSummary').textContent = summary;
+
+      if (state.device === 'pc') {
+        const inInline = state.mode === 'inline';
+        $('pcDoneCard').classList.toggle('hidden', !state.finalized);
+        $('pcInlineCard').classList.toggle('hidden', state.finalized || !inInline);
+        $('pcPlaceholder').classList.toggle('hidden', state.finalized || inInline);
+        $('pcPlaceholderText').textContent = state.mode === 'fullscreen' ? '已在全屏模式打开' : '已在右侧工作区展开';
+        $('pcSidepane').classList.toggle('hidden', state.finalized || state.mode !== 'sidepane');
+        $('pcFullscreen').classList.toggle('hidden', state.finalized || state.mode !== 'fullscreen');
+        $('protoHint').textContent = state.finalized
+          ? '已验收收工态：自动退出全屏/侧边栏并回到对话流，保留导出 JSON 与保存为应用'
+          : state.mode === 'fullscreen'
+            ? 'PC 全屏（96vw × 94vh）：顶栏完整展示全部操作按钮，支持切侧边栏或 ESC 退出'
+            : state.mode === 'sidepane'
+              ? '侧边工作区：同样完整包含全屏、验收、刷新、导出与保存按钮'
+              : 'PC 内联卡片：全部操作按钮已补齐，点蓝色全屏按钮体验大屏效果';
+      } else {
+        $('mobDoneCard').classList.toggle('hidden', !state.finalized);
+        $('mobInlineCard').classList.toggle('hidden', state.finalized);
+        $('mobFullscreen').classList.toggle('hidden', state.finalized || state.mode !== 'fullscreen');
+        $('protoHint').textContent = state.finalized
+          ? '移动端已验收收工态：自动退出全屏回到对话流'
+          : state.mode === 'fullscreen'
+            ? '移动端贴边全屏（100vw × 100dvh）：顶栏关闭/刷新/更多，底栏双大按钮单手操作'
+            : '移动端内联卡片：验收 / 刷新 / 保存 / 全屏一字排开，点蓝色全屏按钮体验';
+      }
+      syncBodies();
+    }
+
+    document.body.addEventListener('click', (e) => {
+      if (!e.target.closest('#mobMoreBtn') && !e.target.closest('#mobMoreMenu')) {
+        $('mobMoreMenu').classList.add('hidden');
+      }
+      const devBtn = e.target.closest('[data-set-device]');
+      if (devBtn) {
+        state.device = devBtn.dataset.setDevice;
+        if (state.device === 'mobile' && state.mode === 'sidepane') state.mode = 'inline';
+        render();
+        return;
+      }
+      const modeBtn = e.target.closest('[data-set-mode]');
+      if (modeBtn) {
+        state.mode = modeBtn.dataset.setMode;
+        render();
+        return;
+      }
+      const actBtn = e.target.closest('[data-act]');
+      if (actBtn) {
+        const act = actBtn.dataset.act;
+        if (act === 'finalize') {
+          state.finalized = true;
+          state.mode = 'inline';
+          render();
+          showToast('已验收收工 · 结果已同步至对话上下文');
+        } else if (act === 'reload') {
+          state.failed = false;
+          render();
+          showToast('已重新加载预览');
+        } else if (act === 'export') {
+          triggerDownloadJson();
+          showToast('已导出结构化数据 (JSON)');
+        } else if (act === 'save') {
+          showToast('已保存为 Local App（将跳转至应用详情页）');
+        } else if (act === 'fix') {
+          showToast('已将错误诊断填充至对话输入框，等待发送给 AI 修复');
+        } else if (act === 'toggle-err') {
+          state.failed = !state.failed;
+          render();
+        }
+      }
+    });
+
+    $('mobMoreBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      $('mobMoreMenu').classList.toggle('hidden');
+    });
+    $('errToggleBtn').addEventListener('click', () => {
+      state.finalized = false;
+      state.failed = !state.failed;
+      render();
+    });
+    $('resetDoneBtn').addEventListener('click', () => {
+      state.finalized = false;
+      state.failed = false;
+      render();
+    });
+    $('pcFullscreen').addEventListener('click', (e) => {
+      if (e.target === $('pcFullscreen')) {
+        state.mode = 'inline';
+        render();
+      }
+    });
+    $('themeBtn').addEventListener('click', () => {
+      const next = document.body.dataset.theme === 'dark' ? 'light' : 'dark';
+      document.body.dataset.theme = next;
+      $('themeBtn').textContent = next === 'dark' ? '切换浅色' : '切换深色';
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.mode === 'fullscreen') {
+        state.mode = 'inline';
+        render();
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>

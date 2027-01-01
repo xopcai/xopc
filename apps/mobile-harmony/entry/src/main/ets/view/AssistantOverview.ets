@@ -4,6 +4,7 @@ import { XopcAssistantPendingItem } from '../repository/assistantOverviewReposit
 import { xopcPagerAnimated, xopcPagerDuration } from '../common/motionTokens';
 import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcPagerProgress, XopcSegmentedTabs } from './SegmentedTabs';
 import { artifactMedia, chatProductCapability } from '../common/chatRichContent';
+import { isCompletedOneTimeAutomation } from '../common/workspaceProtocol';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcHistoryMedia, XopcProductReference } from '../model/chat';
 import { XopcMobileRoute } from '../model/home';
@@ -733,7 +734,8 @@ export struct XopcAssistantOverview {
               }
             }.width('100%').alignItems(VerticalAlign.Center)
             Row({ space: 6 }) {
-              Text(!item.enabled ? $r('app.string.paused')
+              Text(!item.enabled
+                ? (isCompletedOneTimeAutomation(item) ? $r('app.string.automation_status_completed') : $r('app.string.paused'))
                 : item.trigger.schedule?.kind === 'cron' ? $r('app.string.assistant_overview_repeats')
                 : $r('app.string.schedule')).fontSize(13).fontColor(this.colors.secondary).maxLines(1)
               if (item.enabled && (item.state?.nextRunAtMs ?? 0) > 0) {

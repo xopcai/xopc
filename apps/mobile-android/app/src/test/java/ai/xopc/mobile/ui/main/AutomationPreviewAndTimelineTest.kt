@@ -105,6 +105,64 @@ class AutomationPreviewAndTimelineTest {
     assertFalse(automationMatchesFilter(active, "attention"))
     assertTrue(automationMatchesFilter(paused, "paused"))
     assertTrue(automationMatchesFilter(paused, "all"))
+
+    val completedOnce = sampleAutomation(
+      id = "d",
+      enabled = false,
+      onceAtMs = 1_700_000_000_000L,
+      lastRunStatus = "succeeded",
+    ).copy(lastRunAtMs = 1_700_000_005_000L)
+    val pausedOnce = sampleAutomation(
+      id = "e",
+      enabled = false,
+      onceAtMs = 1_700_000_000_000L,
+      lastRunStatus = null,
+    )
+    assertTrue(isCompletedOneTimeAutomation(completedOnce))
+    assertFalse(isCompletedOneTimeAutomation(pausedOnce))
+    assertFalse(automationMatchesFilter(completedOnce, "paused"))
+    assertTrue(automationMatchesFilter(completedOnce, "all"))
+    assertTrue(automationMatchesFilter(pausedOnce, "paused"))
+
+    // Active run takes precedence over a prior failure on the status badge.
+    val rerunningAfterFailure = active.copy(lastRunStatus = "failed", runningRunId = "run-live")
+    assertEquals(R.string.automation_status_running, automationStatusRes(rerunningAfterFailure))
+    assertEquals(R.string.automation_attention, automationStatusRes(attention))
+    assertEquals(R.string.automation_status_active, automationStatusRes(active))
+    assertEquals(R.string.automation_status_completed, automationStatusRes(completedOnce))
+    assertEquals(R.string.automation_paused, automationStatusRes(paused))
+
+    // Offset ISO-8601 timestamps (+08:00) parse into onceAtMs for completed one-time detection.
+    val offsetRaw = """{"automations":[{"id":"once-offset","name":"Release","enabled":false,
+      "trigger":{"kind":"schedule","schedule":{"kind":"once","at":"2026-12-23T02:38:00+08:00"}},
+      "action":{"kind":"agent","instruction":"Ship"},
+      "state":{"lastRunStatus":"succeeded","lastRunAtMs":1797964740000},"updatedAtMs":127}]}"""
+    val parsedOffset = AutomationRepository.parseList(offsetRaw).single()
+    assertTrue(isCompletedOneTimeAutomation(parsedOffset))
+    assertEquals(R.string.automation_status_completed, automationStatusRes(parsedOffset))
+  }
+
+  @Test
+  fun visibleUserAutomationsExcludesSystemManagedTasks() {
+    val raw = """{"automations":[
+      {"id":"auto-1","name":"Morning brief","enabled":true,
+        "trigger":{"kind":"schedule","schedule":{"kind":"cron","expr":"0 9 * * *"}},
+        "action":{"kind":"agent","instruction":"Summarize my day"},"state":{},"updatedAtMs":123},
+      {"id":"obs-1","name":"Watch fare","enabled":true,
+        "trigger":{"kind":"schedule","schedule":{"kind":"interval","everyMs":3600000}},
+        "action":{"kind":"agent","instruction":"Check fare"},
+        "management":{"owner":"observation","editable":["enabled"],"runnable":true,"deletable":true},"state":{},"updatedAtMs":124},
+      {"id":"system-proactivity","name":"Personal AI attention checks","enabled":true,
+        "trigger":{"kind":"schedule","schedule":{"kind":"interval","everyMs":60000}},
+        "action":{"kind":"system","capability":"proactivity.tick"},
+        "management":{"owner":"proactivity","editable":["enabled","trigger"],"runnable":true,"deletable":false},"state":{},"updatedAtMs":125},
+      {"id":"system-proactive-pulse","name":"Proactive pulse digest flush","enabled":true,
+        "trigger":{"kind":"schedule","schedule":{"kind":"interval","everyMs":14400000}},
+        "action":{"kind":"system","capability":"proactive.pulse.flush"},
+        "management":{"owner":"proactivity","editable":["enabled","trigger"],"runnable":true,"deletable":false},"state":{},"updatedAtMs":126}
+    ]}"""
+    val parsed = AutomationRepository.parseList(raw)
+    assertEquals(listOf("auto-1", "obs-1"), visibleUserAutomations(parsed).map { it.id })
   }
 
   @Test

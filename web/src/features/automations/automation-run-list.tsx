@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/cn';
+import { useInfiniteScroll } from '@/lib/use-infinite-scroll';
 import { messages } from '@/i18n/messages';
 import { useAutomationRefresh } from './use-automation-refresh';
 import { automationApi, type AutomationRun } from './automation-api';
@@ -41,6 +42,12 @@ export function AutomationRunList({ automationId, projectId, language, selectedR
   const recent = all ? runs : runs.slice(0, 3);
   const visible = currentRun?.automationId === automationId && !recent.some(run => run.id === currentRun.id) ? [currentRun, ...recent] : recent;
   const loadingMore = isValidating && (!data || data.length < size);
+  const hasMore = Boolean(all && data?.at(-1)?.hasMore);
+  const { sentinelRef: loadMoreSentinelRef, supported: infiniteScrollSupported } = useInfiniteScroll({
+    enabled: hasMore && !loadingMore && !error,
+    onLoadMore: () => { void setSize(size + 1); },
+    resetKey: `${size}:${data?.length ?? 0}`,
+  });
   const buttonClass = 'w-full rounded-lg px-3 py-2 text-left text-xs text-fg-muted hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent';
   if (data && visible.length === 0 && !error) return null;
   return <div className="space-y-1 pb-3 pl-8 pr-2" aria-label={zh ? '执行记录' : 'Execution history'}>
@@ -61,7 +68,11 @@ export function AutomationRunList({ automationId, projectId, language, selectedR
     })}
     {error ? <div role="alert" className="px-3 py-2 text-xs text-danger"><p>{zh ? '执行记录加载失败' : 'Could not load history'}</p><button type="button" className={buttonClass} onClick={() => void mutate()}>{zh ? '重试' : 'Retry'}</button></div> : null}
     {!all && (runs.length > 3 || data?.[0]?.hasMore) ? <button type="button" className={buttonClass} onClick={() => setAll(true)}>{zh ? '查看全部执行' : 'View all executions'}</button> : null}
-    {all && data?.at(-1)?.hasMore ? <button type="button" className={buttonClass} disabled={loadingMore} onClick={() => void setSize(size + 1)}>{loadingMore ? (zh ? '加载中…' : 'Loading…') : (zh ? '加载更多' : 'Load more')}</button> : null}
+    {hasMore ? <>
+      <div ref={loadMoreSentinelRef} className="h-px" aria-hidden />
+      {loadingMore ? <div aria-busy="true" className="space-y-1.5 px-3 py-1.5"><Skeleton className="h-8" /></div>
+        : !infiniteScrollSupported ? <button type="button" className={buttonClass} disabled={loadingMore} onClick={() => void setSize(size + 1)}>{zh ? '加载更多' : 'Load more'}</button> : null}
+    </> : null}
     {all ? <button type="button" className={buttonClass} onClick={() => setAll(false)}>{zh ? '收起历史' : 'Show recent'}</button> : null}
   </div>;
 }

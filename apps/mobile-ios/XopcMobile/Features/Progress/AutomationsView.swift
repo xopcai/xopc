@@ -378,7 +378,7 @@ private extension AutomationsView {
     var filterOptions: [SegmentOption<String>] {
         [
             SegmentOption(id: "all", title: "全部", accessibilityID: "automation-filter-all"),
-            SegmentOption(id: "enabled", title: "运行中", accessibilityID: "automation-filter-enabled"),
+            SegmentOption(id: "enabled", title: "已启用", accessibilityID: "automation-filter-enabled"),
             SegmentOption(id: "attention", title: "需关注", accessibilityID: "automation-filter-attention"),
             SegmentOption(id: "paused", title: "已暂停", accessibilityID: "automation-filter-paused")
         ]
@@ -387,7 +387,7 @@ private extension AutomationsView {
     func matchesFilter(_ item: AutomationRecord, pageFilter: String) -> Bool {
         switch pageFilter {
         case "enabled": item.enabled && !item.needsAttention
-        case "paused": !item.enabled
+        case "paused": !item.enabled && !item.isCompletedOneTimeTask
         case "attention": item.needsAttention
         default: true
         }
@@ -475,12 +475,12 @@ private extension AutomationsView {
         let scope = ComposerDraftStore.accountScope(configuration)
         let requestedAt = Date.now
         if items.isEmpty {
-            items = MobileListCache.shared.read(.automations, scope: scope) ?? []
+            items = (MobileListCache.shared.read(.automations, scope: scope) ?? []).visibleUserAutomations
         }
         isLoading = true
         defer { isLoading = false }
         do {
-            let loaded = try await GatewayClient(configuration: configuration).fetchAutomations()
+            let loaded = try await GatewayClient(configuration: configuration).fetchAutomations().visibleUserAutomations
             try Task.checkCancellation()
             items = loaded
             MobileListCache.shared.write(loaded, to: .automations, scope: scope, requestedAt: requestedAt)

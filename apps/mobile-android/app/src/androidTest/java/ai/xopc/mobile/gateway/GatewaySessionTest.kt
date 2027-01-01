@@ -1627,6 +1627,7 @@ class GatewaySessionTest {
               .put("status", if (shareRevoked) "revoked" else "active")
               .put("expiresAt", shareExpiresAt)))).toString()
         }
+        path == "/api/shares" && method == "GET" -> """{"ok":true,"payload":{"shares":[]}}"""
         path == "/api/hosted-publications/share-1/renew" && method == "POST" -> {
           shareMutations += "$method $path"
           assertEquals(86_400_000L, input.getLong("ttlMs"))

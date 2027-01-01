@@ -1,6 +1,56 @@
 import SwiftUI
 import UIKit
 
+struct SidebarStatusDot: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    let indicator: SidebarConversationIndicator
+    var animate = true
+
+    private var shouldAnimate: Bool {
+        indicator == .running && animate && !reduceMotion && scenePhase == .active
+    }
+
+    var body: some View {
+        switch indicator {
+        case .none:
+            EmptyView()
+        case .running:
+            TimelineView(.animation(paused: !shouldAnimate)) { timeline in
+                let active = shouldAnimate
+                let elapsed = active ? timeline.date.timeIntervalSinceReferenceDate : 0
+                let rawProgress = active ? elapsed.truncatingRemainder(dividingBy: 1.4) / 1.4 : 0
+                let progress = rawProgress < 0 ? rawProgress + 1 : rawProgress
+                let eased = 1 - (1 - progress) * (1 - progress)
+                ZStack {
+                    if active {
+                        Circle()
+                            .fill(mobileTheme.action.opacity((1 - eased) * 0.7))
+                            .frame(width: 6.5, height: 6.5)
+                            .scaleEffect(1 + 0.9 * eased)
+                    } else {
+                        Circle()
+                            .fill(mobileTheme.action.opacity(0.26))
+                            .frame(width: 11, height: 11)
+                    }
+                    Circle()
+                        .fill(mobileTheme.action)
+                        .frame(width: 6.5, height: 6.5)
+                }
+                .frame(width: 10, height: 10)
+            }
+            .accessibilityHidden(true)
+        case .completed:
+            Circle()
+                .fill(mobileTheme.success)
+                .frame(width: 7, height: 7)
+                .frame(width: 10, height: 10)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 struct SidebarConversationRowLabel: View {
     @Environment(\.mobileTheme) private var mobileTheme
     let name: String
@@ -8,7 +58,8 @@ struct SidebarConversationRowLabel: View {
     let relativeTime: String
     let selected: Bool
     let menuTarget: Bool
-    let showsIndicator: Bool
+    let indicator: SidebarConversationIndicator
+    var animateIndicator = true
     var isAutomationRun = false
     var isAutomationSetup = false
     var activeScheduleMode: String?
@@ -17,8 +68,8 @@ struct SidebarConversationRowLabel: View {
     var body: some View {
         let cornerRadius = mobileTheme.corner(spotlight ? 12 : 10)
         HStack(spacing: 8) {
-            if showsIndicator {
-                Circle().fill(mobileTheme.action).frame(width: 7, height: 7).accessibilityHidden(true)
+            if indicator != .none {
+                SidebarStatusDot(indicator: indicator, animate: animateIndicator)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name)
@@ -217,6 +268,7 @@ struct SidebarProjectGroupBlock<RowContent: View>: View {
     let selectedConversationID: String?
     let hasRunning: Bool
     let hasUnread: Bool
+    var animateIndicator = true
     let onToggleCollapsed: () -> Void
     let onToggleExpanded: () -> Void
     @ViewBuilder let rowContent: (ConversationSummary) -> RowContent
@@ -237,6 +289,7 @@ struct SidebarProjectGroupBlock<RowContent: View>: View {
             SidebarProjectHeaderView(
                 project: group.project, isCollapsed: isCollapsed, hasActiveSession: hasActive,
                 totalCount: totalUnpinned, hasRunning: hasRunning, hasUnread: hasUnread,
+                animateIndicator: animateIndicator,
                 onToggle: onToggleCollapsed
             )
             if !isCollapsed, !visible.isEmpty || canToggleMore {

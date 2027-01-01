@@ -55,6 +55,13 @@ struct RouteTelemetrySnapshot: Equatable, Sendable {
     let publicRelayRequestRatio: Double
 }
 
+struct P2pUpgradeDecision: Equatable, Sendable {
+    let allowed: Bool
+    let reason: String
+    let steadyP2pRttMs: Int64?
+    let cooldownRemainingMs: Int64
+}
+
 struct ImageCompressionTarget: Equatable, Sendable {
     let maxDimension: Int
     let targetBytes: Int
@@ -166,6 +173,16 @@ actor XopcNetBridge {
     private let routeCircuitFailureThreshold = 2
     private let routeCircuitOpenMs: Int64 = 15000
     private static let promotionBackoffMs: [Int64] = [30000, 60000, 180_000, 300_000]
+    static let p2pStabilityRequiredProbes = 2
+    static let p2pStabilityProbeIntervalMs: Int64 = 1200
+    private static let p2pMaxRegressionJitterMs: Int64 = 180
+    private static let p2pMaxSteadyRttMs: Int64 = 1200
+    private static let p2pQualityRatioMax: Double = 1.25
+    private static let p2pQualitySlackMs: Int64 = 40
+    private static let p2pHttpsDegradedRttMs: Int64 = 400
+    private static let p2pPrematureFallbackWindowMs: Int64 = 60000
+    private static let p2pStableTenureResetMs: Int64 = 300_000
+    private static let p2pAntiFlapBackoffMs: [Int64] = [120_000, 300_000, 600_000]
 
     private var environment: NetworkEnvironment = .other
     private var offline = false
@@ -176,6 +193,9 @@ actor XopcNetBridge {
     private var traffic: [RouteTrafficBucket: RouteTrafficCounter] = [:]
     private var currentQuality: NetworkQuality = .good
     private var lastDowngradeAtMs: Int64 = 0
+    private var lastP2pPromotedAtMs: Int64?
+    private var p2pFlapCount = 0
+    private var p2pFlapCooldownUntilMs: Int64 = 0
 
     init(publishSnapshot: Bool = false) {
         self.publishSnapshot = publishSnapshot
@@ -206,6 +226,9 @@ actor XopcNetBridge {
             lastDowngradeAtMs = 0
             if !offline {
                 routeCircuits.removeAll()
+                lastP2pPromotedAtMs = nil
+                p2pFlapCount = 0
+                p2pFlapCooldownUntilMs = 0
             }
         }
         return recompute(nowMs: nowMs, immediateUpgrade: envChanged)
@@ -268,13 +291,96 @@ actor XopcNetBridge {
         return effective == .wifi ? .zero : .milliseconds(2000)
     }
 
-    func nextP2pPromotionDelay(attempt: Int) -> Duration {
+    func nextP2pPromotionDelay(
+        attempt: Int,
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> Duration {
         let idx = max(0, min(attempt, Self.promotionBackoffMs.count - 1))
-        return .milliseconds(Self.promotionBackoffMs[idx])
+        let effectiveMs = max(Self.promotionBackoffMs[idx], p2pFlapCooldownRemainingMs(nowMs: nowMs))
+        return .milliseconds(effectiveMs)
     }
 
-    func shouldAttemptP2pPromotion(foreground: Bool, busy: Bool) -> Bool {
-        foreground && !offline && !constrained && !busy
+    func shouldAttemptP2pPromotion(
+        foreground: Bool,
+        busy: Bool,
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> Bool {
+        foreground && !offline && !constrained && !busy && p2pFlapCooldownRemainingMs(nowMs: nowMs) == 0
+    }
+
+    func routeEwmaRttMs(_ routeID: String) -> Int64? {
+        guard let value = routeCircuits[routeID]?.ewmaRttMs else { return nil }
+        return Int64(value.rounded())
+    }
+
+    func recordP2pPromoted(nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
+        lastP2pPromotedAtMs = nowMs
+    }
+
+    func recordP2pFallback(nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
+        guard let promotedAt = lastP2pPromotedAtMs else { return }
+        lastP2pPromotedAtMs = nil
+        let tenure = max(0, nowMs - promotedAt)
+        if tenure < Self.p2pPrematureFallbackWindowMs {
+            p2pFlapCount += 1
+            let idx = min(max(0, p2pFlapCount - 1), Self.p2pAntiFlapBackoffMs.count - 1)
+            p2pFlapCooldownUntilMs = nowMs + Self.p2pAntiFlapBackoffMs[idx]
+        } else if tenure >= Self.p2pStableTenureResetMs {
+            p2pFlapCount = 0
+            p2pFlapCooldownUntilMs = 0
+        }
+    }
+
+    func p2pFlapCooldownRemainingMs(nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Int64 {
+        max(0, p2pFlapCooldownUntilMs - nowMs)
+    }
+
+    func evaluateP2pUpgradeGate(
+        environment env: NetworkEnvironment? = nil,
+        p2pRouteID: String,
+        p2pPath: XopcLinkPathKind?,
+        probeRttsMs: [Int64],
+        activeHttpsRouteID: String? = nil,
+        activeHttpsRttMs: Int64? = nil,
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> P2pUpgradeDecision {
+        let effectiveEnv = env ?? environment
+        let cooldown = p2pFlapCooldownRemainingMs(nowMs: nowMs)
+        if cooldown > 0 {
+            return P2pUpgradeDecision(allowed: false, reason: "anti_flap_cooldown", steadyP2pRttMs: nil, cooldownRemainingMs: cooldown)
+        }
+        if isRouteCircuitOpen(p2pRouteID, nowMs: nowMs) {
+            return P2pUpgradeDecision(allowed: false, reason: "p2p_circuit_open", steadyP2pRttMs: nil, cooldownRemainingMs: 0)
+        }
+        let isDirect = p2pPath?.isDirect == true
+        if effectiveEnv != .wifi && !isDirect {
+            return P2pUpgradeDecision(allowed: false, reason: "cellular_non_direct", steadyP2pRttMs: nil, cooldownRemainingMs: 0)
+        }
+        if probeRttsMs.count < Self.p2pStabilityRequiredProbes {
+            return P2pUpgradeDecision(allowed: false, reason: "insufficient_probes", steadyP2pRttMs: probeRttsMs.last, cooldownRemainingMs: 0)
+        }
+        let first = probeRttsMs[probeRttsMs.count - 2]
+        let steady = probeRttsMs[probeRttsMs.count - 1]
+        let allowedRegression = max(Self.p2pMaxRegressionJitterMs, first)
+        if steady > first + allowedRegression {
+            return P2pUpgradeDecision(allowed: false, reason: "unstable_jitter", steadyP2pRttMs: steady, cooldownRemainingMs: 0)
+        }
+        let baselineHttps = activeHttpsRttMs ?? activeHttpsRouteID.flatMap { routeEwmaRttMs($0) }
+        let httpsDegraded = currentQuality == .poor || (baselineHttps.map { $0 >= Self.p2pHttpsDegradedRttMs } ?? false)
+        if let httpsRtt = baselineHttps, httpsRtt > 0 {
+            let maxAllowed: Int64 = if httpsDegraded {
+                httpsRtt + Self.p2pQualitySlackMs
+            } else {
+                max(Int64((Double(httpsRtt) * Self.p2pQualityRatioMax).rounded()), httpsRtt + Self.p2pQualitySlackMs)
+            }
+            if steady > maxAllowed {
+                return P2pUpgradeDecision(allowed: false, reason: "slower_than_https", steadyP2pRttMs: steady, cooldownRemainingMs: 0)
+            }
+        } else if steady > Self.p2pMaxSteadyRttMs && currentQuality != .poor {
+            return P2pUpgradeDecision(allowed: false, reason: "p2p_rtt_too_high", steadyP2pRttMs: steady, cooldownRemainingMs: 0)
+        }
+        let reason = httpsDegraded ? "rescue_degraded_https" : (isDirect ? "stable_direct_p2p" : "stable_wifi_p2p")
+        return P2pUpgradeDecision(allowed: true, reason: reason, steadyP2pRttMs: steady, cooldownRemainingMs: 0)
     }
 
     func recordTraffic(routeKind: String, p2pPath: XopcLinkPathKind?, bytes: Int64) {

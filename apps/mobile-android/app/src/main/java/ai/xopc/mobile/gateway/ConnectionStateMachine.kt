@@ -266,6 +266,10 @@ object ConnectionStateMachine {
     val seen = HashSet<Throwable>()
     while (current != null && seen.add(current)) {
       if (current is GatewayHttpException) {
+        if (GatewaySession.isNonGatewayAuth401(current)) {
+          current = current.cause
+          continue
+        }
         when (current.status) {
           401, 403 -> return BlockedReason.AUTHENTICATION
           426 -> return BlockedReason.UNSUPPORTED

@@ -61,6 +61,8 @@ extension ChatSidebarView {
         group.sessionTotal = max(visible.count, group.sessionTotal - (group.sessions.count - visible.count))
         group.sessions = visible
         let unpinned = SidebarOrdering.filterUnpinned(visible, pinnedIDs: pinnedIDs)
+        let hasRunning = unpinned.contains { isRunning($0) }
+        let hasUnread = !hasRunning && unpinned.contains { unreadCount(for: $0) > 0 }
         return SidebarProjectGroupBlock(
             group: group,
             isCollapsed: store.isProjectCollapsed(group.id, index: index, activeProjectID: activeProjectID),
@@ -68,8 +70,9 @@ extension ChatSidebarView {
             isLoadingMore: store.loadingProjectIDs.contains(group.id),
             unpinned: unpinned,
             selectedConversationID: selectedConversationID,
-            hasRunning: unpinned.contains { isRunning($0) },
-            hasUnread: unpinned.contains { unreadCount(for: $0) > 0 },
+            hasRunning: hasRunning,
+            hasUnread: hasUnread,
+            animateIndicator: isPresented,
             onToggleCollapsed: { store.toggleProjectCollapsed(group.id, index: index, activeProjectID: activeProjectID) },
             onToggleExpanded: { onToggleProjectExpanded(group.id) },
             rowContent: { historyRow($0, showProjectSubtitle: false) }
@@ -96,6 +99,7 @@ extension ChatSidebarView {
         let menuTarget = menuConversationID == conversation.key
         let count = unreadCount(for: conversation)
         let running = isRunning(conversation)
+        let indicator = SidebarConversationIndicator.resolve(isRunning: running, unreadCount: count)
         let projectName = showProjectSubtitle ? conversation.projectId.flatMap { store.projectNames[$0] } : nil
         let relativeTime = SidebarOrdering.compactRelativeTime(isoString: conversation.updatedAt)
         return Button {
@@ -103,7 +107,8 @@ extension ChatSidebarView {
         } label: {
             SidebarConversationRowLabel(
                 name: conversation.displayName, projectName: projectName, relativeTime: relativeTime,
-                selected: selected, menuTarget: menuTarget, showsIndicator: running || count > 0,
+                selected: selected, menuTarget: menuTarget, indicator: indicator,
+                animateIndicator: isPresented,
                 isAutomationRun: conversation.isAutomationRun,
                 isAutomationSetup: conversation.isAutomationSetup,
                 activeScheduleMode: conversation.activeSchedule?.mode
@@ -113,7 +118,7 @@ extension ChatSidebarView {
         .background { SidebarSecondaryClick(enabled: isPresented && menuConversationID == nil && !menuClosing) { openConversationMenu(conversation, haptic: false) } }
         .anchorPreference(key: SidebarConversationMenuAnchor.self, value: .bounds) { menuTarget ? $0 : nil }
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityValue(count > 0 ? Text("\(count) 条未读消息") : Text(verbatim: ""))
+        .accessibilityValue(running ? Text("正在回答") : (count > 0 ? Text("\(count) 条未读消息") : Text(verbatim: "")))
         .accessibilityAction(named: Text("会话操作")) { openConversationMenu(conversation, haptic: false) }
         .accessibilityIdentifier("chat-sidebar-conversation-\(conversation.key)")
     }
@@ -153,6 +158,7 @@ extension ChatSidebarView {
                 let relativeTime = SidebarOrdering.compactRelativeTime(isoString: menu.updatedAt)
                 let running = isRunning(menu)
                 let unread = unreadCount(for: menu)
+                let indicator = SidebarConversationIndicator.resolve(isRunning: running, unreadCount: unread)
                 MobileFloatingMenuScrim(edges: .vertical) {
                     dismissConversationMenu()
                 }
@@ -164,7 +170,8 @@ extension ChatSidebarView {
                         relativeTime: relativeTime,
                         selected: true,
                         menuTarget: false,
-                        showsIndicator: running || unread > 0,
+                        indicator: indicator,
+                        animateIndicator: isPresented,
                         isAutomationRun: menu.isAutomationRun,
                         isAutomationSetup: menu.isAutomationSetup,
                         activeScheduleMode: menu.activeSchedule?.mode,

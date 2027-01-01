@@ -18,6 +18,7 @@ import { useShareLink } from '@/features/shares/use-share-link';
 import { apiUrl } from '@/lib/url';
 import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
+import { useInfiniteScroll } from '@/lib/use-infinite-scroll';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 
@@ -274,12 +275,20 @@ export function SpacePage() {
     if (scope) queryParams.set(scope, params.get(scope)!);
     if (index && previous?.nextCursor) queryParams.set('cursor', previous.nextCursor);
     return `${spacePath}?${queryParams}`;
-  }, getSpaceList, { refreshInterval: 4_000 });
+  }, getSpaceList, { refreshInterval: 4_000, revalidateFirstPage: false });
   const detail = useSWR(selected ? spaceItemPath(selected) : null, getSpaceDetail, {
     refreshInterval: 4_000,
     revalidateOnFocus: false,
   });
   const items = list.data?.flatMap(page => page.items) ?? [];
+  const hasMore = Boolean(list.data?.at(-1)?.nextCursor);
+  const loadingMore = Boolean(list.isValidating && list.data && list.size > list.data.length);
+  const { sentinelRef: loadMoreSentinelRef, supported: infiniteScrollSupported } = useInfiniteScroll({
+    enabled: hasMore && !list.isLoading && !loadingMore && !list.error,
+    onLoadMore: () => { void list.setSize(list.size + 1); },
+    rootRef: listScroll,
+    resetKey: `${list.size}:${list.data?.length ?? 0}`,
+  });
   const item = detail.data;
   const version = item?.versions.find(entry => entry.id === selectedVersion) ?? item?.currentVersion;
   const expandedPreview = Boolean(selected) && previewExpanded;
@@ -502,9 +511,16 @@ export function SpacePage() {
                 })}
               </ul>
             </div> : null}
-            {list.data?.at(-1)?.nextCursor ? <button className="mt-3 rounded-lg py-2 text-sm text-accent-fg" onClick={() => void list.setSize(list.size + 1)}>
-              {zh ? '加载更多' : 'Load more'}
-            </button> : null}
+            {hasMore ? <>
+              <div ref={loadMoreSentinelRef} className="h-1" aria-hidden />
+              {loadingMore ? <div className="mt-2 space-y-2" aria-busy="true" aria-label={zh ? '正在加载更多资料' : 'Loading more results'}>
+                {[0, 1, 2].map(index => <Skeleton key={index} className="h-12 rounded-xl" />)}
+              </div> : list.error ? <button type="button" className="mt-3 rounded-lg py-2 text-sm text-accent-fg" onClick={() => void list.mutate()}>
+                {zh ? '加载失败，重试' : 'Could not load. Retry'}
+              </button> : !infiniteScrollSupported ? <button type="button" className="mt-3 rounded-lg py-2 text-sm text-accent-fg" onClick={() => void list.setSize(list.size + 1)}>
+                {zh ? '加载更多' : 'Load more'}
+              </button> : null}
+            </> : null}
           </div>
         </section>
       </div>

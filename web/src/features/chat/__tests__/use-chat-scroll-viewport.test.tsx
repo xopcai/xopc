@@ -336,6 +336,236 @@ describe('useChatScrollViewport', () => {
     unregister();
   });
 
+  it('clamps Virtuoso overestimate when newly appended rows are shorter than defaultItemHeight', async () => {
+    act(() => root.render(<Harness />));
+    const el = container.firstElementChild as HTMLDivElement;
+    const scroller = el.firstElementChild as HTMLDivElement;
+    scroller.dataset.virtuosoScroller = 'true';
+    const itemList = document.createElement('div');
+    itemList.dataset.testid = 'virtuoso-item-list';
+    itemList.style.paddingBottom = '0px';
+    scroller.prepend(itemList);
+    const footer = el.querySelector<HTMLElement>('[data-chat-reply-space]')!;
+    let estimatedHeight = 1000;
+    const actualExtent = 1200;
+    let top = 600;
+    scroller.style.height = `${estimatedHeight}px`;
+    Object.defineProperties(el, {
+      clientHeight: { value: 400 },
+      scrollHeight: {
+        get: () => {
+          const maxH = parseFloat(scroller.style.maxHeight);
+          const effective = Number.isFinite(maxH) && maxH > 0 ? Math.min(estimatedHeight, maxH) : estimatedHeight;
+          return Math.max(effective, parseFloat(scroller.style.minHeight) || 0);
+        },
+      },
+      scrollTop: { get: () => top, set: (value: number) => { top = Math.min(value, el.scrollHeight - 400); } },
+    });
+    const unregister = registerChatVirtualScroll(el, { end: () => { top = el.scrollHeight - 400; }, reveal: () => false });
+    scroller.getBoundingClientRect = () => ({ top: -top, height: estimatedHeight } as DOMRect);
+    footer.getBoundingClientRect = () => ({ bottom: actualExtent - top } as DOMRect);
+
+    act(() => viewport?.reserveReplySpace('sent-short'));
+    // Virtuoso inflates scroller height by 2 * 210px before measuring the newly appended rows.
+    estimatedHeight = 1420;
+    scroller.style.height = `${estimatedHeight}px`;
+    act(() => root.render(<Harness messages={[...chatMessages, { role: 'user', renderKey: 'sent-short', content: [] }]} />));
+    await act(async () => { await Promise.resolve(); });
+
+    expect(scroller.style.maxHeight).toBe('1200px');
+    expect(top).toBe(800);
+
+    // A same-frame rerender (e.g. streaming flipping true) before Virtuoso commits its measured height
+    // must keep the clamp active rather than releasing it prematurely in effect cleanup.
+    act(() => root.render(<Harness streaming messages={[...chatMessages, { role: 'user', renderKey: 'sent-short', content: [] }]} />));
+    await act(async () => { await Promise.resolve(); });
+    expect(scroller.style.maxHeight).toBe('1200px');
+    expect(top).toBe(800);
+
+    // Once Virtuoso commits its measured height, MutationObserver immediately releases maxHeight without a jump.
+    await act(async () => {
+      estimatedHeight = actualExtent;
+      scroller.style.height = `${actualExtent}px`;
+      await Promise.resolve();
+    });
+    expect(scroller.style.maxHeight).toBe('');
+    expect(top).toBe(800);
+    unregister();
+  });
+
+  it('does not clamp Virtuoso maxHeight when unmounted items remain below the rendered list', async () => {
+    act(() => root.render(<Harness />));
+    const el = container.firstElementChild as HTMLDivElement;
+    const scroller = el.firstElementChild as HTMLDivElement;
+    scroller.dataset.virtuosoScroller = 'true';
+    const itemList = document.createElement('div');
+    itemList.dataset.testid = 'virtuoso-item-list';
+    itemList.style.paddingBottom = '210px';
+    scroller.prepend(itemList);
+    const footer = el.querySelector<HTMLElement>('[data-chat-reply-space]')!;
+    let estimatedHeight = 1000;
+    const top = 600;
+    scroller.style.height = `${estimatedHeight}px`;
+    Object.defineProperties(el, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => estimatedHeight },
+      scrollTop: { get: () => top, set: () => {} },
+    });
+    const unregister = registerChatVirtualScroll(el, { end: vi.fn(), reveal: () => false });
+    scroller.getBoundingClientRect = () => ({ top: -top, height: estimatedHeight } as DOMRect);
+    footer.getBoundingClientRect = () => ({ bottom: 1200 - top } as DOMRect);
+
+    act(() => viewport?.reserveReplySpace('sent-unmounted'));
+    estimatedHeight = 1420;
+    scroller.style.height = `${estimatedHeight}px`;
+    act(() => root.render(<Harness messages={[...chatMessages, { role: 'user', renderKey: 'sent-unmounted', content: [] }]} />));
+    await act(async () => { await Promise.resolve(); });
+
+    expect(scroller.style.maxHeight).toBe('');
+    unregister();
+  });
+
+  it('clamps Virtuoso initial tail underestimate on session open and virtual mount before first paint', async () => {
+    act(() => root.render(<Harness conversationId="session-a" />));
+    const el = container.firstElementChild as HTMLDivElement;
+    const scroller = el.firstElementChild as HTMLDivElement;
+    scroller.dataset.virtuosoScroller = 'true';
+    const itemList = document.createElement('div');
+    itemList.dataset.testid = 'virtuoso-item-list';
+    itemList.style.paddingBottom = '0px';
+    scroller.prepend(itemList);
+    const footer = el.querySelector<HTMLElement>('[data-chat-reply-space]')!;
+    let estimatedHeight = 1830;
+    const actualExtent = 1958;
+    let top = 0;
+    scroller.style.height = `${estimatedHeight}px`;
+    Object.defineProperties(el, {
+      clientHeight: { value: 900 },
+      scrollHeight: {
+        get: () => {
+          const maxH = parseFloat(scroller.style.maxHeight);
+          const effective = Number.isFinite(maxH) && maxH > 0 ? Math.min(estimatedHeight, maxH) : estimatedHeight;
+          return Math.max(effective, parseFloat(scroller.style.minHeight) || 0) + 272;
+        },
+      },
+      scrollTop: { get: () => top, set: (value: number) => { top = Math.max(0, Math.min(value, el.scrollHeight - 900)); } },
+    });
+    const unregister = registerChatVirtualScroll(el, { end: () => { top = el.scrollHeight - 900; }, reveal: () => false });
+    scroller.getBoundingClientRect = () => ({ top: -top, height: estimatedHeight } as DOMRect);
+    footer.getBoundingClientRect = () => ({ bottom: actualExtent - top } as DOMRect);
+
+    // Switching to another session with a tall tail row clamps minHeight synchronously before paint.
+    act(() => root.render(<Harness conversationId="session-b" />));
+    expect(scroller.style.minHeight).toBe('1958px');
+    expect(top).toBe(1330);
+
+    // Once Virtuoso commits the measured height, minHeight releases without shifting scrollTop.
+    await act(async () => {
+      estimatedHeight = actualExtent;
+      scroller.style.height = `${actualExtent}px`;
+      await Promise.resolve();
+    });
+    expect(scroller.style.minHeight).toBe('');
+    expect(top).toBe(1330);
+
+    // Late virtualizer mount while following also clamps before paint.
+    estimatedHeight = 1830;
+    scroller.style.height = `${estimatedHeight}px`;
+    top = 1202;
+    act(() => {
+      notifyChatVirtualScrollMounted(el);
+    });
+    expect(scroller.style.minHeight).toBe('1958px');
+    expect(top).toBe(1330);
+    unregister();
+  });
+
+  it('reconciles Virtuoso tail extent before paint when overscan mounts shorter or taller rows above the tail', async () => {
+    act(() => root.render(<Harness />));
+    const el = container.firstElementChild as HTMLDivElement;
+    const scroller = el.firstElementChild as HTMLDivElement;
+    scroller.dataset.virtuosoScroller = 'true';
+    const itemList = document.createElement('div');
+    itemList.dataset.testid = 'virtuoso-item-list';
+    itemList.style.paddingTop = '630px';
+    itemList.style.paddingBottom = '0px';
+    scroller.prepend(itemList);
+    const footer = el.querySelector<HTMLElement>('[data-chat-reply-space]')!;
+    let estimatedHeight = 1958;
+    let actualExtent = 1958;
+    let top = 1330;
+    scroller.style.height = `${estimatedHeight}px`;
+    Object.defineProperties(el, {
+      clientHeight: { value: 900 },
+      scrollHeight: {
+        get: () => {
+          const maxH = parseFloat(scroller.style.maxHeight);
+          const effective = Number.isFinite(maxH) && maxH > 0 ? Math.min(estimatedHeight, maxH) : estimatedHeight;
+          return Math.max(effective, parseFloat(scroller.style.minHeight) || 0) + 272;
+        },
+      },
+      scrollTop: { get: () => top, set: (value: number) => { top = Math.max(0, Math.min(value, el.scrollHeight - 900)); } },
+    });
+    const unregister = registerChatVirtualScroll(el, { end: () => { top = el.scrollHeight - 900; }, reveal: () => false });
+    scroller.getBoundingClientRect = () => ({ top: -top, height: estimatedHeight } as DOMRect);
+    footer.getBoundingClientRect = () => ({ bottom: actualExtent - top } as DOMRect);
+
+    // 1. Overscan mounts a shorter row above the tail (117px actual vs 210px estimate -> -93px).
+    await act(async () => {
+      actualExtent = 1865;
+      itemList.style.paddingTop = '420px';
+      itemList.append(document.createElement('div'));
+      await Promise.resolve();
+    });
+    expect(scroller.style.maxHeight).toBe('1865px');
+    expect(top).toBe(1237);
+
+    // Virtuoso commits measured height -> clamp releases cleanly without shifting scrollTop.
+    await act(async () => {
+      estimatedHeight = 1865;
+      scroller.style.height = '1865px';
+      await Promise.resolve();
+    });
+    expect(scroller.style.maxHeight).toBe('');
+    expect(top).toBe(1237);
+
+    // 2. Overscan mounts a much taller row above the tail (1704px actual vs 210px estimate -> +1494px).
+    await act(async () => {
+      actualExtent = 3371;
+      itemList.style.paddingTop = '210px';
+      itemList.append(document.createElement('div'));
+      await Promise.resolve();
+    });
+    expect(scroller.style.minHeight).toBe('3371px');
+    expect(top).toBe(2743);
+
+    // Virtuoso commits measured height -> clamp releases cleanly without shifting scrollTop.
+    await act(async () => {
+      estimatedHeight = 3371;
+      scroller.style.height = '3371px';
+      await Promise.resolve();
+    });
+    expect(scroller.style.minHeight).toBe('');
+    expect(top).toBe(2743);
+
+    // 3. When user is not following (scrolled up), item-list mutations do not clamp or yank scrollTop.
+    act(() => {
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true }));
+      top = 1200;
+      viewport?.onScroll();
+    });
+    await act(async () => {
+      actualExtent = 3600;
+      itemList.style.paddingTop = '0px';
+      itemList.append(document.createElement('div'));
+      await Promise.resolve();
+    });
+    expect(scroller.style.minHeight).toBe('');
+    expect(scroller.style.maxHeight).toBe('');
+    expect(top).toBe(1200);
+    unregister();
+  });
+
   it('consumes reply space on a virtual text commit before measured list growth', async () => {
     act(() => root.render(<Harness />));
     const el = container.firstElementChild as HTMLDivElement;

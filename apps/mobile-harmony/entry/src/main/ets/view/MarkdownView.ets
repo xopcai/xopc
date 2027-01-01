@@ -230,8 +230,11 @@ struct XopcMarkdownProseGroup {
   @Event onAskInSideChat: (snippet: string) => void = (_snippet: string): void => {};
   @Event onReply: () => void = (): void => {};
   @Event onMoreActions: () => void = (): void => {};
+  @Event onTapBubble: () => void = (): void => {};
   @Local selStart: number = 0;
   @Local selEnd: number = 0;
+  private lastLinkTapAt: number = 0;
+  private hadSelectionAtTouchDown: boolean = false;
   private controller: TextController = new TextController();
 
   @Monitor('activeSelectionSegmentId')
@@ -396,7 +399,10 @@ struct XopcMarkdownProseGroup {
               : span.kind === 'strike' ? TextDecorationType.LineThrough : TextDecorationType.None,
           })
           .onClick((): void => {
-            if (span.href) void this.openTarget(span.href);
+            if (span.href) {
+              this.lastLinkTapAt = Date.now();
+              void this.openTarget(span.href);
+            }
           })
       }, (span: XopcProseSpan): string => span.id)
     }
@@ -406,6 +412,16 @@ struct XopcMarkdownProseGroup {
       .textAlign(TextAlign.Start)
       .copyOption(CopyOptions.LocalDevice)
       .editMenuOptions(this.inlineEditMenu())
+      .onTouch((event: TouchEvent): void => {
+        if (event.type === TouchType.Down) {
+          this.hadSelectionAtTouchDown = this.selEnd > this.selStart;
+        }
+      })
+      .onClick((): void => {
+        if (Date.now() - this.lastLinkTapAt < 120) return;
+        if (this.hadSelectionAtTouchDown || this.selEnd > this.selStart) return;
+        this.onTapBubble();
+      }, CHAT_MESSAGE_TAP_SLOP_VP)
       .onTextSelectionChange((start: number, end: number): void => {
         if (start >= 0 && end > start) {
           this.selStart = start;
@@ -451,6 +467,7 @@ export struct XopcMarkdownView {
   @Event onInlineAskInSideChat: (snippet: string) => void = (_snippet: string): void => {};
   @Event onInlineReply: () => void = (): void => {};
   @Event onInlineMoreActions: () => void = (): void => {};
+  @Event onInlineTapBubble: () => void = (): void => {};
   @Local linkedFile?: XopcHistoryMedia;
   @Local previewRequest: number = 0;
   @Local expandedBlocks: Set<string> = new Set<string>();
@@ -978,6 +995,7 @@ export struct XopcMarkdownView {
                 onAskInSideChat: this.onInlineAskInSideChat,
                 onReply: this.onInlineReply,
                 onMoreActions: this.onInlineMoreActions,
+                onTapBubble: this.onInlineTapBubble,
               })
             } else if (segment.block) {
               this.renderBlockItem(segment.block, segment.blockIndex)

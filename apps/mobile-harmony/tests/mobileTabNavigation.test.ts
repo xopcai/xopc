@@ -442,6 +442,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(tabBar).not.toMatch(/^\s*Text\((label|this\.adaLabel\(\)|this\.pinnedSpaceLabel\()/m);
     expect(tabBar).toContain("this.iconTab('more'");
     expect(tabBar).toContain(".id('floating-tab-ada')");
+    expect(tabBar).not.toContain('this.tabActiveDot(false)');
     expect(tabBar).toContain('this.conversationsTab()');
     expect(tabBar).toContain(".id('floating-tab-conversations')");
     expect(tabBar).not.toContain("this.iconTab('workbench'");

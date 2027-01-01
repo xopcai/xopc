@@ -45,6 +45,8 @@ export interface ComposerKbdContext {
   editorRef: MutableRefObject<HTMLDivElement | null>;
   tryInputHistoryArrow?: (dir: 'up' | 'down') => boolean;
   acceptEmptySuggestion?: () => boolean;
+  cycleIdeaSlot?: (direction: 1 | -1) => boolean;
+  onDismissIdeaSlot?: () => boolean;
 }
 
 export const ChatComposerInput = memo(function ChatComposerInput({
@@ -192,6 +194,23 @@ export const ChatComposerInput = memo(function ChatComposerInput({
           return;
         }
 
+        // 2b. Cycle template slots when a personal idea slot session is active.
+        if (
+          e.key === 'Tab' &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          !k.isComposing &&
+          !isComposingRef.current &&
+          !e.nativeEvent.isComposing &&
+          !disabled &&
+          !hidden &&
+          k.cycleIdeaSlot?.(e.shiftKey ? -1 : 1)
+        ) {
+          e.preventDefault();
+          return;
+        }
+
         // 3. Accept the contextual empty-state suggestion after picker key handling.
         // Keep Enter free to send attachment/reference-only drafts; Tab still fills the suggestion.
         const hasNonTextDraft = k.attachmentsLen > 0 || k.contextRefsLen > 0;
@@ -236,6 +255,12 @@ export const ChatComposerInput = memo(function ChatComposerInput({
         if (e.key === 'Escape' && !k.isComposing && !isComposingRef.current && k.hasReplyTo && k.onClearReplyTo) {
           e.preventDefault();
           k.onClearReplyTo();
+          return;
+        }
+
+        // 5c. Exit active idea slot quick-fill mode.
+        if (e.key === 'Escape' && !k.isComposing && !isComposingRef.current && k.onDismissIdeaSlot?.()) {
+          e.preventDefault();
           return;
         }
 

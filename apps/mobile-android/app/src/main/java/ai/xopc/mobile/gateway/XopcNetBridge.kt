@@ -67,6 +67,13 @@ data class RouteTelemetrySnapshot(
   val publicRelayRequestRatio: Double,
 )
 
+data class P2pUpgradeDecision(
+  val allowed: Boolean,
+  val reason: String,
+  val steadyP2pRttMs: Long?,
+  val cooldownRemainingMs: Long,
+)
+
 data class ImageCompressionTarget(
   val maxDimension: Int,
   val targetBytes: Int,
@@ -156,6 +163,16 @@ object XopcNetBridge {
   private const val ROUTE_CIRCUIT_OPEN_MS = 15_000L
   private const val P2P_CELLULAR_OBSERVATION_WINDOW_MS = 2_000L
   private val P2P_PROMOTION_BACKOFF_MS = longArrayOf(30_000L, 60_000L, 180_000L, 300_000L)
+  const val P2P_STABILITY_REQUIRED_PROBES = 2
+  const val P2P_STABILITY_PROBE_INTERVAL_MS = 1_200L
+  private const val P2P_MAX_REGRESSION_JITTER_MS = 180L
+  private const val P2P_MAX_STEADY_RTT_MS = 1_200L
+  private const val P2P_QUALITY_RATIO_MAX = 1.25
+  private const val P2P_QUALITY_SLACK_MS = 40L
+  private const val P2P_HTTPS_DEGRADED_RTT_MS = 400L
+  private const val P2P_PREMATURE_FALLBACK_WINDOW_MS = 60_000L
+  private const val P2P_STABLE_TENURE_RESET_MS = 300_000L
+  private val P2P_ANTI_FLAP_BACKOFF_MS = longArrayOf(120_000L, 300_000L, 600_000L)
 
   private data class Sample(val atMs: Long, val failed: Boolean)
   private data class RouteCircuitState(
@@ -175,6 +192,9 @@ object XopcNetBridge {
   private val traffic = HashMap<RouteTrafficBucket, RouteTrafficCounter>()
   private var currentQuality = NetworkQuality.GOOD
   private var lastDowngradeAtMs = 0L
+  private var lastP2pPromotedAtMs: Long? = null
+  private var p2pFlapCount = 0
+  private var p2pFlapCooldownUntilMs = 0L
 
   fun currentQuality(): NetworkQuality = synchronized(lock) { currentQuality }
 
@@ -202,6 +222,9 @@ object XopcNetBridge {
       lastDowngradeAtMs = 0L
       if (env != NetworkEnvironment.OFFLINE) {
         routeCircuits.clear()
+        lastP2pPromotedAtMs = null
+        p2pFlapCount = 0
+        p2pFlapCooldownUntilMs = 0L
       }
     }
     if (nativeRes != null && nativeRes.optBoolean("ok")) {
@@ -258,13 +281,119 @@ object XopcNetBridge {
     if (effective == NetworkEnvironment.WIFI) 0L else P2P_CELLULAR_OBSERVATION_WINDOW_MS
   }
 
-  fun nextP2pPromotionDelayMs(attempt: Int): Long {
+  fun nextP2pPromotionDelayMs(
+    attempt: Int,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Long = synchronized(lock) {
     val idx = attempt.coerceIn(0, P2P_PROMOTION_BACKOFF_MS.lastIndex)
-    return P2P_PROMOTION_BACKOFF_MS[idx]
+    maxOf(P2P_PROMOTION_BACKOFF_MS[idx], p2pFlapCooldownRemainingMsLocked(nowMs))
   }
 
-  fun shouldAttemptP2pPromotion(foreground: Boolean, busy: Boolean): Boolean = synchronized(lock) {
-    foreground && environment != NetworkEnvironment.OFFLINE && !constrained && !busy
+  fun shouldAttemptP2pPromotion(
+    foreground: Boolean,
+    busy: Boolean,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Boolean = synchronized(lock) {
+    foreground &&
+      environment != NetworkEnvironment.OFFLINE &&
+      !constrained &&
+      !busy &&
+      p2pFlapCooldownRemainingMsLocked(nowMs) == 0L
+  }
+
+  fun routeEwmaRttMs(routeId: String): Long? = synchronized(lock) {
+    routeCircuits[routeId]?.ewmaRttMs?.let { kotlin.math.round(it).toLong() }
+  }
+
+  fun recordP2pPromoted(nowMs: Long = System.currentTimeMillis()) = synchronized(lock) {
+    lastP2pPromotedAtMs = nowMs
+    tryNativeCommand(JSONObject().put("cmd", "record_p2p_promoted"))
+  }
+
+  fun recordP2pFallback(nowMs: Long = System.currentTimeMillis()): Long = synchronized(lock) {
+    val promotedAt = lastP2pPromotedAtMs
+    lastP2pPromotedAtMs = null
+    if (promotedAt != null) {
+      val tenure = (nowMs - promotedAt).coerceAtLeast(0L)
+      if (tenure < P2P_PREMATURE_FALLBACK_WINDOW_MS) {
+        p2pFlapCount += 1
+        val idx = (p2pFlapCount - 1).coerceIn(0, P2P_ANTI_FLAP_BACKOFF_MS.lastIndex)
+        p2pFlapCooldownUntilMs = nowMs + P2P_ANTI_FLAP_BACKOFF_MS[idx]
+      } else if (tenure >= P2P_STABLE_TENURE_RESET_MS) {
+        p2pFlapCount = 0
+        p2pFlapCooldownUntilMs = 0L
+      }
+    }
+    tryNativeCommand(JSONObject().put("cmd", "record_p2p_fallback"))
+    p2pFlapCooldownRemainingMsLocked(nowMs)
+  }
+
+  fun p2pFlapCooldownRemainingMs(nowMs: Long = System.currentTimeMillis()): Long = synchronized(lock) {
+    p2pFlapCooldownRemainingMsLocked(nowMs)
+  }
+
+  private fun p2pFlapCooldownRemainingMsLocked(nowMs: Long): Long =
+    (p2pFlapCooldownUntilMs - nowMs).coerceAtLeast(0L)
+
+  fun evaluateP2pUpgradeGate(
+    env: NetworkEnvironment? = null,
+    p2pRouteId: String,
+    p2pPath: XopcLinkPathKind?,
+    probeRttsMs: List<Long>,
+    activeHttpsRouteId: String? = null,
+    activeHttpsRttMs: Long? = null,
+    nowMs: Long = System.currentTimeMillis(),
+  ): P2pUpgradeDecision = synchronized(lock) {
+    val effectiveEnv = env ?: environment
+    val cooldown = p2pFlapCooldownRemainingMsLocked(nowMs)
+    if (cooldown > 0L) {
+      return@synchronized P2pUpgradeDecision(false, "anti_flap_cooldown", null, cooldown)
+    }
+    if ((routeCircuits[p2pRouteId]?.circuitOpenUntilMs ?: 0L) > nowMs) {
+      return@synchronized P2pUpgradeDecision(false, "p2p_circuit_open", null, 0L)
+    }
+    val isDirect = p2pPath in setOf(
+      XopcLinkPathKind.DIRECT_LAN,
+      XopcLinkPathKind.DIRECT_IPV6,
+      XopcLinkPathKind.DIRECT_IPV4,
+    )
+    if (effectiveEnv != NetworkEnvironment.WIFI && !isDirect) {
+      return@synchronized P2pUpgradeDecision(false, "cellular_non_direct", null, 0L)
+    }
+    if (probeRttsMs.size < P2P_STABILITY_REQUIRED_PROBES) {
+      return@synchronized P2pUpgradeDecision(false, "insufficient_probes", probeRttsMs.lastOrNull(), 0L)
+    }
+    val first = probeRttsMs[probeRttsMs.size - 2]
+    val steady = probeRttsMs[probeRttsMs.size - 1]
+    val allowedRegression = maxOf(P2P_MAX_REGRESSION_JITTER_MS, first)
+    if (steady > first + allowedRegression) {
+      return@synchronized P2pUpgradeDecision(false, "unstable_jitter", steady, 0L)
+    }
+    val baselineHttps = activeHttpsRttMs
+      ?: activeHttpsRouteId?.let { routeCircuits[it]?.ewmaRttMs?.let { rtt -> kotlin.math.round(rtt).toLong() } }
+    val httpsDegraded = currentQuality == NetworkQuality.POOR ||
+      (baselineHttps != null && baselineHttps >= P2P_HTTPS_DEGRADED_RTT_MS)
+    if (baselineHttps != null && baselineHttps > 0L) {
+      val maxAllowed = if (httpsDegraded) {
+        baselineHttps + P2P_QUALITY_SLACK_MS
+      } else {
+        maxOf(
+          kotlin.math.round(baselineHttps.toDouble() * P2P_QUALITY_RATIO_MAX).toLong(),
+          baselineHttps + P2P_QUALITY_SLACK_MS,
+        )
+      }
+      if (steady > maxAllowed) {
+        return@synchronized P2pUpgradeDecision(false, "slower_than_https", steady, 0L)
+      }
+    } else if (steady > P2P_MAX_STEADY_RTT_MS && currentQuality != NetworkQuality.POOR) {
+      return@synchronized P2pUpgradeDecision(false, "p2p_rtt_too_high", steady, 0L)
+    }
+    val reason = when {
+      httpsDegraded -> "rescue_degraded_https"
+      isDirect -> "stable_direct_p2p"
+      else -> "stable_wifi_p2p"
+    }
+    P2pUpgradeDecision(true, reason, steady, 0L)
   }
 
   fun recordTraffic(routeKind: String, p2pPath: XopcLinkPathKind?, bytes: Long) = synchronized(lock) {
@@ -351,6 +480,9 @@ object XopcNetBridge {
     traffic.clear()
     currentQuality = NetworkQuality.GOOD
     lastDowngradeAtMs = 0L
+    lastP2pPromotedAtMs = null
+    p2pFlapCount = 0
+    p2pFlapCooldownUntilMs = 0L
   }
 
   private fun tryNativeCommand(payload: JSONObject): JSONObject? {

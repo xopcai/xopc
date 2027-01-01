@@ -41,6 +41,14 @@ import {
   SkillStorePage,
 } from '../repository/skillLibrary';
 import { SEGMENTED_PAGE_TAP_SLOP_VP } from './SegmentedTabs';
+import {
+  buildConnectionElevatorSections,
+  buildSkillStoreElevatorSections,
+  CapabilityCategorySection,
+  ElevatorTab,
+  resolveElevatorActiveSection,
+} from '../viewmodel/capabilityElevator';
+import { appSettings } from '../service/settings';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 
 const categories: string[] = ['skills', 'connections', 'devices', 'agents', 'channels'];
@@ -86,6 +94,11 @@ export struct XopcCapabilitiesView {
   private marketRevision: number = 0;
   private pendingChatPrompt: string = '';
   private scroller: Scroller = new Scroller();
+  private elevatorChipScroller: Scroller = new Scroller();
+  @Local activeConnectionSection: string = '';
+  @Local activeMarketSection: string = '';
+  private elevatorJumping: boolean = false;
+  private elevatorJumpTimer: number = -1;
   private active: boolean = false;
   private generation: number = 0;
 
@@ -107,6 +120,8 @@ export struct XopcCapabilitiesView {
     this.onBackHandler();
     clearTimeout(this.undoTimer);
     clearTimeout(this.searchTimer);
+    clearTimeout(this.elevatorJumpTimer);
+    this.elevatorJumping = false;
     this.undoSkill = undefined;
     this.marketRevision++;
     this.marketLoading = false;
@@ -159,6 +174,10 @@ export struct XopcCapabilitiesView {
   private updateQuery(value: string): void {
     if (this.query === value) return;
     this.query = value;
+    this.activeConnectionSection = '';
+    this.activeMarketSection = '';
+    this.elevatorJumping = false;
+    clearTimeout(this.elevatorJumpTimer);
     if (this.market) this.scheduleMarket(350);
     this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
   }
@@ -236,7 +255,8 @@ export struct XopcCapabilitiesView {
     }
     const query = this.query.trim().toLowerCase();
     return rows.filter((item: XopcCapabilityItem): boolean =>
-      [item.name, item.id, item.description ?? ''].some((value: string): boolean => value.toLowerCase().includes(query)));
+      [item.name, item.id, item.description ?? '', item.storeCategoryLabel ?? '']
+        .some((value: string): boolean => value.toLowerCase().includes(query)));
   }
 
   private rows(group: string): XopcCapabilityItem[] {
@@ -660,164 +680,386 @@ export struct XopcCapabilitiesView {
     return this.skillItems.filter((item: XopcCapabilityItem): boolean => item.group !== 'disabled').length;
   }
 
+  private fallbackCategoryTitle(): string {
+    return appSettings.effectiveLanguage().startsWith('zh') ? '其他' : 'Other';
+  }
+
+  private connectionSections(): CapabilityCategorySection[] {
+    if (this.category !== 'connections') return [];
+    return buildConnectionElevatorSections(
+      this.matches(),
+      true,
+      this.getLabel($r('app.string.connect_apps_mine')),
+      this.fallbackCategoryTitle(),
+    );
+  }
+
+  private connectionSectionPrefixCount(): number {
+    let count = 0;
+    if (!this.searchOpen && this.query.trim().length > 0) count++;
+    if (!this.failed && !this.catalog) count++;
+    if (this.failed || this.catalog?.incomplete) count++;
+    if (this.catalog && !this.loading && !this.failed && !this.matches().length) count++;
+    return count;
+  }
+
+  private connectionSectionStartIndices(sections: CapabilityCategorySection[]): Map<string, number> {
+    const map: Map<string, number> = new Map<string, number>();
+    let cursor = this.connectionSectionPrefixCount();
+    for (const section of sections) {
+      map.set(section.id, cursor);
+      cursor += 1 + section.items.length;
+    }
+    return map;
+  }
+
+  private connectionTotalItemCount(sections: CapabilityCategorySection[]): number {
+    let total = this.connectionSectionPrefixCount();
+    for (const section of sections) {
+      total += 1 + section.items.length;
+    }
+    return total;
+  }
+
+  private marketSections(): CapabilityCategorySection[] {
+    if (!this.market || this.skillBusy || this.skillError || !this.marketResult) return [];
+    return buildSkillStoreElevatorSections(
+      this.marketResult.items,
+      this.marketResult.categories,
+      this.fallbackCategoryTitle(),
+    );
+  }
+
+  private marketSectionPrefixCount(): number {
+    let count = 0;
+    if (!this.searchOpen && this.query.trim()) count++;
+    if (this.skillBusy) return count;
+    if (this.skillError || (this.market && this.marketResult?.incomplete)) count++;
+    if (!this.skillItems.length && !this.skillError) count++;
+    return count;
+  }
+
+  private marketSectionStartIndices(sections: CapabilityCategorySection[]): Map<string, number> {
+    const map: Map<string, number> = new Map<string, number>();
+    if (this.skillBusy) return map;
+    let cursor = this.marketSectionPrefixCount();
+    for (const section of sections) {
+      map.set(section.id, cursor);
+      cursor += 1 + section.items.length;
+    }
+    return map;
+  }
+
+  private marketTotalItemCount(sections: CapabilityCategorySection[]): number {
+    let total = this.marketSectionPrefixCount();
+    for (const section of sections) {
+      total += 1 + section.items.length;
+    }
+    if (this.market && this.marketHasMore) total++;
+    return total;
+  }
+
+  private scrollElevatorChipIntoView(sectionIds: string[], activeId: string): void {
+    const chipIndex = sectionIds.indexOf(activeId);
+    if (chipIndex >= 0) {
+      this.elevatorChipScroller.scrollToIndex(chipIndex, !this.layout.reduceMotion, ScrollAlign.CENTER);
+    }
+  }
+
+  private jumpElevator(sectionId: string, sections: CapabilityCategorySection[], startIndices: Map<string, number>, isMarket: boolean): void {
+    const index = startIndices.get(sectionId);
+    if (index === undefined) return;
+    if (isMarket) this.activeMarketSection = sectionId;
+    else this.activeConnectionSection = sectionId;
+    this.scrollElevatorChipIntoView(sections.map((s: CapabilityCategorySection): string => s.id), sectionId);
+    this.elevatorJumping = true;
+    clearTimeout(this.elevatorJumpTimer);
+    this.scroller.scrollToIndex(index, !this.layout.reduceMotion, ScrollAlign.START);
+    this.elevatorJumpTimer = setTimeout((): void => { this.elevatorJumping = false; }, 450);
+  }
+
+  private sectionForEachKey(section: CapabilityCategorySection): string {
+    return section.id + ':' + section.items.map((item: XopcCapabilityItem): string => item.id).join(',');
+  }
+
+  @Builder
+  private elevatorBar(tabs: ElevatorTab[], activeId: string, onSelect: (id: string) => void) {
+    List({ space: 8, scroller: this.elevatorChipScroller }) {
+      ForEach(tabs, (tab: ElevatorTab): void => {
+        ListItem() {
+          Button({ type: ButtonType.Capsule }) {
+            Text(tab.label)
+              .fontSize(13.5)
+              .fontWeight(activeId === tab.id ? FontWeight.Bold : FontWeight.Medium)
+              .fontColor(activeId === tab.id ? this.colors.panel : this.colors.foreground)
+              .maxLines(1)
+          }.id(tab.elementId).height(34).padding({ left: 14, right: 14 })
+            .backgroundColor(activeId === tab.id ? this.colors.foreground : this.colors.grouped)
+            .clickEffect(xopcClickEffect())
+            .onClick((): void => { onSelect(tab.id); })
+        }
+      }, (tab: ElevatorTab): string => tab.id + ':' + this.getLabel(tab.label))
+    }.listDirection(Axis.Horizontal).scrollBar(BarState.Off).width('100%').height(44)
+      .contentStartOffset(XOPC_PAGE_PADDING_X).contentEndOffset(XOPC_PAGE_PADDING_X)
+      .alignListItem(ListItemAlign.Center)
+  }
+
   @Builder
   private skillLibrary() {
-    Column({ space: 8 }) {
-      if (!this.searchOpen && this.query.trim()) {
-        Row() {
-          XopcActiveSearchChip({
-            query: this.query.trim(),
-            chipId: 'capability-active-search-chip',
-            clearId: 'capability-active-search-clear',
-            onEdit: (): void => { this.searchOpen = true; },
-            onClear: (): void => { this.closeSearch(); },
-          })
-        }.width('100%')
-      }
-      if (this.market && this.marketResult) {
-        Scroll() {
-          Row({ space: 8 }) {
-            this.skillChip('', $r('app.string.connect_apps_cat_all'))
-            ForEach(this.marketResult.categories, (category: SkillCategory): void => {
-              this.skillChip(category.id, category.label)
-            }, (category: SkillCategory): string => category.id + ':' + category.label)
-          }
-        }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
-      }
-      List({ space: 8, scroller: this.scroller }) {
-        if (this.skillBusy) {
-          ListItem() { XopcListSkeleton() }.id('skill-library-loading')
-        } else {
-          if (this.skillError || (this.market && this.marketResult?.incomplete)) {
+    Stack({ alignContent: Alignment.Top }) {
+      Column({ space: 8 }) {
+        List({ space: 8, scroller: this.scroller }) {
+          if (!this.searchOpen && this.query.trim()) {
             ListItem() {
-              XopcInlineBanner({
-                message: this.skillError ? $r('app.string.capability_load_failed') : $r('app.string.capability_partial'),
-                actionLabel: $r('app.string.capability_retry'),
-                onAction: (): void => {
-                  if (this.market) this.scheduleMarket();
-                  else void this.load(true);
-                },
-              })
+              Row() {
+                XopcActiveSearchChip({
+                  query: this.query.trim(),
+                  chipId: 'capability-active-search-chip',
+                  clearId: 'capability-active-search-clear',
+                  onEdit: (): void => { this.searchOpen = true; },
+                  onClear: (): void => { this.closeSearch(); },
+                })
+              }.width('100%')
             }
           }
-          if (this.market && this.skillError) {
+          if (this.market && !this.skillBusy && !this.skillError && this.marketResult && this.marketSections().length === 0) {
             ListItem() {
-              Button($r('app.string.skill_search_store')).onClick((): void => { this.openSkillMarket(); })
+              Scroll() {
+                Row({ space: 8 }) {
+                  this.skillChip('', $r('app.string.connect_apps_cat_all'))
+                  ForEach(this.marketResult.categories, (category: SkillCategory): void => {
+                    this.skillChip(category.id, category.label)
+                  }, (category: SkillCategory): string => category.id + ':' + category.label)
+                }
+              }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
             }
+          }
+          if (this.skillBusy) {
+            ListItem() { XopcListSkeleton() }.id('skill-library-loading')
           } else {
-            if (!this.market && this.skillItems.length > 0) {
+            if (this.skillError || (this.market && this.marketResult?.incomplete)) {
               ListItem() {
-                Text(this.getLabel($r('app.string.skill_enabled')) + ' ' + this.enabledCount + ' / ' + this.skillItems.length)
-                  .fontSize(14).fontColor(this.colors.secondary)
-              }
-            }
-            if (!this.skillItems.length && !this.skillError) {
-              ListItem() {
-                XopcEmptyHint({ message: this.query.trim() ? $r('app.string.capability_no_matches') : $r('app.string.capability_empty'),
-                  centered: true }).id('skill-library-empty')
-              }
-            }
-            ForEach(this.skillItems, (item: XopcCapabilityItem): void => {
-              ListItem() { this.skillRow(item) }
-            }, (item: XopcCapabilityItem): string => item.id + ':' + item.group + ':' + (item.targetId ?? '') + ':' + item.name + ':' + this.skillRowRevision)
-            if (!this.market && (this.query.trim() || !this.skillItems.length)) {
-              ListItem() {
-                Button($r('app.string.skill_search_store')).backgroundColor(Color.Transparent).fontColor(this.colors.chat.action)
-                  .onClick((): void => { this.selectMarket(true, true); })
-              }
-            }
-            if (this.market && this.marketHasMore) {
-              ListItem() {
-                XopcPaginationFooter({
-                  loadingPage: this.marketLoadingMore,
-                  failedPage: this.marketLoadMoreFailed,
-                  onLoad: (): void => { this.loadMoreMarket(); },
+                XopcInlineBanner({
+                  message: this.skillError ? $r('app.string.capability_load_failed') : $r('app.string.capability_partial'),
+                  actionLabel: $r('app.string.capability_retry'),
+                  onAction: (): void => {
+                    if (this.market) this.scheduleMarket();
+                    else void this.load(true);
+                  },
                 })
               }
             }
+            if (this.market && this.skillError) {
+              ListItem() {
+                Button($r('app.string.skill_search_store')).onClick((): void => { this.openSkillMarket(); })
+              }
+            } else {
+              if (!this.market && this.skillItems.length > 0) {
+                ListItem() {
+                  Text(this.getLabel($r('app.string.skill_enabled')) + ' ' + this.enabledCount + ' / ' + this.skillItems.length)
+                    .fontSize(14).fontColor(this.colors.secondary)
+                }
+              }
+              if (!this.skillItems.length && !this.skillError) {
+                ListItem() {
+                  XopcEmptyHint({ message: this.query.trim() ? $r('app.string.capability_no_matches') : $r('app.string.capability_empty'),
+                    centered: true }).id('skill-library-empty')
+                }
+              }
+              if (this.market && this.marketSections().length > 0) {
+                ForEach(this.marketSections(), (section: CapabilityCategorySection): void => {
+                  ListItem() {
+                    Text(section.title).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+                      .padding({ left: 4, top: 10, bottom: 2 })
+                  }
+                  ForEach(section.items, (item: XopcCapabilityItem): void => {
+                    ListItem() { this.skillRow(item) }
+                  }, (item: XopcCapabilityItem): string => item.id + ':' + item.group + ':' + (item.targetId ?? '') + ':' + item.name + ':' + this.skillRowRevision)
+                }, (section: CapabilityCategorySection): string => this.sectionForEachKey(section))
+              } else {
+                ForEach(this.skillItems, (item: XopcCapabilityItem): void => {
+                  ListItem() { this.skillRow(item) }
+                }, (item: XopcCapabilityItem): string => item.id + ':' + item.group + ':' + (item.targetId ?? '') + ':' + item.name + ':' + this.skillRowRevision)
+              }
+              if (!this.market && (this.query.trim() || !this.skillItems.length)) {
+                ListItem() {
+                  Button($r('app.string.skill_search_store')).backgroundColor(Color.Transparent).fontColor(this.colors.chat.action)
+                    .onClick((): void => { this.selectMarket(true, true); })
+                }
+              }
+              if (this.market && this.marketHasMore) {
+                ListItem() {
+                  XopcPaginationFooter({
+                    loadingPage: this.marketLoadingMore,
+                    failedPage: this.marketLoadMoreFailed,
+                    onLoad: (): void => { this.loadMoreMarket(); },
+                  })
+                }
+              }
+            }
           }
-        }
-      }.width('100%').layoutWeight(1).contentStartOffset(XOPC_PAGE_HEADER_HEIGHT_VP + 4).contentEndOffset(this.undoSkill ? 12 : 78).scrollBar(BarState.Off)
-        .onScrollIndex((_start: number, end: number): void => {
-          if (this.market && !this.marketLoadMoreFailed && this.skillItems.length > 0 && end >= this.skillItems.length - 2) {
-            this.loadMoreMarket();
-          }
-        })
-        .onReachEnd((): void => {
-          if (this.market && !this.marketLoadMoreFailed) this.loadMoreMarket();
-        })
-      if (this.undoSkill) {
-        Column() {
-          XopcUndoBar({
-            message: this.undoSkill.name + ' · ' + this.getLabel(this.undoSkill.group === 'disabled'
-              ? $r('app.string.skill_enabled') : $r('app.string.capability_disabled')),
-            actionLabel: $r('app.string.skill_undo'), busy: this.loading || this.savingSkill,
-            onUndo: (): void => { if (this.undoSkill) void this.saveSkill(this.undoSkill, true); },
+        }.width('100%').layoutWeight(1)
+          .contentStartOffset(this.market && this.marketSections().length > 0 ? XOPC_PAGE_HEADER_HEIGHT_VP + 48 : XOPC_PAGE_HEADER_HEIGHT_VP + 4)
+          .contentEndOffset(this.undoSkill ? 12 : 78).scrollBar(BarState.Off)
+          .onScrollIndex((start: number, end: number): void => {
+            const sections = this.marketSections();
+            const total = sections.length > 0 ? this.marketTotalItemCount(sections) : this.skillItems.length;
+            if (this.market && !this.marketLoadMoreFailed && total > 0 && end >= total - 2) {
+              this.loadMoreMarket();
+            }
+            if (this.market && !this.elevatorJumping && sections.length > 0) {
+              const startIndices = this.marketSectionStartIndices(sections);
+              const ids = sections.map((s: CapabilityCategorySection): string => s.id);
+              const resolved = resolveElevatorActiveSection(ids, startIndices, start, end, total);
+              if (resolved && resolved !== this.activeMarketSection) {
+                this.activeMarketSection = resolved;
+                this.scrollElevatorChipIntoView(ids, resolved);
+              }
+            }
           })
-        }.width('100%').padding({ bottom: 80 })
+          .onScrollStop((): void => { this.elevatorJumping = false; })
+          .onReachEnd((): void => {
+            if (this.market && !this.marketLoadMoreFailed) this.loadMoreMarket();
+          })
+        if (this.undoSkill) {
+          Column() {
+            XopcUndoBar({
+              message: this.undoSkill.name + ' · ' + this.getLabel(this.undoSkill.group === 'disabled'
+                ? $r('app.string.skill_enabled') : $r('app.string.capability_disabled')),
+              actionLabel: $r('app.string.skill_undo'), busy: this.loading || this.savingSkill,
+              onUndo: (): void => { if (this.undoSkill) void this.saveSkill(this.undoSkill, true); },
+            })
+          }.width('100%').padding({ bottom: 80 })
+        }
+      }.width('100%').layoutWeight(1)
+      if (this.market && this.marketSections().length > 0) {
+        Column() {
+          this.elevatorBar(
+            this.marketSections().map((section: CapabilityCategorySection): ElevatorTab => ({
+              id: section.id,
+              label: section.title,
+              elementId: 'skill-market-tab-' + section.id,
+            })),
+            this.activeMarketSection || this.marketSections()[0].id,
+            (id: string): void => {
+              const sections = this.marketSections();
+              this.jumpElevator(id, sections, this.marketSectionStartIndices(sections), true);
+            },
+          )
+        }.id('skill-market-elevator-bar').width('100%').margin({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
+          .backgroundColor(this.colors.surface)
       }
     }.width('100%').layoutWeight(1)
   }
 
   @Builder
   catalogList() {
-    Refresh({ refreshing: this.loading && this.catalog !== undefined }) {
-      List({ space: 10, scroller: this.scroller }) {
-        if ((this.category === 'connections' || this.category === 'agents') && !this.searchOpen && this.query.trim().length > 0) {
-          ListItem() {
-            Row() {
-              XopcActiveSearchChip({
-                query: this.query.trim(),
-                chipId: 'capability-active-search-chip',
-                clearId: 'capability-active-search-clear',
-                onEdit: (): void => { this.searchOpen = true; },
-                onClear: (): void => { this.closeSearch(); },
-              })
-            }.width('100%').padding({ bottom: 4 })
-          }
-        }
-        if (!this.failed && !this.catalog) { ListItem() { XopcListSkeleton() }.id('capability-loading') }
-        if (this.failed && !this.catalog) {
-          ListItem() {
-            XopcErrorState({ error: 'LOAD_FAILED', context: 'collection',
-              actionLabel: $r('app.string.capability_retry'),
-              onAction: (): void => { void this.load(true); } })
-          }
-        } else if (this.failed || this.catalog?.incomplete) {
-          ListItem() {
-            XopcInlineBanner({
-              message: this.failed ? $r('app.string.capability_load_failed') : $r('app.string.capability_partial'),
-              actionLabel: $r('app.string.capability_retry'),
-              busy: this.loading,
-              onAction: (): void => { void this.load(true); },
-            })
-          }
-        }
-        if (this.catalog && !this.loading && !this.failed && !this.matches().length) {
-          ListItem() {
-            XopcEmptyHint({
-              message: this.query.trim() ? $r('app.string.capability_no_matches') : $r('app.string.capability_empty'),
-              actionLabel: this.query ? $r('app.string.capability_clear') : '',
-              centered: true,
-              onAction: (): void => { this.updateQuery(''); },
-            }).id('capability-empty')
-          }
-        }
-        ForEach(groups, (group: string) => {
-          if (this.rows(group).length) {
+    Stack({ alignContent: Alignment.Top }) {
+      Refresh({ refreshing: this.loading && this.catalog !== undefined }) {
+        List({ space: 10, scroller: this.scroller }) {
+          if ((this.category === 'connections' || this.category === 'agents') && !this.searchOpen && this.query.trim().length > 0) {
             ListItem() {
-              Text(this.groupTitle(group)).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
-                .padding({ left: 4, top: 14, bottom: 2 })
+              Row() {
+                XopcActiveSearchChip({
+                  query: this.query.trim(),
+                  chipId: 'capability-active-search-chip',
+                  clearId: 'capability-active-search-clear',
+                  onEdit: (): void => { this.searchOpen = true; },
+                  onClear: (): void => { this.closeSearch(); },
+                })
+              }.width('100%').padding({ bottom: 4 })
             }
-            ForEach(this.rows(group), (item: XopcCapabilityItem) => {
-              ListItem() { this.itemRow(item) }
-            }, (item: XopcCapabilityItem): string => item.id + ':' + item.name + ':' + (item.description ?? '')
-              + ':' + (item.avatar ?? '') + ':' + (item.iconUrl ?? '').slice(-64))
           }
-        }, (group: string): string => group)
-      }.width('100%').height('100%').scrollBar(BarState.Off)
-        .contentStartOffset(this.headerClearance() + 4)
-        .contentEndOffset(78)
-    }.width('100%').layoutWeight(1).pullToRefresh(!this.loading).onRefreshing((): void => { void this.load(true); })
+          if (!this.failed && !this.catalog) { ListItem() { XopcListSkeleton() }.id('capability-loading') }
+          if (this.failed && !this.catalog) {
+            ListItem() {
+              XopcErrorState({ error: 'LOAD_FAILED', context: 'collection',
+                actionLabel: $r('app.string.capability_retry'),
+                onAction: (): void => { void this.load(true); } })
+            }
+          } else if (this.failed || this.catalog?.incomplete) {
+            ListItem() {
+              XopcInlineBanner({
+                message: this.failed ? $r('app.string.capability_load_failed') : $r('app.string.capability_partial'),
+                actionLabel: $r('app.string.capability_retry'),
+                busy: this.loading,
+                onAction: (): void => { void this.load(true); },
+              })
+            }
+          }
+          if (this.catalog && !this.loading && !this.failed && !this.matches().length) {
+            ListItem() {
+              XopcEmptyHint({
+                message: this.query.trim() ? $r('app.string.capability_no_matches') : $r('app.string.capability_empty'),
+                actionLabel: this.query ? $r('app.string.capability_clear') : '',
+                centered: true,
+                onAction: (): void => { this.updateQuery(''); },
+              }).id('capability-empty')
+            }
+          }
+          if (this.category === 'connections' && this.connectionSections().length > 0) {
+            ForEach(this.connectionSections(), (section: CapabilityCategorySection): void => {
+              ListItem() {
+                Text(section.title).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+                  .padding({ left: 4, top: 14, bottom: 2 })
+              }
+              ForEach(section.items, (item: XopcCapabilityItem): void => {
+                ListItem() { this.itemRow(item) }
+              }, (item: XopcCapabilityItem): string => item.id + ':' + item.name + ':' + (item.description ?? '')
+                + ':' + (item.avatar ?? '') + ':' + (item.iconUrl ?? '').slice(-64))
+            }, (section: CapabilityCategorySection): string => this.sectionForEachKey(section))
+          } else {
+            ForEach(groups, (group: string) => {
+              if (this.rows(group).length) {
+                ListItem() {
+                  Text(this.groupTitle(group)).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+                    .padding({ left: 4, top: 14, bottom: 2 })
+                }
+                ForEach(this.rows(group), (item: XopcCapabilityItem) => {
+                  ListItem() { this.itemRow(item) }
+                }, (item: XopcCapabilityItem): string => item.id + ':' + item.name + ':' + (item.description ?? '')
+                  + ':' + (item.avatar ?? '') + ':' + (item.iconUrl ?? '').slice(-64))
+              }
+            }, (group: string): string => group)
+          }
+        }.width('100%').height('100%').scrollBar(BarState.Off)
+          .contentStartOffset(this.category === 'connections' && this.connectionSections().length > 0
+            ? this.headerClearance() + 48 : this.headerClearance() + 4)
+          .onScrollIndex((start: number, end: number): void => {
+            if (this.category === 'connections' && !this.elevatorJumping) {
+              const sections = this.connectionSections();
+              if (sections.length > 0) {
+                const startIndices = this.connectionSectionStartIndices(sections);
+                const ids = sections.map((s: CapabilityCategorySection): string => s.id);
+                const total = this.connectionTotalItemCount(sections);
+                const resolved = resolveElevatorActiveSection(ids, startIndices, start, end, total);
+                if (resolved && resolved !== this.activeConnectionSection) {
+                  this.activeConnectionSection = resolved;
+                  this.scrollElevatorChipIntoView(ids, resolved);
+                }
+              }
+            }
+          })
+          .onScrollStop((): void => { this.elevatorJumping = false; })
+          .contentEndOffset(78)
+      }.width('100%').layoutWeight(1).pullToRefresh(!this.loading).onRefreshing((): void => { void this.load(true); })
+      if (this.category === 'connections' && this.connectionSections().length > 0) {
+        Column() {
+          this.elevatorBar(
+            this.connectionSections().map((section: CapabilityCategorySection): ElevatorTab => ({
+              id: section.id,
+              label: section.title,
+              elementId: 'capability-connection-tab-' + section.id,
+            })),
+            this.activeConnectionSection || this.connectionSections()[0].id,
+            (id: string): void => {
+              const sections = this.connectionSections();
+              this.jumpElevator(id, sections, this.connectionSectionStartIndices(sections), false);
+            },
+          )
+        }.id('capability-connections-elevator-bar').width('100%').margin({ top: this.headerClearance() })
+          .backgroundColor(this.colors.surface)
+      }
+    }.width('100%').layoutWeight(1)
   }
 }

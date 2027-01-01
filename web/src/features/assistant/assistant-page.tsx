@@ -268,6 +268,10 @@ export function AssistantPage() {
     return () => window.cancelAnimationFrame(frame);
   }, [navigate, record?.state, routerLocation.hash, routerLocation.pathname, routerLocation.search, routerLocation.state]);
 
+  // Clear the shell header only when leaving AssistantPage; clearing inside the
+  // update effect transiently resets header state on every status change.
+  useLayoutEffect(() => () => clearPageHeader(), [clearPageHeader]);
+
   useLayoutEffect(() => {
     const ready = record?.state === 'ready';
     const callLabel = zh ? '语音通话' : 'Voice call';
@@ -310,8 +314,7 @@ export function AssistantPage() {
         <button ref={settingsButtonRef} type="button" onClick={toggleQuickSettings} aria-haspopup="dialog" aria-expanded={showSettings} className={callClass} aria-label={zh ? `${title} 设置` : `${title} settings`}><Settings2 className="size-4" strokeWidth={1.75} aria-hidden /><span className="hidden @min-[32rem]/assistant-header:inline">{zh ? '设置' : 'Settings'}</span></button>
       </div> : null,
     });
-    return () => clearPageHeader();
-  }, [avatarState, clearPageHeader, record, registerHeaderActions, setPageHeader, showSettings, statusItems, summary, taskPanelOpen, toggleQuickSettings, toggleTasks, voiceCall.expanded, zh]);
+  }, [avatarState, record, registerHeaderActions, setPageHeader, showSettings, statusItems, summary, taskPanelOpen, toggleQuickSettings, toggleTasks, voiceCall.expanded, zh]);
 
   if (loading) return <div className="mx-auto w-full max-w-2xl space-y-5 px-6 py-12"><Skeleton className="h-20 w-20 rounded-full" /><Skeleton className="h-9 w-72" /><Skeleton className="h-44 w-full rounded-2xl" /></div>;
 

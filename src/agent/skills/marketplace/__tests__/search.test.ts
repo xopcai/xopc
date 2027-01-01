@@ -77,7 +77,7 @@ describe('searchSkillMarketplaces', () => {
   it('passes Store category IDs and pagination through when browsing without a query', async () => {
     const fetch = vi.fn(async (_url: string) => Response.json({
       items: [{
-        id: 'id', name: 'sample', latestVersion: '1.2.3', description: 'English', author: { username: 'demo' },
+        id: 'id', name: 'sample', category: 'store-defined', latestVersion: '1.2.3', description: 'English', author: { username: 'demo' },
         localizations: { 'zh-CN': { displayName: '示例', description: '说明' } },
       }], meta: { page: 2, pageSize: 20, total: 55, totalPages: 3 },
     }));
@@ -91,7 +91,7 @@ describe('searchSkillMarketplaces', () => {
     expect(params.get('page')).toBe('2');
     expect(params.has('q')).toBe(false);
     expect(result.totalPages).toBe(3);
-    expect(result.results[0]).toMatchObject({ name: '示例', description: '说明', install: { reference: 'sample', version: '1.2.3' } });
+    expect(result.results[0]).toMatchObject({ name: '示例', description: '说明', category: 'store-defined', install: { reference: 'sample', version: '1.2.3' } });
   });
 
   it('downloads and SHA-256 verifies a skill zip from XOPC Store', async () => {

@@ -131,4 +131,27 @@ describe('InlineChatPreview', () => {
     });
     expect(container.querySelector('iframe')).not.toBeNull();
   });
+
+  it('opens fullscreen preview dialog with full controls and exits back inline', async () => {
+    await render();
+    const fullscreenBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Fullscreen preview"]');
+    expect(fullscreenBtn).not.toBeNull();
+    await act(async () => {
+      fullscreenBtn?.click();
+      await Promise.resolve();
+    });
+    const dialog = document.querySelector('[data-inline-chat-preview-fullscreen]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.querySelector('iframe')).not.toBeNull();
+    expect(container.textContent).toContain('Open in fullscreen');
+
+    const exitBtn = dialog?.querySelector<HTMLButtonElement>('button[aria-label="Exit fullscreen"]');
+    expect(exitBtn).not.toBeNull();
+    await act(async () => {
+      exitBtn?.click();
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[data-inline-chat-preview-fullscreen]')).toBeNull();
+    expect(container.querySelector('iframe')).not.toBeNull();
+  });
 });

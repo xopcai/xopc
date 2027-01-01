@@ -432,10 +432,9 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         onOpenSearch = { taskSearchOpen = true },
         onCollapseSearch = ::collapseTaskSearch,
         active = true,
-        onCreateTaskWithChat = onCreateTaskWithChat,
         bottomContentPadding = listBottomPadding,
         onClearSearch = ::closeTaskSearch,
-        onCreate = { createTask(null) },
+        onCreate = onCreateTaskWithChat,
         onResumeTask = onResumeTask ?: onOpenTaskChat,
       ) { task -> onOpenTaskChat(task.id) }
       "project" -> when {
@@ -824,8 +823,7 @@ private fun ProgressProjectDetail(project: ProgressProject, section: String, tas
           modifier = Modifier.fillMaxWidth().testTag("progress-project-automation-${automation.id}")) {
           Column(modifier = Modifier.padding(16.dp)) {
             Text(automation.name, style = MaterialTheme.typography.titleMedium)
-            Text(if (automation.enabled) stringResource(R.string.automation_enabled)
-              else stringResource(R.string.automation_paused),
+            Text(stringResource(automationStatusRes(automation)),
               color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
         }
@@ -1012,7 +1010,7 @@ private fun TaskListCard(
 private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterChange: (String) -> Unit,
   onRefresh: () -> Unit,
   onLoadMore: () -> Unit, onSearchChange: (String) -> Unit, onSubmitSearch: () -> Unit,
-  searchOpen: Boolean, active: Boolean, onCreateTaskWithChat: () -> Unit,
+  searchOpen: Boolean, active: Boolean,
   onOpenSearch: () -> Unit = {}, onCollapseSearch: () -> Unit = {},
   bottomContentPadding: Dp = 20.dp, onClearSearch: (() -> Unit)?, onCreate: () -> Unit,
   onResumeTask: (String) -> Unit = {},
@@ -1058,12 +1056,9 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
         val filtered = state.taskSearch.isNotEmpty() || filter != "all"
         XopcEmptyState(
           message = stringResource(if (filtered) R.string.progress_no_matches else R.string.progress_no_tasks),
-          actionLabel = when {
-            !filtered -> stringResource(R.string.progress_new_task)
-            onClearSearch != null || filter != "all" -> stringResource(R.string.clear_filters)
-            else -> null
-          },
-          onAction = if (!filtered) onCreate else ({ onFilterChange("all"); onClearSearch?.invoke(); Unit }),
+          actionLabel = if (filtered && (onClearSearch != null || filter != "all"))
+            stringResource(R.string.clear_filters) else null,
+          onAction = { onFilterChange("all"); onClearSearch?.invoke() },
         )
       }
       if (attentionItems.isNotEmpty()) {
@@ -1111,12 +1106,7 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
         }
         if (state.moreError) Text(stringResource(R.string.progress_more_error), color = MaterialTheme.colorScheme.error)
       }
-      item {
-        TextButton(onClick = onCreateTaskWithChat, enabled = !state.creatingTaskChat,
-          modifier = Modifier.testTag("progress-create-task-chat")) {
-          Text(stringResource(R.string.progress_create_task_in_chat))
-        }
-      }
+
     }
     BottomActionSearchBar(
       label = stringResource(R.string.progress_search),
@@ -1140,8 +1130,9 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
       ) {
         Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
           DockCreateButton(
-            label = stringResource(R.string.automation_new_short),
+            label = stringResource(R.string.progress_new_task),
             tag = "progress-create-task",
+            enabled = !state.creatingTaskChat,
           ) {
             focusManager.clearFocus(force = true)
             if (searchOpen) onCollapseSearch()

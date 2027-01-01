@@ -4,7 +4,9 @@ import {
   ChatPreviewRecordSchema,
   ChatPreviewReviseInputSchema,
   ChatPreviewRevisionSchema,
+  ChatPreviewRevisionSummarySchema,
   ProductDeliveryEnvelopeSchema,
+  summarizeChatPreviewRevision,
   UI_SURFACE_MAX_COMPONENTS,
   UI_SURFACE_MAX_FALLBACK_CHARS,
   UI_SURFACE_MAX_MESSAGES,
@@ -160,7 +162,7 @@ const UpdateA2uiSurfaceOutputSchema = z.object({
 const ChatPreviewMutationOutputSchema = z.object({
   ok: z.literal(true),
   preview: ChatPreviewRecordSchema,
-  revision: ChatPreviewRevisionSchema,
+  revision: ChatPreviewRevisionSummarySchema,
   delivery: ProductDeliveryEnvelopeSchema,
 });
 
@@ -401,7 +403,7 @@ export function registerUiSurfaceTools(
         return {
           ok: true as const,
           preview: created.preview,
-          revision: created.revision,
+          revision: summarizeChatPreviewRevision(created.revision),
           delivery,
         };
       } catch (err) {
@@ -437,7 +439,7 @@ export function registerUiSurfaceTools(
         return {
           ok: true as const,
           preview: revised.preview,
-          revision: revised.revision,
+          revision: summarizeChatPreviewRevision(revised.revision),
           delivery,
         };
       } catch (err) {

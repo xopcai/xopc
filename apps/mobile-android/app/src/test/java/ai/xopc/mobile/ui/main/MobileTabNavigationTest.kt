@@ -561,6 +561,13 @@ class MobileTabNavigationTest {
     assertTrue("FloatingTabBar must use chat_dock_notes for Notes tab", tabBar.contains("R.drawable.chat_dock_notes"))
     assertTrue("FloatingTabBar must use chat_dock_library for Library tab", tabBar.contains("R.drawable.chat_dock_library"))
     assertFalse("FloatingTabBar must not render removed workbench tab", tabBar.contains("floating-tab-workbench"))
+    assertFalse("FloatingTabBar must not render a working dot on the Ada tab", tabBar.contains("floating-tab-ada-active-dot"))
+
+    val messageContent = File(uiMainDir, "ChatMessageContent.kt").readText()
+    assertFalse("ChatMessageContent must not render a permanent assistant footer bar", messageContent.contains("ChatAssistantFooterBar"))
+    assertTrue("ChatMessageContent must present unified floating message action popover", messageContent.contains("XopcFloatingMenuPopup("))
+    assertTrue("ChatMessageContent must preserve compact speaking pill while reading aloud", messageContent.contains("ChatMessageSpeakingPill("))
+    assertTrue("ChatMessageContent must guard bubble taps against scroll/swipe slop and active selection", messageContent.contains("pointerMovedBeyondSlop") && messageContent.contains("hadInlineSelectionAtDown"))
 
     val sidebar = File(uiMainDir, "ChatSidebar.kt").readText()
     val sidebarDisplay = File(uiMainDir, "ChatSidebarDisplayOptions.kt").readText()

@@ -316,6 +316,7 @@ struct SidebarProjectHeaderView: View {
     let totalCount: Int
     let hasRunning: Bool
     let hasUnread: Bool
+    var animateIndicator = true
     let onToggle: () -> Void
 
     var body: some View {
@@ -341,10 +342,9 @@ struct SidebarProjectHeaderView: View {
                         .foregroundStyle(mobileTheme.secondary.opacity(0.75))
                 }
                 if isCollapsed {
-                    if hasRunning || hasUnread {
-                        Circle()
-                            .fill(mobileTheme.action)
-                            .frame(width: 7, height: 7)
+                    let groupIndicator = SidebarConversationIndicator.resolveGroup(hasRunning: hasRunning, hasUnread: hasUnread)
+                    if groupIndicator != .none {
+                        SidebarStatusDot(indicator: groupIndicator, animate: animateIndicator)
                     }
                     if totalCount > 0 {
                         Text("\(totalCount)")

@@ -25,6 +25,10 @@ describe('mobile project space', () => {
       }] });
       if (path.startsWith('/api/automations?')) return JSON.stringify({ automations: [{
         id: 'automation-1', name: 'Automation', enabled: true, trigger: { kind: 'manual' }, action: { kind: 'agent' }
+      }, {
+        id: 'system-proactivity', name: 'Personal AI attention checks', enabled: true,
+        trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 60000 } },
+        action: { kind: 'system' }, management: { owner: 'proactivity', editable: [], runnable: false, deletable: false }
       }] });
       throw new Error(path);
     });

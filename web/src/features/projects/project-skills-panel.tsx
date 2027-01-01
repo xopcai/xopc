@@ -5,8 +5,6 @@ import {
   AlertCircle,
   Archive,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   Download,
   ExternalLink,
@@ -32,6 +30,7 @@ import { SkillCardIcon } from '@/features/skills/skill-card-icon';
 import type { SkillsMarketplacePayload } from '@/features/skills/skill.types';
 import { storeSkillPackageName } from '@/features/skills/skills-page.utils';
 import { cn } from '@/lib/cn';
+import { useInfiniteScroll } from '@/lib/use-infinite-scroll';
 import { useLocaleStore } from '@/stores/locale-store';
 import { fetchProjectSessions, type ProjectSession } from './api';
 import {
@@ -132,11 +131,16 @@ export function ProjectSkillsPanel({
   const [inheritedOpen, setInheritedOpen] = useState(false);
   const [marketplaceQuery, setMarketplaceQuery] = useState('');
   const [marketplacePage, setMarketplacePage] = useState(1);
+  const [marketplaceHasMore, setMarketplaceHasMore] = useState(false);
   const [marketplacePayload, setMarketplacePayload] = useState<SkillsMarketplacePayload | null>(null);
   const [marketplaceLoading, setMarketplaceLoading] = useState(false);
+  const [marketplaceLoadingMore, setMarketplaceLoadingMore] = useState(false);
   const [marketplaceError, setMarketplaceError] = useState('');
+  const [marketplaceLoadMoreError, setMarketplaceLoadMoreError] = useState('');
   const [source, setSource] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const marketplaceRequestRef = useRef<AbortController | null>(null);
+  const marketplaceLoadingMoreRef = useRef(false);
 
   const reload = useCallback(async () => {
     if (!hasFixedWorkspace) {
@@ -203,29 +207,77 @@ export function ProjectSkillsPanel({
     return () => { cancelled = true; };
   }, [selectedConversationId, sessions]);
 
-  useEffect(() => {
-    if (installMode !== 'marketplace') return;
+  const fetchMarketplacePage = useCallback(async (page: number, query: string) => {
+    marketplaceRequestRef.current?.abort();
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
+    marketplaceRequestRef.current = controller;
+    const isLoadMore = page > 1;
+    if (isLoadMore) {
+      marketplaceLoadingMoreRef.current = true;
+      setMarketplaceLoadingMore(true);
+      setMarketplaceLoadMoreError('');
+    } else {
       setMarketplaceLoading(true);
+      setMarketplaceLoadingMore(false);
       setMarketplaceError('');
-      void getMarketplaceSkills({
-        q: marketplaceQuery,
-        page: marketplacePage,
+      setMarketplaceLoadMoreError('');
+      setMarketplacePayload(null);
+      setMarketplacePage(1);
+      setMarketplaceHasMore(false);
+    }
+    try {
+      const payload = await getMarketplaceSkills({
+        q: query,
+        page,
         pageSize: 8,
         sort: 'downloads',
         signal: controller.signal,
-      }).then(setMarketplacePayload).catch((err: unknown) => {
-        if (!controller.signal.aborted) setMarketplaceError(err instanceof Error ? err.message : String(err));
-      }).finally(() => {
-        if (!controller.signal.aborted) setMarketplaceLoading(false);
       });
+      if (controller.signal.aborted) return;
+      setMarketplacePage(payload.meta.page);
+      setMarketplaceHasMore(payload.items.length > 0 && payload.meta.page < payload.meta.totalPages);
+      setMarketplacePayload((previous) => {
+        if (!isLoadMore || !previous) return payload;
+        const merged = [...new Map([...previous.items, ...payload.items].map((item) => [item.id, item])).values()];
+        return { ...payload, items: merged };
+      });
+    } catch (err: unknown) {
+      if (!controller.signal.aborted) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (isLoadMore) setMarketplaceLoadMoreError(message);
+        else setMarketplaceError(message);
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        marketplaceLoadingMoreRef.current = false;
+        setMarketplaceLoading(false);
+        setMarketplaceLoadingMore(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (installMode !== 'marketplace') return;
+    const timer = window.setTimeout(() => {
+      void fetchMarketplacePage(1, marketplaceQuery);
     }, 250);
     return () => {
       window.clearTimeout(timer);
-      controller.abort();
+      marketplaceRequestRef.current?.abort();
+      marketplaceLoadingMoreRef.current = false;
     };
-  }, [installMode, marketplacePage, marketplaceQuery]);
+  }, [fetchMarketplacePage, installMode, marketplaceQuery]);
+
+  const loadMoreMarketplace = useCallback(() => {
+    if (!marketplaceHasMore || marketplaceLoadingMoreRef.current) return;
+    marketplaceLoadingMoreRef.current = true;
+    void fetchMarketplacePage(marketplacePage + 1, marketplaceQuery);
+  }, [fetchMarketplacePage, marketplaceHasMore, marketplacePage, marketplaceQuery]);
+  const { sentinelRef: marketplaceSentinelRef, supported: marketplaceInfiniteSupported } = useInfiniteScroll({
+    enabled: installMode === 'marketplace' && marketplaceHasMore && !marketplaceLoading && !marketplaceLoadingMore && !marketplaceLoadMoreError,
+    onLoadMore: loadMoreMarketplace,
+    resetKey: `${marketplacePage}:${marketplacePayload?.items.length ?? 0}`,
+  });
 
   async function runInstall(action: () => Promise<unknown>, marketplaceSkill?: string) {
     setBusy(true);
@@ -514,34 +566,28 @@ export function ProjectSkillsPanel({
                   ) : !marketplaceLoading ? (
                     <p className="mt-6 text-center text-sm text-fg-muted">{copy.marketplaceEmpty}</p>
                   ) : null}
-                  {marketplacePayload && marketplacePayload.meta.totalPages > 1 ? (
-                    <div className="mt-3 flex items-center justify-between border-t border-edge-subtle pt-3">
-                      <span className="text-xs text-fg-muted">
-                        {copy.marketplacePage
-                          .replace('{{page}}', String(marketplacePayload.meta.page))
-                          .replace('{{total}}', String(marketplacePayload.meta.totalPages))}
-                      </span>
-                      <div className="flex gap-2">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="h-8 px-2 text-xs"
-                          disabled={marketplaceLoading || marketplacePage <= 1}
-                          onClick={() => setMarketplacePage((page) => Math.max(1, page - 1))}
-                        >
-                          <ChevronLeft className="size-4" />{copy.marketplacePrevious}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="h-8 px-2 text-xs"
-                          disabled={marketplaceLoading || marketplacePage >= marketplacePayload.meta.totalPages}
-                          onClick={() => setMarketplacePage((page) => page + 1)}
-                        >
-                          {copy.marketplaceNext}<ChevronRight className="size-4" />
-                        </Button>
-                      </div>
-                    </div>
+                  {marketplaceHasMore ? (
+                    <>
+                      <div ref={marketplaceSentinelRef} className="h-1" aria-hidden />
+                      {marketplaceLoadingMore ? (
+                        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2" aria-busy="true">
+                          {[0, 1].map((key) => <Skeleton key={key} className="h-32 rounded-lg" />)}
+                        </div>
+                      ) : marketplaceLoadMoreError ? (
+                        <div className="mt-3 flex flex-col items-center gap-2 text-center" role="alert">
+                          <p className="text-xs text-danger-fg">{marketplaceLoadMoreError}</p>
+                          <Button type="button" variant="secondary" className="h-8 px-3 text-xs" onClick={loadMoreMarketplace}>
+                            {language === 'zh' ? '加载更多' : 'Load more'}
+                          </Button>
+                        </div>
+                      ) : !marketplaceInfiniteSupported ? (
+                        <div className="mt-3 flex justify-center">
+                          <Button type="button" variant="secondary" className="h-8 px-3 text-xs" onClick={loadMoreMarketplace}>
+                            {language === 'zh' ? '加载更多' : 'Load more'}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </>
                   ) : null}
                 </section>
               ) : (

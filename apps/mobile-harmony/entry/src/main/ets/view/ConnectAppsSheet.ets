@@ -8,22 +8,25 @@ import { XopcReportedCapability } from '../repository/deviceConnectionsRepositor
 import { appSettings } from '../service/settings';
 import {
   classifyConnectCapability,
-  connectorChips,
-  StoreCategoryChip,
   deviceCapabilitySymbol,
   filterCapabilityItems,
   filterDeviceCapabilities,
   isConnectorConnected,
   XopcConnectAppsViewModel,
 } from '../viewmodel/connectAppsViewModel';
+import {
+  buildConnectionElevatorSections,
+  CapabilityCategorySection,
+  ELEVATOR_SECTION_AVAILABLE,
+  ELEVATOR_SECTION_DEVICE,
+  ELEVATOR_SECTION_INSTALLED,
+  ElevatorTab,
+  resolveElevatorActiveSection,
+} from '../viewmodel/capabilityElevator';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcCapabilityLogo } from './CapabilityLogo';
 import { capabilityDrawerHeight, XopcCapabilityPanelView } from './CapabilityPanelView';
 import { XopcActiveSearchChip, XopcBottomActionSearchBar, XopcDockCreateButton, XopcEmptyHint, XopcErrorState, XopcListSkeleton } from './MobileComponents';
-
-const CATEGORY_CHIPS: StoreCategoryChip[] = [
-  { id: 'all', label: $r('app.string.connect_apps_cat_all') },
-  { id: 'device', label: $r('app.string.connect_apps_cat_device') },
-];
 
 @ComponentV2
 export struct XopcConnectAppsSheet {
@@ -33,7 +36,10 @@ export struct XopcConnectAppsSheet {
   @Event onClose: () => void = (): void => {};
   @Event onUseInChat: (prompt: string) => void = (_prompt: string): void => {};
   @Local colors: XopcThemeColors = appThemeColors;
-  @Local selectedCategory: string = 'all';
+  @Local layout: XopcLayoutState = layoutState;
+  @Local activeSectionId: string = '';
+  private elevatorJumping: boolean = false;
+  private elevatorJumpTimer: number = -1;
   private previousIds: string[] = [];
   @Local recentId: string = '';
   @Local scopedList: boolean = false;
@@ -50,6 +56,11 @@ export struct XopcConnectAppsSheet {
   aboutToAppear(): void {
     this.previousIds = this.installedIds();
     void this.store.load(false);
+  }
+
+  aboutToDisappear(): void {
+    clearTimeout(this.elevatorJumpTimer);
+    this.elevatorJumping = false;
   }
 
   @Monitor('activeView')
@@ -101,9 +112,7 @@ export struct XopcConnectAppsSheet {
   }
 
   private filteredConnections(): XopcCapabilityItem[] {
-    return filterCapabilityItems(this.store.visibleConnections, this.searchQuery)
-      .filter((item: XopcCapabilityItem): boolean => this.selectedCategory === 'all' ||
-        this.selectedCategory === 'store-' + item.storeCategory);
+    return filterCapabilityItems(this.store.visibleConnections, this.searchQuery);
   }
 
   private myApps(): XopcCapabilityItem[] {
@@ -121,8 +130,100 @@ export struct XopcConnectAppsSheet {
     return this.filteredConnections().filter((item: XopcCapabilityItem): boolean => item.group === 'available');
   }
 
-  private categories(): StoreCategoryChip[] {
-    return CATEGORY_CHIPS.concat(connectorChips(this.store.visibleConnections));
+  private discoverCategorySections(): CapabilityCategorySection[] {
+    const available = this.availableApps();
+    if (available.length === 0) return [];
+    const fallbackTitle = appSettings.effectiveLanguage().startsWith('zh') ? '其他' : 'Other';
+    const grouped = buildConnectionElevatorSections(available, false, '', fallbackTitle);
+    if (grouped.length > 0) return grouped;
+    return [{
+      id: ELEVATOR_SECTION_AVAILABLE,
+      title: this.getLabel($r('app.string.connect_apps_add_apps')),
+      items: available,
+    }];
+  }
+
+  private showDeviceSection(): boolean {
+    if (this.filteredDeviceCapabilities().length > 0) return true;
+    return this.searchQuery.trim().length === 0 && !this.store.devicesError && this.store.loaded;
+  }
+
+  private discoverElevatorTabs(): ElevatorTab[] {
+    if (!this.store.loaded) return [];
+    const tabs: ElevatorTab[] = [];
+    if (this.myApps().length > 0) {
+      tabs.push({
+        id: ELEVATOR_SECTION_INSTALLED,
+        label: $r('app.string.connect_apps_mine'),
+        elementId: 'connect-apps-chip-mine',
+      });
+    }
+    for (const section of this.discoverCategorySections()) {
+      tabs.push({
+        id: section.id,
+        label: section.title,
+        elementId: section.id === ELEVATOR_SECTION_AVAILABLE ? 'connect-apps-chip-all' : 'connect-apps-chip-store-' + section.id,
+      });
+    }
+    if (this.showDeviceSection()) {
+      tabs.push({
+        id: ELEVATOR_SECTION_DEVICE,
+        label: $r('app.string.connect_apps_cat_device'),
+        elementId: 'connect-apps-chip-device',
+        showIndicatorDot: this.store.enabledDeviceCapabilities.length > 0,
+      });
+    }
+    return tabs;
+  }
+
+  private discoverSectionStartIndices(): Map<string, number> {
+    const map: Map<string, number> = new Map<string, number>();
+    let cursor = 0;
+    if (this.store.connectionsError || this.store.devicesError) cursor++;
+    if (this.myApps().length > 0) {
+      map.set(ELEVATOR_SECTION_INSTALLED, cursor);
+      cursor += 2;
+    }
+    for (const section of this.discoverCategorySections()) {
+      map.set(section.id, cursor);
+      cursor += 1 + section.items.length;
+    }
+    if (this.showDeviceSection()) {
+      map.set(ELEVATOR_SECTION_DEVICE, cursor);
+    }
+    return map;
+  }
+
+  private discoverTotalItemCount(): number {
+    let count = 0;
+    if (this.store.connectionsError || this.store.devicesError) count++;
+    if (this.myApps().length > 0) count += 2;
+    for (const section of this.discoverCategorySections()) {
+      count += 1 + section.items.length;
+    }
+    if (this.showDeviceSection()) {
+      count += 2 + Math.max(1, this.filteredDeviceCapabilities().length);
+    }
+    return count;
+  }
+
+  private scrollChipIntoView(sectionId: string): void {
+    const tabs = this.discoverElevatorTabs();
+    const index = tabs.findIndex((tab: ElevatorTab): boolean => tab.id === sectionId);
+    if (index >= 0) {
+      this.chipScroller.scrollToIndex(index, !this.layout.reduceMotion, ScrollAlign.CENTER);
+    }
+  }
+
+  private jumpToDiscoverSection(sectionId: string): void {
+    const index = this.discoverSectionStartIndices().get(sectionId);
+    if (index === undefined) return;
+    this.activeSectionId = sectionId;
+    this.scrollChipIntoView(sectionId);
+    this.elevatorJumping = true;
+    clearTimeout(this.elevatorJumpTimer);
+    this.listScroller.scrollToIndex(index, !this.layout.reduceMotion, ScrollAlign.START);
+    this.elevatorJumpTimer = setTimeout((): void => { this.elevatorJumping = false; }, 450);
   }
 
   @Monitor('store.connections')
@@ -133,8 +234,9 @@ export struct XopcConnectAppsSheet {
       if (added) this.recentId = added;
     }
     this.previousIds = ids;
-    if (!this.categories().some((chip: StoreCategoryChip): boolean => chip.id === this.selectedCategory)) {
-      this.selectedCategory = 'all';
+    const tabs = this.discoverElevatorTabs();
+    if (!tabs.some((tab: ElevatorTab): boolean => tab.id === this.activeSectionId)) {
+      this.activeSectionId = tabs.length > 0 ? tabs[0].id : '';
     }
   }
 
@@ -192,7 +294,7 @@ export struct XopcConnectAppsSheet {
         onExpandedChange: (expanded: boolean): void => { this.detailExpanded = expanded; },
         onChanged: (): void => {
           if (this.detailItem?.id === 'mcp:setup') {
-            this.selectedCategory = 'all';
+            this.activeSectionId = '';
             this.chipScroller.scrollEdge(Edge.Start);
             this.discoverQuery = '';
             this.searchQuery = '';
@@ -258,31 +360,32 @@ export struct XopcConnectAppsSheet {
 
   @Builder
   categoryChips() {
-    Scroll(this.chipScroller) {
-      Row({ space: 8 }) {
-        ForEach(this.categories(), (chip: StoreCategoryChip): void => {
+    List({ space: 8, scroller: this.chipScroller }) {
+      ForEach(this.discoverElevatorTabs(), (tab: ElevatorTab): void => {
+        ListItem() {
           Button({ type: ButtonType.Capsule }) {
             Row({ space: 6 }) {
-              if (chip.id === 'device' && this.store.enabledDeviceCapabilities.length > 0) {
+              if (tab.showIndicatorDot) {
                 Circle().width(6).height(6).fill(this.colors.success).accessibilityLevel('no')
               }
-              Text(chip.label)
+              Text(tab.label)
                 .fontSize(13.5)
-                .fontWeight(this.selectedCategory === chip.id ? FontWeight.Bold : FontWeight.Medium)
-                .fontColor(this.selectedCategory === chip.id ? this.colors.panel : this.colors.foreground)
+                .fontWeight((this.activeSectionId || this.discoverElevatorTabs()[0]?.id) === tab.id ? FontWeight.Bold : FontWeight.Medium)
+                .fontColor((this.activeSectionId || this.discoverElevatorTabs()[0]?.id) === tab.id ? this.colors.panel : this.colors.foreground)
                 .maxLines(1)
             }.alignItems(VerticalAlign.Center)
-          }.id('connect-apps-chip-' + chip.id).height(36).padding({ left: 14, right: 14 })
-            .backgroundColor(this.selectedCategory === chip.id ? this.colors.foreground : this.colors.grouped)
+          }.id(tab.elementId).height(36).padding({ left: 14, right: 14 })
+            .backgroundColor((this.activeSectionId || this.discoverElevatorTabs()[0]?.id) === tab.id ? this.colors.foreground : this.colors.grouped)
             .clickEffect(xopcClickEffect())
             .onClick((): void => {
-              this.selectedCategory = chip.id;
-              this.listScroller.scrollToIndex(0);
+              this.jumpToDiscoverSection(tab.id);
             })
-        }, (chip: StoreCategoryChip): string => chip.id + ':' + this.getLabel(chip.label))
-      }.padding({ left: 16, right: 16 })
-    }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').margin({ bottom: 8 })
-      .visibility(this.activeView === 'discover' ? Visibility.Visible : Visibility.None)
+        }
+      }, (tab: ElevatorTab): string => tab.id + ':' + this.getLabel(tab.label))
+    }.id('connect-apps-elevator-bar').listDirection(Axis.Horizontal).scrollBar(BarState.Off)
+      .width('100%').height(44).margin({ bottom: 4 })
+      .contentStartOffset(16).contentEndOffset(16).alignListItem(ListItemAlign.Center)
+      .visibility(this.activeView === 'discover' && this.discoverElevatorTabs().length > 0 ? Visibility.Visible : Visibility.None)
   }
 
   @Builder
@@ -424,53 +527,8 @@ export struct XopcConnectAppsSheet {
             onAction: (): void => { void this.store.load(true); },
           })
         }
-      } else if (this.selectedCategory === 'device') {
-        ListItem() {
-          Column({ space: 4 }) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.phone')).fontSize(18).fontColor([this.colors.accent]).accessibilityLevel('no')
-              Text(this.store.currentDevice?.name || $r('app.string.device_connection_this_phone'))
-                .fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
-                .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            }.width('100%').alignItems(VerticalAlign.Center)
-            Text($r('app.string.connect_apps_device_subtitle'))
-              .fontSize(13).fontColor(this.colors.secondary).width('100%').lineHeight(18)
-          }.width('100%').padding(14).backgroundColor(this.colors.grouped).borderRadius(this.colors.corner(16))
-            .alignItems(HorizontalAlign.Start)
-        }
-        if (this.store.devicesError && this.store.deviceCapabilities.length === 0) {
-          ListItem() {
-            XopcErrorState({
-              error: 'LOAD_FAILED',
-              context: 'collection',
-              compact: true,
-              actionLabel: $r('app.string.capability_retry'),
-              onAction: (): void => { void this.store.load(true); },
-            })
-          }
-        } else {
-          if (this.store.devicesError) {
-            ListItem() { this.partialErrorRow() }
-          }
-          if (this.filteredDeviceCapabilities().length === 0) {
-            ListItem() {
-              XopcEmptyHint({
-                message: this.searchQuery.trim().length > 0
-                  ? $r('app.string.capability_no_matches')
-                  : $r('app.string.device_capability_empty'),
-                actionLabel: this.searchQuery.trim().length > 0 ? $r('app.string.capability_clear') : '',
-                centered: true,
-                onAction: (): void => { this.searchQuery = ''; },
-              })
-            }
-          } else {
-            ForEach(this.filteredDeviceCapabilities(), (cap: XopcReportedCapability): void => {
-              ListItem() { this.deviceCapabilityRow(cap) }
-            }, (cap: XopcReportedCapability): string => 'dev:' + cap.name + ':' + cap.allowed)
-          }
-        }
       } else {
-        if (this.store.connectionsError || (this.selectedCategory === 'all' && this.store.devicesError)) {
+        if (this.store.connectionsError || this.store.devicesError) {
           ListItem() { this.partialErrorRow() }
         }
         if (this.myApps().length > 0) {
@@ -496,22 +554,52 @@ export struct XopcConnectAppsSheet {
             }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
           }
         }
-        if (this.availableApps().length > 0) {
-          ListItem() { this.sectionLabel($r('app.string.connect_apps_add_apps')) }
-          ForEach(this.availableApps(), (item: XopcCapabilityItem): void => {
+        ForEach(this.discoverCategorySections(), (section: CapabilityCategorySection): void => {
+          ListItem() {
+            Text(section.title)
+              .fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+              .width('100%').padding({ left: 4, top: 12, bottom: 4 })
+          }
+          ForEach(section.items, (item: XopcCapabilityItem): void => {
             ListItem() { this.capabilityRow(item) }
           }, (item: XopcCapabilityItem): string => JSON.stringify(item))
-        }
-        if (this.selectedCategory === 'all' && this.searchQuery.trim().length > 0 && this.filteredDeviceCapabilities().length > 0) {
+        }, (section: CapabilityCategorySection): string => section.id + ':' + section.items.map((item: XopcCapabilityItem): string => item.id).join(','))
+        if (this.showDeviceSection()) {
           ListItem() { this.sectionLabel($r('app.string.connect_apps_cat_device')) }
-          ForEach(this.filteredDeviceCapabilities(), (cap: XopcReportedCapability): void => {
-            ListItem() { this.deviceCapabilityRow(cap) }
-          }, (cap: XopcReportedCapability): string => 'all-dev:' + cap.name + ':' + cap.allowed)
+          ListItem() {
+            Column({ space: 4 }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.phone')).fontSize(18).fontColor([this.colors.accent]).accessibilityLevel('no')
+                Text(this.store.currentDevice?.name || $r('app.string.device_connection_this_phone'))
+                  .fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
+                  .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }.width('100%').alignItems(VerticalAlign.Center)
+              Text($r('app.string.connect_apps_device_subtitle'))
+                .fontSize(13).fontColor(this.colors.secondary).width('100%').lineHeight(18)
+            }.width('100%').padding(14).backgroundColor(this.colors.grouped).borderRadius(this.colors.corner(16))
+              .alignItems(HorizontalAlign.Start)
+          }
+          if (this.filteredDeviceCapabilities().length === 0) {
+            ListItem() {
+              XopcEmptyHint({
+                message: this.searchQuery.trim().length > 0
+                  ? $r('app.string.capability_no_matches')
+                  : $r('app.string.device_capability_empty'),
+                actionLabel: this.searchQuery.trim().length > 0 ? $r('app.string.capability_clear') : '',
+                centered: true,
+                onAction: (): void => { this.searchQuery = ''; },
+              })
+            }
+          } else {
+            ForEach(this.filteredDeviceCapabilities(), (cap: XopcReportedCapability): void => {
+              ListItem() { this.deviceCapabilityRow(cap) }
+            }, (cap: XopcReportedCapability): string => 'dev:' + cap.name + ':' + cap.allowed)
+          }
         }
-        if (!this.store.connectionsError && !(this.selectedCategory === 'all' && this.store.devicesError)
-          && this.filteredConnections().length === 0
-          && (this.searchQuery.trim().length === 0
-            || this.selectedCategory !== 'all' || this.filteredDeviceCapabilities().length === 0)) {
+        if (!this.store.connectionsError && !this.store.devicesError
+          && this.myApps().length === 0
+          && this.discoverCategorySections().length === 0
+          && !this.showDeviceSection()) {
           ListItem() {
             XopcEmptyHint({
               message: this.searchQuery.trim().length > 0
@@ -526,6 +614,23 @@ export struct XopcConnectAppsSheet {
       }
     }.id('connect-apps-discover-list').layoutWeight(1).width('100%')
       .padding({ left: 16, right: 16 }).contentEndOffset(78).scrollBar(BarState.Off)
+      .onScrollIndex((start: number, end: number): void => {
+        if (this.elevatorJumping) return;
+        const tabs = this.discoverElevatorTabs();
+        if (tabs.length === 0) return;
+        const resolved = resolveElevatorActiveSection(
+          tabs.map((tab: ElevatorTab): string => tab.id),
+          this.discoverSectionStartIndices(),
+          start,
+          end,
+          this.discoverTotalItemCount(),
+        );
+        if (resolved && resolved !== this.activeSectionId) {
+          this.activeSectionId = resolved;
+          this.scrollChipIntoView(resolved);
+        }
+      })
+      .onScrollStop((): void => { this.elevatorJumping = false; })
   }
 
   @Builder
@@ -619,7 +724,12 @@ export struct XopcConnectAppsSheet {
       onOpen: (): void => { this.searchOpen = true; },
       onChange: (text: string): void => {
         this.searchQuery = text;
-        if (this.activeView === 'discover') this.listScroller.scrollToIndex(0);
+        if (this.activeView === 'discover') {
+          this.activeSectionId = '';
+          this.elevatorJumping = false;
+          clearTimeout(this.elevatorJumpTimer);
+          this.listScroller.scrollToIndex(0);
+        }
       },
       onSubmit: (): void => {
         this.getUIContext().getFocusController().clearFocus();

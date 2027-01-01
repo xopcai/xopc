@@ -17,6 +17,32 @@ enum SidebarSessionFilter: String, CaseIterable, Sendable {
     case automation
 }
 
+enum SidebarConversationIndicator: Equatable, Sendable {
+    case none
+    case running
+    case completed
+
+    static func resolve(isRunning: Bool, unreadCount: Int) -> Self {
+        if isRunning {
+            return .running
+        }
+        if unreadCount > 0 {
+            return .completed
+        }
+        return .none
+    }
+
+    static func resolveGroup(hasRunning: Bool, hasUnread: Bool) -> Self {
+        if hasRunning {
+            return .running
+        }
+        if hasUnread {
+            return .completed
+        }
+        return .none
+    }
+}
+
 struct SidebarUserIdentity: Equatable, Sendable {
     let displayName: String
     let initials: String

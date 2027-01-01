@@ -80,6 +80,16 @@ pub enum NetCommand {
         #[serde(rename = "p2pRttMs")]
         p2p_rtt_ms: Option<u64>,
     },
+    EvaluateP2pUpgradeGate {
+        #[serde(rename = "p2pPath")]
+        p2p_path: P2pPathKind,
+        #[serde(rename = "probeRttsMs")]
+        probe_rtts_ms: Vec<u64>,
+        #[serde(rename = "activeHttpsRttMs")]
+        active_https_rtt_ms: Option<u64>,
+    },
+    RecordP2pPromoted,
+    RecordP2pFallback,
     PlanP2pPromotion {
         #[serde(default)]
         attempt: u32,
@@ -325,21 +335,54 @@ impl XopcNetRuntime {
                     "observationWindowMs": RouteDirector::p2p_observation_window_ms(self.environment),
                 })
             }
+            NetCommand::EvaluateP2pUpgradeGate {
+                p2p_path,
+                probe_rtts_ms,
+                active_https_rtt_ms,
+            } => {
+                let decision = self.director.evaluate_p2p_upgrade_gate(
+                    self.environment,
+                    p2p_path,
+                    &probe_rtts_ms,
+                    active_https_rtt_ms,
+                    self.qos.quality(),
+                    now_ms,
+                );
+                json!({
+                    "ok": true,
+                    "decision": decision,
+                    "observationWindowMs": RouteDirector::p2p_observation_window_ms(self.environment),
+                })
+            }
+            NetCommand::RecordP2pPromoted => {
+                self.director.record_p2p_promoted(now_ms);
+                json!({ "ok": true })
+            }
+            NetCommand::RecordP2pFallback => {
+                self.director.record_p2p_fallback(now_ms);
+                json!({
+                    "ok": true,
+                    "cooldownRemainingMs": self.director.p2p_flap_cooldown_remaining_ms(now_ms),
+                })
+            }
             NetCommand::PlanP2pPromotion {
                 attempt,
                 constrained,
                 busy,
             } => {
-                let should_attempt = self.director.should_attempt_p2p_promotion(
-                    self.foreground,
-                    self.environment,
-                    constrained,
-                    busy,
-                );
+                let cooldown = self.director.p2p_flap_cooldown_remaining_ms(now_ms);
+                let should_attempt = cooldown == 0
+                    && self.director.should_attempt_p2p_promotion(
+                        self.foreground,
+                        self.environment,
+                        constrained,
+                        busy,
+                    );
                 json!({
                     "ok": true,
                     "shouldAttempt": should_attempt,
-                    "nextDelayMs": RouteDirector::next_p2p_promotion_delay_ms(attempt),
+                    "nextDelayMs": self.director.next_p2p_promotion_delay_ms_with_cooldown(attempt, now_ms),
+                    "cooldownRemainingMs": cooldown,
                     "observationWindowMs": RouteDirector::p2p_observation_window_ms(self.environment),
                 })
             }

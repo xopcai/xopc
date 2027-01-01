@@ -89,6 +89,7 @@ internal fun PairingScreen(
   onSettings: (() -> Unit)? = null,
   startMode: PairingStartMode = if (onBack == null) PairingStartMode.Welcome else PairingStartMode.SelfHosted,
   hasCloudAccount: Boolean = false,
+  onCloudSignedIn: (() -> Unit)? = onBack,
 ) {
   val cloudActions = LocalCloudAuthActions.current
   val initialStep = remember(startMode, cloudActions.enabled) {
@@ -120,7 +121,7 @@ internal fun PairingScreen(
   val busy = connection.pairing || connection.restoring || scanning || cloudBusy
   val socialUnavailableText = stringResource(R.string.cloud_auth_social_unavailable)
   val currentCloudActions by rememberUpdatedState(cloudActions)
-  val currentOnBack by rememberUpdatedState(onBack)
+  val currentOnCloudSignedIn by rememberUpdatedState(onCloudSignedIn)
   val currentSocialUnavailableText by rememberUpdatedState(socialUnavailableText)
 
   LaunchedEffect(cloudResendSeconds) {
@@ -157,7 +158,7 @@ internal fun PairingScreen(
         cloudBusyAction = null
       }
       res.onSuccess {
-        currentOnBack?.invoke()
+        currentOnCloudSignedIn?.invoke()
       }.onFailure { err ->
         if (err !is CancellationException) {
           cloudError = err.message ?: currentSocialUnavailableText
@@ -382,7 +383,7 @@ internal fun PairingScreen(
                 cloudOtpSent = false
                 cloudOtp = ""
                 cloudResendSeconds = 0
-                onBack?.invoke()
+                onCloudSignedIn?.invoke()
               }.onFailure { cloudError = it.message ?: "SIGN_IN_FAILED" }
             }
           },

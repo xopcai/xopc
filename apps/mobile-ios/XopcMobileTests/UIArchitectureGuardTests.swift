@@ -664,6 +664,17 @@ extension UIArchitectureGuardTests {
         #expect(!panelSection.contains("ProgressListSkeleton()"), "CapabilitySettingsPanel must not use generic ProgressListSkeleton")
         #expect(!panelSection.contains("LoopiIcon("), "CapabilitySettingsPanel must not render LoopiIcon")
     }
+
+    @Test func conversationsListRendersIndividualSpacedRowCards() throws {
+        let conversations = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Conversations/ConversationsView.swift"),
+            encoding: .utf8
+        )
+        #expect(conversations.contains("let rowIsLast = !isExpanded"), "ConversationsView must give each conversation its own card bottom")
+        #expect(conversations.contains("groupRowShape(isFirst: true, isLast: rowIsLast)"), "ConversationsView must give each conversation rounded top corners")
+        #expect(conversations.contains("bottom: isExpanded || isLastInSection ? 0 : MobileDesignTokens.itemGap"), "ConversationsView must separate conversation rows with itemGap")
+        #expect(!conversations.contains("isFirst: itemIndex == 0"), "ConversationsView must not fuse sibling conversations across a section")
+    }
 }
 
 extension UIArchitectureGuardTests {
@@ -684,5 +695,34 @@ extension UIArchitectureGuardTests {
             return text.contains(".strokeBorder(") || text.contains(".textFieldStyle(.roundedBorder)")
         }.map(\.lastPathComponent)
         #expect(borderOffenders.isEmpty, "Use borderless layered surface colors instead of decorative borders in: \(borderOffenders)")
+    }
+
+    @Test func notesAndSkillFilterStripsScrollInsideListBehindFloatingHeader() throws {
+        let notes = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Notes/NotesView.swift"),
+            encoding: .utf8
+        )
+        let listRange = try #require(notes.range(of: "List {"))
+        let tagStripRange = try #require(notes.range(of: "NotesTagFilterStrip("))
+        #expect(tagStripRange.lowerBound > listRange.lowerBound,
+                "NotesView must render NotesTagFilterStrip inside List so content scrolls behind the floating header")
+
+        let capabilities = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Capabilities/CapabilitiesView.swift"),
+            encoding: .utf8
+        )
+        let skillSection = try String(
+            capabilities[#require(capabilities.range(of: "var skillLibrary: some View")).lowerBound...]
+        )
+        #expect(skillSection.contains("ElevatorCategoryBar("),
+                "CapabilitiesView.skillLibrary must render pinned ElevatorCategoryBar for elevator category navigation")
+        #expect(capabilities.contains("\"capability-connections-elevator-bar\""),
+                "CapabilitiesView must render pinned ElevatorCategoryBar for connections")
+        let connectApps = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Capabilities/ConnectAppsSheet.swift"),
+            encoding: .utf8
+        )
+        #expect(connectApps.contains("ElevatorCategoryBar("),
+                "ConnectAppsSheet must render pinned ElevatorCategoryBar for elevator category navigation")
     }
 }

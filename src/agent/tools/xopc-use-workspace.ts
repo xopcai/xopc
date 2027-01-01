@@ -668,6 +668,19 @@ export async function handleLocalApp(
   return { ok: false, error: `Unsupported local_app command: ${command}` };
 }
 
+function summarizeChatPreviewRevisionForTool(revision: unknown): unknown {
+  if (!revision || typeof revision !== 'object') return revision;
+  const rec = revision as Record<string, unknown>;
+  const summary: Record<string, unknown> = {};
+  if (rec.previewId !== undefined) summary.previewId = rec.previewId;
+  if (rec.sourceHash !== undefined) summary.sourceHash = rec.sourceHash;
+  if (rec.createdAt !== undefined) summary.createdAt = rec.createdAt;
+  if (typeof rec.markup === 'string') summary.markupBytes = Buffer.byteLength(rec.markup);
+  if (typeof rec.styles === 'string') summary.stylesBytes = Buffer.byteLength(rec.styles);
+  if (typeof rec.script === 'string') summary.scriptBytes = Buffer.byteLength(rec.script);
+  return summary;
+}
+
 export async function handleChatPreview(
   command: string,
   args: Record<string, unknown>,
@@ -683,7 +696,8 @@ export async function handleChatPreview(
     if (!conversationId) return { ok: false, error: 'A current conversation is required' };
     const input = ChatPreviewCreateInputSchema.parse(args);
     if (dryRun) return { ok: true, dryRun: true, action: 'create_chat_preview', input };
-    return { ok: true, ...previews.create(conversationId, input) };
+    const created = previews.create(conversationId, input);
+    return { ok: true, preview: created.preview, revision: summarizeChatPreviewRevisionForTool(created.revision) };
   }
 
   if (!id) return { ok: false, error: 'previewId is required' };
@@ -696,7 +710,8 @@ export async function handleChatPreview(
     const { previewId: _previewId, id: _id, ...rawInput } = args;
     const input = ChatPreviewReviseInputSchema.parse(rawInput);
     if (dryRun) return { ok: true, dryRun: true, action: 'revise_chat_preview', previewId: id, input };
-    return { ok: true, ...previews.revise(id, input) };
+    const revised = previews.revise(id, input);
+    return { ok: true, preview: revised.preview, revision: summarizeChatPreviewRevisionForTool(revised.revision) };
   }
   return { ok: false, error: `Unsupported chat_preview command: ${command}` };
 }

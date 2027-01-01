@@ -433,8 +433,17 @@ class GatewayViewModel internal constructor(application: Application, internal v
                 }
                 val promotedToP2p = updated?.routes?.firstOrNull { it.id == updated.activeRouteId }?.kind == "p2p"
                 val idleForMigration = mutableState.value.activeRunId == null
-                if (realtimeEnabled && (frames == realtime.inboundFrameCount() || (promotedToP2p && idleForMigration))) {
-                  realtime.retryNow()
+                if (realtimeEnabled) {
+                  if (promotedToP2p) {
+                    if (idleForMigration) {
+                      pendingP2pRouteMigration = false
+                      realtime.migrateRouteSeamlessly()
+                    } else {
+                      pendingP2pRouteMigration = true
+                    }
+                  } else if (frames == realtime.inboundFrameCount()) {
+                    realtime.retryNow()
+                  }
                 }
               }
               schedulePeriodicP2pPromotionIfNeeded()
@@ -447,8 +456,17 @@ class GatewayViewModel internal constructor(application: Application, internal v
       var prevActiveRun = false
       mutableState.collect { current ->
         val active = current.activeRunId != null
-        if (prevActiveRun && !active && returnedFromBackground) {
-          RealtimeKeepAliveController.stop(getApplication())
+        if (prevActiveRun && !active) {
+          if (returnedFromBackground) {
+            RealtimeKeepAliveController.stop(getApplication())
+          } else if (pendingP2pRouteMigration && realtimeEnabled) {
+            pendingP2pRouteMigration = false
+            val profileNow = session.currentProfile()
+            val onP2p = profileNow?.routes?.firstOrNull { it.id == profileNow.activeRouteId }?.kind == "p2p"
+            if (onP2p) {
+              realtime.migrateRouteSeamlessly()
+            }
+          }
         }
         prevActiveRun = active
       }
@@ -602,12 +620,20 @@ class GatewayViewModel internal constructor(application: Application, internal v
             }
             val promotedToP2p = updated?.routes?.firstOrNull { it.id == updated.activeRouteId }?.kind == "p2p"
             val idleForMigration = mutableState.value.activeRunId == null
-            if (realtimeEnabled &&
-              (realtime.transportState().phase != TransportPhase.CONNECTED ||
+            if (realtimeEnabled) {
+              if (promotedToP2p && realtime.transportState().phase == TransportPhase.CONNECTED && framesBefore != realtime.inboundFrameCount()) {
+                if (idleForMigration) {
+                  pendingP2pRouteMigration = false
+                  realtime.migrateRouteSeamlessly()
+                } else {
+                  pendingP2pRouteMigration = true
+                }
+              } else if (realtime.transportState().phase != TransportPhase.CONNECTED ||
                 framesBefore == realtime.inboundFrameCount() ||
-                (promotedToP2p && idleForMigration))
-            ) {
-              realtime.retryNow()
+                (promotedToP2p && idleForMigration)
+              ) {
+                realtime.retryNow()
+              }
             }
           }
           schedulePeriodicP2pPromotionIfNeeded()
@@ -618,6 +644,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
   }
 
+  private var pendingP2pRouteMigration: Boolean = false
+
   private fun schedulePeriodicP2pPromotionIfNeeded() {
     p2pPromotionJob?.cancel()
     p2pPromotionJob = null
@@ -625,7 +653,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
     val current = session.currentProfile() ?: return
     if (current.isCloud || current.pinnedRoute || current.p2pLink == null) return
     val activeRoute = current.routes.firstOrNull { it.id == current.activeRouteId }
-    if (activeRoute?.kind == "p2p") {
+    if (activeRoute?.kind == "p2p" && realtime.isLiveSocketOnP2p()) {
       p2pPromotionAttempt = 0
       return
     }
@@ -635,6 +663,19 @@ class GatewayViewModel internal constructor(application: Application, internal v
       if (returnedFromBackground || !realtimeEnabled) return@launch
       val busy = mutableState.value.activeRunId != null
       if (ai.xopc.mobile.gateway.XopcNetBridge.shouldAttemptP2pPromotion(foreground = !returnedFromBackground, busy = busy)) {
+        val currentNow = session.currentProfile()
+        val alreadyRouteP2p = currentNow?.routes?.firstOrNull { it.id == currentNow.activeRouteId }?.kind == "p2p"
+        if (alreadyRouteP2p && !realtime.isLiveSocketOnP2p()) {
+          if (mutableState.value.activeRunId == null) {
+            pendingP2pRouteMigration = false
+            realtime.migrateRouteSeamlessly()
+          } else {
+            pendingP2pRouteMigration = true
+          }
+          p2pPromotionAttempt += 1
+          schedulePeriodicP2pPromotionIfNeeded()
+          return@launch
+        }
         val switched = runCatching {
           session.evaluateBestRoute(session.currentNetworkEnvironment(), forceFailover = false)
         }.getOrDefault(false)
@@ -647,7 +688,10 @@ class GatewayViewModel internal constructor(application: Application, internal v
           if (promotedToP2p) {
             p2pPromotionAttempt = 0
             if (mutableState.value.activeRunId == null) {
-              realtime.retryNow()
+              pendingP2pRouteMigration = false
+              realtime.migrateRouteSeamlessly()
+            } else {
+              pendingP2pRouteMigration = true
             }
             return@launch
           }
@@ -1564,7 +1608,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
       val activated = withContext(Dispatchers.IO) {
         session.activateCloudSession(tokens = tokens, email = tokens.email.orEmpty())
       }
-      adoptGateway(activated, if (hadActive) GatewayChange.Switch else null)
+      adoptGateway(activated, GatewayChange.CloudSignIn)
     }
     return try {
       Result.success(job.await())
@@ -1592,7 +1636,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
       val activated = withContext(Dispatchers.IO) {
         session.activateCloudSession(tokens = tokens, email = email)
       }
-      adoptGateway(activated, if (hadActive) GatewayChange.Switch else null)
+      adoptGateway(activated, GatewayChange.CloudSignIn)
     }
     return try {
       Result.success(job.await())
@@ -1928,11 +1972,18 @@ class GatewayViewModel internal constructor(application: Application, internal v
         val (local, composer, refs, attachments, migrated, replyTo) = restored
         if (migrated != null) outboxWake.trySend(Unit)
         if (revision == historyRevision) mutableState.update {
-          it.copy(draftText = composer, draftRefs = refs, draftAttachments = attachments, draftReplyTo = replyTo,
+          val updated = it.copy(
+            draftText = composer,
+            draftRefs = refs,
+            draftAttachments = attachments,
+            draftReplyTo = replyTo,
             pendingInput = null,
-            taskConversationTaskId = taskId ?: migrated?.taskId, localChatDraft = local != null,
-            taskScopeLoading = local == null && taskId == null && migrated?.taskId == null,
-            selectedAgentId = local?.agentId.orEmpty())
+            taskConversationTaskId = taskId ?: migrated?.taskId,
+            localChatDraft = local != null,
+            taskScopeLoading = !hasCachedContent && local == null && taskId == null && migrated?.taskId == null,
+            selectedAgentId = local?.agentId?.takeIf(String::isNotBlank) ?: it.selectedAgentId,
+          )
+          if (updated == it) it else updated
         }
         if (local != null) {
           knownLocalDraftIds += id
@@ -1972,14 +2023,24 @@ class GatewayViewModel internal constructor(application: Application, internal v
             ?: mutableState.value.selectedAgentId.takeIf(String::isNotBlank)
           if (revision == historyRevision) {
             wakeRealtimeIfAuthBlocked()
-            mutableState.update { it.copy(messages = history.messages,
-              handoffFrom = history.handoffFrom,
-              handoffs = history.handoffs,
-              historyLoading = false, draftModelReady = true,
-              historyTranscriptId = history.transcriptId,
-              historyLastSeq = history.lastSeq,
-              historyBefore = history.nextBeforeCursor?.takeIf { _ -> history.transcriptId != null },
-              selectedAgentId = history.agentId ?: it.conversationSummary(id)?.agentId.orEmpty()) }
+            mutableState.update {
+              val nextMessages = if (it.messages == history.messages) it.messages else history.messages
+              val nextHandoffs = if (it.handoffs == history.handoffs) it.handoffs else history.handoffs
+              val nextBefore = history.nextBeforeCursor?.takeIf { _ -> history.transcriptId != null }
+              val nextAgentId = history.agentId ?: it.conversationSummary(id)?.agentId.orEmpty()
+              val updated = it.copy(
+                messages = nextMessages,
+                handoffFrom = history.handoffFrom,
+                handoffs = nextHandoffs,
+                historyLoading = false,
+                draftModelReady = true,
+                historyTranscriptId = history.transcriptId,
+                historyLastSeq = history.lastSeq,
+                historyBefore = nextBefore,
+                selectedAgentId = nextAgentId,
+              )
+              if (updated == it) it else updated
+            }
             if (remember && taskId == null && !automationConfiguration &&
               id != mutableState.value.me.agent?.conversationId) {
               val latestSummary = mutableState.value.conversationSummary(id)
@@ -2967,7 +3028,9 @@ class GatewayViewModel internal constructor(application: Application, internal v
   }
 
   fun chatNavigationHandled(id: String) {
-    mutableState.update { if (it.chatNavigationId == id) it.copy(chatNavigationId = null) else it }
+    mutableState.update {
+      if (it.chatNavigationId == id) it.copy(chatNavigationId = null, chatNavigationFocusComposer = false) else it
+    }
   }
 
   fun discardLocalDraft(id: String) {

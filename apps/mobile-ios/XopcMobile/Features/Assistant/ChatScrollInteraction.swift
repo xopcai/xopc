@@ -207,6 +207,10 @@ private struct EdgePositionedChatTimeline: ViewModifier {
     }
 
     private func applyBottomScroll() {
+        // Avoid redundant scroll writes when already pinned at the bottom edge.
+        if position.edge == .bottom, metrics.bottomOffsetYIfShort == nil {
+            return
+        }
         // `ScrollPosition.scrollTo(edge: .bottom)` can be ignored as a value-equal no-op when
         // `position.edge` is already `.bottom` after a container shrink; scroll to the concrete Y.
         if position.edge == .bottom, let targetY = metrics.bottomOffsetYIfShort {

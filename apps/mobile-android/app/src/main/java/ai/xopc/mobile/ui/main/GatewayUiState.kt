@@ -212,7 +212,7 @@ data class MeUiState(
   val error: Boolean = false,
 )
 
-enum class GatewayChange { Switch, Pair }
+enum class GatewayChange { Switch, Pair, CloudSignIn }
 
 data class ChatSessionSnapshot(
   val conversationId: String,
@@ -372,6 +372,7 @@ data class ConnectionUiState(
   val attachmentError: Boolean = false,
   val referencePicker: ReferencePickerUiState = ReferencePickerUiState(),
   val chatNavigationId: String? = null,
+  val chatNavigationFocusComposer: Boolean = false,
   val projectChatOriginId: String? = null,
   val restoringHomeChat: Boolean = false,
   val creatingConversation: Boolean = false,
@@ -654,7 +655,8 @@ data class ContextPanelUiState(val gatewayId: String? = null, val conversationId
   val saving: Boolean = false)
 
 data class ShareCenterUiState(val gatewayId: String? = null, val items: List<ShareItem> = emptyList(),
-  val loading: Boolean = false, val busyId: String? = null, val error: Boolean = false)
+  val loading: Boolean = false, val busyId: String? = null, val error: Boolean = false,
+  val hostedConnected: Boolean = true, val isCloud: Boolean = false)
 
 data class GatewayProbeUiState(val phase: String = "checking", val result: GatewayProbe? = null,
   val error: String? = null)

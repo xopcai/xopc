@@ -105,6 +105,8 @@ internal fun ShareCenterScreen(state: ShareCenterUiState, connected: Boolean, in
         }
         return@Column
       }
+      val showHostedNotice = !state.error && !state.hostedConnected
+      val hasBanner = state.error || showHostedNotice
       if (state.error) XopcInlineBanner(
         message = stringResource(R.string.share_load_error),
         tone = XopcBannerTone.Danger,
@@ -112,9 +114,16 @@ internal fun ShareCenterScreen(state: ShareCenterUiState, connected: Boolean, in
         onAction = onRefresh,
         actionEnabled = !state.loading && state.busyId == null,
         modifier = Modifier.padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = headerTopPadding + 4.dp, bottom = 4.dp),
+      ) else if (showHostedNotice) XopcInlineBanner(
+        message = stringResource(if (state.isCloud) R.string.share_hosted_disconnected_cloud else R.string.share_hosted_disconnected),
+        tone = XopcBannerTone.Info,
+        actionLabel = stringResource(R.string.progress_refresh),
+        onAction = onRefresh,
+        actionEnabled = !state.loading && state.busyId == null,
+        modifier = Modifier.padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = headerTopPadding + 4.dp, bottom = 4.dp).testTag("shares-hosted-disconnected"),
       )
       if (state.loading && state.items.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = if (state.error) 0.dp else headerTopPadding).testTag("shares-loading")) {
+        Box(Modifier.fillMaxSize().padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = if (hasBanner) 0.dp else headerTopPadding).testTag("shares-loading")) {
           XopcListSkeleton(rows = 4)
         }
       } else {
@@ -124,7 +133,7 @@ internal fun ShareCenterScreen(state: ShareCenterUiState, connected: Boolean, in
           modifier = Modifier.fillMaxSize().testTag("shares-refresh-gesture"),
         ) {
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("shares-list"),
-          contentPadding = PaddingValues(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = if (state.error) 0.dp else headerTopPadding, bottom = 20.dp),
+          contentPadding = PaddingValues(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = if (hasBanner) 0.dp else headerTopPadding, bottom = 20.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (visible.isEmpty() && !state.loading) item {
           XopcEmptyState(

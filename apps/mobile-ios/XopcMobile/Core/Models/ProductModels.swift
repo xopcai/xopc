@@ -885,6 +885,11 @@ extension WireMessage {
     }
 }
 
+struct ShareListResult: Sendable {
+    let shares: [MobileShare]
+    let hostedConnected: Bool
+}
+
 struct MobileShare: Decodable, Identifiable, Sendable {
     let id: String
     let fileName: String
@@ -894,9 +899,27 @@ struct MobileShare: Decodable, Identifiable, Sendable {
     let expiresAt: String
     let revoked: Bool
     let expired: Bool
+    let isHosted: Bool
 
     var isActive: Bool {
         !revoked && !expired
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, fileName, shareUrl, kind, createdAt, expiresAt, revoked, expired
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        fileName = try container.decode(String.self, forKey: .fileName)
+        shareUrl = try container.decodeIfPresent(String.self, forKey: .shareUrl)
+        kind = try container.decodeIfPresent(String.self, forKey: .kind)
+        createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
+        expiresAt = try container.decode(String.self, forKey: .expiresAt)
+        revoked = try container.decode(Bool.self, forKey: .revoked)
+        expired = try container.decode(Bool.self, forKey: .expired)
+        isHosted = false
     }
 
     init(
@@ -907,7 +930,8 @@ struct MobileShare: Decodable, Identifiable, Sendable {
         createdAt: String?,
         expiresAt: String,
         revoked: Bool,
-        expired: Bool
+        expired: Bool,
+        isHosted: Bool = true
     ) {
         self.id = id
         self.fileName = fileName
@@ -917,6 +941,7 @@ struct MobileShare: Decodable, Identifiable, Sendable {
         self.expiresAt = expiresAt
         self.revoked = revoked
         self.expired = expired
+        self.isHosted = isHosted
     }
 
     init(hosted: HostedPublicationRecord) {
@@ -938,7 +963,8 @@ struct MobileShare: Decodable, Identifiable, Sendable {
             createdAt: hosted.createdAt,
             expiresAt: hosted.expiresAt,
             revoked: hosted.status == "revoked" || hosted.status == "suspended",
-            expired: isExpired
+            expired: isExpired,
+            isHosted: true
         )
     }
 }

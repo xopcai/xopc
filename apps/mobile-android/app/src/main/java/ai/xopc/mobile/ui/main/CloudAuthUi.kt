@@ -376,10 +376,7 @@ internal fun SettingsAccountHeaderCard(
   val runtime by CloudRuntimeStatus.state.collectAsStateWithLifecycle()
   val bootstrap = runtime.bootstrap
   val email = cloudProfile?.cloudEmail ?: bootstrap?.email.orEmpty()
-  val displayName = bootstrap?.displayName?.takeIf(String::isNotBlank)
-    ?: email.substringBefore('@').takeIf(String::isNotBlank)
-    ?: "XOPC Cloud"
-  val creditsSuffix = bootstrap?.creditsBalance?.let { stringResource(R.string.cloud_credits_value, it) }
+  val displayName = cloudAccountName(cloudProfile, bootstrap?.displayName, email)
 
   Row(
     modifier = Modifier
@@ -408,39 +405,22 @@ internal fun SettingsAccountHeaderCard(
         )
       }
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Text(
-            text = displayName,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Text(
-            text = "XOPC Cloud",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier
-              .clip(CircleShape)
-              .background(MaterialTheme.colorScheme.primaryContainer)
-              .padding(horizontal = 7.dp, vertical = 2.dp),
-          )
-        }
-        val subtitle = listOfNotNull(
-          email.takeIf(String::isNotBlank),
-          creditsSuffix,
-        ).joinToString(" · ").ifBlank { stringResource(R.string.cloud_account_section) }
         Text(
-          text = subtitle,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          text = displayName,
+          style = MaterialTheme.typography.bodyLarge,
+          fontWeight = FontWeight.SemiBold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
+        if (email.isNotBlank()) {
+          Text(
+            text = email,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
     } else {
       Box(
@@ -459,7 +439,7 @@ internal fun SettingsAccountHeaderCard(
       }
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-          text = stringResource(R.string.settings_account_signin_title),
+          text = stringResource(R.string.settings_account_signed_out),
           style = MaterialTheme.typography.bodyLarge,
           fontWeight = FontWeight.SemiBold,
           color = MaterialTheme.colorScheme.primary,
@@ -467,7 +447,7 @@ internal fun SettingsAccountHeaderCard(
           overflow = TextOverflow.Ellipsis,
         )
         Text(
-          text = stringResource(R.string.settings_account_signin_subtitle),
+          text = stringResource(R.string.settings_account_signin_title),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
@@ -482,6 +462,13 @@ internal fun SettingsAccountHeaderCard(
     )
   }
 }
+
+@Composable
+private fun cloudAccountName(profile: GatewayProfile?, displayName: String?, email: String): String =
+  displayName?.takeIf(String::isNotBlank)
+    ?: profile?.name?.takeIf { it.isNotBlank() && it != "XOPC Cloud" }
+    ?: email.substringBefore('@').takeIf(String::isNotBlank)
+    ?: stringResource(R.string.cloud_account_section)
 
 @Composable
 internal fun CloudAccountSettingsSection(
@@ -529,7 +516,7 @@ internal fun CloudAccountSettingsSection(
     ) {
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-          text = "XOPC Cloud",
+          text = cloudAccountName(profile, bootstrap?.displayName, email),
           style = MaterialTheme.typography.bodyLarge,
           fontWeight = FontWeight.Medium,
           color = MaterialTheme.colorScheme.onSurface,

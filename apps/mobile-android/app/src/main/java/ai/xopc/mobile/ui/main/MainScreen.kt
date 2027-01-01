@@ -216,7 +216,8 @@ internal class NoteEditorActions(
   val onAttachNoteFile: suspend (Uri) -> Unit = { throw IllegalStateException("MEDIA_UNAVAILABLE") },
   val onAttachNoteVoice: suspend (ByteArray, Int) -> Unit = { _, _ ->
     throw IllegalStateException("MEDIA_UNAVAILABLE")
-  },
+  }
+,
   val onLoadNoteAttachment: suspend (String, String) -> ByteArray = { _, _ -> byteArrayOf() },
   val onToggleNoteTask: (Int, Boolean) -> Unit = { _, _ -> },
   val onNoteInsertBlockChange: (Int) -> Unit = {},
@@ -549,6 +550,7 @@ internal fun MainScreen(
         agentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
         title = connection.conversationSummary(id)?.title,
       )
+      navState.composerFocusConversationId = id.takeIf { connection.chatNavigationFocusComposer }
       onChatNavigationHandled(id)
     }
   }
@@ -2316,6 +2318,19 @@ private class MainContentScope(
   var scheduleSheetRequest by remember(gatewayId, activeTab, topRoute?.routeKey, conversationId) {
     mutableStateOf<ChatScheduleSheetRequest?>(null)
   }
+  var assistantIdeasSheetOpen by remember(activeTab, topRoute?.routeKey, conversationId) {
+    mutableStateOf(false)
+  }
+  var pendingIdeaFocusRevision by remember(conversationId) { mutableIntStateOf(0) }
+  var activeIdeaSlotSession by remember(conversationId) {
+    mutableStateOf<AssistantIdeaSlotSession?>(null)
+  }
+  val ideasPrefs = remember(voiceContext) {
+    voiceContext.getSharedPreferences("xopc_ada_ideas", Context.MODE_PRIVATE)
+  }
+  var compactIdeasCollar by remember(ideasPrefs) {
+    mutableStateOf(ideasPrefs.getBoolean("compact_collar", false))
+  }
   var assistantComposerValue by remember(conversationId) {
     mutableStateOf(TextFieldValue(activeChatConnection.draftText, selection = TextRange(activeChatConnection.draftText.length)))
   }
@@ -2329,6 +2344,13 @@ private class MainContentScope(
     mutableStateOf("")
   }
   val keyboardController = LocalSoftwareKeyboardController.current
+  LaunchedEffect(assistantIdeasSheetOpen, pendingIdeaFocusRevision) {
+    if (!assistantIdeasSheetOpen && pendingIdeaFocusRevision > 0) {
+      androidx.compose.runtime.withFrameNanos { }
+      runCatching { assistantComposerFocus.requestFocus() }
+      keyboardController?.show()
+    }
+  }
   val currentTabState by rememberUpdatedState(activeTab)
   val currentComposerConnection by rememberUpdatedState(activeChatConnection)
   var restoreInputKeyboard by remember(inputVoice) { mutableStateOf(false) }
@@ -2439,6 +2461,7 @@ private class MainContentScope(
   }
   var rootTabDockHeightPx by remember { mutableIntStateOf(0) }
   var inlineComplianceHeightPx by remember { mutableIntStateOf(0) }
+  var stableRootChatBottomInset by remember { mutableStateOf(0.dp) }
   var voiceExpanded by remember(voiceCall) { mutableStateOf(true) }
   val fullScreenOverlayActive = musicPlayerOpen || (voiceCall.phase != "idle" && voiceExpanded)
   val dockSearch = rememberTabDockSearch(gatewayScope, activeTab, topRoute, fullScreenOverlayActive)
@@ -2478,6 +2501,14 @@ private class MainContentScope(
       assistantFocusRevision = 0
       runCatching { assistantComposerFocus.requestFocus() }
       keyboardController?.show()
+    }
+  }
+  val focusConversationId = navState.composerFocusConversationId
+  LaunchedEffect(focusConversationId, conversationId, showBottomChrome, inputVoiceMode) {
+    if (focusConversationId != null && focusConversationId == conversationId && showBottomChrome && !inputVoiceMode) {
+      androidx.compose.runtime.withFrameNanos { }
+      if (assistantComposerFocus.requestFocus()) keyboardController?.show()
+      navState.composerFocusConversationId = null
     }
   }
   LaunchedEffect(assistantReferenceKind, assistantReferenceQuery, gatewayId, conversationId) {
@@ -2849,9 +2880,79 @@ private class MainContentScope(
                 activeChatConnection.messages.isEmpty() &&
                 activeChatConnection.activeRunId == null
             }
-            val hasCollarContent = (!isTaskChatBottom && (bottomContextStrip != null || showsDraftCollar)) || sessionSideChats.isNotEmpty() || bottomDesktopTarget != null || starterContextBinding != null
-            val hasAttentionContext = bottomContextStrip?.needsAttention == true || sideChatAttention || desktopTargetNeedsAttention || starterContextBinding != null
+            val isAssistantColdStart = isAssistantBottom &&
+              activeChatConnection.messages.isEmpty() &&
+              !activeChatConnection.historyLoading
+            val hasActiveIdeaSlots = isAssistantBottom &&
+              activeIdeaSlotSession != null &&
+              AssistantIdeasCatalog.hasSlots(assistantComposerValue.text)
+            val showsAssistantIdeasCollar = isAssistantBottom &&
+              !inputVoiceMode &&
+              !assistantActionsOpen &&
+              activeChatConnection.activeRunId == null &&
+              !activeChatConnection.sending &&
+              (hasActiveIdeaSlots || (!imeVisible && assistantComposerValue.text.isBlank()))
+            val hasCollarContent = showsAssistantIdeasCollar ||
+              (!isTaskChatBottom && (bottomContextStrip != null || showsDraftCollar)) ||
+              sessionSideChats.isNotEmpty() || bottomDesktopTarget != null || starterContextBinding != null
+            val hasAttentionContext = hasActiveIdeaSlots ||
+              bottomContextStrip?.needsAttention == true ||
+              sideChatAttention || desktopTargetNeedsAttention || starterContextBinding != null
             val showCollar = hasCollarContent && (!imeVisible || hasAttentionContext)
+            fun applyAssistantIdea(item: AssistantIdeaItem, sendImmediately: Boolean) {
+              assistantActionsOpen = false
+              inputVoiceMode = false
+              if (sendImmediately) {
+                activeIdeaSlotSession = null
+                closeKeyboard()
+                if (!onSendSuggestion(item.prompt)) {
+                  assistantComposerValue = TextFieldValue(item.prompt, selection = TextRange(item.prompt.length))
+                  onDraftChange(item.prompt)
+                  conversationId?.let { onSendMessage(it) }
+                }
+                return
+              }
+              val initialSlot = AssistantIdeasCatalog.initialSlotIndex(item.prompt)
+              val caret = AssistantIdeasCatalog.caretOffset(item.prompt)
+              assistantComposerValue = TextFieldValue(item.prompt, selection = TextRange(caret))
+              onDraftChange(item.prompt)
+              activeIdeaSlotSession = if (item.slots.isNotEmpty() && AssistantIdeasCatalog.hasSlots(item.prompt)) {
+                AssistantIdeaSlotSession(item = item, slotIndex = initialSlot.coerceIn(0, item.slots.lastIndex))
+              } else {
+                null
+              }
+              assistantFocusRevision++
+              pendingIdeaFocusRevision++
+            }
+            fun applyAssistantIdeaSlotOption(option: String) {
+              val session = activeIdeaSlotSession ?: return
+              val replaced = AssistantIdeasCatalog.replaceSlot(
+                text = assistantComposerValue.text,
+                slotIndex = session.slotIndex,
+                value = option,
+                totalSlots = session.item.slots.size,
+              )
+              assistantComposerValue = TextFieldValue(replaced.text, selection = TextRange(replaced.caretOffset))
+              onDraftChange(replaced.text)
+              activeIdeaSlotSession = replaced.nextSlotIndex?.let { nextIdx ->
+                AssistantIdeaSlotSession(item = session.item, slotIndex = nextIdx)
+              }
+              runCatching { assistantComposerFocus.requestFocus() }
+            }
+            if (assistantIdeasSheetOpen && isAssistantBottom) {
+              AssistantIdeasSheet(
+                isZh = dockLocaleIsZh,
+                isColdStart = isAssistantColdStart,
+                onDismiss = { assistantIdeasSheetOpen = false },
+                onPrefill = { item -> applyAssistantIdea(item, sendImmediately = false) },
+                onDirectSend = { item -> applyAssistantIdea(item, sendImmediately = true) },
+                onNavigate = { href ->
+                  closeKeyboard()
+                  val targetTab = href.substringAfter("/capabilities/", "").ifBlank { "connections" }
+                  navState.push(MobileRoute.Capabilities(targetTab))
+                },
+              )
+            }
             val showTaskTray = isTaskChatBottom && (!imeVisible || taskChatNeedsAttention)
             val canUseChatSchedule = !isTaskChatBottom && !isAutomationBottom &&
               bottomSelectedSummary?.isLocalDraft != true &&
@@ -2882,6 +2983,26 @@ private class MainContentScope(
                 }
               } else null,
               chips = {
+                if (isAssistantBottom && showsAssistantIdeasCollar) {
+                  AssistantIdeasCollarChips(
+                    isZh = dockLocaleIsZh,
+                    isColdStart = isAssistantColdStart,
+                    compactOnly = compactIdeasCollar,
+                    activeSlotSession = if (hasActiveIdeaSlots) activeIdeaSlotSession else null,
+                    onOpenSheet = {
+                      closeKeyboard()
+                      assistantActionsOpen = false
+                      assistantIdeasSheetOpen = true
+                    },
+                    onSelectQuickItem = { item -> applyAssistantIdea(item, sendImmediately = false) },
+                    onSelectSlotOption = { option -> applyAssistantIdeaSlotOption(option) },
+                    onExitSlotSession = { activeIdeaSlotSession = null },
+                    onToggleCompact = {
+                      compactIdeasCollar = !compactIdeasCollar
+                      ideasPrefs.edit().putBoolean("compact_collar", compactIdeasCollar).apply()
+                    },
+                  )
+                }
                 if (!isTaskChatBottom) {
                   if (bottomContextStrip != null) {
                     ChatContextStripBar(model = bottomContextStrip, onClick = {
@@ -2946,9 +3067,13 @@ private class MainContentScope(
                     onDismissComposerErrors(gatewayId, conversationId)
                     assistantComposerValue = value
                     onDraftChange(value.text)
+                    if (activeIdeaSlotSession != null && !AssistantIdeasCatalog.hasSlots(value.text)) {
+                      activeIdeaSlotSession = null
+                    }
                   }, assistantComposerFocus, assistantActionsOpen, { assistantActionsOpen = it },
                     onRemoveDraftRef, onRemoveDraftAttachment, onPreviewDraftImage, onPreviewDraftFile,
                     {
+                      activeIdeaSlotSession = null
                       conversationId?.let { cid ->
                         chatStarters?.onSentFromFocusedCard(gatewayId)
                         onSendMessage(cid)
@@ -3052,9 +3177,24 @@ private class MainContentScope(
         // Keep FloatingTabBar in a single stable composition slot across chat and non-chat
         // tabs so its pill Animatable glides smoothly without unmounting/remounting.
         if (showBottomTabBar) {
+          val tabBarAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
+          val tabBarMotionAllowed = rememberMotionAllowed()
+          LaunchedEffect(Unit) {
+            if (tabBarMotionAllowed) {
+              tabBarAlpha.snapTo(0f)
+              tabBarAlpha.animateTo(
+                1f,
+                androidx.compose.animation.core.tween(
+                  durationMillis = XopcMotionTokens.MicroMs,
+                  easing = XopcMotionTokens.StandardEasing,
+                ),
+              )
+            }
+          }
           Column(
             modifier = Modifier
               .fillMaxWidth()
+              .graphicsLayer { alpha = tabBarAlpha.value }
               .onSizeChanged { size ->
                 if (showBottomChrome && size.height > 0) rootTabDockHeightPx = size.height
               },
@@ -3106,6 +3246,10 @@ private class MainContentScope(
     page = { insets, sidebarGesture ->
     val readingPositionStore = rememberChatReadingPositionStore(connection.profile?.gatewayId,
       connection.profile?.deviceId)
+    val currentBottomInset = insets.calculateBottomPadding()
+    if (showBottomTabBar && showBottomChrome && currentBottomInset > 0.dp) {
+      stableRootChatBottomInset = currentBottomInset
+    }
     val rootInsets = if (showBottomChrome) PaddingValues(
       start = insets.calculateLeftPadding(layoutDirection),
       top = if (isChatRoute) 0.dp else insets.calculateTopPadding(),
@@ -3248,11 +3392,23 @@ private class MainContentScope(
             val surfaceReadingPosition = remember(readingPositionStore, surfaceConversationId) {
               readingPositionStore.positionFor(surfaceConversationId)
             }
+            val surfaceBottomChromeInsets = if ((isAdaRootSurface || isOrdinaryRootSurface) &&
+              !imeVisible && !fullScreenOverlayActive && !showBottomTabBar && stableRootChatBottomInset > 0.dp
+            ) {
+              PaddingValues(
+                start = insets.calculateLeftPadding(layoutDirection),
+                top = insets.calculateTopPadding(),
+                end = insets.calculateRightPadding(layoutDirection),
+                bottom = stableRootChatBottomInset,
+              )
+            } else {
+              insets
+            }
             AssistantScreen(
               connection = chatConn,
                 readingPosition = surfaceReadingPosition,
                 insets = rootInsets,
-                bottomChromeInsets = insets,
+                bottomChromeInsets = surfaceBottomChromeInsets,
                 onRetryConversation = onRetryConversation,
                 onCreateConversation = {
                   openNewOrdinaryDraft(inheritCurrent = !isAdaRootSurface && taskChatRoute == null && automationSetupRoute == null)
@@ -4082,7 +4238,7 @@ private class MainContentScope(
                 val profile = connection.profile
                 ShareCenterScreen(
                   state = connection.shares.takeIf { it.gatewayId == profile?.gatewayId }
-                    ?: ShareCenterUiState(gatewayId = profile?.gatewayId, loading = profile != null),
+                    ?: ShareCenterUiState(gatewayId = profile?.gatewayId, loading = profile != null, isCloud = profile?.isCloud == true),
                   connected = profile != null,
                   insets = insets,
                   onBack = ::popCurrentRoute,
@@ -4134,6 +4290,7 @@ private class MainContentScope(
                     onBack = ::popCurrentRoute,
                     startMode = PairingStartMode.CloudSignIn,
                     hasCloudAccount = cloudProfile != null,
+                    onCloudSignedIn = {}, // MainGatewayChangeEffect returns to the updated settings.
                   )
                   "add" -> PairingScreen(
                     title = stringResource(R.string.gateways_add),
@@ -4163,7 +4320,7 @@ private class MainContentScope(
                   )
                   "sharing" -> ShareCenterScreen(
                     state = connection.shares.takeIf { it.gatewayId == profile?.gatewayId }
-                      ?: ShareCenterUiState(gatewayId = profile?.gatewayId, loading = profile != null),
+                      ?: ShareCenterUiState(gatewayId = profile?.gatewayId, loading = profile != null, isCloud = profile?.isCloud == true),
                     connected = profile != null,
                     insets = insets,
                     onBack = { onCloseShares(); popCurrentRoute() },
@@ -4596,10 +4753,17 @@ private fun MainGatewayChangeEffect(
   onCloseSidebar: () -> Unit,
 ) {
   var previousGatewayId by remember { mutableStateOf(gatewayId) }
+  val context = LocalContext.current
   LaunchedEffect(gatewayId, connection.gatewayChange) {
     val restored = connection.rememberedLastConversation
     val initialTab = if (connection.startupChatTab == LastChatTab.Ada) MobileTab.Ada else MobileTab.Conversations
-    if ((connection.gatewayChange == GatewayChange.Switch || connection.gatewayChange == GatewayChange.Pair) &&
+    val signedInFromSettings = connection.gatewayChange == GatewayChange.CloudSignIn &&
+      topRoute == MobileRoute.Settings("cloud-signin")
+    val switchedFromConnections = connection.gatewayChange == GatewayChange.Switch &&
+      topRoute == MobileRoute.Settings("gateways") && previousGatewayId != gatewayId
+    if (signedInFromSettings || switchedFromConnections ||
+      (connection.gatewayChange == GatewayChange.Switch || connection.gatewayChange == GatewayChange.Pair ||
+        connection.gatewayChange == GatewayChange.CloudSignIn) &&
       previousGatewayId != gatewayId) {
       val cid = connection.selectedConversationId
       if (initialTab == MobileTab.Ada) {
@@ -4621,6 +4785,15 @@ private fun MainGatewayChangeEffect(
         navState.resetForGatewaySwitch()
       }
       onCloseSidebar()
+      // Clear routes from the old gateway, then reopen only these gateway-independent settings.
+      if (signedInFromSettings || switchedFromConnections) {
+        navState.push(MobileRoute.Settings())
+        if (switchedFromConnections) navState.push(MobileRoute.Settings("gateways"))
+      }
+      if (signedInFromSettings) {
+        xopcShowToast(context, if (connection.gatewayProfiles.any { !it.isCloud })
+          R.string.connections_signed_in_with_hosts else R.string.connections_signed_in)
+      }
     } else if (topRoute is MobileRoute.Settings && (topRoute.section == "add" || topRoute.section == "add-link") &&
       connection.gatewayChange == GatewayChange.Pair) {
       navState.resetForGatewaySwitch()

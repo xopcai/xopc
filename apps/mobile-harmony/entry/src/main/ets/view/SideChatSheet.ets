@@ -77,6 +77,7 @@ export struct XopcSideChatSheet {
 
   @Local settingsOpen: boolean = false;
   @Local textSelectionOpen: boolean = false;
+  @Local openMenuRowId: string = '';
   @Local textSelectionSource: string = '';
   @Local selectionExpanded: boolean = false;
   @Local clarifySubmitting: boolean = false;
@@ -384,49 +385,79 @@ export struct XopcSideChatSheet {
   }
 
   @Builder
+  private sidePopoverQuickBtn(label: ResourceStr, symbol: Resource, onSelect: () => void) {
+    Column({ space: 4 }) {
+      SymbolGlyph(symbol).fontSize(17).fontColor([this.colors.foreground])
+      Text(label).fontSize(11).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+      .layoutWeight(1)
+      .padding({ top: 8, bottom: 7, left: 4, right: 4 })
+      .alignItems(HorizontalAlign.Center)
+      .onClick((): void => {
+        this.openMenuRowId = '';
+        onSelect();
+      })
+  }
+
+  @Builder
+  private sidePopoverListItem(label: ResourceStr, symbol: Resource, destructive: boolean, enabled: boolean, onSelect: () => void) {
+    Row({ space: 12 }) {
+      Text(label).fontSize(14).fontColor(destructive ? this.colors.danger : this.colors.foreground)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+      SymbolGlyph(symbol).fontSize(16).fontColor([destructive ? this.colors.danger : this.colors.secondary])
+    }
+      .width('100%').constraintSize({ minHeight: 42 }).padding({ left: 14, right: 14, top: 9, bottom: 9 })
+      .alignItems(VerticalAlign.Center).opacity(enabled ? 1 : 0.4).enabled(enabled)
+      .onClick((): void => {
+        this.openMenuRowId = '';
+        onSelect();
+      })
+  }
+
+  @Builder
   private userRowMenu(row: XopcChatRow) {
-    Menu() {
+    Column() {
       if (row.text) {
-        MenuItem({ content: $r('app.string.chat_copy') }).onClick((): void => {
-          void copyChatMessage(row.text).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
-        })
-        MenuItem({ content: $r('app.string.chat_select_text') }).onClick((): void => {
+        Row({ space: 2 }) {
+          this.sidePopoverQuickBtn($r('app.string.chat_copy'), $r('sys.symbol.doc_plaintext'), (): void => {
+            void copyChatMessage(row.text).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
+          })
+        }.width('100%').padding({ left: 6, right: 6, top: 6, bottom: 6 })
+        Divider().strokeWidth(0.5).color(this.colors.border).margin({ left: 10, right: 10 })
+        this.sidePopoverListItem($r('app.string.chat_select_text'), $r('sys.symbol.doc_text'), false, true, (): void => {
           this.textSelectionSource = row.text;
           this.textSelectionOpen = true;
         })
       }
-    }
+    }.width(236).padding({ bottom: 4 })
   }
 
   @Builder
   private assistantRowMenu(row: XopcChatRow) {
-    Menu() {
-      if (this.isRunning && row.live) {
-        MenuItem({ content: $r('app.string.stop') })
-          .enabled(!this.store.isStopping(this.sideChatId))
-          .onClick((): void => {
-            void this.store.abortRun(this.sideChatId);
-          })
-      }
-      MenuItem({ content: $r('app.string.chat_copy') }).onClick((): void => {
-        const text = chatAnswerText(row);
-        if (text) void copyChatMessage(text).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
-      })
-      MenuItem({ content: $r('app.string.chat_select_text') }).onClick((): void => {
+    Column() {
+      Row({ space: 2 }) {
+        this.sidePopoverQuickBtn($r('app.string.chat_copy'), $r('sys.symbol.doc_plaintext'), (): void => {
+          const text = chatAnswerText(row);
+          if (text) void copyChatMessage(text).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
+        })
+        this.sidePopoverQuickBtn($r('app.string.side_chat_quote_to_main'), $r('sys.symbol.arrowshape_turn_up_left'), (): void => {
+          const text = chatAnswerText(row);
+          if (text) {
+            this.onQuoteToMainChat(text);
+            this.onCollapse();
+          }
+        })
+      }.width('100%').padding({ left: 6, right: 6, top: 6, bottom: 6 })
+      Divider().strokeWidth(0.5).color(this.colors.border).margin({ left: 10, right: 10 })
+      this.sidePopoverListItem($r('app.string.chat_select_text'), $r('sys.symbol.doc_text'), false, true, (): void => {
         const text = chatAnswerText(row);
         if (text) {
           this.textSelectionSource = text;
           this.textSelectionOpen = true;
         }
       })
-      MenuItem({ content: $r('app.string.side_chat_quote_to_main') }).onClick((): void => {
-        const text = chatAnswerText(row);
-        if (text) {
-          this.onQuoteToMainChat(text);
-          this.onCollapse();
-        }
-      })
-      MenuItem({ content: $r('app.string.chat_save_note') }).onClick((): void => {
+      this.sidePopoverListItem($r('app.string.chat_save_note'), $r('sys.symbol.bookmark'), false, true, (): void => {
         const text = chatAnswerText(row);
         if (text) {
           void saveChatMessage(text).then((): void => {
@@ -437,12 +468,18 @@ export struct XopcSideChatSheet {
         }
       })
       if (extractMarkdownCodeBlocks(chatAnswerText(row))) {
-        MenuItem({ content: $r('app.string.chat_copy_code') }).onClick((): void => {
+        this.sidePopoverListItem($r('app.string.chat_copy_code'), $r('sys.symbol.doc_plaintext'), false, true, (): void => {
           const code = extractMarkdownCodeBlocks(chatAnswerText(row));
           if (code) void copyChatMessage(code).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
         })
       }
-    }
+      if (this.isRunning && row.live) {
+        Divider().strokeWidth(0.5).color(this.colors.border).margin({ left: 10, right: 10 })
+        this.sidePopoverListItem($r('app.string.stop'), $r('sys.symbol.xmark_circle'), true, !this.store.isStopping(this.sideChatId), (): void => {
+          void this.store.abortRun(this.sideChatId);
+        })
+      }
+    }.width(248).padding({ bottom: 4 })
   }
 
   @Builder
@@ -635,7 +672,24 @@ export struct XopcSideChatSheet {
                     .alignItems(HorizontalAlign.Start)
                     .backgroundColor(chatUserImageOnly(row) ? Color.Transparent : this.colors.chat.bubble)
                     .borderRadius(this.colors.corner(18))
-                    .bindContextMenu(row.text ? this.userRowMenu(row) : undefined, ResponseType.LongPress, xopcContextMenuOptions())
+                    .onClick((): void => {
+                      if (this.composerFocused) {
+                        this.composerFocused = false;
+                        this.getUIContext().getFocusController().clearFocus();
+                        return;
+                      }
+                      if (row.text) this.openMenuRowId = row.id;
+                    })
+                    .gesture(LongPressGesture({ duration: 350 }).onAction((): void => {
+                      if (this.composerFocused) {
+                        this.composerFocused = false;
+                        this.getUIContext().getFocusController().clearFocus();
+                      }
+                      if (row.text) this.openMenuRowId = row.id;
+                    }))
+                    .bindContextMenu(this.openMenuRowId === row.id && !!row.text, this.userRowMenu(row), xopcContextMenuOptions({
+                      onDisappear: (): void => { if (this.openMenuRowId === row.id) this.openMenuRowId = ''; },
+                    }))
                 }.width('100%').justifyContent(FlexAlign.End)
               } else if (row.role === 'assistant') {
                 Column({ space: 2 }) {
@@ -662,7 +716,24 @@ export struct XopcSideChatSheet {
                         .padding({ left: 14, right: 14, top: 13, bottom: 13 })
                         .backgroundColor(this.colors.assistantBubble)
                         .borderRadius(this.colors.corner(20))
-                        .bindContextMenu(this.assistantRowMenu(row), ResponseType.LongPress, xopcContextMenuOptions())
+                        .onClick((): void => {
+                          if (this.composerFocused) {
+                            this.composerFocused = false;
+                            this.getUIContext().getFocusController().clearFocus();
+                            return;
+                          }
+                          this.openMenuRowId = row.id;
+                        })
+                        .gesture(LongPressGesture({ duration: 350 }).onAction((): void => {
+                          if (this.composerFocused) {
+                            this.composerFocused = false;
+                            this.getUIContext().getFocusController().clearFocus();
+                          }
+                          this.openMenuRowId = row.id;
+                        }))
+                        .bindContextMenu(this.openMenuRowId === row.id, this.assistantRowMenu(row), xopcContextMenuOptions({
+                          onDisappear: (): void => { if (this.openMenuRowId === row.id) this.openMenuRowId = ''; },
+                        }))
                     }.width('92%').constraintSize({ maxWidth: 640 }).alignItems(HorizontalAlign.Start)
                   }
                   if (!this.endedReason && (row.live === true || !!chatStageStatus(row))) {

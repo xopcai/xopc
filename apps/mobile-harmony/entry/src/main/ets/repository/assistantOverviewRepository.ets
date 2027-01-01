@@ -13,6 +13,7 @@ import {
   XopcProactiveFollowingSnapshot,
 } from '../model/assistantOverview';
 import { XopcPayload } from '../model/realtime';
+import { isSystemManagedAutomation } from '../common/workspaceProtocol';
 import { XopcAutomation, XopcAutomationList, XopcAutomationResult, XopcProject, XopcProjectList } from '../model/workspace';
 import { gatewaySession } from '../service/gatewaySession';
 
@@ -22,11 +23,6 @@ interface XopcAssistantClarificationSnapshot { clarification?: XopcClarification
 interface XopcAttentionPatchBody { revision: number; status: string; }
 interface XopcScheduleRevisionBody { expectedRevision: number; }
 interface XopcFocusRuleEnabledPatchBody { enabled: boolean; expectedRevision: number; }
-
-function isSystemManagedAutomation(item: XopcAutomation): boolean {
-  return item.action?.kind === 'system'
-    || (item.management !== undefined && item.management.owner !== 'observation');
-}
 
 export interface XopcAssistantPendingItem {
   id: string;

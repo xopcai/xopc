@@ -905,6 +905,9 @@
 "没有有效的分享链接" = "No active links";
 "暂无分享记录" = "No shared links yet";
 "暂时无法读取分享记录。" = "Could not load share history.";
+"未连接公网托管分享，请在电脑端「设置 → 分享」中连接 XOPC Hosted Share 以查看托管链接。" = "Hosted sharing is not connected. Connect XOPC Hosted Share in desktop Settings → Shares to view hosted links.";
+"云端托管分享暂不可用，请刷新重试。" = "Hosted sharing is temporarily unavailable. Pull to refresh and try again.";
+"未连接公网托管分享" = "Hosted sharing is not connected";
 "正在读取分享记录" = "Loading share history";
 "分享于 %@" = "Shared %@";
 "有效期至 %@" = "Expires %@";
@@ -1455,7 +1458,10 @@
 "rich_ui_status_submitted" = "Submitted";
 "rich_ui_status_superseded" = "Superseded";
 "rich_ui_status_closed" = "Closed";
-"rich_ui_expand" = "Expand";
+"rich_ui_expand" = "Fullscreen";
+"rich_ui_reload" = "Reload";
+"rich_ui_complete" = "Complete";
+"rich_ui_completed" = "Completed";
 "rich_ui_open_card_cta" = "Open card";
 "rich_ui_action_submit_failed" = "Could not submit this action. Please try again.";
 "rich_ui_preview_default_title" = "Interactive preview";

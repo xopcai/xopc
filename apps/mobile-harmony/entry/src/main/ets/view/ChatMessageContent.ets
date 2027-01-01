@@ -44,6 +44,7 @@ export struct XopcChatMessageContent {
     (_segmentId: string, _selectedText: string): void => {};
   @Event onInlineReply: () => void = (): void => {};
   @Event onInlineMoreActions: () => void = (): void => {};
+  @Event onInlineTapBubble: () => void = (): void => {};
   @Event onEndSelection: () => void = (): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
   @Event onFillDraft: (text: string) => void = (_text: string): void => {};
@@ -333,6 +334,7 @@ export struct XopcChatMessageContent {
                 onInlineAskInSideChat: this.onAskInSideChat,
                 onInlineReply: this.onInlineReply,
                 onInlineMoreActions: this.onInlineMoreActions,
+                onInlineTapBubble: this.onInlineTapBubble,
               })
             } else if (item.item.review) {
               Column({ space: 10 }) {
@@ -431,6 +433,7 @@ struct XopcChatAnswerView {
   @Event onInlineAskInSideChat: (snippet: string) => void = (_snippet: string): void => {};
   @Event onInlineReply: () => void = (): void => {};
   @Event onInlineMoreActions: () => void = (): void => {};
+  @Event onInlineTapBubble: () => void = (): void => {};
   @Local displayedText: string = '';
   private pacer: XopcAdaptiveStreamPacer = new XopcAdaptiveStreamPacer(0);
   private revealTimer: number = -1;
@@ -513,6 +516,7 @@ struct XopcChatAnswerView {
       onInlineAskInSideChat: this.onInlineAskInSideChat,
       onInlineReply: this.onInlineReply,
       onInlineMoreActions: this.onInlineMoreActions,
+      onInlineTapBubble: this.onInlineTapBubble,
     })
   }
 }

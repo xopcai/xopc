@@ -10,11 +10,13 @@ import {
   automationCronLabel,
   automationFrequencyCategory,
   automationIsRunning,
+  automationNeedsAttention,
   buildAutomationTimeline,
   formatAutomationTimestamp,
   isAutomationConfigForbiddenError,
   isAutomationRunActive,
   isAutomationRunProblem,
+  isCompletedOneTimeAutomation,
   isValidAutomationCron,
   sanitizeAutomationPreview,
   XopcAutomationTimelineEntry,
@@ -680,11 +682,19 @@ export struct XopcAutomationThreadView {
     return this.resolveString($r('app.string.automation_duration_minutes')).replace('%d', mins.toString()).replace('%d', secs.toString());
   }
 
+  private statusResource(item?: XopcWorkspaceItem): Resource {
+    if (automationIsRunning(item?.automation)) return $r('app.string.automation_status_running');
+    if (automationNeedsAttention(item?.automation)) return $r('app.string.automation_status_attention');
+    if (item?.enabled) return $r('app.string.automation_status_active');
+    if (isCompletedOneTimeAutomation(item?.automation)) return $r('app.string.automation_status_completed');
+    return $r('app.string.automation_status_paused');
+  }
+
   private sheetSubtitle(item?: XopcWorkspaceItem): string {
     const parts: string[] = [
       this.frequencyCategoryText(item),
       this.scheduleText(item),
-      this.resolveString(item?.enabled ? $r('app.string.automation_status_active') : $r('app.string.automation_status_paused')),
+      this.resolveString(this.statusResource(item)),
     ];
     return parts.filter((part: string): boolean => part.length > 0).join(' · ');
   }
@@ -1191,7 +1201,11 @@ export struct XopcAutomationThreadView {
               $r('app.string.workspace_next_run'),
               this.item?.enabled && this.item.automation?.state?.nextRunAtMs
                 ? formatAutomationTimestamp(this.item.automation.state.nextRunAtMs)
-                : (this.item?.enabled ? $r('app.string.automation_no_schedule') : $r('app.string.paused')),
+                : (this.item?.enabled
+                  ? $r('app.string.automation_no_schedule')
+                  : (isCompletedOneTimeAutomation(this.item?.automation)
+                    ? $r('app.string.automation_status_completed')
+                    : $r('app.string.paused'))),
             )
             this.settingRow(
               $r('app.string.automation_last_run'),

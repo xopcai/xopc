@@ -49,6 +49,9 @@ extension GatewayClient {
             if let mapped = mapHTTPError?(httpResponse.statusCode, body) {
                 throw mapped
             }
+            if httpResponse.statusCode == 401, let code = body?.code, Self.hostedShareAuthErrorCodes.contains(code) {
+                throw GatewayClientError.hostedShareAuthRequired(message: body?.message)
+            }
             if httpResponse.statusCode == 402 {
                 throw GatewayClientError.insufficientCredits(message: body?.message)
             }
@@ -102,6 +105,9 @@ extension GatewayClient {
         let (data, httpResponse) = try await performRequest(request)
         guard (200 ..< 300).contains(httpResponse.statusCode) else {
             let body = try? decoder.decode(GatewayErrorPayload.self, from: data)
+            if httpResponse.statusCode == 401, let code = body?.code, Self.hostedShareAuthErrorCodes.contains(code) {
+                throw GatewayClientError.hostedShareAuthRequired(message: body?.message)
+            }
             if httpResponse.statusCode == 402 {
                 throw GatewayClientError.insufficientCredits(message: body?.message)
             }
@@ -208,7 +214,11 @@ extension GatewayClient {
             }
             return .returnResponse
         }
-        if response.statusCode == 401, !state.refreshedOnce, let profileID = configuration.localIdentity {
+        if response.statusCode == 401,
+           !isNonGatewayAuth401(data: data),
+           !state.refreshedOnce,
+           let profileID = configuration.localIdentity
+        {
             state.refreshedOnce = true
             if let nextToken = await CloudRuntimeStatus.shared.refreshAccessToken(forProfileID: profileID), !nextToken.isEmpty {
                 state.token = nextToken
@@ -245,7 +255,23 @@ extension GatewayClient {
         return .returnResponse
     }
 
-    private func decodeGatewayError(from data: Data) -> GatewayErrorPayload? {
+    static let nonGatewayAuth401Codes: Set<String> = [
+        "hosted_share_auth_required",
+        "SHARE_AUTH_REQUIRED",
+        "INVALID_ENDPOINT"
+    ]
+
+    static let hostedShareAuthErrorCodes: Set<String> = [
+        "hosted_share_auth_required",
+        "SHARE_AUTH_REQUIRED"
+    ]
+
+    func isNonGatewayAuth401(data: Data) -> Bool {
+        guard let code = decodeGatewayError(from: data)?.code else { return false }
+        return Self.nonGatewayAuth401Codes.contains(code)
+    }
+
+    func decodeGatewayError(from data: Data) -> GatewayErrorPayload? {
         (try? decoder.decode(GatewayEnvelope<IgnoredResponse>.self, from: data))?.error
             ?? (try? decoder.decode(GatewayErrorPayload.self, from: data))
     }

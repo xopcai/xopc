@@ -338,6 +338,7 @@ struct ShareCenterView: View {
     @State private var pagerProgress = PageScrollProgress()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var loaded = false
+    @State private var hostedConnected = true
     @State private var busy = false
     @State private var failed = false
     @State private var revokeTarget: MobileShare?
@@ -349,25 +350,31 @@ struct ShareCenterView: View {
     ]
 
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack(alignment: .top) {
+            MobilePagePager(pages: filters.map(\.id), selection: $activeOnly, progress: pagerProgress) { page in
+                shareList(activeOnly: page)
+            }
             SegmentedTabs(options: filters, selected: activeOnly, label: "筛选", pagerProgress: pagerProgress) { next in
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.23)) { activeOnly = next }
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
-            MobilePagePager(pages: filters.map(\.id), selection: $activeOnly, progress: pagerProgress) { page in
-                shareList(activeOnly: page)
-            }
         }
         .mobilePageTitle(Text("分享记录"))
-        .task(id: configuration) { await load() }
+        .task(id: configuration) {
+            shares = []
+            loaded = false
+            failed = false
+            hostedConnected = true
+            await load()
+        }
         .confirmationDialog("撤销链接", isPresented: Binding(get: { revokeTarget != nil }, set: {
             if !$0 {
                 revokeTarget = nil
             }
         }), titleVisibility: .visible, presenting: revokeTarget) { share in
             Button("撤销", role: .destructive) {
-                Task { await update(share) { client in try await client.revokeShare(id: share.id) } }
+                Task { await update(share) { client in try await client.revokeShare(share) } }
             }
         } message: { _ in
             Text("该链接将立即停止访问。")
@@ -387,9 +394,26 @@ struct ShareCenterView: View {
                 }
             } else if !loaded {
                 Text("正在读取分享记录").redacted(reason: .placeholder)
-            } else if visibleShares.isEmpty {
-                Section {
-                    Text(activeOnly ? "没有有效的分享链接" : "暂无分享记录").font(.headline)
+            } else {
+                if !hostedConnected {
+                    Section {
+                        if configuration.isCloud {
+                            Text("云端托管分享暂不可用，请刷新重试。")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("未连接公网托管分享，请在电脑端「设置 → 分享」中连接 XOPC Hosted Share 以查看托管链接。")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        Button("刷新") { Task { await load() } }
+                            .disabled(busy)
+                    }
+                }
+                if visibleShares.isEmpty {
+                    Section {
+                        Text(activeOnly ? "没有有效的分享链接" : "暂无分享记录").font(.headline)
+                    }
                 }
             }
             Section {
@@ -400,6 +424,7 @@ struct ShareCenterView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(12)
+        .contentMargins(.top, 52, for: .scrollContent)
         .refreshable { await load() }
     }
 
@@ -433,7 +458,7 @@ struct ShareCenterView: View {
                     Menu("延长有效期") {
                         ForEach([1, 3, 7], id: \.self) { days in
                             Button("\(days) 天") {
-                                Task { await update(share) { client in try await client.extendShare(id: share.id, days: days) } }
+                                Task { await update(share) { client in try await client.extendShare(share, days: days) } }
                             }
                         }
                     }
@@ -475,9 +500,10 @@ struct ShareCenterView: View {
 
     @MainActor private func fetch() async {
         do {
-            let rows = try await GatewayClient(configuration: configuration).fetchShares()
+            let result = try await GatewayClient(configuration: configuration).fetchShareList()
             try Task.checkCancellation()
-            shares = rows
+            shares = result.shares
+            hostedConnected = result.hostedConnected
             loaded = true
             failed = false
         } catch {

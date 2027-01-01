@@ -126,4 +126,17 @@ class ChatSidebarModelsTest {
     assertEquals(listOf("ordinary", "scheduled"), items.filter { it.matchesSidebarFilter(SidebarSessionFilter.Chat) }.map { it.id })
     assertEquals(listOf("run", "setup", "scheduled"), items.filter { it.matchesSidebarFilter(SidebarSessionFilter.Automation) }.map { it.id })
   }
+
+  @Test
+  fun sidebarConversationIndicatorDistinguishesRunningAndCompleted() {
+    assertEquals(SidebarConversationIndicator.None, SidebarConversationIndicator.resolve(isRunning = false, unreadCount = 0))
+    assertEquals(SidebarConversationIndicator.Completed, SidebarConversationIndicator.resolve(isRunning = false, unreadCount = 2))
+    assertEquals(SidebarConversationIndicator.Running, SidebarConversationIndicator.resolve(isRunning = true, unreadCount = 0))
+    assertEquals(SidebarConversationIndicator.Running, SidebarConversationIndicator.resolve(isRunning = true, unreadCount = 3))
+
+    assertEquals(SidebarConversationIndicator.None, SidebarConversationIndicator.resolveGroup(hasRunning = false, hasUnread = false))
+    assertEquals(SidebarConversationIndicator.Completed, SidebarConversationIndicator.resolveGroup(hasRunning = false, hasUnread = true))
+    assertEquals(SidebarConversationIndicator.Running, SidebarConversationIndicator.resolveGroup(hasRunning = true, hasUnread = false))
+    assertEquals(SidebarConversationIndicator.Running, SidebarConversationIndicator.resolveGroup(hasRunning = true, hasUnread = true))
+  }
 }

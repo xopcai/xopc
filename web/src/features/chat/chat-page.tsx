@@ -1001,6 +1001,7 @@ export function ChatPage({
       language,
       m,
       onSeedDraft: (text) => pushWelcomeDraftSeed(text),
+      onSendStarter: canSendWelcomeIdeaNow ? (text) => { void projectComposer.send(text, []); } : undefined,
     });
   }, [
     hasMessages,
@@ -1021,6 +1022,8 @@ export function ChatPage({
     language,
     m,
     pushWelcomeDraftSeed,
+    canSendWelcomeIdeaNow,
+    projectComposer.send,
   ]);
   const messageListTrailingContent = useMemo(() => (
     showPersonalCalibration ? (
@@ -1413,6 +1416,8 @@ export function ChatPage({
                 nextTurnSuggestionsEnabled: !stream.streaming && (hasFinePointer || touchSuggestionSlotAvailable),
                 onTouchNextTurnSuggestionChange: setTouchNextTurnSuggestion,
                 onPersonalSendDispatched: personal ? onPersonalSendDispatched : undefined,
+                personalColdStart: personal ? !hasMessages : undefined,
+                onNavigateToPath: personal ? navigate : undefined,
                 placeholder: composerPlaceholder ?? (personal
                   ? running
                     ? m.chat.inputPlaceholderSteering

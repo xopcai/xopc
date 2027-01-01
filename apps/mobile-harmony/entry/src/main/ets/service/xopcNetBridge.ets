@@ -18,6 +18,13 @@ export interface RouteTelemetrySnapshot {
   publicRelayRequestRatio: number;
 }
 
+export interface P2pUpgradeDecision {
+  allowed: boolean;
+  reason: string;
+  steadyP2pRttMs?: number;
+  cooldownRemainingMs: number;
+}
+
 export function classifyRouteTrafficBucket(routeKind: string, p2pPath?: XopcLinkPathKind): RouteTrafficBucket {
   const normalized = routeKind.toLowerCase();
   if (normalized === 'p2p' || normalized === 'xopc-link') {
@@ -132,6 +139,16 @@ const ROUTE_CIRCUIT_FAILURE_THRESHOLD: number = 2;
 const ROUTE_CIRCUIT_OPEN_MS: number = 15000;
 const P2P_CELLULAR_OBSERVATION_WINDOW_MS: number = 2000;
 const P2P_PROMOTION_BACKOFF_MS: number[] = [30000, 60000, 180000, 300000];
+export const P2P_STABILITY_REQUIRED_PROBES: number = 2;
+export const P2P_STABILITY_PROBE_INTERVAL_MS: number = 1200;
+const P2P_MAX_REGRESSION_JITTER_MS: number = 180;
+const P2P_MAX_STEADY_RTT_MS: number = 1200;
+const P2P_QUALITY_RATIO_MAX: number = 1.25;
+const P2P_QUALITY_SLACK_MS: number = 40;
+const P2P_HTTPS_DEGRADED_RTT_MS: number = 400;
+const P2P_PREMATURE_FALLBACK_WINDOW_MS: number = 60000;
+const P2P_STABLE_TENURE_RESET_MS: number = 300000;
+const P2P_ANTI_FLAP_BACKOFF_MS: number[] = [120000, 300000, 600000];
 
 function qualityRank(q: NetworkQuality): number {
   if (q === 'good') return 3;
@@ -166,7 +183,15 @@ interface NativeRecordTrafficCommand {
   bytes: number;
 }
 
-type NativeNetCommand = NativeUpdateOsStateCommand | NativeRecordSampleCommand | NativeRecordTrafficCommand;
+interface NativeP2pLifecycleCommand {
+  cmd: 'record_p2p_promoted' | 'record_p2p_fallback';
+}
+
+type NativeNetCommand =
+  | NativeUpdateOsStateCommand
+  | NativeRecordSampleCommand
+  | NativeRecordTrafficCommand
+  | NativeP2pLifecycleCommand;
 
 function parseWireQuality(value?: string): NetworkQuality {
   if (value === 'good' || value === 'degraded' || value === 'poor' || value === 'offline') {
@@ -187,6 +212,9 @@ export class XopcNetBridge {
   private traffic: Map<RouteTrafficBucket, RouteTrafficCounter> = new Map<RouteTrafficBucket, RouteTrafficCounter>();
   private current: NetworkQuality = 'good';
   private lastDowngradeAtMs: number = 0;
+  private lastP2pPromotedAtMs?: number;
+  private p2pFlapCount: number = 0;
+  private p2pFlapCooldownUntilMs: number = 0;
 
   constructor(nativeModule: XopcLinkNativeModule | null = null) {
     this.nativeModule = nativeModule;
@@ -249,6 +277,9 @@ export class XopcNetBridge {
       this.lastDowngradeAtMs = 0;
       if (environment !== 'offline') {
         this.routeCircuits.clear();
+        this.lastP2pPromotedAtMs = undefined;
+        this.p2pFlapCount = 0;
+        this.p2pFlapCooldownUntilMs = 0;
       }
     }
     const nativeRes = this.tryNativeCommand(command);
@@ -319,13 +350,100 @@ export class XopcNetBridge {
     return effective === 'wifi' ? 0 : P2P_CELLULAR_OBSERVATION_WINDOW_MS;
   }
 
-  nextP2pPromotionDelayMs(attempt: number): number {
+  nextP2pPromotionDelayMs(attempt: number, nowMs: number = Date.now()): number {
     const clamped = Math.max(0, Math.min(attempt, P2P_PROMOTION_BACKOFF_MS.length - 1));
-    return P2P_PROMOTION_BACKOFF_MS[clamped];
+    return Math.max(P2P_PROMOTION_BACKOFF_MS[clamped], this.p2pFlapCooldownRemainingMs(nowMs));
   }
 
-  shouldAttemptP2pPromotion(foreground: boolean, busy: boolean): boolean {
-    return foreground && this.environment !== 'offline' && !this.constrained && !busy;
+  shouldAttemptP2pPromotion(foreground: boolean, busy: boolean, nowMs: number = Date.now()): boolean {
+    return foreground
+      && this.environment !== 'offline'
+      && !this.constrained
+      && !busy
+      && this.p2pFlapCooldownRemainingMs(nowMs) === 0;
+  }
+
+  routeEwmaRttMs(routeId: string): number | undefined {
+    const value = this.routeCircuits.get(routeId)?.ewmaRttMs;
+    return value !== undefined ? Math.round(value) : undefined;
+  }
+
+  recordP2pPromoted(nowMs: number = Date.now()): void {
+    this.lastP2pPromotedAtMs = nowMs;
+    this.tryNativeCommand({ cmd: 'record_p2p_promoted' });
+  }
+
+  recordP2pFallback(nowMs: number = Date.now()): number {
+    const promotedAt = this.lastP2pPromotedAtMs;
+    this.lastP2pPromotedAtMs = undefined;
+    if (promotedAt !== undefined) {
+      const tenure = Math.max(0, nowMs - promotedAt);
+      if (tenure < P2P_PREMATURE_FALLBACK_WINDOW_MS) {
+        this.p2pFlapCount += 1;
+        const idx = Math.max(0, Math.min(this.p2pFlapCount - 1, P2P_ANTI_FLAP_BACKOFF_MS.length - 1));
+        this.p2pFlapCooldownUntilMs = nowMs + P2P_ANTI_FLAP_BACKOFF_MS[idx];
+      } else if (tenure >= P2P_STABLE_TENURE_RESET_MS) {
+        this.p2pFlapCount = 0;
+        this.p2pFlapCooldownUntilMs = 0;
+      }
+    }
+    this.tryNativeCommand({ cmd: 'record_p2p_fallback' });
+    return this.p2pFlapCooldownRemainingMs(nowMs);
+  }
+
+  p2pFlapCooldownRemainingMs(nowMs: number = Date.now()): number {
+    return Math.max(0, this.p2pFlapCooldownUntilMs - nowMs);
+  }
+
+  evaluateP2pUpgradeGate(
+    p2pRouteId: string,
+    p2pPath: XopcLinkPathKind | undefined,
+    probeRttsMs: number[],
+    env?: XopcNetworkEnvironment,
+    activeHttpsRouteId?: string,
+    activeHttpsRttMs?: number,
+    nowMs: number = Date.now()
+  ): P2pUpgradeDecision {
+    const effectiveEnv = env ?? this.environment;
+    const cooldown = this.p2pFlapCooldownRemainingMs(nowMs);
+    if (cooldown > 0) {
+      return { allowed: false, reason: 'anti_flap_cooldown', cooldownRemainingMs: cooldown };
+    }
+    if (this.isRouteCircuitOpen(p2pRouteId, nowMs)) {
+      return { allowed: false, reason: 'p2p_circuit_open', cooldownRemainingMs: 0 };
+    }
+    const isDirect = p2pPath === 'direct_lan' || p2pPath === 'direct_ipv6' || p2pPath === 'direct_ipv4';
+    if (effectiveEnv !== 'wifi' && !isDirect) {
+      return { allowed: false, reason: 'cellular_non_direct', cooldownRemainingMs: 0 };
+    }
+    if (probeRttsMs.length < P2P_STABILITY_REQUIRED_PROBES) {
+      return {
+        allowed: false,
+        reason: 'insufficient_probes',
+        steadyP2pRttMs: probeRttsMs.length > 0 ? probeRttsMs[probeRttsMs.length - 1] : undefined,
+        cooldownRemainingMs: 0,
+      };
+    }
+    const first = probeRttsMs[probeRttsMs.length - 2];
+    const steady = probeRttsMs[probeRttsMs.length - 1];
+    const allowedRegression = Math.max(P2P_MAX_REGRESSION_JITTER_MS, first);
+    if (steady > first + allowedRegression) {
+      return { allowed: false, reason: 'unstable_jitter', steadyP2pRttMs: steady, cooldownRemainingMs: 0 };
+    }
+    const baselineHttps = activeHttpsRttMs ?? (activeHttpsRouteId ? this.routeEwmaRttMs(activeHttpsRouteId) : undefined);
+    const httpsDegraded = this.current === 'poor' || (baselineHttps !== undefined && baselineHttps >= P2P_HTTPS_DEGRADED_RTT_MS);
+    if (baselineHttps !== undefined && baselineHttps > 0) {
+      const maxAllowed = httpsDegraded
+        ? baselineHttps + P2P_QUALITY_SLACK_MS
+        : Math.max(Math.round(baselineHttps * P2P_QUALITY_RATIO_MAX), baselineHttps + P2P_QUALITY_SLACK_MS);
+      if (steady > maxAllowed) {
+        return { allowed: false, reason: 'slower_than_https', steadyP2pRttMs: steady, cooldownRemainingMs: 0 };
+      }
+    } else if (steady > P2P_MAX_STEADY_RTT_MS && this.current !== 'poor') {
+      return { allowed: false, reason: 'p2p_rtt_too_high', steadyP2pRttMs: steady, cooldownRemainingMs: 0 };
+    }
+    const reason = httpsDegraded ? 'rescue_degraded_https' : (isDirect ? 'stable_direct_p2p' : 'stable_wifi_p2p');
+    return { allowed: true, reason, steadyP2pRttMs: steady, cooldownRemainingMs: 0 };
   }
 
   recordTraffic(routeKind: string, p2pPath?: XopcLinkPathKind, bytes: number = 0): void {
@@ -410,6 +528,9 @@ export class XopcNetBridge {
     this.traffic.clear();
     this.current = 'good';
     this.lastDowngradeAtMs = 0;
+    this.lastP2pPromotedAtMs = undefined;
+    this.p2pFlapCount = 0;
+    this.p2pFlapCooldownUntilMs = 0;
   }
 
   private prune(nowMs: number): void {

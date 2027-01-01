@@ -234,6 +234,7 @@ internal interface RealtimeGatewayAdapter {
   fun webSocketHeaders(origin: String, path: String, ticket: String): Map<String, String> =
     mapOf("X-Xopc-Proof" to connectionProof(origin, path, ticket))
   fun selectBestRoute(forceFailover: Boolean = false): Boolean = false
+  fun resolvePreferredP2pOrigin(expectedGatewayId: String): String? = null
   suspend fun probeRouteHealth(origin: String, expectedGatewayId: String): Boolean {
     request("/api/health", expectedGatewayId = expectedGatewayId)
     return true
@@ -266,6 +267,9 @@ private class SessionGatewayAdapter(private val gateway: GatewaySession, http: O
 
   override fun selectBestRoute(forceFailover: Boolean): Boolean =
     gateway.evaluateBestRoute(gateway.currentNetworkEnvironment(), forceFailover)
+
+  override fun resolvePreferredP2pOrigin(expectedGatewayId: String): String? =
+    gateway.resolvePreferredP2pOrigin(expectedGatewayId)
 
   override suspend fun probeRouteHealth(origin: String, expectedGatewayId: String): Boolean {
     val profile = gateway.currentProfile() ?: return false
@@ -303,6 +307,7 @@ internal sealed interface RealtimeSignal {
   data class Connect(val recovering: Boolean = false) : RealtimeSignal
   data object Disconnect : RealtimeSignal
   data object RetryNow : RealtimeSignal
+  data object MigrateRoute : RealtimeSignal
   data class NetworkChanged(val status: NetworkStatus) : RealtimeSignal
   data class Wakeup(val reason: WakeupReason) : RealtimeSignal
 }
@@ -351,9 +356,24 @@ internal class RealtimeClient internal constructor(
     val supportsClarificationV2: Boolean,
   )
 
+  private data class StandbySessionHandoff(
+    val generation: Long,
+    val profile: GatewayProfile,
+    val clientId: String,
+    val origin: String,
+    val bootstrap: BootstrapCache,
+    val socket: WebSocket,
+    val events: Channel<String>,
+    val wsCloseCode: AtomicReference<Int?>,
+    val wsFailureError: AtomicReference<Throwable?>,
+    val readyPayload: JSONObject,
+    val subscribedInHello: Set<String>,
+  )
+
   private sealed interface AttemptResult {
     data object Disconnected : AttemptResult
     data class ReplaceNow(val resetRetry: Boolean, val ignoreOffline: Boolean, val reason: String = "REPLACE") : AttemptResult
+    data class HandedOff(val handoff: StandbySessionHandoff) : AttemptResult
     data object NetworkOffline : AttemptResult
     data class Blocked(val reason: BlockedReason, val error: String) : AttemptResult
     data class Failed(val established: Boolean, val connectedForMs: Long, val error: String) : AttemptResult
@@ -456,6 +476,9 @@ internal class RealtimeClient internal constructor(
   fun watchedRunSequence(): Long = synchronized(this) { watchedRunSeq }
   fun inboundFrameCount(): Long = inboundFrames.get()
   fun isSocketOpen(): Boolean = synchronized(this) { readySocket != null }
+  fun isLiveSocketOnP2p(): Boolean = synchronized(this) {
+    readySocket == null || activeOrigin?.let(ConnectionStateMachine::isP2pLinkOrigin) == true
+  }
 
   fun clearBootstrapCache() {
     bootstrapCache = null
@@ -471,6 +494,11 @@ internal class RealtimeClient internal constructor(
 
   fun retryNow() {
     signals.trySend(RealtimeSignal.RetryNow)
+  }
+
+  /** Requests a true Make-Before-Break handoff to the newly promoted P2P route without UI flicker. */
+  fun migrateRouteSeamlessly() {
+    signals.trySend(RealtimeSignal.MigrateRoute)
   }
 
   fun onNetworkChanged(status: NetworkStatus) {
@@ -585,6 +613,7 @@ internal class RealtimeClient internal constructor(
     var recoveringNow = recovering
     var blockedReason: BlockedReason? = null
     var lastError: String? = null
+    var pendingHandoff: StandbySessionHandoff? = null
 
     fun currentSnapshot(
       phase: TransportPhase,
@@ -633,6 +662,7 @@ internal class RealtimeClient internal constructor(
                 }
               }
               is RealtimeSignal.Disconnect -> desired = false
+              is RealtimeSignal.MigrateRoute -> Unit
             }
           }
           continue
@@ -671,7 +701,7 @@ internal class RealtimeClient internal constructor(
                 reportedNetwork = signal.status
                 emitTransport(currentSnapshot(TransportPhase.BLOCKED, attempt = failureCount, isRecovering = false), onTransportState)
               }
-              is RealtimeSignal.Connect -> Unit
+              is RealtimeSignal.Connect, is RealtimeSignal.MigrateRoute -> Unit
             }
           }
           continue
@@ -722,13 +752,16 @@ internal class RealtimeClient internal constructor(
                   wake = true
                 }
               }
+              is RealtimeSignal.MigrateRoute -> Unit
             }
             if (wake) break
           }
           continue
         }
 
-        val attemptGen = nextGeneration()
+        val handoff = pendingHandoff
+        pendingHandoff = null
+        val attemptGen = handoff?.generation ?: nextGeneration()
         val attemptNum = failureCount + 1
         val attemptIgnoreOffline = ignoreOffline
         ignoreOffline = false
@@ -740,6 +773,7 @@ internal class RealtimeClient internal constructor(
             failureCount = failureCount,
             recovering = recoveringNow,
             ignoreOffline = attemptIgnoreOffline,
+            initialHandoff = handoff,
             emitPhase = { phase, stage ->
               if (phase == TransportPhase.CONNECTED) lastError = null
               emitTransport(currentSnapshot(phase, stage, attempt = attemptNum, isRecovering = recoveringNow), onTransportState)
@@ -772,6 +806,11 @@ internal class RealtimeClient internal constructor(
           is AttemptResult.Disconnected -> {
             nextGeneration()
             desired = false
+            failureCount = 0
+            recoveringNow = false
+          }
+          is AttemptResult.HandedOff -> {
+            pendingHandoff = result.handoff
             failureCount = 0
             recoveringNow = false
           }
@@ -864,7 +903,7 @@ internal class RealtimeClient internal constructor(
                     breakBackoff = true
                   }
                 }
-                is RealtimeSignal.Connect -> Unit
+                is RealtimeSignal.Connect, is RealtimeSignal.MigrateRoute -> Unit
               }
               if (breakBackoff) break
             }
@@ -880,35 +919,18 @@ internal class RealtimeClient internal constructor(
     }
   }
 
-  private suspend fun attemptSession(
-    attemptGen: Long,
-    attemptNum: Int,
-    failureCount: Int,
-    recovering: Boolean,
-    ignoreOffline: Boolean,
-    emitPhase: (TransportPhase, ConnectingStage?) -> Unit,
-    onStabilityReached: () -> Unit,
-    onInvalidation: (String) -> Unit,
-    onRunEvent: (RunStreamEvent) -> Boolean,
-    onTaskResult: (String) -> Unit,
-    onSuggestionChanged: (String?) -> Unit,
-    onConnectionVerified: () -> Unit,
-    onTopicEventApplied: (String, String, JSONObject?) -> Boolean,
-    hasCachedData: (String) -> Boolean,
-  ): AttemptResult {
-    emitPhase(TransportPhase.CONNECTING, ConnectingStage.PREPARING)
+  private suspend fun openStandbyP2pSession(
+    profile: GatewayProfile,
+    clientId: String,
+    displayName: String,
+    onBeforeHello: () -> Unit,
+  ): StandbySessionHandoff? {
+    val p2pOrigin = runInterruptible(ioDispatcher) {
+      runCatching { hostGateway.resolvePreferredP2pOrigin(profile.gatewayId) }.getOrNull()
+    } ?: return null
+    if (!ConnectionStateMachine.isP2pLinkOrigin(p2pOrigin)) return null
 
-    val profile = hostGateway.currentProfile() ?: return AttemptResult.Blocked(BlockedReason.AUTHENTICATION, "NOT_PAIRED")
-    val clientId = "android:${profile.deviceId}"
-    val displayName = "xopc Android"
-    val (bootstrapOrigin, health) = runInterruptible(ioDispatcher) {
-      if (failureCount > 1) {
-        runCatching { hostGateway.selectBestRoute(forceFailover = true) }
-      }
-      hostGateway.raceHealthRoute(profile.gatewayId)
-    }
-    activeOrigin = bootstrapOrigin
-    val cacheKey = "${profile.gatewayId}:${profile.deviceId}:$bootstrapOrigin"
+    val cacheKey = "${profile.gatewayId}:${profile.deviceId}:$p2pOrigin"
     val bootstrap = bootstrapCache?.takeIf { it.key == cacheKey } ?: run {
       val registration = JSONObject()
         .put("principalId", profile.deviceId)
@@ -917,17 +939,13 @@ internal class RealtimeClient internal constructor(
         .put("platform", "android")
         .put("publicKey", identityPublicKeyDer())
       val compatibility = runInterruptible(ioDispatcher) {
-        JSONObject(hostGateway.requestOnOrigin(bootstrapOrigin, "/api/endpoint-tools/compatibility", "GET", "", profile.gatewayId).body)
+        JSONObject(hostGateway.requestOnOrigin(p2pOrigin, "/api/endpoint-tools/compatibility", "GET", "", profile.gatewayId).body)
       }
       val compatPayload = compatibility.optJSONObject("payload")
-      val supportsClarificationV2 = runCatching {
-        JSONObject(health).optJSONArray("clarificationVersions")?.let { versions ->
-          (0 until versions.length()).any { versions.optInt(it) == 2 }
-        } == true
-      }.getOrDefault(false)
+      val supportsClarificationV2 = bootstrapCache?.supportsClarificationV2 == true
       runInterruptible(ioDispatcher) {
         val registered = JSONObject(
-          hostGateway.requestOnOrigin(bootstrapOrigin, "/api/endpoint-tools/principals", "POST", registration.toString(), profile.gatewayId).body
+          hostGateway.requestOnOrigin(p2pOrigin, "/api/endpoint-tools/principals", "POST", registration.toString(), profile.gatewayId).body,
         )
         require(registered.optBoolean("ok")) { "ENDPOINT_REGISTRATION_FAILED" }
       }
@@ -941,17 +959,15 @@ internal class RealtimeClient internal constructor(
       ).also { bootstrapCache = it }
     }
 
-    // Bind ticket issuance and WebSocket upgrade to the winning Happy Eyeballs origin.
     val (origin, ticketBody) = runInterruptible(ioDispatcher) {
       hostGateway.requestOnOrigin(
-        bootstrapOrigin,
+        p2pOrigin,
         "/api/realtime/tickets",
         "POST",
         JSONObject().put("clientId", clientId).put("protocolVersion", 2).toString(),
         profile.gatewayId,
       )
     }
-    activeOrigin = origin
     val ticketResponse = JSONObject(ticketBody)
     val ticketPayload = ticketResponse.getJSONObject("payload")
     require(
@@ -959,10 +975,6 @@ internal class RealtimeClient internal constructor(
         ticketPayload.getJSONObject("realtime").getInt("minVersion") <= 2 &&
         ticketPayload.getJSONObject("realtime").getInt("maxVersion") >= 2,
     ) { "INVALID_REALTIME_TICKET" }
-    val ticketCapabilities = ticketPayload.getJSONObject("realtime").optJSONArray("capabilities") ?: JSONArray()
-    require((0 until ticketCapabilities.length()).any { ticketCapabilities.optString(it) == "endpoint.tools.v3" }) {
-      "GATEWAY_UPDATE_REQUIRED"
-    }
 
     val endpoint = runInterruptible(ioDispatcher) {
       endpointHello(
@@ -976,53 +988,50 @@ internal class RealtimeClient internal constructor(
       )
     }
 
-    // Check any urgent signals before opening WebSocket.
-    while (true) {
-      val pending = signals.tryReceive().getOrNull() ?: break
-      when (pending) {
-        is RealtimeSignal.Disconnect -> return AttemptResult.Disconnected
-        is RealtimeSignal.RetryNow -> return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true, reason = "RETRY_BEFORE_WS")
-        is RealtimeSignal.NetworkChanged -> {
-          reportedNetwork = pending.status
-          if (ConnectionStateMachine.resolveNetworkStatus(pending.status, origin) == NetworkStatus.OFFLINE && !ignoreOffline) {
-            return AttemptResult.NetworkOffline
-          }
-        }
-        is RealtimeSignal.Wakeup -> {
-          if (pending.reason == WakeupReason.APPLICATION_ACTIVE ||
-            pending.reason == WakeupReason.APPLICATION_ACTIVE_PROBE ||
-            pending.reason == WakeupReason.APPLICATION_ACTIVE_LONG) {
-            appForeground = true
-          }
-        }
-        is RealtimeSignal.Connect -> Unit
-      }
+    val standbyGen = generationCounter.incrementAndGet()
+    val standbyEvents = Channel<String>(Channel.BUFFERED)
+    val standbyCloseCode = AtomicReference<Int?>(null)
+    val standbyFailureError = AtomicReference<Throwable?>(null)
+    val standbyOpen = java.util.concurrent.atomic.AtomicBoolean(true)
+    val standbyHandingOff = java.util.concurrent.atomic.AtomicBoolean(true)
+    val subscribedInHello = AtomicReference<Set<String>>(emptySet())
+
+    val wsHeaders = runInterruptible(ioDispatcher) {
+      hostGateway.webSocketHeaders(origin, "/api/realtime/v1/ws", ticketPayload.getString("ticket"))
     }
-
-    emitPhase(TransportPhase.CONNECTING, ConnectingStage.OPENING)
-
-    val events = Channel<String>(Channel.BUFFERED)
-    val wsCloseCode = AtomicReference<Int?>(null)
-    val wsFailureError = AtomicReference<Throwable?>(null)
-    val gatewayCursorBefore = cursorRegistry.snapshot("gateway")?.cursor
-    val sessionsCursorBefore = cursorRegistry.snapshot("sessions")?.cursor
-    cursorRegistry.subscribe("gateway", afterSeq = gatewayCursorBefore)
-    cursorRegistry.subscribe("sessions", afterSeq = sessionsCursorBefore)
-    notifySubscriptions()
+    val wsRequestBuilder = XopcLinkLoopback.socketRequest(origin, "/api/realtime/v1/ws")
+    wsHeaders.forEach { (k, v) -> wsRequestBuilder.header(k, v) }
 
     val listener = object : WebSocketListener() {
       override fun onOpen(webSocket: WebSocket, response: Response) {
-        if (attemptGen != currentGeneration) {
-          webSocket.close(1000, "Stale generation")
+        if (!standbyOpen.get()) {
+          webSocket.close(1000, "Standby aborted")
           return
         }
         val subscriptions = JSONArray()
-          .put(JSONObject().put("topic", "gateway").apply {
-            gatewayCursorBefore?.takeIf { it > 0L }?.let { put("afterSeq", it) }
-          })
-          .put(JSONObject().put("topic", "sessions").apply {
-            sessionsCursorBefore?.takeIf { it > 0L }?.let { put("afterSeq", it) }
-          })
+        val helloTopics = LinkedHashSet<String>()
+        val gatewayCursor = cursorRegistry.snapshot("gateway")?.cursor
+        val sessionsCursor = cursorRegistry.snapshot("sessions")?.cursor
+        subscriptions.put(JSONObject().put("topic", "gateway").apply {
+          gatewayCursor?.takeIf { it > 0L }?.let { put("afterSeq", it) }
+        })
+        helloTopics.add("gateway")
+        subscriptions.put(JSONObject().put("topic", "sessions").apply {
+          sessionsCursor?.takeIf { it > 0L }?.let { put("afterSeq", it) }
+        })
+        helloTopics.add("sessions")
+        synchronized(this@RealtimeClient) {
+          extraTopics.forEach { topic ->
+            if (topic != watchedRunTopic) {
+              val cursor = cursorRegistry.snapshot(topic)?.cursor
+              subscriptions.put(JSONObject().put("topic", topic).apply {
+                cursor?.takeIf { it > 0L }?.let { put("afterSeq", it) }
+              })
+              helloTopics.add(topic)
+            }
+          }
+        }
+        subscribedInHello.set(helloTopics)
         val hello = JSONObject()
           .put("ticket", ticketPayload.getString("ticket"))
           .put("clientId", clientId)
@@ -1043,14 +1052,15 @@ internal class RealtimeClient internal constructor(
           .put("providerCatalogHash", DeviceRequestProof.digest(DeviceToolCatalog.appProviderJson.toByteArray(Charsets.UTF_8)))
           .put("subscriptions", subscriptions)
           .put("endpoint", endpoint)
+        onBeforeHello()
         webSocket.send(frame("realtime.hello", hello))
       }
 
       override fun onMessage(webSocket: WebSocket, text: String) {
-        if (attemptGen != currentGeneration) return
+        if (!standbyHandingOff.get() && standbyGen != currentGeneration) return
         inboundFrames.incrementAndGet()
         synchronized(this@RealtimeClient) {
-          if (attemptGen == currentGeneration && readySocket === webSocket) {
+          if (standbyGen == currentGeneration && readySocket === webSocket) {
             pendingProbe?.complete(ProbeOutcome.ALIVE)
           }
         }
@@ -1058,8 +1068,7 @@ internal class RealtimeClient internal constructor(
           webSocket.close(1009, "Frame too large")
           return
         }
-        // Backpressure the OkHttp reader during replay bursts, preserving the bounded queue and order.
-        events.trySendBlocking(text)
+        standbyEvents.trySendBlocking(text)
       }
 
       override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -1067,95 +1076,385 @@ internal class RealtimeClient internal constructor(
       }
 
       override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-        if (attemptGen != currentGeneration) return
-        wsCloseCode.set(code)
+        if (!standbyHandingOff.get() && standbyGen != currentGeneration) return
+        standbyCloseCode.set(code)
         if (code == 4401 || code == 4403 || code == 4409) bootstrapCache = null
         synchronized(this@RealtimeClient) {
-          if (attemptGen == currentGeneration && readySocket === webSocket) {
+          if (standbyGen == currentGeneration && readySocket === webSocket) {
             pendingProbe?.complete(ProbeOutcome.FAILED)
           }
         }
-        events.close()
+        standbyEvents.close()
       }
 
       override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-        if (attemptGen != currentGeneration) return
-        wsFailureError.set(t)
+        if (!standbyHandingOff.get() && standbyGen != currentGeneration) return
+        standbyFailureError.set(t)
         synchronized(this@RealtimeClient) {
-          if (attemptGen == currentGeneration && readySocket === webSocket) {
+          if (standbyGen == currentGeneration && readySocket === webSocket) {
             pendingProbe?.complete(ProbeOutcome.FAILED)
           }
         }
-        events.close()
+        standbyEvents.close()
       }
     }
 
-    val wsHeaders = runInterruptible(ioDispatcher) {
-      hostGateway.webSocketHeaders(origin, "/api/realtime/v1/ws", ticketPayload.getString("ticket"))
-    }
-    val wsRequestBuilder = XopcLinkLoopback.socketRequest(origin, "/api/realtime/v1/ws")
-    wsHeaders.forEach { (k, v) -> wsRequestBuilder.header(k, v) }
-    val socket = webSocketFactory.newWebSocket(
-      wsRequestBuilder.build(),
-      listener,
-    )
-
-    var established = false
-    var connectedAtMs = 0L
-
+    val standbySocket = webSocketFactory.newWebSocket(wsRequestBuilder.build(), listener)
     try {
-      emitPhase(TransportPhase.CONNECTING, ConnectingStage.SYNCHRONIZING)
-      var helloDeadline = clockMs() + helloTimeoutMs
-      var handoff = false
-      var first: String? = null
-      while (true) {
-        val event = withTimeoutOrNull(helloDeadline - clockMs()) {
-          select<HandshakeEvent> {
-            events.onReceiveCatching { HandshakeEvent.Message(it.getOrNull()) }
-            signals.onReceive { HandshakeEvent.Signal(it) }
-          }
-        }
-        when (event) {
-          null -> {
-            if (handoff) return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = false, reason = "HANDOFF_TIMEOUT")
-            break
-          }
-          is HandshakeEvent.Message -> {
-            first = event.text
-            break
-          }
-          is HandshakeEvent.Signal -> when (val signal = event.signal) {
-            is RealtimeSignal.Disconnect -> return AttemptResult.Disconnected
-            is RealtimeSignal.RetryNow -> return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true, reason = "RETRY_DURING_HELLO")
-            is RealtimeSignal.NetworkChanged -> {
-              reportedNetwork = signal.status
-              if (ConnectionStateMachine.resolveNetworkStatus(signal.status, origin) == NetworkStatus.OFFLINE && !ignoreOffline) {
-                return AttemptResult.NetworkOffline
-              }
-              if (signal.status == NetworkStatus.ONLINE) {
-                // Give a migrating handshake a short chance without extending its original deadline.
-                handoff = true
-                helloDeadline = minOf(helloDeadline, clockMs() + 1_500L)
-              }
-            }
-            is RealtimeSignal.Connect, is RealtimeSignal.Wakeup -> Unit
-          }
-        }
-      }
-      if (first == null) {
-        val code = wsCloseCode.get()
-        val failure = wsFailureError.get()
-        val blocked = ConnectionStateMachine.classifyBlockedReason(failure, code)
-        if (blocked != null) {
-          return AttemptResult.Blocked(blocked, code?.let { "WS_$it" } ?: (failure?.message ?: blocked.name))
-        }
-        throw IllegalStateException("REALTIME_HELLO_TIMEOUT", failure)
-      }
+      val first = withTimeoutOrNull(minOf(helloTimeoutMs, 8_000L)) {
+        standbyEvents.receiveCatching().getOrNull()
+      } ?: throw IllegalStateException("STANDBY_HELLO_TIMEOUT")
       val ready = JSONObject(first)
       require(ready.getInt("protocolVersion") == 2 && ready.getString("kind") == "realtime.ready") {
         "INVALID_REALTIME_READY"
       }
       val readyPayload = ready.getJSONObject("payload")
+      val endpointReady = readyPayload.getJSONObject("endpoint")
+      require(endpointReady.getString("endpointId") == clientId && endpointReady.getString("turnToken").length >= 32) {
+        "MISSING_ENDPOINT_CLAIM"
+      }
+      // Atomically advance currentGeneration so old socket callbacks (including 4001) are ignored.
+      currentGeneration = standbyGen
+      standbyHandingOff.set(false)
+      return StandbySessionHandoff(
+        generation = standbyGen,
+        profile = profile,
+        clientId = clientId,
+        origin = origin,
+        bootstrap = bootstrap,
+        socket = standbySocket,
+        events = standbyEvents,
+        wsCloseCode = standbyCloseCode,
+        wsFailureError = standbyFailureError,
+        readyPayload = readyPayload,
+        subscribedInHello = subscribedInHello.get(),
+      )
+    } catch (error: Throwable) {
+      standbyOpen.set(false)
+      standbyHandingOff.set(false)
+      standbyEvents.cancel()
+      runCatching { standbySocket.cancel() }
+      if (error is CancellationException) throw error
+      return null
+    }
+  }
+
+  private suspend fun attemptSession(
+    attemptGen: Long,
+    attemptNum: Int,
+    failureCount: Int,
+    recovering: Boolean,
+    ignoreOffline: Boolean,
+    initialHandoff: StandbySessionHandoff? = null,
+    emitPhase: (TransportPhase, ConnectingStage?) -> Unit,
+    onStabilityReached: () -> Unit,
+    onInvalidation: (String) -> Unit,
+    onRunEvent: (RunStreamEvent) -> Boolean,
+    onTaskResult: (String) -> Unit,
+    onSuggestionChanged: (String?) -> Unit,
+    onConnectionVerified: () -> Unit,
+    onTopicEventApplied: (String, String, JSONObject?) -> Boolean,
+    hasCachedData: (String) -> Boolean,
+  ): AttemptResult {
+    val profile: GatewayProfile
+    val clientId: String
+    val displayName = "xopc Android"
+    val origin: String
+    val bootstrap: BootstrapCache
+    val events: Channel<String>
+    val wsCloseCode: AtomicReference<Int?>
+    val wsFailureError: AtomicReference<Throwable?>
+    val socket: WebSocket
+    val readyPayload: JSONObject
+
+    if (initialHandoff != null) {
+      profile = initialHandoff.profile
+      clientId = initialHandoff.clientId
+      origin = initialHandoff.origin
+      activeOrigin = origin
+      bootstrap = initialHandoff.bootstrap
+      events = initialHandoff.events
+      wsCloseCode = initialHandoff.wsCloseCode
+      wsFailureError = initialHandoff.wsFailureError
+      socket = initialHandoff.socket
+      readyPayload = initialHandoff.readyPayload
+    } else {
+      emitPhase(TransportPhase.CONNECTING, ConnectingStage.PREPARING)
+
+      profile = hostGateway.currentProfile() ?: return AttemptResult.Blocked(BlockedReason.AUTHENTICATION, "NOT_PAIRED")
+      clientId = "android:${profile.deviceId}"
+      val (bootstrapOrigin, health) = runInterruptible(ioDispatcher) {
+        if (failureCount > 1) {
+          runCatching { hostGateway.selectBestRoute(forceFailover = true) }
+        }
+        hostGateway.raceHealthRoute(profile.gatewayId)
+      }
+      activeOrigin = bootstrapOrigin
+      val cacheKey = "${profile.gatewayId}:${profile.deviceId}:$bootstrapOrigin"
+      bootstrap = bootstrapCache?.takeIf { it.key == cacheKey } ?: run {
+        val registration = JSONObject()
+          .put("principalId", profile.deviceId)
+          .put("displayName", displayName)
+          .put("kind", "mobile")
+          .put("platform", "android")
+          .put("publicKey", identityPublicKeyDer())
+        val compatibility = runInterruptible(ioDispatcher) {
+          JSONObject(hostGateway.requestOnOrigin(bootstrapOrigin, "/api/endpoint-tools/compatibility", "GET", "", profile.gatewayId).body)
+        }
+        val compatPayload = compatibility.optJSONObject("payload")
+        val supportsClarificationV2 = runCatching {
+          JSONObject(health).optJSONArray("clarificationVersions")?.let { versions ->
+            (0 until versions.length()).any { versions.optInt(it) == 2 }
+          } == true
+        }.getOrDefault(false)
+        runInterruptible(ioDispatcher) {
+          val registered = JSONObject(
+            hostGateway.requestOnOrigin(bootstrapOrigin, "/api/endpoint-tools/principals", "POST", registration.toString(), profile.gatewayId).body
+          )
+          require(registered.optBoolean("ok")) { "ENDPOINT_REGISTRATION_FAILED" }
+        }
+        BootstrapCache(
+          key = cacheKey,
+          supportsDeviceDataTools = compatPayload?.optBoolean("mobileDeviceDataToolsV1") == true,
+          supportsExtendedTools = compatPayload?.optBoolean("mobileExtendedDeviceDataToolsV1") == true,
+          supportsLocationTools = compatPayload?.optBoolean("deviceLocationTasksV1") == true,
+          supportsDeviceTools = compatPayload?.optBoolean("deviceStateToolsV1") == true,
+          supportsClarificationV2 = supportsClarificationV2,
+        ).also { bootstrapCache = it }
+      }
+
+      // Bind ticket issuance and WebSocket upgrade to the winning Happy Eyeballs origin.
+      val (ticketOrigin, ticketBody) = runInterruptible(ioDispatcher) {
+        hostGateway.requestOnOrigin(
+          bootstrapOrigin,
+          "/api/realtime/tickets",
+          "POST",
+          JSONObject().put("clientId", clientId).put("protocolVersion", 2).toString(),
+          profile.gatewayId,
+        )
+      }
+      origin = ticketOrigin
+      activeOrigin = origin
+      val ticketResponse = JSONObject(ticketBody)
+      val ticketPayload = ticketResponse.getJSONObject("payload")
+      require(
+        ticketResponse.optBoolean("ok") &&
+          ticketPayload.getJSONObject("realtime").getInt("minVersion") <= 2 &&
+          ticketPayload.getJSONObject("realtime").getInt("maxVersion") >= 2,
+      ) { "INVALID_REALTIME_TICKET" }
+      val ticketCapabilities = ticketPayload.getJSONObject("realtime").optJSONArray("capabilities") ?: JSONArray()
+      require((0 until ticketCapabilities.length()).any { ticketCapabilities.optString(it) == "endpoint.tools.v3" }) {
+        "GATEWAY_UPDATE_REQUIRED"
+      }
+
+      val endpoint = runInterruptible(ioDispatcher) {
+        endpointHello(
+          profile.deviceId,
+          clientId,
+          displayName,
+          bootstrap.supportsDeviceTools,
+          bootstrap.supportsLocationTools,
+          bootstrap.supportsDeviceDataTools,
+          bootstrap.supportsExtendedTools,
+        )
+      }
+
+      // Check any urgent signals before opening WebSocket.
+      while (true) {
+        val pending = signals.tryReceive().getOrNull() ?: break
+        when (pending) {
+          is RealtimeSignal.Disconnect -> return AttemptResult.Disconnected
+          is RealtimeSignal.RetryNow -> return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true, reason = "RETRY_BEFORE_WS")
+          is RealtimeSignal.NetworkChanged -> {
+            reportedNetwork = pending.status
+            if (ConnectionStateMachine.resolveNetworkStatus(pending.status, origin) == NetworkStatus.OFFLINE && !ignoreOffline) {
+              return AttemptResult.NetworkOffline
+            }
+          }
+          is RealtimeSignal.Wakeup -> {
+            if (pending.reason == WakeupReason.APPLICATION_ACTIVE ||
+              pending.reason == WakeupReason.APPLICATION_ACTIVE_PROBE ||
+              pending.reason == WakeupReason.APPLICATION_ACTIVE_LONG) {
+              appForeground = true
+            }
+          }
+          is RealtimeSignal.Connect, is RealtimeSignal.MigrateRoute -> Unit
+        }
+      }
+
+      emitPhase(TransportPhase.CONNECTING, ConnectingStage.OPENING)
+
+      events = Channel(Channel.BUFFERED)
+      wsCloseCode = AtomicReference(null)
+      wsFailureError = AtomicReference(null)
+      val gatewayCursorBefore = cursorRegistry.snapshot("gateway")?.cursor
+      val sessionsCursorBefore = cursorRegistry.snapshot("sessions")?.cursor
+      cursorRegistry.subscribe("gateway", afterSeq = gatewayCursorBefore)
+      cursorRegistry.subscribe("sessions", afterSeq = sessionsCursorBefore)
+      notifySubscriptions()
+
+      val listener = object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+          if (attemptGen != currentGeneration) {
+            webSocket.close(1000, "Stale generation")
+            return
+          }
+          val subscriptions = JSONArray()
+            .put(JSONObject().put("topic", "gateway").apply {
+              gatewayCursorBefore?.takeIf { it > 0L }?.let { put("afterSeq", it) }
+            })
+            .put(JSONObject().put("topic", "sessions").apply {
+              sessionsCursorBefore?.takeIf { it > 0L }?.let { put("afterSeq", it) }
+            })
+          val hello = JSONObject()
+            .put("ticket", ticketPayload.getString("ticket"))
+            .put("clientId", clientId)
+            .put("clientKind", XopcClientMetadata.KIND)
+            .put(
+              "capabilities",
+              JSONArray()
+                .put("endpoint.tools.v3")
+                .put("mobile.mcp-setup-card.v1")
+                .put("browser.preview.v1")
+                .put("browser.managed.v1")
+                .put("realtime.background-keepalive.v1")
+                .put("endpoint.background-tools.v1")
+                .put("realtime.direct-auth.v1")
+                .put("realtime.chat-commands.v1")
+                .put("realtime.catalog-hash.v1"),
+            )
+            .put("providerCatalogHash", DeviceRequestProof.digest(DeviceToolCatalog.appProviderJson.toByteArray(Charsets.UTF_8)))
+            .put("subscriptions", subscriptions)
+            .put("endpoint", endpoint)
+          webSocket.send(frame("realtime.hello", hello))
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+          if (attemptGen != currentGeneration) return
+          inboundFrames.incrementAndGet()
+          synchronized(this@RealtimeClient) {
+            if (attemptGen == currentGeneration && readySocket === webSocket) {
+              pendingProbe?.complete(ProbeOutcome.ALIVE)
+            }
+          }
+          if (text.length > 4 * 1024 * 1024) {
+            webSocket.close(1009, "Frame too large")
+            return
+          }
+          // Backpressure the OkHttp reader during replay bursts, preserving the bounded queue and order.
+          events.trySendBlocking(text)
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+          webSocket.close(1000, null)
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+          if (attemptGen != currentGeneration) return
+          wsCloseCode.set(code)
+          if (code == 4401 || code == 4403 || code == 4409) bootstrapCache = null
+          synchronized(this@RealtimeClient) {
+            if (attemptGen == currentGeneration && readySocket === webSocket) {
+              pendingProbe?.complete(ProbeOutcome.FAILED)
+            }
+          }
+          events.close()
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+          if (attemptGen != currentGeneration) return
+          wsFailureError.set(t)
+          synchronized(this@RealtimeClient) {
+            if (attemptGen == currentGeneration && readySocket === webSocket) {
+              pendingProbe?.complete(ProbeOutcome.FAILED)
+            }
+          }
+          events.close()
+        }
+      }
+
+      val wsHeaders = runInterruptible(ioDispatcher) {
+        hostGateway.webSocketHeaders(origin, "/api/realtime/v1/ws", ticketPayload.getString("ticket"))
+      }
+      val wsRequestBuilder = XopcLinkLoopback.socketRequest(origin, "/api/realtime/v1/ws")
+      wsHeaders.forEach { (k, v) -> wsRequestBuilder.header(k, v) }
+      socket = webSocketFactory.newWebSocket(
+        wsRequestBuilder.build(),
+        listener,
+      )
+
+      var helloReadyPayload: JSONObject? = null
+      var handshakeSucceeded = false
+      try {
+        emitPhase(TransportPhase.CONNECTING, ConnectingStage.SYNCHRONIZING)
+        var helloDeadline = clockMs() + helloTimeoutMs
+        var handoff = false
+        var first: String? = null
+        while (true) {
+          val event = withTimeoutOrNull(helloDeadline - clockMs()) {
+            select<HandshakeEvent> {
+              events.onReceiveCatching { HandshakeEvent.Message(it.getOrNull()) }
+              signals.onReceive { HandshakeEvent.Signal(it) }
+            }
+          }
+          when (event) {
+            null -> {
+              if (handoff) return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = false, reason = "HANDOFF_TIMEOUT")
+              break
+            }
+            is HandshakeEvent.Message -> {
+              first = event.text
+              break
+            }
+            is HandshakeEvent.Signal -> when (val signal = event.signal) {
+              is RealtimeSignal.Disconnect -> return AttemptResult.Disconnected
+              is RealtimeSignal.RetryNow -> return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true, reason = "RETRY_DURING_HELLO")
+              is RealtimeSignal.NetworkChanged -> {
+                reportedNetwork = signal.status
+                if (ConnectionStateMachine.resolveNetworkStatus(signal.status, origin) == NetworkStatus.OFFLINE && !ignoreOffline) {
+                  return AttemptResult.NetworkOffline
+                }
+                if (signal.status == NetworkStatus.ONLINE) {
+                  // Give a migrating handshake a short chance without extending its original deadline.
+                  handoff = true
+                  helloDeadline = minOf(helloDeadline, clockMs() + 1_500L)
+                }
+              }
+              is RealtimeSignal.Connect, is RealtimeSignal.Wakeup, is RealtimeSignal.MigrateRoute -> Unit
+            }
+          }
+        }
+        if (first == null) {
+          val code = wsCloseCode.get()
+          val failure = wsFailureError.get()
+          val blocked = ConnectionStateMachine.classifyBlockedReason(failure, code)
+          if (blocked != null) {
+            return AttemptResult.Blocked(blocked, code?.let { "WS_$it" } ?: (failure?.message ?: blocked.name))
+          }
+          throw IllegalStateException("REALTIME_HELLO_TIMEOUT", failure)
+        }
+        val ready = JSONObject(first)
+        require(ready.getInt("protocolVersion") == 2 && ready.getString("kind") == "realtime.ready") {
+          "INVALID_REALTIME_READY"
+        }
+        helloReadyPayload = ready.getJSONObject("payload")
+        handshakeSucceeded = true
+      } finally {
+        if (!handshakeSucceeded) {
+          events.cancel()
+          withContext(NonCancellable + ioDispatcher) { runCatching { socket.cancel() } }
+        }
+      }
+      readyPayload = helloReadyPayload!!
+    }
+
+    var established = initialHandoff != null
+    var connectedAtMs = if (initialHandoff != null) clockMs() else 0L
+    var handedOffOut = false
+    val handoffInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    val handoffSettled = AtomicReference<CompletableDeferred<Boolean>?>(null)
+
+    try {
       val foregroundTimeoutMs = readyPayload.optLong("heartbeatTimeoutMs", 45_000L).takeIf { it > 0 } ?: 45_000L
       val backgroundTimeoutMs = readyPayload.optLong("backgroundHeartbeatTimeoutMs", foregroundTimeoutMs).takeIf { it > 0 } ?: foregroundTimeoutMs
       val endpointReady = readyPayload.getJSONObject("endpoint")
@@ -1182,8 +1481,9 @@ internal class RealtimeClient internal constructor(
           cursorRegistry.subscribe(topic, afterSeq = resumeCursor)
           subscribe(socket, topic, resumeCursor)
         }
+        val alreadySubscribed = initialHandoff?.subscribedInHello ?: emptySet()
         extraTopics.forEach { topic ->
-          if (topic != watchedRunTopic) {
+          if (topic != watchedRunTopic && topic !in alreadySubscribed) {
             val resumeCursor = cursorRegistry.snapshot(topic)?.cursor ?: 0L
             cursorRegistry.subscribe(topic, afterSeq = resumeCursor)
             subscribe(socket, topic, resumeCursor)
@@ -1194,8 +1494,13 @@ internal class RealtimeClient internal constructor(
 
       established = true
       connectedAtMs = clockMs()
-      logInfo("connected gen=$attemptGen routeKind=${ConnectionStateMachine.classifyRouteKind(origin)} p2p=${ConnectionStateMachine.isP2pLinkOrigin(origin)} fgTimeoutMs=$foregroundTimeoutMs bgTimeoutMs=$backgroundTimeoutMs")
-      emitPhase(TransportPhase.CONNECTED, null)
+      logInfo("connected gen=$attemptGen handoff=${initialHandoff != null} routeKind=${ConnectionStateMachine.classifyRouteKind(origin)} p2p=${ConnectionStateMachine.isP2pLinkOrigin(origin)} fgTimeoutMs=$foregroundTimeoutMs bgTimeoutMs=$backgroundTimeoutMs")
+      if (initialHandoff == null) {
+        emitPhase(TransportPhase.CONNECTED, null)
+      }
+      if (ConnectionStateMachine.isP2pLinkOrigin(origin)) {
+        XopcNetBridge.recordP2pPromoted(clockMs())
+      }
 
       if (appForeground && isAppForeground()) sendPing(socket, true)
       val catalogRequired = readyPayload.optBoolean("catalogRequired", true)
@@ -1272,6 +1577,12 @@ internal class RealtimeClient internal constructor(
             val received = withTimeoutOrNull(5_000L) { events.receiveCatching() } ?: continue
             val raw = received.getOrNull()
             if (raw == null) {
+              if (handoffInFlight.get()) {
+                val settled = withTimeoutOrNull(3_000L) { handoffSettled.get()?.await() } == true
+                if (settled || attemptGen != currentGeneration) {
+                  break
+                }
+              }
               val code = wsCloseCode.get()
               val failure = wsFailureError.get()
               val blocked = ConnectionStateMachine.classifyBlockedReason(failure, code)
@@ -1300,7 +1611,20 @@ internal class RealtimeClient internal constructor(
               "realtime.pong" -> {
                 val rttMs = (clockMs() - lastPingSent).coerceAtLeast(0L)
                 if (lastPingSent > 0L && rttMs <= 10_000L) {
-                  XopcNetBridge.recordSample(rttMs = rttMs, failed = false, nowMs = clockMs())
+                  val currentProf = hostGateway.currentProfile()
+                  val socketIsP2p = ConnectionStateMachine.isP2pLinkOrigin(origin)
+                  val matchedRouteId = if (socketIsP2p) {
+                    currentProf?.routes?.firstOrNull { it.kind == "p2p" }?.id
+                  } else {
+                    currentProf?.routes?.firstOrNull { it.url == origin }?.id
+                      ?: currentProf?.routes?.firstOrNull { it.id == currentProf.activeRouteId && it.kind != "p2p" }?.id
+                  }
+                  XopcNetBridge.recordRouteOutcome(
+                    routeId = matchedRouteId ?: origin,
+                    rttMs = rttMs,
+                    failed = false,
+                    nowMs = clockMs(),
+                  )
                 }
                 synchronized(this@RealtimeClient) {
                   val ack = message.optJSONObject("payload")?.optLong("environmentSequence")
@@ -1475,6 +1799,7 @@ internal class RealtimeClient internal constructor(
           }
         }
 
+        var handoffJob: Job? = null
         val signalMonitorJob = launch {
           while (isActive && attemptGen == currentGeneration) {
             val signal = select<RealtimeSignal?> {
@@ -1487,10 +1812,43 @@ internal class RealtimeClient internal constructor(
             } ?: continue
             when (signal) {
               is RealtimeSignal.Disconnect -> {
+                handoffJob?.cancel()
                 leaseResult.complete(AttemptResult.Disconnected)
                 break
               }
               is RealtimeSignal.Connect -> Unit
+              is RealtimeSignal.MigrateRoute -> {
+                if (ConnectionStateMachine.isP2pLinkOrigin(origin) || handoffInFlight.get() || handoffJob?.isActive == true) continue
+                val runActive = synchronized(this@RealtimeClient) { watchedRunTopic != null }
+                if (runActive) continue
+                val settled = CompletableDeferred<Boolean>()
+                handoffSettled.set(settled)
+                handoffJob = launch {
+                  val nextHandoff = try {
+                    openStandbyP2pSession(
+                      profile = profile,
+                      clientId = clientId,
+                      displayName = displayName,
+                      onBeforeHello = { handoffInFlight.set(true) },
+                    )
+                  } catch (error: CancellationException) {
+                    handoffInFlight.set(false)
+                    settled.complete(false)
+                    throw error
+                  } catch (_: Throwable) {
+                    null
+                  }
+                  if (nextHandoff != null) {
+                    handedOffOut = true
+                    settled.complete(true)
+                    handoffInFlight.set(false)
+                    leaseResult.complete(AttemptResult.HandedOff(nextHandoff))
+                  } else {
+                    handoffInFlight.set(false)
+                    settled.complete(false)
+                  }
+                }
+              }
               is RealtimeSignal.RetryNow -> {
                 when (
                   probeWithSilentCheck(
@@ -1596,30 +1954,50 @@ internal class RealtimeClient internal constructor(
         }
 
         val awaited = leaseResult.await()
+        handoffJob?.cancel()
         stabilityJob.cancel()
         eventsJob.cancel()
         signalMonitorJob.cancel()
         awaited
       }
+      if (outcome is AttemptResult.Failed && established && ConnectionStateMachine.isP2pLinkOrigin(origin)) {
+        XopcNetBridge.recordP2pFallback(clockMs())
+      }
       return outcome
     } finally {
-      cancelDeviceInvocations()
-      claim = null
-      val probe = synchronized(this) {
-        if (readySocket === socket) readySocket = null
-        val pending = pendingProbe
-        pendingProbe = null
-        pending
-      }
-      probe?.complete(ProbeOutcome.FAILED)
-      if (established) {
-        cursorRegistry.markDisconnected(hasCachedData)
-        notifySubscriptions()
+      if (!handedOffOut) {
+        cancelDeviceInvocations()
+        claim = null
+        val probe = synchronized(this) {
+          if (readySocket === socket) readySocket = null
+          val pending = pendingProbe
+          pendingProbe = null
+          pending
+        }
+        probe?.complete(ProbeOutcome.FAILED)
+        if (established) {
+          cursorRegistry.markDisconnected(hasCachedData)
+          notifySubscriptions()
+        }
+      } else {
+        val probe = synchronized(this) {
+          if (readySocket === socket) readySocket = null
+          val pending = pendingProbe
+          pendingProbe = null
+          pending
+        }
+        probe?.complete(ProbeOutcome.CANCELLED)
       }
       events.cancel()
       withContext(NonCancellable + ioDispatcher) {
         runCatching {
-          if (established) socket.close(1000, "Closing") else socket.cancel()
+          if (handedOffOut) {
+            socket.close(1000, "Route handoff")
+          } else if (established) {
+            socket.close(1000, "Closing")
+          } else {
+            socket.cancel()
+          }
         }
       }
     }
@@ -1744,7 +2122,7 @@ internal class RealtimeClient internal constructor(
             }
             is ProbeLoopStep.Signal -> when (val sig = step.signal) {
               is RealtimeSignal.Disconnect -> return@coroutineScope ProbeOutcome.DISCONNECTED
-              is RealtimeSignal.Connect -> Unit
+              is RealtimeSignal.Connect, is RealtimeSignal.MigrateRoute -> Unit
               is RealtimeSignal.RetryNow -> {
                 toleratesMiss = false
                 val nextSpec = ProbePlan.specFor(WakeupReason.RETRY_REQUESTED, routeKind, isP2pLink = isP2pLink)!!

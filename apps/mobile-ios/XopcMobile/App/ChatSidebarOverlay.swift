@@ -482,7 +482,12 @@ private extension ChatSidebarOverlayController {
     func isExcludedInteractiveControl(_ startView: UIView?, stoppingAt window: UIWindow) -> Bool {
         var target = startView
         while let current = target, current !== window {
-            if current is UISlider || current is UISwitch || current is UITextView {
+            if current is UISlider || current is UISwitch {
+                return true
+            }
+            if let textView = current as? UITextView,
+               textView.isEditable || textView.selectedRange.length > 0
+            {
                 return true
             }
             target = current.superview

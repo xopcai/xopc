@@ -42,7 +42,7 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
   const searchSkills = async (c: Context, input: string, browse?: { category?: string; page: number; locale: 'zh-CN' | 'en' }) => {
     const query = z.string().trim().min(browse ? 0 : 2).max(160).parse(input);
     const result = await searchSkillMarketplaces({
-      config: service.currentConfig, query, limit: browse ? 20 : 15, ...browse,
+      config: service.currentConfig, query, limit: browse ? 50 : 15, ...browse,
     });
     const installed = new Map(service.marketplace.getSkillsApi().catalog.map(skill => [skill.directoryId.toLowerCase(), skill.directoryId]));
     const now = Date.now(), principal = getGatewayPrincipal(c).principalId;
@@ -53,14 +53,15 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
       const alreadyInstalled = Boolean(installedId);
       const selection = alreadyInstalled || row.security.status === 'fail' ? undefined : randomUUID();
       if (selection) {
-        if (selections.size >= 600) selections.delete(selections.keys().next().value!);
+        if (selections.size >= 1500) selections.delete(selections.keys().next().value!);
         selections.set(selection, {
           principal, name: row.install.reference, title: row.name, description: row.description,
           version: browse ? row.install.version : undefined, expiresAt: now + 10 * 60_000,
         });
       }
       return { id: row.install.reference, name: row.name, description: row.description, provider: 'store' as const,
-        author: row.author, security: row.security.status, installed: alreadyInstalled, ...(browse ? { installedId } : {}), selection, iconUrl: row.iconUrl };
+        author: row.author, security: row.security.status, installed: alreadyInstalled, ...(browse ? { installedId } : {}),
+        ...(row.category ? { category: row.category } : {}), selection, iconUrl: row.iconUrl };
     }),
     incomplete: result.sources.some(source => !source.ok) };
   };

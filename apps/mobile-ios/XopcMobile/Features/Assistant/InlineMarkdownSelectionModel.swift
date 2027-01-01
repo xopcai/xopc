@@ -22,6 +22,7 @@ struct InlineMarkdownSelectionConfig {
     let onReply: (() -> Void)?
     let onShareSelection: (String) -> Void
     let onOpenMoreActions: () -> Void
+    var onTapBubble: (() -> Void)?
 }
 
 enum MarkdownRenderSegment: Identifiable {

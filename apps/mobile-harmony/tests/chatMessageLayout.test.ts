@@ -163,19 +163,20 @@ describe('chat message layout parity', () => {
     expect(detailSheet).toContain(".id('chat-message-detail-scroll')");
   });
 
-  it('enables direct in-place text selection for completed assistant messages and exposes compact footer actions', () => {
+  it('enables direct in-place text selection for completed assistant messages and opens Telegram-style popover on tap', () => {
     const cardStart = chat.indexOf(".id('chat-assistant-card-' + item.item.id)");
     const cardEnd = chat.indexOf('this.generatedMediaRows({ replyId: item.item.id })', cardStart);
     const assistantCard = chat.slice(cardStart, cardEnd);
 
     expect(chat).not.toContain('assistantMessageActions(row: XopcChatRow)');
     expect(chat).not.toContain('assistantReplyActions');
-    expect(assistantCard).toMatch(
-      /\.bindContextMenu\(\(!item\.item\.live \|\| !!this\.chat\.runId\) && this\.selectingMessageId !== item\.item\.id && !this\.usesDirectInlineSelection\(item\.item\)\s*\? this\.assistantMessageMenu\(item\.item\) : undefined, ResponseType\.LongPress/,
-    );
-    expect(assistantCard).toContain('this.assistantFooterBar(item.item)');
+    expect(chat).not.toContain('chat-assistant-footer-');
+    expect(assistantCard).toContain('this.openMessageMenu(item.item, false)');
+    expect(assistantCard).toContain('this.assistantMessageMenu(item.item), xopcContextMenuOptions({');
+    expect(assistantCard).toContain('this.assistantStatusStrip(item.item)');
     expect(chat).toMatch(/if \(this\.chat\.runId && row\.live\) \{\s*actions\.push\(\{\s*id: 'stop',/);
-    expect(chat).toContain("MenuItem({ content: action.label, symbolStartIcon: new SymbolGlyphModifier(action.symbol) })");
+    expect(chat).toContain("this.messagePopoverQuickButton(");
+    expect(chat).toContain("this.messagePopoverListItem(");
   });
 
 });

@@ -10,6 +10,7 @@ import {
   getWireCaretOffset,
   isComposerBlockLike,
   isComposerSentinelBr,
+  selectEditorTextRange,
   setComposerExternalTokens,
   updateComposerContextRefLabels,
   updateComposerSkillLabels,
@@ -277,6 +278,9 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
       const caretOffset = Number.isFinite(rawCaretOffset)
         ? Math.max(0, Math.min(Math.trunc(rawCaretOffset), nextText.length))
         : nextText.length;
+      const selectionEnd = typeof opts?.selectionEnd === 'number' && Number.isFinite(opts.selectionEnd)
+        ? Math.max(caretOffset, Math.min(Math.trunc(opts.selectionEnd), nextText.length))
+        : caretOffset;
 
       setValue(nextText);
       onValueChangeRef.current?.(nextText);
@@ -289,6 +293,9 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
       if (el) {
         if (opts?.focus) el.focus({ preventScroll: true });
         applyWireToEditor(el, nextText, caretOffset, capabilities, currentExternalTokens());
+        if (selectionEnd > caretOffset) {
+          selectEditorTextRange(el, caretOffset, selectionEnd);
+        }
         syncComposerPlaceholderClass(el, nextText);
       }
       const shouldRevealCaret =

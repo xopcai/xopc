@@ -1,4 +1,4 @@
-import { xopcPagerDuration } from '../common/motionTokens';
+import { XOPC_MOTION_EXIT_MS, xopcMotionDuration, xopcPagerDuration } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { assistantPromptNeedsAttention, XopcAssistantWorkItem } from '../model/assistantOverview';
 import { XopcAssistantChatActivityViewModel } from '../viewmodel/assistantChatActivityViewModel';
@@ -15,6 +15,7 @@ const ASSISTANT_WORK_PILL_MAX_WIDTH: number = 156;
 @ComponentV2
 struct XopcAssistantWorkPillFill {
   @Param animate: boolean = false;
+  @Param reduceMotion: boolean = false;
   @Local colors: XopcThemeColors = appThemeColors;
   @Local highlighted: boolean = false;
 
@@ -25,7 +26,7 @@ struct XopcAssistantWorkPillFill {
     Stack() {
       Column().width('100%').height('100%').backgroundColor(this.colors.accentSoft)
         .opacity(this.highlighted ? 0.9 : 0)
-        .animation({ duration: this.animate ? 1400 : 0, curve: Curve.EaseInOut,
+        .animation({ duration: this.animate ? 1400 : xopcMotionDuration(XOPC_MOTION_EXIT_MS, this.reduceMotion), curve: Curve.EaseInOut,
           iterations: this.animate ? -1 : 1, playMode: PlayMode.Alternate })
     }.width('100%').height(ASSISTANT_WORK_PILL_HEIGHT).backgroundColor(this.colors.chat.card)
       .borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
@@ -94,7 +95,7 @@ export struct XopcAssistantChatActivity {
 
   @Builder workingPill() {
     Stack() {
-      XopcAssistantWorkPillFill({ animate: this.activePage && !this.reduceMotion })
+      XopcAssistantWorkPillFill({ animate: this.activePage && !this.reduceMotion, reduceMotion: this.reduceMotion })
       if (this.model.working.length === 1) {
         this.taskRow({ task: this.model.working[0] })
       } else {

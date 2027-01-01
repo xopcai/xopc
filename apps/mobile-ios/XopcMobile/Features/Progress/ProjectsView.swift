@@ -47,7 +47,105 @@ struct ProjectsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        projectsList
+            .background(mobileTheme.canvas)
+            .mobilePageTitle(Text("projects_tab")) {
+                MobilePageTitleMenu(
+                    options: filterOptions,
+                    selected: filter,
+                    identifier: "projects-filter-menu"
+                ) { next in
+                    MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { filter = next }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                BottomActionSearchBar(
+                    title: "搜索项目",
+                    expanded: $searchOpen,
+                    query: $searchText,
+                    hasTabBarBelow: onOpenSidebar != nil,
+                    tabBarClearance: tabBarClearance,
+                    searchButtonID: "projects-open-search",
+                    inputID: "projects-search",
+                    clearID: "projects-search-clear",
+                    closeButtonID: "projects-open-search-close",
+                    onSubmit: collapseSearchKeepingFilter,
+                    onCollapse: collapseSearchKeepingFilter,
+                    onClose: closeSearchAndClear
+                ) {
+                    DockCreateButton(title: "新建") {
+                        collapseSearchKeepingFilter()
+                        creating = true
+                    }
+                    .padding(4)
+                    .accessibilityLabel("新建项目")
+                    .accessibilityIdentifier("project-create")
+                }
+            }
+            .mobileSearchBack(onOpenSidebar == nil && isActive && (searchOpen || !query.isEmpty)) {
+                if searchOpen {
+                    closeSearchAndClear()
+                } else {
+                    searchText = ""
+                }
+            }
+            .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
+            .onChange(of: searchDismissToken) { _, _ in searchOpen = false }
+            .onDisappear {
+                searchOpen = false
+                onSearchOpenChange?(false)
+            }
+            .task { await load() }
+            .toolbar {
+                if let onOpenSidebar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        MobileHeaderIconButton("打开导航", systemImage: "line.3.horizontal", action: onOpenSidebar)
+                            .accessibilityIdentifier("chat-header-sidebar")
+                    }
+                    .mobileTransparentToolbarItem()
+                }
+            }
+            .onChange(of: isActive) { _, active in
+                if active {
+                    Task { await load() }
+                } else {
+                    searchOpen = false
+                }
+            }
+            .navigationDestination(item: $selectedProject) { id in
+                ProjectDetailView(
+                    configuration: configuration,
+                    projectID: id,
+                    onOpenConversation: onOpenConversation,
+                    onProjectUpdated: { applyUpdated($0) },
+                    onProjectDeleted: {
+                        selectedProject = nil
+                        items.removeAll { $0.id == id }
+                    }
+                )
+            }
+            .sheet(isPresented: $creating) {
+                ProjectManageView(configuration: configuration) { project in
+                    filter = "active"
+                    items.insert(project, at: 0)
+                }
+            }
+            .sheet(item: $editingProject) { project in
+                ProjectManageView(
+                    configuration: configuration,
+                    project: project,
+                    onSaved: { applyUpdated($0) },
+                    onDeleted: { items.removeAll { $0.id == project.id } }
+                )
+            }
+            .alert("无法读取项目", isPresented: errorBinding) { Button("好", role: .cancel) {} } message: { Text(error ?? "未知错误") }
+    }
+}
+
+private extension ProjectsView {
+    var projectsList: some View {
+        let visible = visibleItems
+        return List {
             if !searchOpen, !query.isEmpty {
                 HStack {
                     ActiveSearchChip(
@@ -65,107 +163,10 @@ struct ProjectsView: View {
                 }
                 .padding(.horizontal, MobileDesignTokens.pagePaddingX)
                 .padding(.bottom, 8)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
-            projectsList
-        }
-        .background(mobileTheme.canvas)
-        .mobilePageTitle(Text("projects_tab")) {
-            MobilePageTitleMenu(
-                options: filterOptions,
-                selected: filter,
-                identifier: "projects-filter-menu"
-            ) { next in
-                MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { filter = next }
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            BottomActionSearchBar(
-                title: "搜索项目",
-                expanded: $searchOpen,
-                query: $searchText,
-                hasTabBarBelow: onOpenSidebar != nil,
-                tabBarClearance: tabBarClearance,
-                searchButtonID: "projects-open-search",
-                inputID: "projects-search",
-                clearID: "projects-search-clear",
-                closeButtonID: "projects-open-search-close",
-                onSubmit: collapseSearchKeepingFilter,
-                onCollapse: collapseSearchKeepingFilter,
-                onClose: closeSearchAndClear
-            ) {
-                DockCreateButton(title: "新建") {
-                    collapseSearchKeepingFilter()
-                    creating = true
-                }
-                .padding(4)
-                .accessibilityLabel("新建项目")
-                .accessibilityIdentifier("project-create")
-            }
-        }
-        .mobileSearchBack(onOpenSidebar == nil && isActive && (searchOpen || !query.isEmpty)) {
-            if searchOpen {
-                closeSearchAndClear()
-            } else {
-                searchText = ""
-            }
-        }
-        .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
-        .onChange(of: searchDismissToken) { _, _ in searchOpen = false }
-        .onDisappear {
-            searchOpen = false
-            onSearchOpenChange?(false)
-        }
-        .task { await load() }
-        .toolbar {
-            if let onOpenSidebar {
-                ToolbarItem(placement: .topBarLeading) {
-                    MobileHeaderIconButton("打开导航", systemImage: "line.3.horizontal", action: onOpenSidebar)
-                        .accessibilityIdentifier("chat-header-sidebar")
-                }
-                .mobileTransparentToolbarItem()
-            }
-        }
-        .onChange(of: isActive) { _, active in
-            if active {
-                Task { await load() }
-            } else {
-                searchOpen = false
-            }
-        }
-        .navigationDestination(item: $selectedProject) { id in
-            ProjectDetailView(
-                configuration: configuration,
-                projectID: id,
-                onOpenConversation: onOpenConversation,
-                onProjectUpdated: { applyUpdated($0) },
-                onProjectDeleted: {
-                    selectedProject = nil
-                    items.removeAll { $0.id == id }
-                }
-            )
-        }
-        .sheet(isPresented: $creating) {
-            ProjectManageView(configuration: configuration) { project in
-                filter = "active"
-                items.insert(project, at: 0)
-            }
-        }
-        .sheet(item: $editingProject) { project in
-            ProjectManageView(
-                configuration: configuration,
-                project: project,
-                onSaved: { applyUpdated($0) },
-                onDeleted: { items.removeAll { $0.id == project.id } }
-            )
-        }
-        .alert("无法读取项目", isPresented: errorBinding) { Button("好", role: .cancel) {} } message: { Text(error ?? "未知错误") }
-    }
-}
-
-private extension ProjectsView {
-    var projectsList: some View {
-        let visible = visibleItems
-        return List {
             if isLoading, items.isEmpty {
                 ProgressListSkeleton()
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)

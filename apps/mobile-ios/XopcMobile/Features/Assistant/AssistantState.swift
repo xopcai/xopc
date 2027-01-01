@@ -102,7 +102,7 @@ final class AssistantState {
         !browserInputForms.isEmpty || !browserTakeovers.isEmpty
     }
 
-    private struct SendDraft: Equatable {
+    fileprivate struct SendDraft: Equatable {
         let conversationID: String
         let content: String
         let attachments: [MessageAttachment]
@@ -111,7 +111,7 @@ final class AssistantState {
     }
 
     @MainActor
-    private final class SendSlot {
+    fileprivate final class SendSlot {
         private var completed = false
         private var waiters: [CheckedContinuation<Void, Never>] = []
 
@@ -290,6 +290,18 @@ final class AssistantState {
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     func loadConversation(_ conversation: ConversationSelection?, using gateway: any GatewayServing) async {
+        let wasForeground = isForeground
+        if let conversation,
+           wasForeground,
+           !conversation.isDraft,
+           conversation.id == loadedConversationID,
+           loadedCacheScope == gateway.historyCacheScope,
+           conversation.transcriptId == nil || conversation.transcriptId == loadedTranscriptID,
+           !messages.isEmpty,
+           isSending || runObservation != nil || runID != nil
+        {
+            return
+        }
         isForeground = true
         unavailableConversationID = nil
         historyGeneration += 1
@@ -447,18 +459,22 @@ final class AssistantState {
         await refreshHistory(conversation, using: gateway, retainLive: true)
     }
 
-    // swiftlint:disable:next function_body_length
-    func send(
+    struct PreparedSend {
+        fileprivate let conversation: ConversationSelection
+        fileprivate let input: SendDraft
+        fileprivate let optimisticID: String
+        fileprivate let previousSend: SendSlot?
+        fileprivate let currentSlot: SendSlot
+    }
+
+    func prepareSend(
         _ text: String,
         attachments: [MessageAttachment] = [],
         references: [ContextReference] = [],
         replyTo: ComposerReplyDraft? = nil,
         to conversation: ConversationSelection,
-        using gateway: any GatewayServing,
-        onMaterialized: ((ConversationSelection) -> Void)? = nil,
-        onInterrupted: ((String) -> Bool)? = nil,
         onEnqueued: ((String) -> Void)? = nil
-    ) async -> ConversationSelection? {
+    ) -> PreparedSend? {
         let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !content.isEmpty || !attachments.isEmpty || !references.isEmpty,
               loadedConversationID == nil || loadedConversationID == conversation.id else { return nil }
@@ -470,6 +486,7 @@ final class AssistantState {
         errorMessage = nil
         clarification = nil
         clarificationError = nil
+        nextTurnSuggestion = nil
         if runID == nil {
             runProgress = AssistantRunProgress()
         }
@@ -492,7 +509,26 @@ final class AssistantState {
         let previousSend = sendQueueTailByConversation[conversation.id]
         let currentSlot = SendSlot()
         sendQueueTailByConversation[conversation.id] = currentSlot
-        await previousSend?.wait()
+        return PreparedSend(
+            conversation: conversation,
+            input: input,
+            optimisticID: optimisticID,
+            previousSend: previousSend,
+            currentSlot: currentSlot
+        )
+    }
+
+    func deliverPreparedSend(
+        _ prepared: PreparedSend,
+        using gateway: any GatewayServing,
+        onMaterialized: ((ConversationSelection) -> Void)? = nil,
+        onInterrupted: ((String) -> Bool)? = nil
+    ) async -> ConversationSelection? {
+        let conversation = prepared.conversation
+        let input = prepared.input
+        let optimisticID = prepared.optimisticID
+        let currentSlot = prepared.currentSlot
+        await prepared.previousSend?.wait()
 
         let effectiveConversation = materializeQueuedDraft(conversation)
 
@@ -503,10 +539,10 @@ final class AssistantState {
                 finishSendSlot(currentSlot, conversationID: conversation.id)
             }
             let result = try await gateway.sendMessage(
-                content,
-                attachments: attachments,
-                references: references,
-                replyTo: replyTo?.command,
+                input.content,
+                attachments: input.attachments,
+                references: input.references,
+                replyTo: input.replyTo?.command,
                 to: effectiveConversation,
                 clientMessageID: optimisticID
             )
@@ -517,9 +553,9 @@ final class AssistantState {
                 messages[index].isPending = false
                 messages[index].isFailed = false
             }
-            onMaterialized?(materialized)
             let activeRunID = result.inputState.activeRunId
             if let activeRunID, activeRunID == runID, runObservation != nil {
+                onMaterialized?(materialized)
                 await refreshSecretRequests(for: materialized, using: gateway, reconcileTransition: false)
                 return materialized
             }
@@ -527,6 +563,7 @@ final class AssistantState {
             if runID != nil, isForeground {
                 followTask = startFollowing(materialized, using: gateway)
             }
+            onMaterialized?(materialized)
         } catch is CancellationError {
             return nil
         } catch {
@@ -538,6 +575,33 @@ final class AssistantState {
             await followRun(of: materialized, using: gateway)
         }
         return materialized
+    }
+
+    func send(
+        _ text: String,
+        attachments: [MessageAttachment] = [],
+        references: [ContextReference] = [],
+        replyTo: ComposerReplyDraft? = nil,
+        to conversation: ConversationSelection,
+        using gateway: any GatewayServing,
+        onMaterialized: ((ConversationSelection) -> Void)? = nil,
+        onInterrupted: ((String) -> Bool)? = nil,
+        onEnqueued: ((String) -> Void)? = nil
+    ) async -> ConversationSelection? {
+        guard let prepared = prepareSend(
+            text,
+            attachments: attachments,
+            references: references,
+            replyTo: replyTo,
+            to: conversation,
+            onEnqueued: onEnqueued
+        ) else { return nil }
+        return await deliverPreparedSend(
+            prepared,
+            using: gateway,
+            onMaterialized: onMaterialized,
+            onInterrupted: onInterrupted
+        )
     }
 
     private func materializeQueuedDraft(_ conversation: ConversationSelection) -> ConversationSelection {
@@ -748,7 +812,10 @@ final class AssistantState {
             flushStream()
             var saved = await projectHistory(history)
             guard isObserving(conversation, generation: generation) else { return }
-            loadedTranscriptID = history.session.transcriptId ?? loadedTranscriptID
+            let nextTranscriptID = history.session.transcriptId ?? loadedTranscriptID
+            if loadedTranscriptID != nextTranscriptID {
+                loadedTranscriptID = nextTranscriptID
+            }
             if retainLive {
                 for index in saved.indices where streamBuffer.containsLive(saved[index].id) {
                     saved[index].isPending = true
@@ -771,16 +838,34 @@ final class AssistantState {
             } else {
                 []
             }
-            messages = preservedOlder + saved + live
-            loadedHistorySeq = history.pagination.revision
-            if preservedOlder.isEmpty {
-                historyBeforeCursor = history.pagination.hasMore ? history.pagination.nextBeforeCursor : nil
+            let nextMessages = preservedOlder + saved + live
+            if messages != nextMessages {
+                messages = nextMessages
             }
-            handoffFrom = history.session.customData?.handoffFrom
-            handoffs = history.session.customData?.handoffs ?? []
+            if loadedHistorySeq != history.pagination.revision {
+                loadedHistorySeq = history.pagination.revision
+            }
+            if preservedOlder.isEmpty {
+                let nextBeforeCursor = history.pagination.hasMore ? history.pagination.nextBeforeCursor : nil
+                if historyBeforeCursor != nextBeforeCursor {
+                    historyBeforeCursor = nextBeforeCursor
+                }
+            }
+            let nextHandoffFrom = history.session.customData?.handoffFrom
+            if handoffFrom != nextHandoffFrom {
+                handoffFrom = nextHandoffFrom
+            }
+            let nextHandoffs = history.session.customData?.handoffs ?? []
+            if handoffs != nextHandoffs {
+                handoffs = nextHandoffs
+            }
             saveCurrentSnapshotToWarmCache()
-            errorMessage = nil
-            historyConnectionError = false
+            if errorMessage != nil {
+                errorMessage = nil
+            }
+            if historyConnectionError {
+                historyConnectionError = false
+            }
         } catch is CancellationError { return }
         catch {
             guard loadedConversationID == conversation.id, generation == runGeneration, !Task.isCancelled else { return }
@@ -1314,9 +1399,14 @@ extension AssistantState {
                   generation == secretRequestGeneration,
                   !Task.isCancelled else { return nil }
             let previouslyPendingIDs = Set(pendingSecretRequests.map(\.requestId))
-            secretRequests = fetched
+            if secretRequests != fetched {
+                secretRequests = fetched
+            }
             let pendingIDs = Set(fetched.filter(\.isPending).map(\.requestId))
-            secretRequestErrors = secretRequestErrors.filter { pendingIDs.contains($0.key) }
+            let filteredErrors = secretRequestErrors.filter { pendingIDs.contains($0.key) }
+            if secretRequestErrors != filteredErrors {
+                secretRequestErrors = filteredErrors
+            }
             return previouslyPendingIDs.subtracting(pendingIDs)
         } catch is CancellationError {
             return nil
@@ -1615,14 +1705,16 @@ extension AssistantState {
             guard loadedConversationID == conversation.id,
                   generation == browserInteractionGeneration,
                   !Task.isCancelled else { return }
-            for form in payload.inputForms {
-                upsertBrowserInputForm(form)
-            }
-            browserInputForms.sort { lhs, rhs in
-                if lhs.createdAt != rhs.createdAt {
-                    return lhs.createdAt < rhs.createdAt
+            if !payload.inputForms.isEmpty {
+                for form in payload.inputForms {
+                    upsertBrowserInputForm(form)
                 }
-                return lhs.formId < rhs.formId
+                browserInputForms.sort { lhs, rhs in
+                    if lhs.createdAt != rhs.createdAt {
+                        return lhs.createdAt < rhs.createdAt
+                    }
+                    return lhs.formId < rhs.formId
+                }
             }
             for takeover in payload.takeovers {
                 upsertBrowserTakeover(takeover)

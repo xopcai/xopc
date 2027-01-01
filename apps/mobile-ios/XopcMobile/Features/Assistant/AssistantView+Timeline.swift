@@ -730,6 +730,11 @@ extension AssistantView {
         readingHistory.onStopRun = {
             Task { await state.stop(using: GatewayClient(configuration: configuration)) }
         }
+        readingHistory.dismissKeyboardIfNeeded = {
+            guard composerFocused else { return false }
+            composerFocused = false
+            return true
+        }
     }
 
     func timelineMessageBubble(_ message: TimelineMessage, maximumWidth: CGFloat, scroller _: ScrollViewProxy) -> some View {
@@ -990,6 +995,8 @@ extension AssistantView {
     }
 
     func followLatestAfterSend() {
+        readingHistory.bottomScrollTask?.cancel()
+        readingHistory.bottomScrollTask = nil
         bottomJumpID = nil
         followingBottom = true
         showJumpBottom = false
@@ -998,6 +1005,9 @@ extension AssistantView {
         }
         if let scope = timelineReadingScope {
             readingHistory.removeAnchor(for: scope)
+        }
+        if #available(iOS 18, *) {
+            timelineScrollCommands.scrollToBottom(animated: false)
         }
     }
 }
@@ -1022,6 +1032,7 @@ final class ChatReadingHistory {
     var onReply: (TimelineMessage) -> Void = { _ in }
     var onJumpToMessage: (String) -> Void = { _ in }
     var onStopRun: () -> Void = {}
+    var dismissKeyboardIfNeeded: () -> Bool = { false }
     private var anchors: [String: ChatReadingAnchor] = [:]
 
     func anchor(for scope: String) -> ChatReadingAnchor? {
@@ -1097,7 +1108,8 @@ private struct TimelineMessageBubbleHost: View, Equatable {
             canSwipeToReply: canSwipeToReply,
             canStopRun: canStopRun,
             isStoppingRun: isStoppingRun,
-            onStopRun: { actions.onStopRun() }
+            onStopRun: { actions.onStopRun() },
+            dismissKeyboardIfNeeded: { actions.dismissKeyboardIfNeeded() }
         )
     }
 }

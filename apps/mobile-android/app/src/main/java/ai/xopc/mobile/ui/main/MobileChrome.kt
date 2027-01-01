@@ -412,6 +412,7 @@ internal fun XopcPullToRefreshBox(
   isRefreshing: Boolean,
   onRefresh: () -> Unit,
   modifier: Modifier = Modifier,
+  indicatorTopPadding: Dp = LocalFloatingHeaderTopPadding.current + 8.dp,
   content: @Composable BoxScope.() -> Unit,
 ) {
   val pullState = rememberPullToRefreshState()
@@ -427,7 +428,7 @@ internal fun XopcPullToRefreshBox(
         BrandLoadingIndicator(
           modifier = Modifier
             .align(Alignment.TopCenter)
-            .padding(top = 8.dp)
+            .padding(top = indicatorTopPadding)
             .alpha(fraction)
             .layout { measurable, constraints ->
               val placeable = measurable.measure(constraints)

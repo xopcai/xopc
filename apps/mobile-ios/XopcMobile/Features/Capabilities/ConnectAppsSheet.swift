@@ -28,6 +28,10 @@ struct ConnectAppsSheet: View {
     @State var recentAppID: String?
     @State var page: ConnectAppsPage = .discover
     @State var selectedCategory: ConnectAppsCategory = .all
+    @State var activeElevatorSectionID: String?
+    @State var elevatorJumpTarget: String?
+    @State var elevatorUnlockTask: Task<Void, Never>?
+    @State var pendingScrollSectionID: String?
     @State var query = ""
     @State var scopedList = false
     @State var installedQuery = ""
@@ -54,10 +58,14 @@ struct ConnectAppsSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             if page == .discover {
-                discoverHeader
-                categoryChipsBar
-                activeSearchChip
-                discoverScrollContent
+                ScrollViewReader { scroll in
+                    VStack(spacing: 0) {
+                        discoverHeader
+                        categoryChipsBar(scroll: scroll)
+                        activeSearchChip
+                        discoverScrollContent(scroll: scroll)
+                    }
+                }
             } else {
                 installedHeader
                 activeSearchChip
@@ -77,6 +85,10 @@ struct ConnectAppsSheet: View {
             if !values.contains(selectedCategory) {
                 selectedCategory = .all
             }
+        }
+        .onDisappear {
+            elevatorUnlockTask?.cancel()
+            elevatorUnlockTask = nil
         }
         .task(id: "\(ComposerDraftStore.accountScope(configuration))|\(locale.identifier)") {
             await store.refresh(using: configuration, locale: locale)
@@ -128,6 +140,14 @@ extension ConnectAppsSheet {
         MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
             if let category {
                 selectedCategory = category
+                switch category {
+                case .all:
+                    pendingScrollSectionID = "connect-apps-top"
+                case .device:
+                    pendingScrollSectionID = CapabilityElevatorLogic.deviceSectionID
+                case let .store(id):
+                    pendingScrollSectionID = id
+                }
             }
             page = target
         }
@@ -213,46 +233,44 @@ extension ConnectAppsSheet {
         .padding(.bottom, 8)
     }
 
-    var categoryChipsBar: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(categories, id: \.self) { category in
-                        let isSelected = selectedCategory == category
-                        Button {
-                            MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
-                                selectedCategory = category
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(verbatim: categoryTitle(category))
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                                if category == .device, store.hasEnabledDeviceCapability {
-                                    Circle()
-                                        .fill(mobileTheme.success)
-                                        .frame(width: 6, height: 6)
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            .foregroundStyle(isSelected ? mobileTheme.panel : mobileTheme.foreground)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 34)
-                            .background(isSelected ? mobileTheme.foreground : mobileTheme.grouped, in: Capsule())
-                            .contentShape(Capsule())
-                        }
-                        .id(category)
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityIdentifier("connect-apps-tab-\(category.key)")
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
+    @ViewBuilder
+    func categoryChipsBar(scroll: ScrollViewProxy) -> some View {
+        let tabs = discoverElevatorTabs
+        if !tabs.isEmpty {
+            let ids = tabs.map(\.id)
+            let effectiveActive = activeElevatorSectionID.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
+            ElevatorCategoryBar(
+                tabs: tabs,
+                activeID: effectiveActive,
+                horizontalPadding: 16,
+                verticalPadding: 6
+            ) { id in
+                jumpDiscoverSection(id, using: scroll)
             }
-            .onAppear { proxy.scrollTo(selectedCategory) }
-            .onChange(of: selectedCategory) { _, category in proxy.scrollTo(category) }
+            .accessibilityIdentifier("connect-apps-elevator-bar")
         }
+    }
+
+    func jumpDiscoverSection(_ id: String, using scroll: ScrollViewProxy) {
+        activeElevatorSectionID = id
+        elevatorJumpTarget = id
+        elevatorUnlockTask?.cancel()
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+            scroll.scrollTo("connect-apps-section-\(id)", anchor: .top)
+        }
+        elevatorUnlockTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(420)) } catch { return }
+            if elevatorJumpTarget == id {
+                elevatorJumpTarget = nil
+            }
+        }
+    }
+
+    func clearDiscoverElevatorLock() {
+        guard elevatorJumpTarget != nil else { return }
+        elevatorUnlockTask?.cancel()
+        elevatorUnlockTask = nil
+        elevatorJumpTarget = nil
     }
 
     var categories: [ConnectAppsCategory] {

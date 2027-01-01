@@ -160,9 +160,11 @@ describe('chat bottom region composition', () => {
     expect(chatRoots.match(/bottomChromeInset: this.rootChatBottomInset/g)).toHaveLength(2);
     expect(chatRoots.match(/\.height\(LayoutPolicy\.matchParent\)\s+\.ignoreLayoutSafeArea\(\[LayoutSafeAreaType\.SYSTEM\], this.rootChatSafeAreaEdges\)/g)).toHaveLength(2);
     expect(home).toContain(
-      "this.bottomChromeInset\n        + (this.compliance.policy.chat.persistentNotice !== 'off' ? CHAT_COMPLIANCE_FOOTER_HEIGHT_VP : 0)\n        + this.getUIContext().px2vp(this.layout.systemBottomInsetPx)\n      : 0",
+      "bottomChromeInsetFor(true)\n        + (this.compliance.policy.chat.persistentNotice !== 'off' ? CHAT_COMPLIANCE_FOOTER_HEIGHT_VP : 0)\n        + this.getUIContext().px2vp(this.layout.systemBottomInsetPx)\n      : 0",
     );
-    expect(home).toContain('this.showBottomTabBar || this.layout.keyboardVisible');
+    expect(home).toContain('this.rootChatReservesTabBar || this.layout.keyboardVisible');
+    expect(home).toContain('this.adaRootSettled');
+    expect(home).toContain('.visibility(this.showBottomTabBar ? Visibility.Visible : Visibility.None)');
     const sidebarStart = home.indexOf('XopcChatSidebar({');
     const sidebarOverlay = home.slice(sidebarStart, home.indexOf('if (this.recordingAvailable', sidebarStart));
     expect(sidebarOverlay).toMatch(/\.width\('100%'\)\.height\(LayoutPolicy\.matchParent\)\.zIndex\(45\)\s+\.ignoreLayoutSafeArea\(\[LayoutSafeAreaType\.SYSTEM\], \[LayoutSafeAreaEdge\.TOP\]\)/);
@@ -337,7 +339,7 @@ describe('chat bottom region composition', () => {
     expect(assistantChatActivity).toContain('ASSISTANT_WORK_PILL_MAX_WIDTH: number = 156');
     expect(assistantChatActivity).toContain('onClick((): void => { this.onOpenTask($$.task.id); })');
     expect(assistantChatActivity).not.toContain('statusLabel');
-    expect(assistantChatActivity).toContain('XopcAssistantWorkPillFill({ animate: this.activePage && !this.reduceMotion })');
+    expect(assistantChatActivity).toContain('XopcAssistantWorkPillFill({ animate: this.activePage && !this.reduceMotion, reduceMotion: this.reduceMotion })');
     expect(assistantChatActivity).toContain('.autoPlay(this.activePage && !this.reduceMotion)');
     const workRow = assistantChatActivity.slice(
       assistantChatActivity.indexOf('@Builder taskRow('),

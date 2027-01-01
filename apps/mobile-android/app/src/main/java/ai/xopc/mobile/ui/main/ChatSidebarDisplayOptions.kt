@@ -1,7 +1,15 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
+import ai.xopc.mobile.theme.LocalStatusColors
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -323,12 +331,70 @@ private fun OptionRadioRow(
 }
 
 @Composable
+internal fun SidebarStatusDot(
+  indicator: SidebarConversationIndicator,
+  modifier: Modifier = Modifier,
+) {
+  if (indicator == SidebarConversationIndicator.None) return
+  val scheme = MaterialTheme.colorScheme
+  val statusColors = LocalStatusColors.current
+  when (indicator) {
+    SidebarConversationIndicator.None -> Unit
+    SidebarConversationIndicator.Running -> {
+      val motionAllowed = rememberMotionAllowed()
+      val ringProgress = if (motionAllowed) {
+        val transition = rememberInfiniteTransition(label = "sidebar-running-dot")
+        val animated by transition.animateFloat(
+          initialValue = 0f,
+          targetValue = 1f,
+          animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = LinearOutSlowInEasing),
+            repeatMode = RepeatMode.Restart,
+          ),
+          label = "sidebar-running-ring",
+        )
+        animated
+      } else {
+        0f
+      }
+      Box(modifier = modifier.size(10.dp), contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.size(10.dp)) {
+          val baseRadius = 3.25.dp.toPx()
+          if (motionAllowed) {
+            val radius = baseRadius + baseRadius * 0.9f * ringProgress
+            val alpha = (1f - ringProgress) * 0.7f
+            drawCircle(
+              color = scheme.primary.copy(alpha = alpha),
+              radius = radius,
+            )
+          } else {
+            drawCircle(
+              color = scheme.primary.copy(alpha = 0.26f),
+              radius = 5.5.dp.toPx(),
+            )
+          }
+          drawCircle(
+            color = scheme.primary,
+            radius = baseRadius,
+          )
+        }
+      }
+    }
+    SidebarConversationIndicator.Completed -> {
+      Box(modifier = modifier.size(10.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(7.dp).background(statusColors.success, CircleShape))
+      }
+    }
+  }
+}
+
+@Composable
 internal fun SidebarProjectHeaderRow(
   project: SidebarProjectInfo,
   isCollapsed: Boolean,
   hasActiveSession: Boolean,
   totalCount: Int,
-  hasActivityDot: Boolean,
+  indicator: SidebarConversationIndicator,
   onToggle: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -373,8 +439,8 @@ internal fun SidebarProjectHeaderRow(
       )
     }
     if (isCollapsed) {
-      if (hasActivityDot) {
-        Box(Modifier.size(7.dp).background(scheme.primary, CircleShape))
+      if (indicator != SidebarConversationIndicator.None) {
+        SidebarStatusDot(indicator = indicator)
       }
       if (totalCount > 0) {
         Text(

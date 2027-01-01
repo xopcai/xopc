@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,30 +12,76 @@ vi.mock('../tracing-api', () => ({ traceUrl: (path: string) => `http://localhost
 vi.mock('@/components/ui/popover-select', () => ({
   PopoverSelect: ({ value, options, onChange }: { value: string; options: { value: string; label: string }[]; onChange: (value: string) => void }) => <select value={value} onChange={event => onChange(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>,
 }));
+function resolveTracePage(key: string) {
+  const url = new URL(key);
+  queries.push(url.searchParams);
+  const start = Number(url.searchParams.get('cursor') ?? '0');
+  const count = Number(url.searchParams.get('limit'));
+  return {
+    traces: Array.from({ length: Math.min(count, 25 - start) }, (_, offset) => ({
+      traceId: String(start + offset),
+      spanId: 'test',
+      name: `Run ${start + offset + 1}`,
+      type: 'agent',
+      status: 'success',
+      startedAt: 1000,
+      endedAt: 1100,
+      attributes: {},
+      stats: { generations: 1, tokens: 10, knownCostUsd: 0, unknownCostCalls: start + offset === 0 ? 1 : 0 },
+    })),
+    nextCursor: start + count < 25 ? String(start + count) : null,
+  };
+}
 vi.mock('swr', () => ({ default: (key: string | null) => {
   if (!key) return { data: undefined };
   const url = new URL(key);
   let data: unknown;
-  if (url.pathname.endsWith('/traces')) {
-    if (loadState.failed) return { error: new Error('Tracing service unavailable'), isValidating: false, mutate: retryLoad };
-    queries.push(url.searchParams);
-    const start = Number(url.searchParams.get('cursor') ?? '0');
-    const count = Number(url.searchParams.get('limit'));
-    data = { traces: Array.from({ length: Math.min(count, 25 - start) }, (_, offset) => ({ traceId: String(start + offset), spanId: 'test', name: `Run ${start + offset + 1}`, type: 'agent', status: 'success', startedAt: 1000, endedAt: 1100, attributes: {}, stats: { generations: 1, tokens: 10, knownCostUsd: 0, unknownCostCalls: start + offset === 0 ? 1 : 0 } })), nextCursor: start + count < 25 ? String(start + count) : null };
-  } else if (url.pathname.endsWith('/settings')) {
+  if (url.pathname.endsWith('/settings')) {
     data = { config: { enabled: true, capture: 'redacted', local: { retentionDays: 7, maxStoreMiB: 256, maxTraces: 10000, maxSpans: 100000, maxTraceKiB: 1024, maxWriteMiBPerMinute: 2 }, langfuse: { enabled: false, baseUrl: 'https://cloud.langfuse.com' } }, credentials: { publicKeyConfigured: credentialState.configured, secretKeyConfigured: credentialState.configured, publicKeySource: 'none', secretKeySource: 'none', baseUrlSource: 'config' } };
   } else {
     data = { local: { physicalBytes: 0, bytes: 0, traces: 25, spans: 25, lastError: loadState.lastError }, langfuse: { state: 'disabled', pending: 0, dropped: 0 } };
   }
   return { data, isValidating: false, mutate: retryLoad };
 } }));
+vi.mock('swr/infinite', () => ({
+  default: (getKey: (index: number, previous: { traces: unknown[]; nextCursor: string | null } | null) => string | null) => {
+    const [size, setSize] = useState(1);
+    if (loadState.failed) {
+      return { data: undefined, error: new Error('Tracing service unavailable'), isLoading: false, isValidating: false, size, setSize, mutate: retryLoad };
+    }
+    const pages: Array<{ traces: unknown[]; nextCursor: string | null }> = [];
+    let previous: { traces: unknown[]; nextCursor: string | null } | null = null;
+    for (let index = 0; index < size; index += 1) {
+      const key = getKey(index, previous);
+      if (!key) break;
+      const page = resolveTracePage(key);
+      pages.push(page);
+      previous = page;
+    }
+    return {
+      data: pages,
+      error: undefined,
+      isLoading: false,
+      isValidating: false,
+      size,
+      setSize: (next: number) => { setSize(next); return Promise.resolve(pages); },
+      mutate: retryLoad,
+    };
+  },
+}));
 
 import { TracingSettingsPage } from '../tracing-settings-page';
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
+let onIntersect: IntersectionObserverCallback | null = null;
 function renderPage() {
   act(() => root.render(<MemoryRouter><TracingSettingsPage /></MemoryRouter>));
+}
+function triggerScrollLoad() {
+  act(() => {
+    onIntersect?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+  });
 }
 function button(label: string) {
   const result = [...container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === label);
@@ -46,6 +92,13 @@ const results = () => container.querySelector('[aria-label="Execution results"]'
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  onIntersect = null;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback) { onIntersect = callback; }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
   queries.length = 0;
   credentialState.configured = false;
   loadState.failed = false;
@@ -57,7 +110,7 @@ beforeEach(() => {
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   renderPage();
 });
-afterEach(() => { act(() => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(() => { act(() => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('tracing records navigation', () => {
   it('keeps a recorder failure distinct from task results and retains diagnostics behind details', () => {
@@ -79,30 +132,28 @@ describe('tracing records navigation', () => {
     act(() => button('Retry loading records').click());
     expect(retryLoad).toHaveBeenCalledOnce();
   });
-  it('replaces each bounded page and supports backward navigation and the last page', () => {
+  it('automatically appends subsequent pages on scroll while keeping cutoff stable', () => {
     expect(results().querySelectorAll('button')).toHaveLength(10);
     expect(results().className).toContain('overflow-y-auto');
     expect(results().className).toContain('h-[24rem]');
-    expect(button('Previous page').disabled).toBe(true);
     const cutoff = queries.at(-1)!.get('to');
-    act(() => button('Next page').click());
-    expect(results().querySelector('button')?.textContent).toContain('Run 11');
-    expect(results().querySelectorAll('button')).toHaveLength(10);
+    triggerScrollLoad();
+    expect(results().querySelectorAll('button')).toHaveLength(20);
+    expect(results().textContent).toContain('Run 11');
     expect(queries.at(-1)!.get('to')).toBe(cutoff);
-    act(() => button('Next page').click());
-    expect(results().querySelectorAll('button')).toHaveLength(5);
-    expect(button('Next page').disabled).toBe(true);
-    act(() => button('Previous page').click());
-    expect(results().querySelector('button')?.textContent).toContain('Run 11');
+    triggerScrollLoad();
+    expect(results().querySelectorAll('button')).toHaveLength(25);
+    expect(results().textContent).toContain('Run 25');
   });
   it('resets the cursor when page size or filters change', () => {
-    act(() => button('Next page').click());
+    triggerScrollLoad();
+    expect(results().querySelectorAll('button')).toHaveLength(20);
     const pageSize = [...container.querySelectorAll<HTMLSelectElement>('select')].find(select => [...select.options].some(option => option.text === '20 records'))!;
     act(() => { pageSize.value = '20'; pageSize.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(results().querySelectorAll('button')).toHaveLength(20);
-    expect(button('Previous page').disabled).toBe(true);
     expect(queries.at(-1)!.get('cursor')).toBeNull();
-    act(() => button('Next page').click());
+    triggerScrollLoad();
+    expect(results().querySelectorAll('button')).toHaveLength(25);
     const status = container.querySelector('select')!;
     act(() => { status.value = 'error'; status.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(queries.at(-1)!.get('status')).toBe('error');

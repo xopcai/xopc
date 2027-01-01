@@ -1,8 +1,9 @@
 import { ProviderOperationCheck } from './provider-operation-check';
-import { Activity, ChevronLeft, ChevronRight, Laptop, MonitorSmartphone, Search, Server, ShieldOff, Smartphone } from 'lucide-react';
+import { Activity, ChevronRight, Laptop, MonitorSmartphone, Search, Server, ShieldOff, Smartphone } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
+import useSWRInfinite from 'swr/infinite';
 import { useDebounce } from 'use-debounce';
 
 import { DeviceAuthorizationPanel } from './device-authorization-panel';
@@ -11,10 +12,12 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PageTabs } from '@/components/ui/page-tabs';
 import { PopoverSelect } from '@/components/ui/popover-select';
 import { RefreshButton } from '@/components/ui/refresh-button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { SettingsPageSkeleton } from '@/features/settings/settings-loading-skeleton';
 import { SettingsPageFrame, SettingsPageHeader, SettingsTabPanel } from '@/features/settings/settings-page-layout';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { useInfiniteScroll } from '@/lib/use-infinite-scroll';
 import { useLocaleStore } from '@/stores/locale-store';
 import { DeviceDetailDrawer } from './device-detail-drawer';
 import { DevicePairingAction } from './device-pairing-action';
@@ -65,54 +68,74 @@ export function EndpointToolsManagementSettings() {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ManagedDeviceStatusFilter>('active');
   const [platformFilter, setPlatformFilter] = useState('');
-  const [devicePage, setDevicePage] = useState(1);
+  const [devicePages, setDevicePages] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [activityQuery, setActivityQuery] = useState('');
   const [debouncedActivityQuery] = useDebounce(activityQuery, 250);
   const [activityPrincipal, setActivityPrincipal] = useState('');
   const [activityStatus, setActivityStatus] = useState<InvocationFilters['status']>('');
   const [activityEffect, setActivityEffect] = useState<InvocationFilters['effect']>('');
-  const [activityPage, setActivityPage] = useState(1);
-  const invocationFilters: InvocationFilters = {
-    page: activityPage,
-    pageSize: ACTIVITY_PAGE_SIZE,
-    query: debouncedActivityQuery,
-    principalId: activityPrincipal,
-    status: activityStatus,
-    effect: activityEffect,
-  };
   const devices = useSWR(managedDevicesKey(), fetchManagedDevices, { refreshInterval: REFRESH_INTERVAL_MS });
-  const invocations = useSWR(
-    activeTab === 'activity' ? endpointInvocationsKey(invocationFilters) : null,
-    () => fetchEndpointInvocations(invocationFilters),
-    { refreshInterval: REFRESH_INTERVAL_MS, keepPreviousData: true },
+  const invocations = useSWRInfinite(
+    (index, previous: Awaited<ReturnType<typeof fetchEndpointInvocations>> | null) => {
+      if (activeTab !== 'activity') return null;
+      if (previous && (previous.items.length === 0 || previous.page >= previous.totalPages)) return null;
+      const filters: InvocationFilters = {
+        page: index + 1,
+        pageSize: ACTIVITY_PAGE_SIZE,
+        query: debouncedActivityQuery,
+        principalId: activityPrincipal,
+        status: activityStatus,
+        effect: activityEffect,
+      };
+      return [endpointInvocationsKey(filters), filters] as const;
+    },
+    ([, filters]) => fetchEndpointInvocations(filters),
+    { refreshInterval: (pages) => (pages?.length ?? 0) > 1 ? 0 : REFRESH_INTERVAL_MS, revalidateFirstPage: false },
   );
   const formatter = useMemo(
     () => new Intl.DateTimeFormat(language === 'zh' ? 'zh-CN' : 'en', { dateStyle: 'medium', timeStyle: 'short' }),
     [language],
   );
 
-  if (devices.isLoading && !devices.data) {
-    return <SettingsPageFrame><SettingsPageSkeleton sections={2} /></SettingsPageFrame>;
-  }
-
   const deviceRows = devices.data ?? [];
-  const invocationRows = invocations.data?.items ?? [];
-  const onlineDeviceCount = deviceRows.filter((device) => managedDeviceStatus(device) === 'online').length;
-  const activeCount = deviceRows.filter((device) => managedDeviceStatus(device) !== 'revoked').length;
-  const staleCount = deviceRows.filter((device) => isManagedDeviceStale(device)).length;
-  const platforms = [...new Set(deviceRows.map((device) => device.platform))].toSorted();
+  const invocationRows = useMemo(() => {
+    const flattened = invocations.data?.flatMap((pageData) => pageData.items) ?? [];
+    return [...new Map(flattened.map((row) => [row.id, row])).values()];
+  }, [invocations.data]);
   const filteredDevices = filterManagedDevices(deviceRows, {
     query,
     status: statusFilter,
     platform: platformFilter,
   });
-  const devicePageCount = Math.max(1, Math.ceil(filteredDevices.length / DEVICE_PAGE_SIZE));
-  const currentDevicePage = Math.min(devicePage, devicePageCount);
-  const pagedDevices = filteredDevices.slice(
-    (currentDevicePage - 1) * DEVICE_PAGE_SIZE,
-    currentDevicePage * DEVICE_PAGE_SIZE,
+  const pagedDevices = filteredDevices.slice(0, devicePages * DEVICE_PAGE_SIZE);
+  const hasMoreDevices = pagedDevices.length < filteredDevices.length;
+  const { sentinelRef: devicesSentinelRef } = useInfiniteScroll({
+    enabled: activeTab === 'devices' && hasMoreDevices,
+    onLoadMore: () => setDevicePages((pages) => pages + 1),
+    resetKey: `${devicePages}:${filteredDevices.length}`,
+  });
+  const lastInvocationPage = invocations.data?.at(-1);
+  const hasMoreInvocations = Boolean(
+    lastInvocationPage
+    && lastInvocationPage.items.length > 0
+    && lastInvocationPage.page < lastInvocationPage.totalPages,
   );
+  const loadingMoreInvocations = Boolean(invocations.isValidating && invocations.data && invocations.size > invocations.data.length);
+  const { sentinelRef: invocationsSentinelRef, supported: infiniteScrollSupported } = useInfiniteScroll({
+    enabled: activeTab === 'activity' && hasMoreInvocations && !invocations.isLoading && !loadingMoreInvocations && !invocations.error,
+    onLoadMore: () => { void invocations.setSize(invocations.size + 1); },
+    resetKey: `${invocations.size}:${invocations.data?.length ?? 0}`,
+  });
+
+  if (devices.isLoading && !devices.data) {
+    return <SettingsPageFrame><SettingsPageSkeleton sections={2} /></SettingsPageFrame>;
+  }
+
+  const onlineDeviceCount = deviceRows.filter((device) => managedDeviceStatus(device) === 'online').length;
+  const activeCount = deviceRows.filter((device) => managedDeviceStatus(device) !== 'revoked').length;
+  const staleCount = deviceRows.filter((device) => isManagedDeviceStale(device)).length;
+  const platforms = [...new Set(deviceRows.map((device) => device.platform))].toSorted();
   const selectablePageIds = pagedDevices.reduce<string[]>((ids, device) => {
     if (managedDeviceStatus(device) !== 'revoked') ids.push(device.id);
     return ids;
@@ -147,7 +170,7 @@ export function EndpointToolsManagementSettings() {
   };
   const updateDeviceFilters = (update: () => void) => {
     update();
-    setDevicePage(1);
+    setDevicePages(1);
     setSelectedIds(new Set());
   };
 
@@ -195,7 +218,7 @@ export function EndpointToolsManagementSettings() {
       <PageTabs
         items={[
           { id: 'devices', label: copy.devicesTab, icon: MonitorSmartphone, count: activeCount },
-          { id: 'activity', label: copy.activityTab, icon: Activity, count: invocations.data?.total },
+          { id: 'activity', label: copy.activityTab, icon: Activity, count: invocations.data?.[0]?.total },
         ]}
         activeTab={activeTab}
         onChange={setActiveTab}
@@ -345,34 +368,7 @@ export function EndpointToolsManagementSettings() {
               );
             })}
             </ul>
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-edge-subtle pt-3">
-              <p className="text-xs text-fg-muted">
-                {copy.paginationSummary
-                  .replace('{{from}}', String((currentDevicePage - 1) * DEVICE_PAGE_SIZE + 1))
-                  .replace('{{to}}', String(Math.min(currentDevicePage * DEVICE_PAGE_SIZE, filteredDevices.length)))
-                  .replace('{{total}}', String(filteredDevices.length))}
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  variant="ghost"
-                  className="size-9 p-0"
-                  aria-label={copy.previousPage}
-                  disabled={currentDevicePage <= 1}
-                  onClick={() => setDevicePage((page) => Math.max(1, page - 1))}
-                >
-                  <ChevronLeft className="size-4" aria-hidden />
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="size-9 p-0"
-                  aria-label={copy.nextPage}
-                  disabled={currentDevicePage >= devicePageCount}
-                  onClick={() => setDevicePage((page) => Math.min(devicePageCount, page + 1))}
-                >
-                  <ChevronRight className="size-4" aria-hidden />
-                </Button>
-              </div>
-            </div>
+            {hasMoreDevices ? <div ref={devicesSentinelRef} className="h-1" aria-hidden /> : null}
           </>
         )}
       </SettingsTabPanel>
@@ -397,7 +393,7 @@ export function EndpointToolsManagementSettings() {
               className="h-10 w-full rounded-lg border border-edge bg-surface-inset pl-9 pr-3 text-base text-fg placeholder:text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:text-sm"
               onChange={(event) => {
                 setActivityQuery(event.target.value);
-                setActivityPage(1);
+                void invocations.setSize(1);
               }}
             />
           </label>
@@ -412,7 +408,7 @@ export function EndpointToolsManagementSettings() {
             ariaLabel={copy.deviceLabel}
             onChange={(value) => {
               setActivityPrincipal(value);
-              setActivityPage(1);
+              void invocations.setSize(1);
             }}
           />
           <PopoverSelect
@@ -427,7 +423,7 @@ export function EndpointToolsManagementSettings() {
             ariaLabel={copy.statusLabel}
             onChange={(value) => {
               setActivityStatus(value as InvocationFilters['status']);
-              setActivityPage(1);
+              void invocations.setSize(1);
             }}
           />
           <PopoverSelect
@@ -442,7 +438,7 @@ export function EndpointToolsManagementSettings() {
             ariaLabel={copy.effectLabel}
             onChange={(value) => {
               setActivityEffect(value as InvocationFilters['effect']);
-              setActivityPage(1);
+              void invocations.setSize(1);
             }}
           />
         </div>
@@ -465,35 +461,27 @@ export function EndpointToolsManagementSettings() {
             </div>
           ))}
         </div>
-        {invocations.data && invocations.data.total > 0 ? (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-edge-subtle pt-3">
-            <p className="text-xs text-fg-muted">
-              {copy.paginationSummary
-                .replace('{{from}}', String((invocations.data.page - 1) * invocations.data.pageSize + 1))
-                .replace('{{to}}', String(Math.min(invocations.data.page * invocations.data.pageSize, invocations.data.total)))
-                .replace('{{total}}', String(invocations.data.total))}
-            </p>
-            <div className="flex gap-2">
-              <Button
-                variant="ghost"
-                className="size-9 p-0"
-                aria-label={copy.previousPage}
-                disabled={invocations.data.page <= 1}
-                onClick={() => setActivityPage((page) => Math.max(1, page - 1))}
-              >
-                <ChevronLeft className="size-4" aria-hidden />
-              </Button>
-              <Button
-                variant="ghost"
-                className="size-9 p-0"
-                aria-label={copy.nextPage}
-                disabled={invocations.data.page >= invocations.data.totalPages}
-                onClick={() => setActivityPage((page) => Math.min(invocations.data!.totalPages, page + 1))}
-              >
-                <ChevronRight className="size-4" aria-hidden />
-              </Button>
-            </div>
-          </div>
+        {hasMoreInvocations ? (
+          <>
+            <div ref={invocationsSentinelRef} className="h-1" aria-hidden />
+            {loadingMoreInvocations ? (
+              <div className="mt-2 space-y-2" aria-busy="true">
+                {[0, 1].map((key) => <Skeleton key={key} className="h-14 rounded-lg" />)}
+              </div>
+            ) : invocations.error ? (
+              <div className="mt-3 flex items-center justify-center gap-2" role="alert">
+                <Button variant="secondary" onClick={() => void invocations.mutate()}>
+                  {language === 'zh' ? '加载失败，重试' : 'Failed to load. Retry'}
+                </Button>
+              </div>
+            ) : !infiniteScrollSupported ? (
+              <div className="mt-3 flex justify-center">
+                <Button variant="secondary" onClick={() => void invocations.setSize(invocations.size + 1)}>
+                  {language === 'zh' ? '加载更多' : 'Load more'}
+                </Button>
+              </div>
+            ) : null}
+          </>
         ) : null}
       </SettingsTabPanel>
 

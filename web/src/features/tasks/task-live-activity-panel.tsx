@@ -7,6 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
+import { useInfiniteScroll } from '@/lib/use-infinite-scroll';
 
 interface TaskLiveRecentAction {
   tool: string;
@@ -124,6 +125,7 @@ export function TaskLiveActivityPanel({
   const [historyItems, setHistoryItems] = useState<WorkerHistoryItem[]>([]);
   const [historyNextCursor, setHistoryNextCursor] = useState<string | null>(null);
   const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
 
   useEffect(() => {
     const refresh = () => {
@@ -141,6 +143,7 @@ export function TaskLiveActivityPanel({
 
   const loadHistory = useCallback(async (cursor?: string | null) => {
     setHistoryLoading(true);
+    setHistoryError(false);
     try {
       const qs = new URLSearchParams({ limit: '10' });
       if (cursor) qs.set('cursor', cursor);
@@ -152,10 +155,19 @@ export function TaskLiveActivityPanel({
       setHistoryLoaded(true);
     } catch {
       setHistoryLoaded(true);
+      setHistoryError(true);
     } finally {
       setHistoryLoading(false);
     }
   }, [taskId]);
+
+  const { sentinelRef: historySentinelRef, supported: infiniteScrollSupported } = useInfiniteScroll({
+    enabled: historyOpen && Boolean(historyNextCursor) && !historyLoading && !historyError,
+    onLoadMore: () => {
+      if (historyNextCursor) void loadHistory(historyNextCursor);
+    },
+    resetKey: `${historyNextCursor ?? ''}:${historyItems.length}`,
+  });
 
   const handleToggleHistory = useCallback((open: boolean) => {
     setHistoryOpen(open);
@@ -368,16 +380,24 @@ export function TaskLiveActivityPanel({
                 ))}
               </ul>
               {historyNextCursor ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={historyLoading}
-                  onClick={() => void loadHistory(historyNextCursor)}
-                  className="h-7 px-2 text-xs"
-                >
-                  {historyLoading ? <LoaderCircle className="mr-1.5 size-3 animate-spin" aria-hidden /> : null}
-                  {zh ? '加载更多' : 'Load more'}
-                </Button>
+                <>
+                  <div ref={historySentinelRef} className="h-px" aria-hidden />
+                  {historyLoading ? (
+                    <div className="space-y-1.5" aria-busy="true">
+                      <Skeleton className="h-8 w-full rounded-lg" />
+                    </div>
+                  ) : historyError || !infiniteScrollSupported ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={historyLoading}
+                      onClick={() => void loadHistory(historyNextCursor)}
+                      className="h-7 px-2 text-xs"
+                    >
+                      {zh ? '加载更多' : 'Load more'}
+                    </Button>
+                  ) : null}
+                </>
               ) : null}
             </>
           )}

@@ -204,6 +204,7 @@ internal fun AssistantWelcome(viewportHeight: androidx.compose.ui.unit.Dp,
   modelLabel: String? = null,
   projectTitle: String? = null,
   isZh: Boolean = false,
+  composerActive: Boolean = false,
   onSelectAgent: () -> Unit = {},
   onSelectModel: () -> Unit = {},
   onSelectProject: () -> Unit = {},
@@ -232,8 +233,16 @@ internal fun AssistantWelcome(viewportHeight: androidx.compose.ui.unit.Dp,
       else -> stringResource(R.string.assistant_welcome)
     }, fontSize = if (standaloneDraft) 26.sp else 20.sp, lineHeight = 28.sp,
       fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-    if (assistantName != null) Text(stringResource(R.string.assistant_chat_invitation),
-      color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    if (assistantName != null) {
+      Text(stringResource(R.string.assistant_chat_invitation),
+        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+      if (!composerActive) {
+        AssistantEmptyHeroIdeaCard(
+          isZh = isZh,
+          onSelect = { item -> onChoose(item.prompt) },
+        )
+      }
+    }
     if (recommendation != null) {
       Card(onClick = { onChoose(recommendation.prompt) },
         modifier = Modifier.fillMaxWidth().testTag("assistant-welcome-recommendation")) {

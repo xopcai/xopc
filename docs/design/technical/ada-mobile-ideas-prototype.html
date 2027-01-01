@@ -1,0 +1,1943 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Ada 移动端「灵感胶囊 &amp; 场景电梯导航」交互原型 · XOPC</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    :root {
+      --canvas: #F2F4F7;
+      --panel: #FFFFFF;
+      --grouped: #F7F8FA;
+      --input: #E6E8EE;
+      --fg: #141518;
+      --secondary: #52555E;
+      --tertiary: #757A86;
+      --action: #2F5EF6;
+      --action-fg: #224FE0;
+      --accent-soft: rgba(47, 94, 246, 0.10);
+      --warning-fill: #FFF2D2;
+      --warning-fg: #734600;
+      --success-fill: #E6F5EC;
+      --success-fg: #176141;
+      --scrim: rgba(16, 18, 24, 0.36);
+      --divider: rgba(20, 21, 24, 0.06);
+      --phone-frame: #1C1E24;
+      --stage-bg: #ECEEF3;
+    }
+
+    [data-theme="dark"] {
+      --canvas: #14171C;
+      --panel: #1B1F26;
+      --grouped: #171A20;
+      --input: #272B34;
+      --fg: #F3F4F6;
+      --secondary: #A8ACB6;
+      --tertiary: #7F8593;
+      --action: #6F91FF;
+      --action-fg: #A8BCFF;
+      --accent-soft: rgba(111, 145, 255, 0.16);
+      --warning-fill: #352C22;
+      --warning-fg: #FFBC63;
+      --success-fill: #1A2F24;
+      --success-fg: #66D89A;
+      --scrim: rgba(0, 0, 0, 0.56);
+      --divider: rgba(255, 255, 255, 0.07);
+      --stage-bg: #0E1014;
+    }
+
+    html, body {
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      background: var(--stage-bg);
+      color: var(--fg);
+      transition: background 220ms cubic-bezier(0.32, 0.72, 0, 1);
+    }
+
+    .stage {
+      min-height: 100%;
+      padding: 24px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .layout {
+      display: flex;
+      gap: 32px;
+      align-items: center;
+      justify-content: center;
+      max-width: 840px;
+      width: 100%;
+    }
+
+    /* Controls Panel */
+    .controls-panel {
+      width: 300px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    .brand-tag {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      color: var(--action-fg);
+    }
+
+    .panel-title {
+      font-size: 21px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.25;
+    }
+
+    .panel-desc {
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--secondary);
+    }
+
+    .ctrl-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .ctrl-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--tertiary);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .seg-group {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      background: var(--input);
+      padding: 3px;
+      border-radius: 10px;
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 7px 8px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 180ms cubic-bezier(0.32, 0.72, 0, 1);
+    }
+
+    .seg-btn.active {
+      background: var(--panel);
+      color: var(--fg);
+      font-weight: 600;
+    }
+
+    .guide-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: var(--panel);
+      padding: 13px 14px;
+      border-radius: 14px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--secondary);
+    }
+
+    .guide-list strong { color: var(--fg); font-weight: 600; }
+    .guide-list code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      background: var(--accent-soft);
+      color: var(--action-fg);
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+
+    .status-card {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--panel);
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 12px;
+      color: var(--secondary);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 99px;
+      background: var(--action);
+      flex-shrink: 0;
+    }
+
+    /* Phone Frame */
+    .phone-shell {
+      width: 390px;
+      height: 780px;
+      max-height: calc(100vh - 40px);
+      border-radius: 48px;
+      padding: 10px;
+      background: var(--phone-frame);
+      box-shadow: 0 28px 64px rgba(0, 0, 0, 0.22);
+      flex-shrink: 0;
+    }
+
+    .phone-screen {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 38px;
+      background: var(--canvas);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: background 220ms cubic-bezier(0.32, 0.72, 0, 1);
+    }
+
+    .status-bar {
+      height: 44px;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--fg);
+      flex-shrink: 0;
+      z-index: 5;
+    }
+
+    .dynamic-island {
+      width: 98px;
+      height: 26px;
+      border-radius: 99px;
+      background: #0B0C0F;
+    }
+
+    .status-icons {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Ada Floating Header */
+    .ada-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      padding: 2px 16px 8px;
+      flex-shrink: 0;
+      z-index: 4;
+    }
+
+    .header-circle {
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      border: none;
+      background: var(--panel);
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 140ms ease-out;
+    }
+    .header-circle:active { transform: scale(0.95); }
+
+    .ada-center {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      margin-top: -2px;
+    }
+
+    .ada-avatar {
+      width: 56px;
+      height: 56px;
+      border-radius: 999px;
+      background: var(--panel);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .ada-meta {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .ada-name { font-size: 13.5px; font-weight: 600; color: var(--fg); }
+    .ada-sub { font-size: 11.5px; color: var(--tertiary); }
+
+    /* Chat Body */
+    .chat-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 8px 16px 14px;
+      display: flex;
+      flex-direction: column;
+    }
+    .chat-body::-webkit-scrollbar { display: none; }
+
+    .msg-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: auto;
+    }
+
+    .msg-row { display: flex; width: 100%; }
+    .msg-row.user { justify-content: flex-end; }
+    .msg-row.assistant { justify-content: flex-start; }
+
+    .msg-bubble {
+      max-width: 84%;
+      font-size: 14px;
+      line-height: 1.52;
+      padding: 10px 14px;
+      border-radius: 18px;
+    }
+
+    .msg-bubble.user {
+      background: var(--action);
+      color: #FFFFFF;
+      border-bottom-right-radius: 6px;
+    }
+
+    .msg-bubble.assistant {
+      background: var(--panel);
+      color: var(--fg);
+      border-bottom-left-radius: 6px;
+    }
+
+    .msg-bubble.thinking {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--secondary);
+    }
+
+    .thinking .dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 99px;
+      background: var(--action);
+      animation: pulse 1.1s infinite ease-in-out;
+    }
+    .thinking .dot:nth-child(2) { animation-delay: 0.16s; }
+    .thinking .dot:nth-child(3) { animation-delay: 0.32s; }
+    .thinking-text { font-size: 12.5px; margin-left: 4px; }
+
+    @keyframes pulse {
+      0%, 80%, 100% { opacity: 0.25; transform: scale(0.85); }
+      40% { opacity: 1; transform: scale(1); }
+    }
+
+    /* Empty State (Cold Start) */
+    .empty-welcome {
+      margin: auto 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 10px;
+      padding: 12px 4px;
+    }
+
+    .empty-title {
+      font-size: 21px;
+      font-weight: 600;
+      color: var(--fg);
+      letter-spacing: -0.01em;
+    }
+
+    .empty-sub {
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: var(--secondary);
+    }
+
+    .hero-card {
+      margin-top: 12px;
+      width: 100%;
+      border: none;
+      background: var(--panel);
+      border-radius: 16px;
+      padding: 14px 15px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-align: left;
+      cursor: pointer;
+      transition: transform 140ms ease-out;
+    }
+    .hero-card:active { transform: scale(0.98); }
+
+    .hero-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--accent-soft);
+      color: var(--action-fg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .hero-copy { flex: 1; min-width: 0; }
+    .hero-title { font-size: 14px; font-weight: 600; color: var(--fg); }
+    .hero-desc { font-size: 12px; color: var(--secondary); margin-top: 2px; }
+    .hero-arrow { color: var(--tertiary); flex-shrink: 0; }
+
+    /* Bottom Context Dock */
+    .dock-wrapper {
+      padding: 0 12px 10px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .collar-area { width: 100%; overflow: hidden; }
+    .collar-scroll {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      padding: 2px;
+      scrollbar-width: none;
+    }
+    .collar-scroll::-webkit-scrollbar { display: none; }
+
+    /* Project-style Capsule Pills */
+    .capsule {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: none;
+      background: var(--panel);
+      color: var(--fg);
+      font-size: 12.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 140ms ease-out, background 140ms ease-out;
+    }
+    .capsule:active { transform: scale(0.96); }
+    .capsule-primary { font-weight: 600; }
+    .capsule-icon { display: inline-flex; align-items: center; color: var(--secondary); }
+    .capsule-icon.accent { color: var(--action-fg); }
+    .capsule-chevron { display: inline-flex; align-items: center; color: var(--tertiary); margin-left: -1px; }
+    .unread-dot { width: 5px; height: 5px; border-radius: 99px; background: var(--action); }
+    .capsule-back { background: var(--accent-soft); color: var(--action-fg); font-weight: 600; }
+    .capsule-slot { background: var(--panel); color: var(--fg); }
+
+    /* Composer Input Card */
+    .composer-card {
+      background: var(--panel);
+      border-radius: 24px;
+      padding: 8px;
+    }
+
+    .composer-row { display: flex; align-items: flex-end; gap: 6px; }
+
+    .composer-icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 999px;
+      border: none;
+      background: var(--grouped);
+      color: var(--secondary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .composer-input {
+      flex: 1;
+      min-height: 36px;
+      max-height: 92px;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--fg);
+      font-family: inherit;
+      font-size: 14.5px;
+      line-height: 1.45;
+      padding: 7px 4px;
+      resize: none;
+    }
+    .composer-input::placeholder { color: var(--tertiary); }
+
+    .composer-clear-btn {
+      width: 26px;
+      height: 26px;
+      margin-bottom: 5px;
+      border-radius: 999px;
+      border: none;
+      background: var(--input);
+      color: var(--secondary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .send-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 999px;
+      border: none;
+      background: var(--action);
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: opacity 160ms ease-out, transform 140ms ease-out;
+    }
+    .send-btn:active { transform: scale(0.94); }
+    .send-btn.disabled { opacity: 0.35; cursor: default; }
+
+    .home-indicator {
+      width: 124px;
+      height: 4.5px;
+      border-radius: 99px;
+      background: var(--fg);
+      opacity: 0.18;
+      margin: 4px auto 0;
+    }
+
+    /* Bottom Sheet (Medium ~74%, expandable) */
+    .sheet-scrim {
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      backdrop-filter: blur(2.5px);
+      opacity: 0;
+      transition: opacity 220ms cubic-bezier(0.32, 0.72, 0, 1);
+      z-index: 20;
+    }
+    .sheet-scrim.open { opacity: 1; }
+
+    .ideas-sheet {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 76%;
+      background: var(--panel);
+      border-top-left-radius: 24px;
+      border-top-right-radius: 24px;
+      display: flex;
+      flex-direction: column;
+      transform: translateY(102%);
+      transition: transform 240ms cubic-bezier(0.32, 0.72, 0, 1);
+      z-index: 21;
+      overflow: hidden;
+    }
+    .ideas-sheet.open { transform: translateY(0); }
+
+    .sheet-drag-bar {
+      display: flex;
+      justify-content: center;
+      padding: 9px 0 4px;
+      flex-shrink: 0;
+    }
+    .sheet-drag-bar span {
+      width: 38px;
+      height: 4px;
+      border-radius: 99px;
+      background: var(--input);
+    }
+
+    .sheet-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      padding: 4px 20px 10px;
+      flex-shrink: 0;
+    }
+
+    .sheet-title { font-size: 17.5px; font-weight: 600; color: var(--fg); }
+    .sheet-sub { font-size: 12px; color: var(--secondary); margin-top: 2px; }
+
+    .sheet-close {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: none;
+      background: var(--grouped);
+      color: var(--secondary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    /* Sticky Elevator Bar */
+    .elevator-bar-wrap {
+      position: relative;
+      flex-shrink: 0;
+      background: var(--panel);
+      z-index: 5;
+      transition: box-shadow 180ms ease-out;
+    }
+    .elevator-bar-wrap.scrolled {
+      box-shadow: 0 1px 0 var(--divider), 0 6px 14px rgba(0, 0, 0, 0.04);
+    }
+    [data-theme="dark"] .elevator-bar-wrap.scrolled {
+      box-shadow: 0 1px 0 var(--divider), 0 6px 14px rgba(0, 0, 0, 0.24);
+    }
+
+    .sheet-tabs {
+      position: relative;
+      display: flex;
+      gap: 6px;
+      padding: 2px 20px 11px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      scroll-behavior: smooth;
+    }
+    .sheet-tabs::-webkit-scrollbar { display: none; }
+
+    /* Right edge fade hint for horizontal scroll */
+    .elevator-bar-wrap::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      right: 0;
+      bottom: 8px;
+      width: 28px;
+      pointer-events: none;
+      background: linear-gradient(90deg, transparent, var(--panel));
+    }
+
+    .tab-pill {
+      position: relative;
+      height: 31px;
+      padding: 0 13px;
+      border-radius: 999px;
+      border: none;
+      background: var(--grouped);
+      color: var(--secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 180ms cubic-bezier(0.32, 0.72, 0, 1),
+                  color 180ms cubic-bezier(0.32, 0.72, 0, 1),
+                  transform 140ms ease-out;
+    }
+    .tab-pill:active { transform: scale(0.96); }
+    .tab-pill.active {
+      background: var(--accent-soft);
+      color: var(--action-fg);
+      font-weight: 600;
+    }
+
+    .sheet-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 6px 20px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .sheet-scroll::-webkit-scrollbar { display: none; }
+
+    /* Elevator Floor Section */
+    .floor-section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      scroll-margin-top: 8px;
+    }
+
+    .floor-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      padding: 2px 2px 0;
+    }
+
+    .floor-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .floor-indicator-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 99px;
+      background: var(--tertiary);
+      opacity: 0.4;
+      transition: background 180ms ease-out, opacity 180ms ease-out, transform 180ms ease-out;
+    }
+    .floor-section.active-floor .floor-indicator-dot {
+      background: var(--action);
+      opacity: 1;
+      transform: scale(1.25);
+    }
+
+    .floor-meta {
+      font-size: 11px;
+      color: var(--tertiary);
+    }
+
+    /* Onboarding Block */
+    .onboarding-box {
+      background: var(--grouped);
+      border-radius: 16px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .ob-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .ob-title { font-size: 12.5px; font-weight: 600; color: var(--fg); }
+
+    .ob-badge {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--action-fg);
+      background: var(--accent-soft);
+      padding: 2px 8px;
+      border-radius: 99px;
+    }
+
+    .ob-list { display: flex; flex-direction: column; gap: 6px; }
+
+    .ob-row {
+      width: 100%;
+      border: none;
+      background: var(--panel);
+      border-radius: 12px;
+      padding: 10px 11px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-align: left;
+      cursor: pointer;
+      transition: transform 140ms ease-out;
+    }
+    .ob-row:active { transform: scale(0.985); }
+    .ob-row.done { opacity: 0.62; }
+
+    .ob-check {
+      width: 18px;
+      height: 18px;
+      border-radius: 99px;
+      border: 1.5px solid var(--tertiary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      color: #FFFFFF;
+    }
+    .ob-check.checked { background: var(--action); border-color: var(--action); }
+
+    .ob-copy { flex: 1; min-width: 0; }
+    .ob-row-title { font-size: 13.5px; font-weight: 600; color: var(--fg); }
+    .ob-row-desc { font-size: 11.5px; color: var(--secondary); margin-top: 2px; }
+    .ob-action { font-size: 12px; font-weight: 600; color: var(--action-fg); flex-shrink: 0; }
+
+    .scenario-list { display: flex; flex-direction: column; gap: 9px; }
+
+    .scenario-card {
+      background: var(--grouped);
+      border-radius: 16px;
+      padding: 12px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      cursor: pointer;
+      transition: transform 140ms ease-out;
+    }
+    .scenario-card:active { transform: scale(0.985); }
+
+    .sc-top { display: flex; align-items: center; gap: 10px; }
+
+    .sc-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .sc-icon.accent { background: var(--accent-soft); color: var(--action-fg); }
+    .sc-icon.neutral { background: var(--input); color: var(--secondary); }
+    .sc-icon.warning { background: var(--warning-fill); color: var(--warning-fg); }
+    .sc-icon.success { background: var(--success-fill); color: var(--success-fg); }
+
+    .sc-info { flex: 1; min-width: 0; }
+    .sc-title { font-size: 14px; font-weight: 600; color: var(--fg); line-height: 1.3; }
+    .sc-desc { font-size: 12px; color: var(--secondary); margin-top: 2px; }
+
+    .sc-direct-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 99px;
+      border: none;
+      background: var(--panel);
+      color: var(--action-fg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .sc-preview {
+      background: var(--panel);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.48;
+      color: var(--secondary);
+    }
+
+    .slot-token {
+      color: var(--action-fg);
+      background: var(--accent-soft);
+      padding: 0 4px;
+      border-radius: 5px;
+      font-weight: 500;
+    }
+
+    /* Sheet Footer so last floor can reach top cleanly */
+    .sheet-footer {
+      text-align: center;
+      padding: 10px 0 88px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .sheet-footer-text {
+      font-size: 12px;
+      color: var(--tertiary);
+    }
+    .back-top-btn {
+      border: none;
+      background: var(--grouped);
+      color: var(--secondary);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .toast {
+      position: absolute;
+      top: 56px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #1B1F26;
+      color: #FFFFFF;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 8px 15px;
+      border-radius: 999px;
+      z-index: 30;
+      white-space: nowrap;
+    }
+
+    .hidden { display: none !important; }
+
+    @media (max-width: 720px) {
+      .stage { padding: 12px; align-items: flex-start; }
+      .layout { flex-direction: column; gap: 16px; }
+      .controls-panel { width: 100%; max-width: 390px; }
+      .phone-shell { width: 100%; max-width: 390px; height: 740px; max-height: 86vh; }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage" data-theme="light">
+    <div class="layout">
+      <!-- Demo Controls -->
+      <aside class="controls-panel">
+        <div class="brand-tag">XOPC · ADA 移动端交互原型 v2</div>
+        <h1 class="panel-title">灵感胶囊 &amp; 电梯场景库</h1>
+        <p class="panel-desc">点击「灵感 ⌄」打开半屏场景库后，采用<strong>双向电梯导航</strong>：向下浏览自动高亮对应分类胶囊，点击任意分类平滑定位到该楼层。</p>
+
+        <div class="ctrl-group">
+          <div class="ctrl-label">对话阶段</div>
+          <div class="seg-group">
+            <button class="seg-btn active" data-mode="active">日常对话中</button>
+            <button class="seg-btn" data-mode="cold">首次空态 (Day 0)</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <div class="ctrl-label">领口模式</div>
+          <div class="seg-group">
+            <button class="seg-btn active" data-collar="full">灵感 + 快捷胶囊</button>
+            <button class="seg-btn" data-collar="minimal">极简单胶囊</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <div class="ctrl-label">外观主题</div>
+          <div class="seg-group">
+            <button class="seg-btn active" data-theme-btn="light">浅色 Default</button>
+            <button class="seg-btn" data-theme-btn="dark">深色 Dark</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <div class="ctrl-label">电梯导航体验点</div>
+          <ol class="guide-list">
+            <li><strong>连续往下滑</strong>：顶部吸顶电梯条随楼层自动切换高亮并横向居中</li>
+            <li><strong>点顶部胶囊</strong>：平滑锚点直达目标楼层，跳转中不闪烁中间态</li>
+            <li><strong>点任意场景</strong>：收起 Sheet、填入输入框并就地激活 <code>「」</code> 槽位快选</li>
+            <li><strong>点发送</strong>：完成从选场景到 Ada 响应的完整闭环</li>
+          </ol>
+        </div>
+
+        <div class="status-card">
+          <div class="status-dot"></div>
+          <span id="statusText">当前态：日常对话 · 点击「灵感 ⌄」体验电梯导航</span>
+        </div>
+      </aside>
+
+      <!-- Phone Mockup -->
+      <div class="phone-shell">
+        <div class="phone-screen" id="phoneScreen">
+          <!-- iOS Status Bar -->
+          <div class="status-bar">
+            <span class="time">9:41</span>
+            <div class="dynamic-island"></div>
+            <div class="status-icons">
+              <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0" y="7" width="2.5" height="4" rx="0.8"/><rect x="4" y="5" width="2.5" height="6" rx="0.8"/><rect x="8" y="2.5" width="2.5" height="8.5" rx="0.8"/><rect x="12" y="0" width="2.5" height="11" rx="0.8"/></svg>
+              <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.6" y="0.6" width="18.8" height="9.8" rx="2.6" stroke="currentColor" stroke-width="1.2" opacity="0.45"/><rect x="2.2" y="2.2" width="14.5" height="6.6" rx="1.4" fill="currentColor"/><path d="M20.5 3.8v3.4c.7-.3 1.1-1 1.1-1.7s-.4-1.4-1.1-1.7z" fill="currentColor" opacity="0.5"/></svg>
+            </div>
+          </div>
+
+          <!-- Floating Ada Header -->
+          <header class="ada-header">
+            <button class="header-circle" title="导航菜单">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+            </button>
+
+            <div class="ada-center">
+              <div class="ada-avatar">
+                <svg width="30" height="30" viewBox="0 0 32 32" fill="none">
+                  <defs>
+                    <linearGradient id="loopGrad" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+                      <stop stop-color="#2F5EF6"/>
+                      <stop offset="0.55" stop-color="#5B57FF"/>
+                      <stop offset="1" stop-color="#2ED8FF"/>
+                    </linearGradient>
+                  </defs>
+                  <path d="M16 5C9.9 5 5 9.9 5 16s4.9 11 11 11c4.2 0 7.9-2.4 9.7-5.9" stroke="url(#loopGrad)" stroke-width="3.2" stroke-linecap="round"/>
+                  <circle cx="24.5" cy="11.5" r="2.6" fill="#2ED8FF"/>
+                </svg>
+              </div>
+              <div class="ada-meta">
+                <span class="ada-name">Ada</span>
+                <span class="ada-sub" id="adaSub">2 项跟进中</span>
+              </div>
+            </div>
+
+            <div class="header-right">
+              <button class="header-circle" title="语音通话">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+              </button>
+            </div>
+          </header>
+
+          <!-- Chat Timeline / Empty State -->
+          <main class="chat-body" id="chatBody"></main>
+
+          <!-- Bottom Composer Context Dock -->
+          <div class="dock-wrapper">
+            <div class="collar-area">
+              <div class="collar-scroll" id="collarScroll"></div>
+            </div>
+
+            <div class="composer-card">
+              <div class="composer-row">
+                <button class="composer-icon-btn" title="添加附件">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                </button>
+                <textarea id="draftInput" class="composer-input" rows="1" placeholder="和 Ada 说点什么…"></textarea>
+                <button class="composer-clear-btn hidden" id="clearDraftBtn" title="清空草稿">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+                <button class="send-btn disabled" id="sendBtn" title="发送">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="home-indicator"></div>
+          </div>
+
+          <!-- Scrim + Medium Bottom Sheet with Elevator Navigation -->
+          <div class="sheet-scrim hidden" id="sheetScrim"></div>
+          <section class="ideas-sheet hidden" id="ideasSheet" aria-label="灵感与场景">
+            <div class="sheet-drag-bar"><span></span></div>
+            <div class="sheet-header">
+              <div class="sheet-title-wrap">
+                <h2 class="sheet-title">灵感与场景</h2>
+                <p class="sheet-sub">下滑浏览全部分类，点选快速填入输入框</p>
+              </div>
+              <button class="sheet-close" id="closeSheetBtn" aria-label="关闭">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+
+            <!-- Sticky Elevator Tabs -->
+            <div class="elevator-bar-wrap" id="elevatorBarWrap">
+              <div class="sheet-tabs" id="sheetTabs"></div>
+            </div>
+
+            <!-- Continuous All-Floors Scroll Container -->
+            <div class="sheet-scroll" id="sheetScroll"></div>
+          </section>
+
+          <div class="toast hidden" id="toast"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const ICONS = {
+        sparkles: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>`,
+        chevronDown: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+        search: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
+        bell: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`,
+        clock: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>`,
+        user: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>`,
+        plug: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8h12z"/></svg>`,
+        checklist: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><path d="M4 6l1 1 2-2"/><path d="M4 12l1 1 2-2"/><path d="M4 18l1 1 2-2"/></svg>`,
+        calendar: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="17" rx="3"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`,
+        eye: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/></svg>`,
+        fileText: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>`,
+        shield: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
+        mic: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`,
+        sliders: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>`,
+        arrowUpRight: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>`,
+        send: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>`,
+        check: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+        back: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>`,
+      };
+
+      const ONBOARDING_STEPS = [
+        {
+          id: 'ob-profile',
+          title: '1 分钟让 Ada 认识你',
+          desc: '通过 3 个轻问题建立个人长期记忆与偏好',
+          icon: 'user',
+          prompt: '先通过 3 个简短问题了解我的工作角色、当前重点目标和沟通偏好，帮我建立长期记忆画像。',
+          directSend: true,
+        },
+        {
+          id: 'ob-brief',
+          title: '开启每日早报推送',
+          desc: '每天准点唤醒，整理热点与待办发到手机',
+          icon: 'clock',
+          prompt: '帮我设一个自动化：每天「早上 8:30」，整理「AI 行业动态与我的待办」并推送早报给我。',
+          slots: [
+            { label: '时间', options: ['早上 8:30', '早上 9:00', '中午 12:30', '每周一早 9:00'] },
+            { label: '内容', options: ['AI 行业动态与我的待办', '今日日程与重点提醒', 'GitHub 与项目进展'] },
+          ],
+        },
+        {
+          id: 'ob-connect',
+          title: '连接日历 / 邮件 / GitHub',
+          desc: '一键 OAuth 授权后，Ada 能主动发现风险与线索',
+          icon: 'plug',
+          navigate: true,
+        },
+      ];
+
+      const FLOOR_GROUPS = [
+        {
+          id: 'delegate',
+          label: '交办任务',
+          subtitle: '派给后台执行并交付成果',
+          items: [
+            {
+              id: 'sc-research',
+              featured: true,
+              shortLabel: '派个调研',
+              icon: 'search',
+              tone: 'accent',
+              title: '调研一个主题并整理成对比清单',
+              desc: '联网深挖要点，自动沉淀为结构化笔记',
+              prompt: '帮我完成一件事：深度调研「」，整理一份包含核心差异与结论的对比清单并保存为笔记。',
+              slots: [
+                { label: '主题', options: ['移动端 AI 助手交互范式', '2026 主流代码 Agent 对比', '个人知识库工具选型'] },
+              ],
+            },
+            {
+              id: 'sc-plan',
+              featured: false,
+              shortLabel: '拆解方案',
+              icon: 'checklist',
+              tone: 'neutral',
+              title: '把模糊目标拆成可执行行动方案',
+              desc: '理清里程碑、优先级与今天就能开始的第 1 步',
+              prompt: '帮我完成一件事：把「」这个目标拆解成 3 个阶段的可执行方案，并给出今天就能开始的第 1 步。',
+              slots: [
+                { label: '目标', options: ['两周内上线移动端新引导', '准备下周产品评审会', '建立个人周复盘习惯'] },
+              ],
+            },
+            {
+              id: 'sc-doc-summary',
+              featured: false,
+              shortLabel: '整理纪要',
+              icon: 'fileText',
+              tone: 'neutral',
+              title: '把长文或零散记录整理成结构化结论',
+              desc: '提炼决策、待办责任人与下一步行动',
+              prompt: '帮我把接下来发给你的「」整理成结构化纪要，单独列出核心结论和待办清单。',
+              slots: [
+                { label: '材料类型', options: ['会议录音/草稿', '竞品调研链接', '群聊讨论记录'] },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'follow',
+          label: '替我盯着',
+          subtitle: '持续跟进，只在有变化时提醒',
+          items: [
+            {
+              id: 'sc-follow',
+              featured: true,
+              shortLabel: '替我盯着',
+              icon: 'bell',
+              tone: 'accent',
+              title: '持续跟进一件事，有进展再提醒我',
+              desc: '无需反复追问，到点或状态变化主动汇报',
+              prompt: '帮我持续跟进「」，重点留意「」，有新进展或到截止前主动提醒我。',
+              slots: [
+                { label: '事项', options: ['下周发版验收进度', '客户合同回签状态', 'PR #128 评审意见'] },
+                { label: '关注点', options: ['阻塞风险与负责人回复', '状态变更', '截止前 24 小时提醒'] },
+              ],
+            },
+            {
+              id: 'sc-watch',
+              featured: false,
+              shortLabel: '盯紧动态',
+              icon: 'eye',
+              tone: 'warning',
+              title: '添加关注规则，长期盯紧某个主题',
+              desc: '自动过滤噪音，只在重要变化时通知',
+              prompt: '以后重点帮我盯着「」相关的动态，只在我需要决策或有重大变化时提醒我。',
+              slots: [
+                { label: '关注主题', options: ['竞品移动端大版本更新', '核心客户工单与反馈', '模型 API 价格与新特性'] },
+              ],
+            },
+            {
+              id: 'sc-risk-check',
+              featured: false,
+              shortLabel: '巡检风险',
+              icon: 'shield',
+              tone: 'warning',
+              title: '帮我排查本周项目的潜在延期风险',
+              desc: '结合项目任务与近期进展提前预警',
+              prompt: '帮我巡检一下「」本周的推进状态，找出可能延期的阻塞点并给出处理建议。',
+              slots: [
+                { label: '范围', options: ['所有进行中的项目', '移动端发版项目', '我负责的高优任务'] },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'schedule',
+          label: '定时简报',
+          subtitle: '云端 7×24 准点唤醒并推送手机',
+          items: [
+            {
+              id: 'sc-brief',
+              featured: true,
+              shortLabel: '定时早报',
+              icon: 'clock',
+              tone: 'neutral',
+              title: '设一个准点唤醒的定时简报',
+              desc: '每天或每周自动汇总，推送精简摘要',
+              prompt: '帮我设一个自动化：每「天早上 8:30」，帮我汇总「」并推送简短摘要给我。',
+              slots: [
+                { label: '频率', options: ['天早上 8:30', '周一早上 9:00', '天晚上 9:00', '周五下午 5:00'] },
+                { label: '主题', options: ['今日日程与待处理事项', 'AI 产品与模型新动态', '项目本周关键变化'] },
+              ],
+            },
+            {
+              id: 'sc-weekly-review',
+              featured: false,
+              shortLabel: '每周复盘',
+              icon: 'calendar',
+              tone: 'success',
+              title: '每周五自动整理本周进展与下周重点',
+              desc: '沉淀工作成果，顺手生成周报草稿',
+              prompt: '帮我设一个每周自动化：每周五「下午 5:30」，汇总我本周完成的任务与推进的项目，生成一份简洁周报草稿。',
+              slots: [
+                { label: '时间', options: ['下午 5:30', '下午 4:00', '周日晚上 8:00'] },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'daily',
+          label: '效率日常',
+          subtitle: '随手梳理思路、日程与个人偏好',
+          items: [
+            {
+              id: 'sc-schedule-day',
+              featured: true,
+              shortLabel: '梳理今日',
+              icon: 'calendar',
+              tone: 'neutral',
+              title: '梳理今天安排并预留专注时段',
+              desc: '结合待办与日程，给出合理的节奏建议',
+              prompt: '帮我梳理一下今天和明天的重点安排，指出最容易延误的事项，并建议 2 段不被打扰的专注时间。',
+              directSend: true,
+            },
+            {
+              id: 'sc-voice-note',
+              featured: false,
+              shortLabel: '记个灵感',
+              icon: 'mic',
+              tone: 'neutral',
+              title: '随手倾倒零散想法，帮我整理成笔记',
+              desc: '直接说或贴草稿，Ada 自动归类并存笔记',
+              prompt: '我刚想到一个关于「」的想法，先帮你口述/发几句零散草稿，帮我整理成条理清晰的笔记：',
+              slots: [
+                { label: '主题', options: ['产品新交互', '下阶段 OKR', '一篇分享提纲'] },
+              ],
+            },
+            {
+              id: 'sc-profile',
+              featured: false,
+              shortLabel: '认识我',
+              icon: 'user',
+              tone: 'accent',
+              title: '让 Ada 了解我的工作方式与偏好',
+              desc: '3 个轻问题建立记忆，以后回复更合拍',
+              prompt: '先通过 3 个简短问题了解我的工作角色、当前重点目标和沟通偏好，帮我建立长期记忆画像。',
+              directSend: true,
+            },
+          ],
+        },
+        {
+          id: 'setup',
+          label: '连接进阶',
+          subtitle: '扩展工具连接与协作习惯',
+          items: [
+            {
+              id: 'sc-connect-tools',
+              featured: false,
+              shortLabel: '连常用工具',
+              icon: 'plug',
+              tone: 'accent',
+              title: '一键接入日历、邮件或 GitHub',
+              desc: '授权后 Ada 能直接查日程、读邮件并追踪 PR',
+              prompt: '帮我看看有哪些常用工具（如日历、Gmail、GitHub）可以直接一键连接，并带我完成配置。',
+              navigate: true,
+            },
+            {
+              id: 'sc-teach-habit',
+              featured: false,
+              shortLabel: '教新习惯',
+              icon: 'sliders',
+              tone: 'neutral',
+              title: '给 Ada 定制一条专属协作约定',
+              desc: '比如汇报格式、提醒时间或回复风格',
+              prompt: '记住一条长期协作习惯：以后当我让你处理「」时，默认按「」的方式回复我。',
+              slots: [
+                { label: '场景', options: ['每日早报', '调研对比', '会议纪要'] },
+                { label: '习惯', options: ['先给 3 条核心结论，再附细节', '控制在一屏内看完', '附带明确的下一步建议'] },
+              ],
+            },
+          ],
+        },
+      ];
+
+      const ALL_SCENARIOS = FLOOR_GROUPS.flatMap((g) => g.items);
+
+      const INITIAL_MESSAGES = [
+        {
+          role: 'assistant',
+          text: '早安！昨晚你关注的「移动端交互规范 v1.3」已经完成三端合并，另外今天下午 3 点有产品评审会，需要我先帮你整理评审要点吗？',
+        },
+        {
+          role: 'user',
+          text: '好的，帮我把评审会重点列成 3 条，我路上看。',
+        },
+        {
+          role: 'assistant',
+          text: '已整理好 3 条核心评审点：\n1. Ada 输入框上方复用 Context Collar 胶囊，不抢占首屏\n2. 点击「灵感」拉起 70% 半屏 Sheet，采用双向电梯导航\n3. 模板填入后自动定位「」槽位，支持一键候选补全',
+        },
+      ];
+
+      const state = {
+        mode: 'active',
+        collarMode: 'full',
+        theme: 'light',
+        sheetOpen: false,
+        activeFloorId: 'delegate',
+        messages: [...INITIAL_MESSAGES],
+        completedOnboarding: new Set(['ob-connect']),
+        draft: '',
+        activeScenario: null,
+        activeSlotIndex: 0,
+        isThinking: false,
+        elevatorLockUntil: 0,
+      };
+
+      const els = {
+        root: document.documentElement,
+        stage: document.getElementById('stage'),
+        chatBody: document.getElementById('chatBody'),
+        collarScroll: document.getElementById('collarScroll'),
+        draftInput: document.getElementById('draftInput'),
+        clearDraftBtn: document.getElementById('clearDraftBtn'),
+        sendBtn: document.getElementById('sendBtn'),
+        sheetScrim: document.getElementById('sheetScrim'),
+        ideasSheet: document.getElementById('ideasSheet'),
+        closeSheetBtn: document.getElementById('closeSheetBtn'),
+        elevatorBarWrap: document.getElementById('elevatorBarWrap'),
+        sheetTabs: document.getElementById('sheetTabs'),
+        sheetScroll: document.getElementById('sheetScroll'),
+        adaSub: document.getElementById('adaSub'),
+        statusText: document.getElementById('statusText'),
+        toast: document.getElementById('toast'),
+      };
+
+      function getVisibleFloors() {
+        const floors = [];
+        if (state.mode === 'cold') {
+          floors.push({ id: 'onboarding', label: '快速上手' });
+        }
+        FLOOR_GROUPS.forEach((g) => floors.push({ id: g.id, label: g.label }));
+        return floors;
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        els.toast.textContent = msg;
+        els.toast.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2000);
+      }
+
+      function setStatus(text) {
+        els.statusText.textContent = text;
+      }
+
+      function getSlotMatches(text) {
+        const matches = [];
+        const regex = /「([^」]*)」/g;
+        let m;
+        while ((m = regex.exec(text)) !== null) {
+          matches.push({ start: m.index, end: m.index + m[0].length, inner: m[1] });
+        }
+        return matches;
+      }
+
+      function highlightPromptHtml(text) {
+        return text
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/「([^」]*)」/g, (_, inner) => {
+            const display = inner ? `「${inner}」` : '「待填入」';
+            return `<span class="slot-token">${display}</span>`;
+          });
+      }
+
+      function autoResizeInput() {
+        els.draftInput.style.height = 'auto';
+        els.draftInput.style.height = Math.min(els.draftInput.scrollHeight, 92) + 'px';
+      }
+
+      function syncComposerButtons() {
+        const hasText = els.draftInput.value.trim().length > 0;
+        els.sendBtn.classList.toggle('disabled', !hasText || state.isThinking);
+        els.clearDraftBtn.classList.toggle('hidden', !hasText);
+      }
+
+      function placeCaretInFirstEmptySlot(text) {
+        const idx = text.indexOf('「」');
+        els.draftInput.focus();
+        if (idx !== -1) {
+          els.draftInput.setSelectionRange(idx + 1, idx + 1);
+        } else {
+          const m = getSlotMatches(text)[0];
+          if (m) {
+            els.draftInput.setSelectionRange(m.start + 1, m.end - 1);
+          } else {
+            els.draftInput.setSelectionRange(text.length, text.length);
+          }
+        }
+      }
+
+      function renderChat() {
+        els.adaSub.textContent = state.mode === 'cold' ? '个人助理' : '2 项跟进中';
+        if (state.mode === 'cold' && state.messages.length === 0) {
+          els.chatBody.innerHTML = `
+            <div class="empty-welcome">
+              <div class="empty-title">你好，我是 Ada</div>
+              <div class="empty-sub">交办任务、替你盯紧进展，或按时发简报，<br/>直接说，或从下方胶囊快速开始。</div>
+              <button class="hero-card" id="heroStartCard">
+                <div class="hero-icon">${ICONS.user}</div>
+                <div class="hero-copy">
+                  <div class="hero-title">1 分钟让我认识你</div>
+                  <div class="hero-desc">3 个轻问题建立个人记忆，后续协作更懂你</div>
+                </div>
+                <div class="hero-arrow">${ICONS.arrowUpRight}</div>
+              </button>
+            </div>
+          `;
+          document.getElementById('heroStartCard').addEventListener('click', () => {
+            applyScenario(ONBOARDING_STEPS[0], false);
+          });
+          return;
+        }
+
+        const html = state.messages.map((m) => `
+          <div class="msg-row ${m.role}">
+            <div class="msg-bubble ${m.role}">${m.text.replace(/\n/g, '<br/>')}</div>
+          </div>
+        `).join('') + (state.isThinking ? `
+          <div class="msg-row assistant">
+            <div class="msg-bubble assistant thinking">
+              <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+              <span class="thinking-text">Ada 正在整理并安排…</span>
+            </div>
+          </div>
+        ` : '');
+
+        els.chatBody.innerHTML = `<div class="msg-list">${html}</div>`;
+        els.chatBody.scrollTop = els.chatBody.scrollHeight;
+      }
+
+      function renderCollar() {
+        const scenario = state.activeScenario;
+        const hasSlots = scenario && scenario.slots && scenario.slots.length > 0 && els.draftInput.value.includes('「');
+
+        if (hasSlots) {
+          const slotIdx = Math.min(state.activeSlotIndex, scenario.slots.length - 1);
+          const slot = scenario.slots[slotIdx];
+          const stepBadge = scenario.slots.length > 1 ? ` (${slotIdx + 1}/${scenario.slots.length})` : '';
+
+          els.collarScroll.innerHTML = `
+            <button class="capsule capsule-back" id="exitSlotBtn" title="返回灵感胶囊">
+              ${ICONS.back}
+              <span>填入${slot.label}${stepBadge}</span>
+            </button>
+            ${slot.options.map((opt, idx) => `
+              <button class="capsule capsule-slot" data-slot-opt="${idx}">${opt}</button>
+            `).join('')}
+          `;
+
+          document.getElementById('exitSlotBtn').addEventListener('click', () => {
+            state.activeScenario = null;
+            renderCollar();
+            setStatus('已切回默认灵感胶囊领口');
+          });
+
+          els.collarScroll.querySelectorAll('[data-slot-opt]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const val = slot.options[Number(btn.dataset.slotOpt)];
+              fillSlotValue(slotIdx, val);
+            });
+          });
+          return;
+        }
+
+        const quickList = state.collarMode === 'minimal'
+          ? []
+          : (state.mode === 'cold'
+              ? [
+                  { id: 'sc-profile', shortLabel: '认识我', icon: 'user' },
+                  { id: 'sc-brief', shortLabel: '设个早报', icon: 'clock' },
+                  { id: 'sc-follow', shortLabel: '替我盯着', icon: 'bell' },
+                  { id: 'sc-research', shortLabel: '派个调研', icon: 'search' },
+                ]
+              : ALL_SCENARIOS.filter((s) => s.featured));
+
+        const hasUnfinishedOnboarding = state.mode === 'cold' && state.completedOnboarding.size < ONBOARDING_STEPS.length;
+
+        els.collarScroll.innerHTML = `
+          <button class="capsule capsule-primary" id="openIdeasBtn">
+            <span class="capsule-icon accent">${ICONS.sparkles}</span>
+            <span>灵感</span>
+            ${hasUnfinishedOnboarding ? '<span class="unread-dot"></span>' : ''}
+            <span class="capsule-chevron">${ICONS.chevronDown}</span>
+          </button>
+          ${quickList.map((item) => `
+            <button class="capsule" data-quick-id="${item.id}">
+              <span class="capsule-icon">${ICONS[item.icon] || ICONS.sparkles}</span>
+              <span>${item.shortLabel}</span>
+            </button>
+          `).join('')}
+        `;
+
+        document.getElementById('openIdeasBtn').addEventListener('click', () => openSheet());
+        els.collarScroll.querySelectorAll('[data-quick-id]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const sc = ALL_SCENARIOS.find((s) => s.id === btn.dataset.quickId);
+            if (sc) applyScenario(sc, false);
+          });
+        });
+      }
+
+      function fillSlotValue(slotIdx, value) {
+        const text = els.draftInput.value;
+        const matches = getSlotMatches(text);
+        const target = matches[slotIdx] || matches[0];
+        if (!target) return;
+
+        const nextText = text.slice(0, target.start) + `「${value}」` + text.slice(target.end);
+        els.draftInput.value = nextText;
+        state.draft = nextText;
+        autoResizeInput();
+        syncComposerButtons();
+
+        const totalSlots = state.activeScenario?.slots?.length || 1;
+        if (slotIdx + 1 < totalSlots) {
+          state.activeSlotIndex = slotIdx + 1;
+          renderCollar();
+          const nextMatches = getSlotMatches(nextText);
+          const nextTarget = nextMatches[state.activeSlotIndex];
+          els.draftInput.focus();
+          if (nextTarget) {
+            els.draftInput.setSelectionRange(nextTarget.start + 1, nextTarget.end - 1);
+          }
+          setStatus(`已填入「${value}」，自动跳至下一槽位`);
+        } else {
+          state.activeScenario = null;
+          renderCollar();
+          els.draftInput.focus();
+          els.draftInput.setSelectionRange(nextText.length, nextText.length);
+          setStatus('模板补全完成，可直接点击发送！');
+        }
+      }
+
+      function applyScenario(item, sendImmediately) {
+        if (item.navigate) {
+          closeSheet();
+          state.completedOnboarding.add(item.id);
+          showToast('已跳转至能力中心 · 连接器授权页');
+          setStatus('触发导航型引导 → 能力中心连接器');
+          renderCollar();
+          return;
+        }
+
+        closeSheet();
+        els.draftInput.value = item.prompt;
+        state.draft = item.prompt;
+        autoResizeInput();
+        syncComposerButtons();
+
+        if (sendImmediately) {
+          state.activeScenario = null;
+          renderCollar();
+          sendMessage();
+          return;
+        }
+
+        if (item.slots && item.slots.length > 0) {
+          state.activeScenario = item;
+          state.activeSlotIndex = 0;
+          renderCollar();
+          placeCaretInFirstEmptySlot(item.prompt);
+          setStatus(`已填入「${item.shortLabel || item.title}」· 领口已切换为槽位快选`);
+        } else {
+          state.activeScenario = null;
+          renderCollar();
+          placeCaretInFirstEmptySlot(item.prompt);
+          setStatus(`已填入「${item.title}」· 可直接修改或发送`);
+        }
+      }
+
+      /* ===== Elevator Navigation Core ===== */
+      function setActiveFloorUI(floorId, announce = false) {
+        if (state.activeFloorId === floorId && !announce) return;
+        state.activeFloorId = floorId;
+
+        // Highlight active tab & smoothly center it in the horizontal bar
+        const tabs = els.sheetTabs.querySelectorAll('.tab-pill');
+        tabs.forEach((btn) => {
+          const isMatch = btn.dataset.floor === floorId;
+          btn.classList.toggle('active', isMatch);
+          if (isMatch) {
+            const container = els.sheetTabs;
+            const targetScroll = btn.offsetLeft - (container.clientWidth - btn.clientWidth) / 2;
+            container.scrollTo({ left: Math.max(0, targetScroll), behavior: 'smooth' });
+          }
+        });
+
+        // Highlight floor indicator dot
+        els.sheetScroll.querySelectorAll('.floor-section').forEach((sec) => {
+          sec.classList.toggle('active-floor', sec.dataset.floor === floorId);
+        });
+
+        if (announce) {
+          const floor = getVisibleFloors().find((f) => f.id === floorId);
+          if (floor) setStatus(`电梯联动：当前楼层「${floor.label}」`);
+        }
+      }
+
+      function jumpToFloor(floorId) {
+        const target = els.sheetScroll.querySelector(`.floor-section[data-floor="${floorId}"]`);
+        if (!target) return;
+
+        // Lock ScrollSpy while smooth-scrolling so tabs don't flicker
+        state.elevatorLockUntil = Date.now() + 450;
+        setActiveFloorUI(floorId, true);
+
+        const top = Math.max(0, target.offsetTop - 8);
+        els.sheetScroll.scrollTo({ top, behavior: 'smooth' });
+      }
+
+      function handleElevatorScroll() {
+        const scroller = els.sheetScroll;
+        els.elevatorBarWrap.classList.toggle('scrolled', scroller.scrollTop > 4);
+
+        if (Date.now() < state.elevatorLockUntil) return;
+
+        const sections = Array.from(scroller.querySelectorAll('.floor-section'));
+        if (sections.length === 0) return;
+
+        // Near bottom -> activate last floor cleanly
+        const nearBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 24;
+        if (nearBottom) {
+          const lastId = sections[sections.length - 1].dataset.floor;
+          if (lastId !== state.activeFloorId) setActiveFloorUI(lastId, true);
+          return;
+        }
+
+        // Standard top-crossing ScrollSpy threshold
+        const probeY = scroller.scrollTop + 34;
+        let currentId = sections[0].dataset.floor;
+        for (const sec of sections) {
+          if (sec.offsetTop <= probeY) {
+            currentId = sec.dataset.floor;
+          } else {
+            break;
+          }
+        }
+        if (currentId !== state.activeFloorId) {
+          setActiveFloorUI(currentId, true);
+        }
+      }
+
+      function renderSheetElevator() {
+        const floors = getVisibleFloors();
+        state.activeFloorId = floors[0].id;
+
+        // 1. Render sticky elevator tabs
+        els.sheetTabs.innerHTML = floors.map((f, i) => `
+          <button class="tab-pill ${i === 0 ? 'active' : ''}" data-floor="${f.id}">
+            ${f.label}
+          </button>
+        `).join('');
+
+        els.sheetTabs.querySelectorAll('[data-floor]').forEach((btn) => {
+          btn.addEventListener('click', () => jumpToFloor(btn.dataset.floor));
+        });
+
+        // 2. Render continuous all-floors content
+        let html = '';
+
+        if (state.mode === 'cold') {
+          const doneCount = state.completedOnboarding.size;
+          html += `
+            <section class="floor-section active-floor" data-floor="onboarding">
+              <div class="floor-head">
+                <div class="floor-title"><span class="floor-indicator-dot"></span>快速上手</div>
+                <div class="floor-meta">已完成 ${doneCount}/${ONBOARDING_STEPS.length}</div>
+              </div>
+              <div class="onboarding-box">
+                <div class="ob-head">
+                  <span class="ob-title">3 步让 Ada 更懂你</span>
+                  <span class="ob-badge">${doneCount}/${ONBOARDING_STEPS.length}</span>
+                </div>
+                <div class="ob-list">
+                  ${ONBOARDING_STEPS.map((step) => {
+                    const done = state.completedOnboarding.has(step.id);
+                    return `
+                      <button class="ob-row ${done ? 'done' : ''}" data-ob-id="${step.id}">
+                        <div class="ob-check ${done ? 'checked' : ''}">${done ? ICONS.check : ''}</div>
+                        <div class="ob-copy">
+                          <div class="ob-row-title">${step.title}</div>
+                          <div class="ob-row-desc">${step.desc}</div>
+                        </div>
+                        <div class="ob-action">${step.navigate ? ICONS.arrowUpRight : (done ? '' : '试试')}</div>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            </section>
+          `;
+        }
+
+        FLOOR_GROUPS.forEach((group, idx) => {
+          const isFirst = state.mode !== 'cold' && idx === 0;
+          html += `
+            <section class="floor-section ${isFirst ? 'active-floor' : ''}" data-floor="${group.id}">
+              <div class="floor-head">
+                <div class="floor-title"><span class="floor-indicator-dot"></span>${group.label}</div>
+                <div class="floor-meta">${group.subtitle}</div>
+              </div>
+              <div class="scenario-list">
+                ${group.items.map((item) => `
+                  <div class="scenario-card" data-card-id="${item.id}">
+                    <div class="sc-top">
+                      <div class="sc-icon ${item.tone}">${ICONS[item.icon] || ICONS.sparkles}</div>
+                      <div class="sc-info">
+                        <div class="sc-title">${item.title}</div>
+                        <div class="sc-desc">${item.desc}</div>
+                      </div>
+                      ${item.directSend
+                        ? `<button class="sc-direct-btn" data-direct-id="${item.id}" title="直接发送">${ICONS.send}</button>`
+                        : (item.navigate ? `<span class="sc-direct-btn" style="background:transparent;color:var(--tertiary)">${ICONS.arrowUpRight}</span>` : '')}
+                    </div>
+                    <div class="sc-preview">${highlightPromptHtml(item.prompt)}</div>
+                  </div>
+                `).join('')}
+              </div>
+            </section>
+          `;
+        });
+
+        html += `
+          <div class="sheet-footer">
+            <div class="sheet-footer-text">已浏览全部 ${ALL_SCENARIOS.length} 个场景 · 也可以直接告诉 Ada 你想做什么</div>
+            <button class="back-top-btn" id="backToTopBtn">回到顶部</button>
+          </div>
+        `;
+
+        els.sheetScroll.innerHTML = html;
+        els.sheetScroll.scrollTop = 0;
+        els.elevatorBarWrap.classList.remove('scrolled');
+
+        // Bind interactions
+        els.sheetScroll.querySelectorAll('[data-ob-id]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const step = ONBOARDING_STEPS.find((s) => s.id === btn.dataset.obId);
+            if (step) {
+              state.completedOnboarding.add(step.id);
+              applyScenario(step, false);
+            }
+          });
+        });
+
+        els.sheetScroll.querySelectorAll('[data-direct-id]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const sc = ALL_SCENARIOS.find((s) => s.id === btn.dataset.directId);
+            if (sc) applyScenario(sc, true);
+          });
+        });
+
+        els.sheetScroll.querySelectorAll('[data-card-id]').forEach((card) => {
+          card.addEventListener('click', () => {
+            const sc = ALL_SCENARIOS.find((s) => s.id === card.dataset.cardId);
+            if (sc) applyScenario(sc, false);
+          });
+        });
+
+        document.getElementById('backToTopBtn').addEventListener('click', () => {
+          jumpToFloor(floors[0].id);
+        });
+      }
+
+      function openSheet() {
+        state.sheetOpen = true;
+        renderSheetElevator();
+        els.sheetScrim.classList.remove('hidden');
+        els.ideasSheet.classList.remove('hidden');
+        requestAnimationFrame(() => {
+          els.sheetScrim.classList.add('open');
+          els.ideasSheet.classList.add('open');
+        });
+        const firstLabel = getVisibleFloors()[0].label;
+        setStatus(`打开电梯场景库 · 当前楼层「${firstLabel}」`);
+      }
+
+      function closeSheet() {
+        if (!state.sheetOpen) return;
+        state.sheetOpen = false;
+        els.sheetScrim.classList.remove('open');
+        els.ideasSheet.classList.remove('open');
+        setTimeout(() => {
+          if (!state.sheetOpen) {
+            els.sheetScrim.classList.add('hidden');
+            els.ideasSheet.classList.add('hidden');
+          }
+        }, 220);
+      }
+
+      function sendMessage() {
+        const text = els.draftInput.value.trim();
+        if (!text || state.isThinking) return;
+
+        state.messages.push({ role: 'user', text });
+        els.draftInput.value = '';
+        state.draft = '';
+        state.activeScenario = null;
+        state.isThinking = true;
+        autoResizeInput();
+        syncComposerButtons();
+        renderCollar();
+        renderChat();
+        setStatus('已发送给 Ada，正在模拟响应…');
+
+        setTimeout(() => {
+          let reply = '收到！我已经按你的要求记下来并开始推进，稍后有结果会第一时间同步给你。';
+          if (text.includes('3 个简短问题') || text.includes('记忆画像')) {
+            reply = '太好了！我们用 30 秒快速对齐一下：\n1. 你日常最常处理的工作类型是什么？（如产品设计、研发、运营）\n2. 最近 2 周最想推进的一件大事是什么？\n3. 你希望我汇报时更简洁要点，还是带详细推理过程？';
+          } else if (text.includes('自动化') || text.includes('早报') || text.includes('周报')) {
+            reply = '已为你创建定时简报草稿 ✅\n• 触发时间：按你设定的周期准点唤醒\n• 推送方式：云端生成后直达手机通知\n需要现在先「立即试跑一次」看看效果吗？';
+          } else if (text.includes('持续跟进') || text.includes('盯着') || text.includes('巡检')) {
+            reply = '好的，已加入「我正在跟进」列表 📌\n我会持续留意相关变化，只在出现关键进展或临近节点时主动提醒你，平时不打扰。';
+          } else if (text.includes('调研') || text.includes('对比清单') || text.includes('拆解')) {
+            reply = '明白！我已派出后台调研任务，正在整理核心要点与对比维度，完成后会第一时间推送结果并保存到你的笔记。';
+          } else if (text.includes('长期协作习惯')) {
+            reply = '记下了！这条习惯已写入你的个人记忆，后续处理同类任务时我都会默认按这个格式回复你。';
+          }
+          state.isThinking = false;
+          state.messages.push({ role: 'assistant', text: reply });
+          syncComposerButtons();
+          renderChat();
+          setStatus('闭环完成！可再次点「灵感 ⌄」体验电梯导航');
+        }, 780);
+      }
+
+      // Wire events
+      els.sheetScroll.addEventListener('scroll', handleElevatorScroll, { passive: true });
+
+      els.draftInput.addEventListener('input', () => {
+        state.draft = els.draftInput.value;
+        autoResizeInput();
+        syncComposerButtons();
+        if (!state.draft.includes('「') && state.activeScenario) {
+          state.activeScenario = null;
+          renderCollar();
+        }
+      });
+
+      els.draftInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          sendMessage();
+        }
+      });
+
+      els.clearDraftBtn.addEventListener('click', () => {
+        els.draftInput.value = '';
+        state.draft = '';
+        state.activeScenario = null;
+        autoResizeInput();
+        syncComposerButtons();
+        renderCollar();
+        setStatus('已清空草稿，恢复灵感胶囊领口');
+      });
+
+      els.sendBtn.addEventListener('click', sendMessage);
+      els.closeSheetBtn.addEventListener('click', closeSheet);
+      els.sheetScrim.addEventListener('click', closeSheet);
+
+      document.querySelectorAll('[data-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-mode]').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          state.mode = btn.dataset.mode;
+          state.activeScenario = null;
+          state.messages = state.mode === 'cold' ? [] : [...INITIAL_MESSAGES];
+          els.draftInput.value = '';
+          autoResizeInput();
+          syncComposerButtons();
+          if (state.sheetOpen) renderSheetElevator();
+          renderChat();
+          renderCollar();
+          setStatus(state.mode === 'cold'
+            ? '当前态：Day 0 首次空态 · 电梯首层含「快速上手」'
+            : '当前态：日常对话 · 领口常驻轻态');
+        });
+      });
+
+      document.querySelectorAll('[data-collar]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-collar]').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          state.collarMode = btn.dataset.collar;
+          state.activeScenario = null;
+          renderCollar();
+          setStatus(state.collarMode === 'minimal'
+            ? '已切换为极简模式：仅保留「灵感 ⌄」单胶囊'
+            : '已切换为标准模式：灵感主胶囊 + 快捷场景胶囊');
+        });
+      });
+
+      document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-theme-btn]').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          state.theme = btn.dataset.themeBtn;
+          els.root.dataset.theme = state.theme;
+          setStatus(`已切换为${state.theme === 'dark' ? '深色 Dark' : '浅色 Default'} 主题`);
+        });
+      });
+
+      renderChat();
+      renderCollar();
+      syncComposerButtons();
+    })();
+  </script>
+</body>
+</html>

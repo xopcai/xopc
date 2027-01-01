@@ -101,6 +101,10 @@ struct AssistantView<Dock: View>: View {
     @State var scheduleAfterOptions = false
     @State var showingMessageSearch = false
     @State var scheduleSheetPresentation: ChatScheduleSheetPresentation?
+    @State var showingAssistantIdeas = false
+    @State var pendingAssistantIdeaAction: PendingAssistantIdeaAction?
+    @State var activeIdeaSlotSession: AssistantIdeaSlotSession?
+    @AppStorage("xopc.ada.ideas.compactCollar") var compactAssistantIdeasCollar = false
     let readAloud = ChatReadAloud.shared
     @State var readAloudOwner = UUID()
     var activeReadAloudOwner: UUID {

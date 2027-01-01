@@ -7,9 +7,13 @@ pub mod supervisor;
 
 pub use cloud::{CLOUD_WAKE_BACKOFF_MS, CloudHttpAction, evaluate_cloud_http_response};
 pub use director::{
-    ManagedRouteKind, P2P_CELLULAR_OBSERVATION_WINDOW_MS, P2P_PROMOTION_BACKOFF_MS, P2pPathKind,
-    RouteDescriptor, RouteDirector, RouteHealth, RoutePlan, RouteTelemetrySnapshot,
-    RouteTrafficCounter, TrafficBucket, staggered_race,
+    ManagedRouteKind, P2P_ANTI_FLAP_BACKOFF_MS, P2P_CELLULAR_OBSERVATION_WINDOW_MS,
+    P2P_HTTPS_DEGRADED_RTT_MS, P2P_MAX_REGRESSION_JITTER_MS, P2P_MAX_STEADY_RTT_MS,
+    P2P_PREMATURE_FALLBACK_WINDOW_MS, P2P_PROMOTION_BACKOFF_MS, P2P_QUALITY_RATIO_MAX,
+    P2P_QUALITY_SLACK_MS, P2P_STABILITY_PROBE_INTERVAL_MS, P2P_STABILITY_REQUIRED_PROBES,
+    P2P_STABLE_TENURE_RESET_MS, P2pPathKind, P2pUpgradeDecision, RouteDescriptor, RouteDirector,
+    RouteHealth, RoutePlan, RouteTelemetrySnapshot, RouteTrafficCounter, TrafficBucket,
+    staggered_race,
 };
 pub use qos::{
     AdaptivePolicy, ImageCompressionTarget, NetworkEnvironment, NetworkQuality,
@@ -311,5 +315,153 @@ mod tests {
         assert_eq!(telemetry["telemetry"]["totalBytes"], 5120);
         assert_eq!(telemetry["telemetry"]["p2pDirectRequestRatio"], 0.5);
         assert_eq!(telemetry["telemetry"]["publicRelayRequestRatio"], 0.5);
+    }
+
+    #[test]
+    fn p2p_upgrade_gate_enforces_stability_quality_and_anti_flapping() {
+        let mut rt = XopcNetRuntime::new();
+        rt.execute(
+            NetCommand::SetProfile {
+                routes: vec![
+                    RouteDescriptor {
+                        id: "p2p".into(),
+                        kind: ManagedRouteKind::P2p,
+                        url: "xopc-p2p://abcd".into(),
+                    },
+                    RouteDescriptor {
+                        id: "frp".into(),
+                        kind: ManagedRouteKind::XopcSecureLink,
+                        url: "https://gw.frp.xopc.ai".into(),
+                    },
+                ],
+                active_route_id: Some("frp".into()),
+                pinned_route: false,
+            },
+            1_000,
+        );
+        rt.execute(
+            NetCommand::UpdateOsState {
+                environment: NetworkEnvironment::Cellular,
+                constrained: false,
+                foreground: true,
+            },
+            1_000,
+        );
+        // Baseline healthy FRP RTT = 80ms
+        rt.execute(
+            NetCommand::RecordSample {
+                route_id: Some("frp".into()),
+                rtt_ms: Some(80),
+                failed: false,
+            },
+            1_100,
+        );
+
+        // 1) Single probe is rejected (requires 2 consecutive probes)
+        let single = rt.execute(
+            NetCommand::EvaluateP2pUpgradeGate {
+                p2p_path: P2pPathKind::DirectIpv6,
+                probe_rtts_ms: vec![45],
+                active_https_rtt_ms: None,
+            },
+            1_200,
+        );
+        assert_eq!(single["decision"]["allowed"], false);
+        assert_eq!(single["decision"]["reason"], "insufficient_probes");
+
+        // 2) Cold-start improvement [340ms -> 30ms] is allowed (no false jitter rejection)
+        let warm_improve = rt.execute(
+            NetCommand::EvaluateP2pUpgradeGate {
+                p2p_path: P2pPathKind::DirectIpv6,
+                probe_rtts_ms: vec![340, 30],
+                active_https_rtt_ms: None,
+            },
+            1_300,
+        );
+        assert_eq!(warm_improve["decision"]["allowed"], true);
+        assert_eq!(warm_improve["decision"]["steadyP2pRttMs"], 30);
+
+        // 3) Sharp regression spike [40ms -> 320ms] is rejected as unstable jitter
+        let jittery = rt.execute(
+            NetCommand::EvaluateP2pUpgradeGate {
+                p2p_path: P2pPathKind::DirectIpv6,
+                probe_rtts_ms: vec![40, 320],
+                active_https_rtt_ms: None,
+            },
+            1_400,
+        );
+        assert_eq!(jittery["decision"]["allowed"], false);
+        assert_eq!(jittery["decision"]["reason"], "unstable_jitter");
+
+        // 4) Steady P2P significantly slower than healthy 80ms HTTPS (cap = max(100, 120) = 120ms) is rejected
+        let too_slow = rt.execute(
+            NetCommand::EvaluateP2pUpgradeGate {
+                p2p_path: P2pPathKind::DirectIpv6,
+                probe_rtts_ms: vec![190, 185],
+                active_https_rtt_ms: None,
+            },
+            1_500,
+        );
+        assert_eq!(too_slow["decision"]["allowed"], false);
+        assert_eq!(too_slow["decision"]["reason"], "slower_than_https");
+
+        // 5) Anti-flapping: premature fallback within 60s imposes 120s cooldown
+        rt.execute(NetCommand::RecordP2pPromoted, 10_000);
+        let fallback = rt.execute(NetCommand::RecordP2pFallback, 30_000);
+        assert_eq!(fallback["cooldownRemainingMs"], 120_000);
+
+        let blocked_by_flap = rt.execute(
+            NetCommand::EvaluateP2pUpgradeGate {
+                p2p_path: P2pPathKind::DirectIpv6,
+                probe_rtts_ms: vec![25, 22],
+                active_https_rtt_ms: Some(80),
+            },
+            40_000,
+        );
+        assert_eq!(blocked_by_flap["decision"]["allowed"], false);
+        assert_eq!(blocked_by_flap["decision"]["reason"], "anti_flap_cooldown");
+        assert_eq!(blocked_by_flap["decision"]["cooldownRemainingMs"], 110_000);
+
+        let promo_cooled = rt.execute(
+            NetCommand::PlanP2pPromotion {
+                attempt: 0,
+                constrained: false,
+                busy: false,
+            },
+            40_000,
+        );
+        assert_eq!(promo_cooled["shouldAttempt"], false);
+        assert_eq!(promo_cooled["nextDelayMs"], 110_000);
+
+        // 6) OS network change (Cellular -> Wi-Fi) clears anti-flapping cooldown immediately
+        rt.execute(
+            NetCommand::UpdateOsState {
+                environment: NetworkEnvironment::Wifi,
+                constrained: false,
+                foreground: true,
+            },
+            45_000,
+        );
+        let after_wifi = rt.execute(
+            NetCommand::EvaluateP2pUpgradeGate {
+                p2p_path: P2pPathKind::DirectLan,
+                probe_rtts_ms: vec![20, 18],
+                active_https_rtt_ms: Some(80),
+            },
+            45_100,
+        );
+        assert_eq!(after_wifi["decision"]["allowed"], true);
+
+        // 7) Even a direct P2P path with >1200ms steady RTT is rejected when no HTTPS baseline is known and quality is healthy
+        let slow_direct_no_baseline = rt.execute(
+            NetCommand::EvaluateP2pUpgradeGate {
+                p2p_path: P2pPathKind::DirectLan,
+                probe_rtts_ms: vec![1_400, 1_350],
+                active_https_rtt_ms: None,
+            },
+            45_200,
+        );
+        assert_eq!(slow_direct_no_baseline["decision"]["allowed"], false);
+        assert_eq!(slow_direct_no_baseline["decision"]["reason"], "p2p_rtt_too_high");
     }
 }

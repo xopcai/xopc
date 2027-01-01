@@ -22,7 +22,7 @@ struct FilesView: View {
 
     var body: some View {
         let matches = loadedQuery == query ? items : []
-        VStack(spacing: 0) {
+        List {
             if initialSpace?.writable == true, !searchOpen, !query.isEmpty {
                 HStack {
                     ActiveSearchChip(
@@ -34,56 +34,55 @@ struct FilesView: View {
                     )
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-                .padding(.bottom, 8)
+                .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4, trailing: MobileDesignTokens.pagePaddingX))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
-            List {
-                if initialSpace == nil, query.isEmpty, !spaces.isEmpty {
-                    Section("文件空间") {
-                        ForEach(spaces) { space in
-                            NavigationLink {
-                                FileFolderView(configuration: configuration, spaceID: space.id, path: "",
-                                               title: space.title, writable: space.writable)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    MobileListGlyph(systemImage: "folder")
-                                    Text(space.title)
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(mobileTheme.foreground)
-                                        .lineLimit(1)
-                                }
-                            }
-                            .accessibilityIdentifier("file-space-\(space.id)")
-                        }
-                    }
-                }
-                Section(query.isEmpty && initialSpace == nil ? "最近文件" : "") {
-                    if let error {
-                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-                        Button("重试") { Task { await load(query) } }
-                    }
-                    if matches.isEmpty, isLoading || loadedQuery != query, error == nil {
-                        ProgressListSkeleton()
-                    } else if matches.isEmpty, error == nil {
-                        ContentUnavailableView(query.isEmpty ? "暂无文件" : "没有匹配文件", systemImage: "folder")
-                            .listRowBackground(Color.clear)
-                    }
-                    ForEach(matches) { item in
+            if initialSpace == nil, query.isEmpty, !spaces.isEmpty {
+                Section("文件空间") {
+                    ForEach(spaces) { space in
                         NavigationLink {
-                            if item.kind == "directory" {
-                                FileFolderView(configuration: configuration, spaceID: item.spaceId, path: item.relativePath,
-                                               title: item.name, writable: isWritable(item))
-                            } else {
-                                FilePreviewView(configuration: configuration, file: item)
-                            }
+                            FileFolderView(configuration: configuration, spaceID: space.id, path: "",
+                                           title: space.title, writable: space.writable)
                         } label: {
-                            FileRow(file: item)
+                            HStack(spacing: 12) {
+                                MobileListGlyph(systemImage: "folder")
+                                Text(space.title)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(mobileTheme.foreground)
+                                    .lineLimit(1)
+                            }
                         }
+                        .accessibilityIdentifier("file-space-\(space.id)")
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
+            Section(query.isEmpty && initialSpace == nil ? "最近文件" : "") {
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                    Button("重试") { Task { await load(query) } }
+                }
+                if matches.isEmpty, isLoading || loadedQuery != query, error == nil {
+                    ProgressListSkeleton()
+                } else if matches.isEmpty, error == nil {
+                    ContentUnavailableView(query.isEmpty ? "暂无文件" : "没有匹配文件", systemImage: "folder")
+                        .listRowBackground(Color.clear)
+                }
+                ForEach(matches) { item in
+                    NavigationLink {
+                        if item.kind == "directory" {
+                            FileFolderView(configuration: configuration, spaceID: item.spaceId, path: item.relativePath,
+                                           title: item.name, writable: isWritable(item))
+                        } else {
+                            FilePreviewView(configuration: configuration, file: item)
+                        }
+                    } label: {
+                        FileRow(file: item)
+                    }
+                }
+            }
         }
+        .scrollContentBackground(.hidden)
         .background(mobileTheme.canvas.ignoresSafeArea())
         .mobilePageTitle(Text(verbatim: initialSpace?.title ?? AppLocalization.string("文件", locale: AppLocalization.selectedLocale)))
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -220,7 +219,7 @@ struct FileFolderView: View {
 
     var body: some View {
         let visible = filteredItems
-        VStack(spacing: 0) {
+        List {
             if writable, !searchOpen, !query.isEmpty {
                 HStack {
                     ActiveSearchChip(
@@ -232,46 +231,45 @@ struct FileFolderView: View {
                     )
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-                .padding(.bottom, 8)
+                .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4, trailing: MobileDesignTokens.pagePaddingX))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
-            List {
-                if let error, items.isEmpty {
-                    ContentUnavailableView("无法读取文件夹", systemImage: "exclamationmark.triangle", description: Text(error))
-                        .listRowBackground(Color.clear)
-                    Button("重试") { Task { await load() } }
-                } else if !isLoading, visible.isEmpty {
-                    if !query.isEmpty {
-                        ContentUnavailableView {
-                            Label("没有匹配文件", systemImage: "magnifyingglass")
-                        } actions: {
-                            Button("清除搜索") { search = "" }
-                        }
-                        .listRowBackground(Color.clear)
-                    } else {
-                        ContentUnavailableView("空文件夹", systemImage: "folder", description: Text("这个文件夹中没有内容。"))
-                            .listRowBackground(Color.clear)
+            if let error, items.isEmpty {
+                ContentUnavailableView("无法读取文件夹", systemImage: "exclamationmark.triangle", description: Text(error))
+                    .listRowBackground(Color.clear)
+                Button("重试") { Task { await load() } }
+            } else if !isLoading, visible.isEmpty {
+                if !query.isEmpty {
+                    ContentUnavailableView {
+                        Label("没有匹配文件", systemImage: "magnifyingglass")
+                    } actions: {
+                        Button("清除搜索") { search = "" }
                     }
+                    .listRowBackground(Color.clear)
                 } else {
-                    ForEach(visible) { item in
-                        NavigationLink {
-                            if item.kind == "directory" {
-                                FileFolderView(configuration: configuration, spaceID: spaceID, path: item.relativePath,
-                                               title: item.name, writable: writable)
-                            } else {
-                                FilePreviewView(configuration: configuration, file: item)
-                            }
-                        } label: { FileRow(file: item) }
-                    }
+                    ContentUnavailableView("空文件夹", systemImage: "folder", description: Text("这个文件夹中没有内容。"))
+                        .listRowBackground(Color.clear)
+                }
+            } else {
+                ForEach(visible) { item in
+                    NavigationLink {
+                        if item.kind == "directory" {
+                            FileFolderView(configuration: configuration, spaceID: spaceID, path: item.relativePath,
+                                           title: item.name, writable: writable)
+                        } else {
+                            FilePreviewView(configuration: configuration, file: item)
+                        }
+                    } label: { FileRow(file: item) }
                 }
             }
-            .overlay {
-                if isLoading, items.isEmpty {
-                    ProgressView()
-                }
-            }
-            .scrollContentBackground(.hidden)
         }
+        .overlay {
+            if isLoading, items.isEmpty {
+                ProgressView()
+            }
+        }
+        .scrollContentBackground(.hidden)
         .background(mobileTheme.canvas.ignoresSafeArea())
         .mobilePageTitle(Text(verbatim: title))
         .safeAreaInset(edge: .bottom, spacing: 0) {

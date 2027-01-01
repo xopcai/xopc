@@ -59,11 +59,34 @@ vi.mock('../../agent/mcp/connection-setup.js', async importActual => ({
 }));
 
 vi.mock('../../agent/skills/marketplace/search.js', () => ({
-  searchSkillMarketplaces: async ({ query }: { query: string }) => query === 'offline'
-    ? { sources: [{ ok: false }], results: [] }
-    : ({ sources: [{ ok: true }], results: [{ id: 'safe-test-skill', name: 'Sample skill',
-    provider: 'store', description: 'A test fixture', author: 'owner', iconUrl: 'https://example.com/skill.svg',
-    install: { reference: 'safe-test-skill', version: '1.2.3' }, security: { status: 'pass' } }] }),
+  searchSkillMarketplaces: async ({ query, page }: { query: string; page?: number }) => {
+    if (query === 'offline') return { sources: [{ ok: false }], results: [] };
+    if (query === 'paged') {
+      const current = page ?? 1;
+      return {
+        totalPages: 2,
+        sources: [{ ok: true }],
+        results: current === 1
+          ? [{
+            id: 'skill-page-1', name: 'Page 1 Skill', provider: 'store', description: 'First page', author: 'owner',
+            category: 'from-store', install: { reference: 'skill-page-1', version: '1.0.0' }, security: { status: 'pass' },
+          }]
+          : [{
+            id: 'skill-page-1', name: 'Page 1 Skill Dup', provider: 'store', description: 'Duplicate', author: 'owner',
+            category: 'from-store', install: { reference: 'skill-page-1', version: '1.0.0' }, security: { status: 'pass' },
+          }, {
+            id: 'skill-page-2', name: 'Page 2 Skill', provider: 'store', description: 'Second page', author: 'owner',
+            category: 'other-cat', install: { reference: 'skill-page-2', version: '1.0.0' }, security: { status: 'pass' },
+          }],
+      };
+    }
+    return {
+      sources: [{ ok: true }],
+      results: [{ id: 'safe-test-skill', name: 'Sample skill',
+        provider: 'store', description: 'A test fixture', author: 'owner', category: 'from-store', iconUrl: 'https://example.com/skill.svg',
+        install: { reference: 'safe-test-skill', version: '1.2.3' }, security: { status: 'pass' } }],
+    };
+  },
 }));
 
 vi.mock('../../capabilities/store-connector.js', async (importActual) => {
@@ -350,6 +373,15 @@ it('serves only category metadata to a signed mobile device through the authenti
       action: 'browse', values: { category: 'from-store', page: '1' },
     })).json()).payload;
     expect(page.categories).toEqual([{ id: 'from-store', label: 'Live category' }]);
+    expect(page.items[0]).toMatchObject({ storeCategory: 'from-store', storeCategoryLabel: 'Live category' });
+    const prefetched = (await (await signed(browse, 'POST', {
+      action: 'browse', values: { query: 'paged', page: '1' },
+    })).json()).payload;
+    expect(prefetched.totalPages).toBe(1);
+    expect(prefetched.items.map((row: { id: string; storeCategory?: string }) => [row.id, row.storeCategory])).toEqual([
+      ['skill-page-1', 'from-store'],
+      ['skill-page-2', 'other-cat'],
+    ]);
     const skillPreview = panel('skills', page.items[0].targetId);
     expect((await (await signed(skillPreview)).json()).payload.actions[0]).toMatchObject({
       id: 'install', confirmation: expect.stringContaining('Sample skill\nXOPC Store · safe-test-skill · 1.2.3'),

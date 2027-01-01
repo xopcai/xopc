@@ -25,12 +25,26 @@ describe('mobile chat rendering', () => {
   });
   it('promotes a live response without replacing its row identity and isolates conversations', () => {
     const keys = new XopcChatRenderKeys();
+    keys.update('c', []);
+    const pending = { id: 'live:r', role: 'assistant', text: '', live: true };
+    const initialKey = keys.key(pending);
+    keys.update('c', [], { id: 'live:r', role: 'assistant', text: '', blocks: [] });
+    expect(keys.key(pending)).toBe(initialKey);
     const live = { id: 'live:r', role: 'assistant', text: 'Answer', blocks: [{ id: 'm:text', kind: 'text', segmentId: 'm', text: 'Answer' }] };
     keys.update('c', [], live);
     const before = keys.key(live);
+    expect(before).toBe(initialKey);
     const saved = { id: 'm', sourceIds: ['m'], role: 'assistant', text: 'Answer' };
     keys.update('c', [saved], live);
     expect(keys.key(saved)).toBe(before);
+    const nextPending = { id: 'live:r2', role: 'assistant', text: '', live: true };
+    const nextInitialKey = keys.key(nextPending);
+    const nextLive = { id: 'live:r2', role: 'assistant', text: 'Next', blocks: [{ id: 'm2:text', kind: 'text', segmentId: 'm2', text: 'Next' }] };
+    keys.update('c', [saved], nextLive);
+    expect(keys.key(nextLive)).toBe(nextInitialKey);
+    const nextSeg = { id: 'live:r2', role: 'assistant', text: 'Second', blocks: [{ id: 'm3:text', kind: 'text', segmentId: 'm3', text: 'Second' }] };
+    keys.update('c', [saved], nextSeg);
+    expect(keys.key(nextSeg)).not.toBe(nextInitialKey);
     keys.update('other', [saved]);
     expect(keys.key(saved)).not.toBe(before);
   });

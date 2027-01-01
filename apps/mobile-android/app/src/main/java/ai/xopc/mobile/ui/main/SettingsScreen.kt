@@ -11,7 +11,7 @@ import ai.xopc.mobile.gateway.formatCacheBytes
 import ai.xopc.mobile.theme.AppearancePreference
 import ai.xopc.mobile.theme.LocalChatDisplayPreferences
 import ai.xopc.mobile.theme.LocalNoteSemanticColors
-import ai.xopc.mobile.theme.LocalStatusColors
+
 import ai.xopc.mobile.theme.xopcPalette
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
@@ -35,7 +35,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -262,9 +262,9 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
           AboutAppContent(version, appUpdateState, appUpdateActions)
         } else {
           val notePalette = LocalNoteSemanticColors.current
-          val statusColors = LocalStatusColors.current
           val scheme = MaterialTheme.colorScheme
           if (LocalCloudAuthActions.current.enabled || cloudProfile != null) {
+            SettingsSectionLabel(R.string.settings_section_account)
             SettingsAccountHeaderCard(
               cloudProfile = cloudProfile,
               onClick = { if (cloudProfile != null) onOpenCloudAccount() else onOpenCloudSignIn() },
@@ -275,7 +275,11 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
           SettingsGroupCard {
             SettingsRow(
               title = stringResource(R.string.connections_title),
-              summary = "",
+              summary = when {
+                profile == null -> stringResource(R.string.connections_none)
+                profile.isCloud -> stringResource(R.string.connections_cloud_target)
+                else -> stringResource(R.string.connections_self_hosted_target, profile.name)
+              },
               navigable = true,
               onClick = onOpenGateways,
               tag = "settings-gateways",
@@ -283,29 +287,7 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
               iconFill = notePalette.blueBg,
               iconTint = notePalette.blueFg,
               grouped = true,
-              trailing = profile?.name?.takeIf { it.isNotBlank() }?.let { hostName ->
-                {
-                  Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                  ) {
-                    Box(
-                      modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(statusColors.success),
-                    )
-                    Text(
-                      text = hostName,
-                      style = MaterialTheme.typography.bodySmall,
-                      color = scheme.onSurfaceVariant,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                      modifier = Modifier.widthIn(max = 156.dp),
-                    )
-                  }
-                }
-              },
+              summaryMaxLines = 2,
             )
             if (profile != null) {
               SettingsGroupDivider()
@@ -707,6 +689,7 @@ private fun SettingsRow(
   iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
   grouped: Boolean = false,
   trailing: (@Composable () -> Unit)? = null,
+  summaryMaxLines: Int = 1,
 ) {
   Row(Modifier.fillMaxWidth().heightIn(min = if (grouped) 54.dp else 58.dp)
     .then(if (tag.isEmpty()) Modifier else Modifier.testTag(tag))
@@ -722,7 +705,7 @@ private fun SettingsRow(
       Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
         overflow = TextOverflow.Ellipsis)
       if (summary.isNotBlank()) Text(summary, style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = summaryMaxLines,
         overflow = TextOverflow.Ellipsis)
     }
     trailing?.invoke()

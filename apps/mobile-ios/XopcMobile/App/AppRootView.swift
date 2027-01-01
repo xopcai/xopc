@@ -515,8 +515,19 @@ struct AppRootView: View {
         tabBarBottomPadding(withComplianceFooter: showsRootChatComplianceNotice)
     }
 
+    private var rootChatReservesTabBar: Bool {
+        let rootChatKeyboardOrPanel = appState.activeStack.isEmpty
+            && (appState.selectedTab == .ada || appState.selectedTab == .conversations)
+            && (composerFocused || keyboardVisible || actionPanelVisible)
+        return !rootChatKeyboardOrPanel
+            && !fullScreenOverlayActive
+            && projectChat.conversationID == nil
+    }
+
     private var rootComposerBottomSpacing: CGFloat {
-        guard showBottomTabBar else { return keyboardVisible ? MobileDockLayout.keyboardSpacing : 4 }
+        // Keep root chat composer spacing stable across child push/pop transitions so the
+        // underlying root chat does not collapse and reflow when returning from a task page.
+        guard rootChatReservesTabBar else { return keyboardVisible ? MobileDockLayout.keyboardSpacing : 4 }
         let complianceExtra = complianceNoticeEnabled ? ChatComplianceNotice.dockFooterHeight : 0
         let bottomPad = tabBarBottomPadding(withComplianceFooter: complianceNoticeEnabled)
         return FloatingTabBar.pillHeight + complianceExtra + bottomPad + MobileDockLayout.tabSpacing - bottomSafeAreaInset
@@ -614,8 +625,10 @@ struct AppRootView: View {
                         swipeClearController: unreadSwipeController,
                         onClearUnread: handleSwipeClearUnread
                     )
+                    .transition(.opacity)
                 }
             }
+            .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: showBottomTabBar)
             .ignoresSafeArea(.container, edges: showBottomTabBar ? .bottom : [])
             .onChange(of: appState.selectedTab, initial: true) { _, tab in
                 mountedTabs.insert(tab)
@@ -985,7 +998,7 @@ struct AppRootView: View {
             },
             rootChat: true,
             bottomComposerSpacing: rootComposerBottomSpacing,
-            showsComplianceNotice: !showBottomTabBar,
+            showsComplianceNotice: !rootChatReservesTabBar,
             scrollToLatestToken: appState.retapRevision(for: .ada),
             onRunningStateChanged: { assistantWorking = $0 },
             onOpenSidebar: isAdaRootActive ? { setSidebar(true) } : nil,
@@ -1974,7 +1987,7 @@ struct AppRootView: View {
                 },
                 rootChat: root,
                 bottomComposerSpacing: root ? rootComposerBottomSpacing : 4,
-                showsComplianceNotice: !(root && showBottomTabBar),
+                showsComplianceNotice: !(root && rootChatReservesTabBar),
                 backAccessibilityID: "session-chat-back",
                 showsSessionConversationTitle: true,
                 onBack: root ? nil : { appState.pop(in: tab) },

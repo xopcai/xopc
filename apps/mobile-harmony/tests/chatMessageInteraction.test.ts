@@ -26,7 +26,8 @@ describe('chat message interactions', () => {
     for (const bubble of ['chat-user-bubble-', 'chat-assistant-card-']) {
       const card = chat.slice(chat.indexOf(`.id('${bubble}'`), chat.indexOf('.bindContextMenu', chat.indexOf(`.id('${bubble}'`)));
       expect(card).toContain('chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages)');
-      expect(card).toContain('&& chatMessageNeedsPreview(item.item)) this.openMessageDetail(item.item);');
+      expect(card).toContain('&& chatMessageNeedsPreview(item.item))');
+      expect(card).toContain('this.openMessageDetail(item.item);');
       expect(card).toContain('}, CHAT_MESSAGE_TAP_SLOP_VP)');
     }
   });
@@ -44,21 +45,22 @@ describe('chat message interactions', () => {
     expect(markdown).toContain('if ((block.rows || []).length > 40)');
   });
 
-  it('enables direct in-place text selection on completed assistant messages with quick footer actions', () => {
+  it('enables direct in-place text selection on completed assistant messages with Telegram-style tap/long-press popover', () => {
     expect(chat).not.toContain('assistantMessageActions(');
+    expect(chat).not.toContain('chat-assistant-footer-');
     expect(chat).toContain('inlineSelectionEnabled: this.usesDirectInlineSelection(item.item)');
-    expect(chat).toContain('&& !this.usesDirectInlineSelection(item.item)');
-    expect(chat).toContain('this.assistantFooterBar(item.item)');
-    expect(chat).toContain(".id('chat-assistant-copy-' + row.id)");
-    expect(chat).toContain(".id('chat-assistant-more-' + row.id)");
-    expect(chat).toContain('this.userMessageMenu(item.item) : undefined, ResponseType.LongPress');
-    expect(chat.match(/ResponseType\.LongPress, xopcContextMenuOptions\(\{/g)).toHaveLength(2);
+    expect(chat).toContain('onInlineTapBubble: (): void => { this.openMessageMenu(item.item, false); }');
+    expect(chat).toContain('this.assistantStatusStrip(item.item)');
+    expect(chat).toContain(".id('chat-speaking-pill-' + row.id)");
+    expect(chat).toContain("this.userMessageMenu(item.item), xopcContextMenuOptions({");
+    expect(chat).toContain("this.assistantMessageMenu(item.item), xopcContextMenuOptions({");
+    expect(chat).toContain('LongPressGesture({ duration: 350 })');
     expect(dialogActions).toContain('hapticFeedbackMode: HapticFeedbackMode.ENABLED');
     for (const id of ['copy', 'select', 'save', 'read', 'detail', 'regenerate', 'copy-code']) {
       expect(chat).toContain(`id: '${id}'`);
     }
     expect(chat).not.toContain("id: 'execution'");
-    expect(chat).toContain(".id('chat-assistant-menu-' + action.id)");
+    expect(chat).toContain("'chat-assistant-menu-'");
     expect(chat).toMatch(/if \(action === 'select'\) \{[\s\S]*?this\.openTextSelection\(/);
     expect(chat).toContain("else if (action === 'detail') this.openMessageDetail(row);");
     expect(chat).toContain('XopcChatTextSelectionSheet({');
@@ -68,6 +70,11 @@ describe('chat message interactions', () => {
     expect(selection).toContain('copyChatMessage(text)');
     expect(markdown).toContain('struct XopcMarkdownProseGroup');
     expect(markdown).toContain('.editMenuOptions(this.inlineEditMenu())');
+    expect(markdown).toContain('this.hadSelectionAtTouchDown || this.selEnd > this.selStart');
+    expect(markdown).toContain('this.onTapBubble();');
+    expect(chat).toContain('|| !!this.inlineMoreMenuRowId || this.panelOpen || this.voiceHeld');
+    expect(chat).toContain('|| !!this.inlineMoreMenuRowId || this.textSelectionOpen');
+    expect(chat).toContain('if (this.swipeRowId || this.messageScrollFromUser || this.voiceHeld) return;');
     expect(detailSheet).toContain('textSelectable: true');
     expect(content).toContain('@Param textSelectable: boolean = false;');
     expect(markdown).toContain('.copyOption(this.textSelectable ? CopyOptions.LocalDevice : CopyOptions.None)');
@@ -94,15 +101,16 @@ describe('chat message interactions', () => {
   });
 
   it('defers user message menu actions until context menu dismissal so editing raises the keyboard', () => {
-    const userMenu = chat.slice(chat.indexOf('  userMessageMenu(row: XopcChatRow)'), chat.indexOf('  private beginMessageMenu()'));
-    expect(userMenu).toContain("this.pendingUserMenuAction = 'copy'");
-    expect(userMenu).toContain("this.pendingUserMenuAction = 'edit'");
+    const userMenu = chat.slice(chat.indexOf('  private userPopoverQuickActions(row: XopcChatRow)'), chat.indexOf('  private beginMessageMenu()'));
+    expect(userMenu).toContain("id: 'copy'");
+    expect(userMenu).toContain("id: 'edit'");
+    expect(userMenu).toContain('this.pendingUserMenuAction = action.id;');
     expect(userMenu).not.toContain('this.messageAction(');
     const userBubbleBind = chat.slice(
       chat.indexOf('this.userMessageMenu(item.item)'),
       chat.indexOf('if (this.reactionFor(item.item))'),
     );
-    expect(userBubbleBind).toContain('onDisappear: (): void => { this.finishUserMenu(item.item); }');
+    expect(userBubbleBind).toContain('this.finishUserMenu(item.item);');
     const fill = chat.slice(chat.indexOf('  private fillMessageDraft('), chat.indexOf('  private isLatestUser('));
     expect(fill).toContain('this.editor.stopEditing();');
     expect(fill).toContain('this.getUIContext().getFocusController().clearFocus();');

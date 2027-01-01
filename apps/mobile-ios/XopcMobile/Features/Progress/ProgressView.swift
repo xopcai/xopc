@@ -47,7 +47,117 @@ struct TasksView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        tasksList
+            .background(theme.canvas)
+            .mobilePageTitle(Text("任务")) {
+                MobilePageTitleMenu(
+                    options: filterOptions,
+                    selected: filter,
+                    identifier: "tasks-filter-menu",
+                    attentionDot: attentionCount > 0 && filter != TaskListFilterGroup.attention.rawValue
+                ) { next in
+                    MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { filter = next }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                BottomActionSearchBar(
+                    title: "搜索任务",
+                    expanded: $searchOpen,
+                    query: $searchText,
+                    hasTabBarBelow: onOpenSidebar != nil,
+                    tabBarClearance: tabBarClearance,
+                    searchButtonID: "tasks-open-search",
+                    inputID: "tasks-search",
+                    clearID: "tasks-search-clear",
+                    closeButtonID: "tasks-open-search-close",
+                    onSubmit: collapseSearchKeepingFilter,
+                    onCollapse: collapseSearchKeepingFilter,
+                    onClose: closeSearchAndClear
+                ) {
+                    DockCreateButton(title: "新建") {
+                        collapseSearchKeepingFilter()
+                        creating = true
+                    }
+                    .padding(4)
+                    .accessibilityLabel("新建任务")
+                    .accessibilityIdentifier("tasks-create")
+                }
+            }
+            .mobileSearchBack(onOpenSidebar == nil && isActive && (searchOpen || !query.isEmpty)) {
+                if searchOpen {
+                    closeSearchAndClear()
+                } else {
+                    searchText = ""
+                }
+            }
+            .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
+            .onChange(of: searchDismissToken) { _, _ in searchOpen = false }
+            .onDisappear {
+                searchOpen = false
+                onSearchOpenChange?(false)
+            }
+            .onChange(of: isActive) {
+                if !isActive {
+                    searchOpen = false
+                }
+            }
+            .task(id: isActive ? query : nil) {
+                guard isActive, loadedSearch != query else { return }
+                error = nil
+                if !query.isEmpty {
+                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                }
+                async let loadTasks: Void = load(search: query)
+                async let loadProjects: Void = loadProjectNames()
+                _ = await (loadTasks, loadProjects)
+            }
+            .toolbar {
+                if let onOpenSidebar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        MobileHeaderIconButton("打开导航", systemImage: "line.3.horizontal", action: onOpenSidebar)
+                            .accessibilityIdentifier("chat-header-sidebar")
+                    }
+                    .mobileTransparentToolbarItem()
+                }
+            }
+            .sheet(isPresented: $creating, onDismiss: {
+                guard let taskID = createdTaskID else { return }
+                createdTaskID = nil
+                if let onNavigate {
+                    onNavigate(.taskChat(taskID))
+                } else {
+                    selectedTaskID = taskID
+                }
+                Task { await load(search: query) }
+            }) {
+                TaskEditorView(configuration: configuration) { createdTaskID = $0.id }
+            }
+            .navigationDestination(item: $selectedTaskID) { taskID in
+                TaskConversationView(configuration: configuration, taskID: taskID)
+            }
+            .alert("操作失败", isPresented: Binding(get: { quickActionError != nil }, set: {
+                if !$0 {
+                    quickActionError = nil
+                }
+            })) {
+                Button("好", role: .cancel) { quickActionError = nil }
+            } message: {
+                Text(quickActionError ?? "")
+            }
+    }
+}
+
+private extension TasksView {
+    var tasksList: some View {
+        let visible = visibleItems
+        let attentionItems = filter == TaskListFilterGroup.all.rawValue
+            ? visible.filter { TaskListFilterGroup.attention.matches($0) }
+            : []
+        let remainingItems = attentionItems.isEmpty
+            ? visible
+            : visible.filter { !TaskListFilterGroup.attention.matches($0) }
+
+        return List {
             if !searchOpen, !query.isEmpty {
                 HStack {
                     ActiveSearchChip(
@@ -65,119 +175,10 @@ struct TasksView: View {
                 }
                 .padding(.horizontal, MobileDesignTokens.pagePaddingX)
                 .padding(.bottom, 8)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
-            tasksList
-        }
-        .background(theme.canvas)
-        .mobilePageTitle(Text("任务")) {
-            MobilePageTitleMenu(
-                options: filterOptions,
-                selected: filter,
-                identifier: "tasks-filter-menu",
-                attentionDot: attentionCount > 0 && filter != TaskListFilterGroup.attention.rawValue
-            ) { next in
-                MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { filter = next }
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            BottomActionSearchBar(
-                title: "搜索任务",
-                expanded: $searchOpen,
-                query: $searchText,
-                hasTabBarBelow: onOpenSidebar != nil,
-                tabBarClearance: tabBarClearance,
-                searchButtonID: "tasks-open-search",
-                inputID: "tasks-search",
-                clearID: "tasks-search-clear",
-                closeButtonID: "tasks-open-search-close",
-                onSubmit: collapseSearchKeepingFilter,
-                onCollapse: collapseSearchKeepingFilter,
-                onClose: closeSearchAndClear
-            ) {
-                DockCreateButton(title: "新建") {
-                    collapseSearchKeepingFilter()
-                    creating = true
-                }
-                .padding(4)
-                .accessibilityLabel("新建任务")
-                .accessibilityIdentifier("tasks-create")
-            }
-        }
-        .mobileSearchBack(onOpenSidebar == nil && isActive && (searchOpen || !query.isEmpty)) {
-            if searchOpen {
-                closeSearchAndClear()
-            } else {
-                searchText = ""
-            }
-        }
-        .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
-        .onChange(of: searchDismissToken) { _, _ in searchOpen = false }
-        .onDisappear {
-            searchOpen = false
-            onSearchOpenChange?(false)
-        }
-        .onChange(of: isActive) {
-            if !isActive {
-                searchOpen = false
-            }
-        }
-        .task(id: isActive ? query : nil) {
-            guard isActive, loadedSearch != query else { return }
-            error = nil
-            if !query.isEmpty {
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-            }
-            async let loadTasks: Void = load(search: query)
-            async let loadProjects: Void = loadProjectNames()
-            _ = await (loadTasks, loadProjects)
-        }
-        .toolbar {
-            if let onOpenSidebar {
-                ToolbarItem(placement: .topBarLeading) {
-                    MobileHeaderIconButton("打开导航", systemImage: "line.3.horizontal", action: onOpenSidebar)
-                        .accessibilityIdentifier("chat-header-sidebar")
-                }
-                .mobileTransparentToolbarItem()
-            }
-        }
-        .sheet(isPresented: $creating, onDismiss: {
-            guard let taskID = createdTaskID else { return }
-            createdTaskID = nil
-            if let onNavigate {
-                onNavigate(.taskChat(taskID))
-            } else {
-                selectedTaskID = taskID
-            }
-            Task { await load(search: query) }
-        }) {
-            TaskEditorView(configuration: configuration) { createdTaskID = $0.id }
-        }
-        .navigationDestination(item: $selectedTaskID) { taskID in
-            TaskConversationView(configuration: configuration, taskID: taskID)
-        }
-        .alert("操作失败", isPresented: Binding(get: { quickActionError != nil }, set: {
-            if !$0 {
-                quickActionError = nil
-            }
-        })) {
-            Button("好", role: .cancel) { quickActionError = nil }
-        } message: {
-            Text(quickActionError ?? "")
-        }
-    }
-}
-
-private extension TasksView {
-    var tasksList: some View {
-        let visible = visibleItems
-        let attentionItems = filter == TaskListFilterGroup.all.rawValue
-            ? visible.filter { TaskListFilterGroup.attention.matches($0) }
-            : []
-        let remainingItems = attentionItems.isEmpty
-            ? visible
-            : visible.filter { !TaskListFilterGroup.attention.matches($0) }
-
-        return List {
             if visible.isEmpty, isLoading || loadedSearch != query, error == nil {
                 ProgressListSkeleton()
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)

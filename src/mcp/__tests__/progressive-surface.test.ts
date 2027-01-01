@@ -325,6 +325,46 @@ describe('Progressive MCP disclosure surface', () => {
       idempotencyKey: 'k-ui',
     }, {})).toBeTruthy();
 
+    const previewId = '11111111-1111-4111-8111-111111111111';
+    const sourceHash = 'a'.repeat(64);
+    const previewDelivery = {
+      version: PRODUCT_DELIVERY_VERSION,
+      operation: 'created' as const,
+      primary: {
+        kind: 'chat_preview' as const,
+        id: previewId,
+        title: 'Large Prototype',
+        status: 'preview_ready',
+        revision: sourceHash,
+        capabilities: ['preview' as const, 'edit' as const, 'continue_in_chat' as const, 'fix' as const],
+      },
+      presentation: {
+        kind: 'inline_preview' as const,
+        reference: {
+          kind: 'chat_preview' as const,
+          id: previewId,
+          title: 'Large Prototype',
+          status: 'preview_ready',
+          revision: sourceHash,
+          capabilities: ['preview' as const, 'edit' as const, 'continue_in_chat' as const, 'fix' as const],
+        },
+        sourceHash,
+        preferredHeight: 480,
+      },
+    };
+    surfaces.record('xopc.chat_preview.create', 'k-prev-create', { delivery: previewDelivery });
+    expect(surfaces.take('xopc.chat_preview.create', { title: 'Large Prototype', idempotencyKey: 'k-prev-create' }, {}))
+      .toEqual(previewDelivery);
+
+    surfaces.record('xopc.chat_preview.revise', 'k-prev-revise', {
+      delivery: { ...previewDelivery, operation: 'updated' as const },
+    });
+    expect(surfaces.take('xopc.chat_preview.revise', {
+      capability: 'xopc.chat_preview.revise',
+      input: { previewId },
+      idempotencyKey: 'k-prev-revise',
+    }, {})).toMatchObject({ operation: 'updated', presentation: { kind: 'inline_preview', sourceHash } });
+
     const deliverables = new PendingMcpDeliverables();
     deliverables.record('xopc.media.tts', 'k-tts', {
       ok: true,
