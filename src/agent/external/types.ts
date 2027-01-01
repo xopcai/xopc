@@ -1,5 +1,9 @@
 import type { ToolCall } from '@earendil-works/pi-ai';
-import type { ModelThinkingCapabilities } from '@xopcai/gateway-contract';
+import type {
+  ClarificationQuestion,
+  ClarificationQuestionAnswer,
+  ModelThinkingCapabilities,
+} from '@xopcai/gateway-contract';
 
 import type {
   ExternalAgentExecution,
@@ -235,12 +239,22 @@ export type ExternalInteractionRequest =
       title?: string;
       question: string;
       choices?: ExternalInteractionChoice[];
+      recommendedChoiceId?: string;
+      /** Multi-question / multi-choice structured payload (Clarification schema v2). */
+      questions?: ClarificationQuestion[];
       allowFreeText?: boolean;
     };
 
 export type ExternalInteractionResponse =
   | { kind: 'approval'; decision: 'approve' | 'deny' }
-  | { kind: 'question'; choiceId?: string; text?: string; cancelled?: boolean };
+  | {
+      kind: 'question';
+      choiceId?: string;
+      answers?: ClarificationQuestionAnswer[];
+      text?: string;
+      agentDecide?: boolean;
+      cancelled?: boolean;
+    };
 
 export interface ExternalDriverTurnContext {
   conversationId: string;
@@ -264,6 +278,8 @@ export interface ExternalDriverTurnContext {
   mcpServers?: ExternalMcpServerSpec[];
   instructions?: string;
   existingBinding?: ExternalSessionBinding;
+  /** False for headless/unattended runs where interactive user prompts cannot be answered. */
+  interactive?: boolean;
   signal: AbortSignal;
   emit: (event: ExternalRuntimeEvent) => void;
   requestInteraction: (request: ExternalInteractionRequest) => Promise<ExternalInteractionResponse>;

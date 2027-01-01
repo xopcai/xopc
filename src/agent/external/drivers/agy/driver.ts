@@ -132,5 +132,8 @@ export const agyExternalDriver = createAcpExternalDriver({
     || (error instanceof AcpRpcError
       && (error.code === -32000 || (error.code === -32603 && error.message.startsWith(NATIVE_CLI_NO_BROWSER_PREFIX)))),
   ignoreToolCall: (update) =>
-    update.title === 'Run update_steps' && (!update.kind || update.kind === 'other'),
+    (update.title === 'Run update_steps'
+      || update.title === 'Run ask_question'
+      || update.name === 'ask_question')
+    && (!update.kind || update.kind === 'other'),
 });

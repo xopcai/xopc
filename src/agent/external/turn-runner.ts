@@ -861,6 +861,7 @@ export async function* runExternalProjectTurn(
             ...(mcpServers.length > 0 ? { mcpServers } : {}),
             instructions: effectiveInstructions,
             existingBinding,
+            interactive: effectivePromptMode !== 'headless_unattended',
             signal: attemptSignal,
             emit: handleEvent,
             requestInteraction: (request) => effectivePromptMode === 'headless_unattended'

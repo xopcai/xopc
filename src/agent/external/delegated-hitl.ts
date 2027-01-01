@@ -1,4 +1,4 @@
-import type { TaskWait } from '@xopcai/gateway-contract';
+import type { ClarificationQuestion, TaskWait } from '@xopcai/gateway-contract';
 
 import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
@@ -31,6 +31,8 @@ export interface ExternalPromptWaitCondition {
     actionKind?: 'command' | 'file_change' | 'other';
     detail?: string;
     choices?: Array<{ id: string; label: string; description?: string }>;
+    recommendedChoiceId?: string;
+    questions?: ClarificationQuestion[];
     rememberScope?: string;
   };
   nativeSessionId?: string;
@@ -89,7 +91,14 @@ export function createDelegatedExternalTaskWait(input: {
               ...(input.request.detail ? { detail: input.request.detail.slice(0, 2_000) } : {}),
             }
           : {
-              ...(input.request.choices?.length ? { choices: input.request.choices.slice(0, 10) } : {}),
+              ...(input.request.questions?.length
+                ? { questions: input.request.questions }
+                : input.request.choices?.length
+                  ? {
+                      choices: input.request.choices.slice(0, 10),
+                      ...(input.request.recommendedChoiceId ? { recommendedChoiceId: input.request.recommendedChoiceId } : {}),
+                    }
+                  : {}),
             }),
         ...(input.rememberScope ? { rememberScope: input.rememberScope } : {}),
       },

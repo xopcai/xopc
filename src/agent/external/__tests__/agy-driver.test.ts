@@ -1609,3 +1609,331 @@ rl.on('line', (line) => {
   const outcome = events.find(e => e.type === 'turn_outcome')?.outcome as { status?: string } | undefined;
   expect(outcome?.status).toBe('succeeded');
 }, 15_000);
+
+it('advertises ACP form elicitation on interactive turns and bridges ask_question to Clarification v2 cards', async () => {
+  root = mkdtempSync(join(tmpdir(), 'xopc-agy-elicitation-'));
+  const rpcLog = join(root, 'rpc.jsonl');
+  const binPath = join(root, 'fake-agy-elicitation.mjs');
+  writeFileSync(binPath, `#!${process.execPath}
+import { appendFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+
+const logPath = ${JSON.stringify(rpcLog)};
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+let activePromptId = null;
+let sessionId = 'agy-elicit-session-' + process.pid;
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(logPath, JSON.stringify(msg) + '\\n');
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+    return;
+  }
+  if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId } });
+    return;
+  }
+  if (msg.method === 'session/prompt') {
+    activePromptId = msg.id;
+    const text = msg.params?.prompt?.[0]?.text ?? '';
+    if (text.includes('headless')) {
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      return;
+    }
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'call_ask_1',
+          name: 'ask_question',
+          kind: 'other',
+          title: 'Run ask_question',
+          status: 'in_progress',
+        },
+      },
+    });
+    send({
+      jsonrpc: '2.0',
+      id: 'elicit-1',
+      method: 'elicitation/create',
+      params: {
+        sessionId,
+        toolCallId: 'call_ask_1',
+        mode: 'form',
+        message: 'The agent has 2 questions.',
+        requestedSchema: {
+          type: 'object',
+          properties: {
+            q1: {
+              type: 'string',
+              title: '你更偏好哪种风格的赛车游戏？',
+              oneOf: [
+                { const: '1', title: '(Recommended) 开放世界 / 爽快兜风' },
+                { const: '2', title: '硬核拟真 / 赛道' },
+              ],
+            },
+            q1_other: { type: 'string', title: 'Other' },
+            q2: {
+              type: 'array',
+              title: '想在哪些平台游玩？',
+              items: {
+                anyOf: [
+                  { const: '1', title: 'PC' },
+                  { const: '2', title: 'PS5' },
+                  { const: '3', title: 'Steam Deck' },
+                ],
+              },
+            },
+            q2_other: { type: 'string', title: 'Other' },
+          },
+        },
+      },
+    });
+    return;
+  }
+  if (msg.id === 'elicit-1' && activePromptId !== null) {
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'call_ask_1',
+          name: 'ask_question',
+          kind: 'other',
+          title: 'Run ask_question',
+          status: 'completed',
+        },
+      },
+    });
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'Confirmed: ' + JSON.stringify(msg.result) },
+        },
+      },
+    });
+    send({ jsonrpc: '2.0', id: activePromptId, result: { stopReason: 'end_turn' } });
+    activePromptId = null;
+  }
+});
+`);
+  chmodSync(binPath, 0o755);
+
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  const project = new ProjectStore().create({ name: 'AGY Elicitation', workspaceRoot: root });
+  const session = createConversation({ agentId: 'agy-coder', projectId: project.id }, root);
+
+  const clarifyEvents: Array<Record<string, unknown>> = [];
+  const toolStarts: string[] = [];
+  const events: Array<{ type: string; [key: string]: unknown }> = [];
+  for await (const event of runExternalProjectTurn({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    agentId: 'agy-coder',
+    execution: { kind: 'agy', binaryPath: binPath },
+    runId: 'agy-elicit-run',
+    content: '帮我买一个赛车游戏',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  })) {
+    events.push(event);
+    if (event.type === 'tool_execution_start') {
+      toolStarts.push(String(event.toolName));
+    }
+    if (event.type === 'clarify_request' && typeof event.requestId === 'string') {
+      clarifyEvents.push(event);
+      const resolved = resolveExternalInteraction({
+        id: event.requestId,
+        expectedVersion: 1,
+        action: 'answer',
+        schemaVersion: 2,
+        answers: [
+          { questionId: 'q1', choiceId: '1' },
+          { questionId: 'q2', choiceIds: ['1', '3'], text: 'Prefer Steam' },
+        ],
+      });
+      expect(resolved?.ok).toBe(true);
+    }
+  }
+
+  expect(toolStarts).not.toContain('ask_question');
+  expect(clarifyEvents).toHaveLength(1);
+  expect(clarifyEvents[0]).toMatchObject({
+    kind: 'input',
+    schemaVersion: 2,
+    questions: [
+      {
+        id: 'q1',
+        type: 'single_choice',
+        recommendedChoiceId: '1',
+        choices: [
+          { id: '1', label: '开放世界 / 爽快兜风' },
+          { id: '2', label: '硬核拟真 / 赛道' },
+        ],
+      },
+      {
+        id: 'q2',
+        type: 'multi_choice',
+        choices: [
+          { id: '1', label: 'PC' },
+          { id: '2', label: 'PS5' },
+          { id: '3', label: 'Steam Deck' },
+        ],
+      },
+    ],
+  });
+
+  const logged = readFileSync(rpcLog, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const initReq = logged.find(entry => entry.method === 'initialize');
+  expect(initReq?.params?.clientCapabilities?.elicitation).toEqual({ form: {} });
+  expect(logged.find(entry => entry.id === 'elicit-1')?.result).toEqual({
+    action: 'accept',
+    content: { q1: '1', q2: ['1', '3'], q2_other: 'Prefer Steam' },
+  });
+  expect(events.some(e =>
+    e.type === 'message_end'
+    && Array.isArray((e.message as { content?: unknown } | undefined)?.content)
+    && ((e.message as { content: Array<{ text?: string }> }).content).some(part =>
+      part.text?.includes('Confirmed: {"action":"accept","content":{"q1":"1","q2":["1","3"],"q2_other":"Prefer Steam"}}'),
+    ),
+  )).toBe(true);
+
+  // Verify headless turns do NOT advertise elicitation capability.
+  const headlessSession = createConversation({ agentId: 'agy-coder', projectId: project.id }, root);
+  for await (const _ of runExternalProjectTurn({
+    conversationId: headlessSession.key,
+    transcriptId: headlessSession.transcriptId!,
+    agentId: 'agy-coder',
+    execution: { kind: 'agy', binaryPath: binPath },
+    runId: 'agy-headless-run',
+    content: 'headless run',
+    headless: true,
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  })) {
+    // drain
+  }
+  const allInitReqs = readFileSync(rpcLog, 'utf8')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line))
+    .filter(entry => entry.method === 'initialize');
+  expect(allInitReqs).toHaveLength(2);
+  expect(allInitReqs[1]?.params?.clientCapabilities?.elicitation).toBeUndefined();
+});
+
+it('handles cancel and agent_decide actions on ACP elicitation requests', async () => {
+  root = mkdtempSync(join(tmpdir(), 'xopc-agy-elicit-actions-'));
+  const rpcLog = join(root, 'rpc.jsonl');
+  const binPath = join(root, 'fake-agy-elicit-actions.mjs');
+  writeFileSync(binPath, `#!${process.execPath}
+import { appendFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+
+const logPath = ${JSON.stringify(rpcLog)};
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+let activePromptId = null;
+let sessionId = 'agy-elicit-actions-' + process.pid;
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(logPath, JSON.stringify(msg) + '\\n');
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+    return;
+  }
+  if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId } });
+    return;
+  }
+  if (msg.method === 'session/prompt') {
+    activePromptId = msg.id;
+    const text = msg.params?.prompt?.[0]?.text ?? '';
+    send({
+      jsonrpc: '2.0',
+      id: text.includes('TRIGGER_CANCEL_TOKEN') ? 'elicit-cancel' : 'elicit-decide',
+      method: 'elicitation/create',
+      params: {
+        sessionId,
+        mode: 'form',
+        requestedSchema: {
+          type: 'object',
+          properties: {
+            q1: { type: 'string', title: 'Pick one', oneOf: [{ const: '1', title: 'A' }, { const: '2', title: 'B' }] },
+            q1_other: { type: 'string', title: 'Other' },
+          },
+        },
+      },
+    });
+    return;
+  }
+  if ((msg.id === 'elicit-cancel' || msg.id === 'elicit-decide') && activePromptId !== null) {
+    send({ jsonrpc: '2.0', id: activePromptId, result: { stopReason: 'end_turn' } });
+    activePromptId = null;
+  }
+});
+`);
+  chmodSync(binPath, 0o755);
+
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  const project = new ProjectStore().create({ name: 'AGY Elicit Actions', workspaceRoot: root });
+
+  const s1 = createConversation({ agentId: 'agy-coder', projectId: project.id }, root);
+  for await (const event of runExternalProjectTurn({
+    conversationId: s1.key,
+    transcriptId: s1.transcriptId!,
+    agentId: 'agy-coder',
+    execution: { kind: 'agy', binaryPath: binPath },
+    runId: 'run-cancel',
+    content: 'TRIGGER_CANCEL_TOKEN',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  })) {
+    if (event.type === 'clarify_request' && typeof event.requestId === 'string') {
+      resolveExternalInteraction({ id: event.requestId, expectedVersion: 1, action: 'cancel' });
+    }
+  }
+
+  const s2 = createConversation({ agentId: 'agy-coder', projectId: project.id }, root);
+  for await (const event of runExternalProjectTurn({
+    conversationId: s2.key,
+    transcriptId: s2.transcriptId!,
+    agentId: 'agy-coder',
+    execution: { kind: 'agy', binaryPath: binPath },
+    runId: 'run-decide',
+    content: 'TRIGGER_DECIDE_TOKEN',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  })) {
+    if (event.type === 'clarify_request' && typeof event.requestId === 'string') {
+      const invalid = resolveExternalInteraction({
+        id: event.requestId,
+        expectedVersion: 1,
+        action: 'agent_decide',
+        answers: [{ questionId: 'q1', choiceId: '1' }],
+      });
+      expect(invalid).toMatchObject({ ok: false, code: 'INVALID' });
+      const res = resolveExternalInteraction({ id: event.requestId, expectedVersion: 1, action: 'agent_decide' });
+      expect(res?.ok).toBe(true);
+    }
+  }
+
+  const logged = readFileSync(rpcLog, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  expect(logged.find(entry => entry.id === 'elicit-cancel')?.result).toEqual({ action: 'cancel' });
+  expect(logged.find(entry => entry.id === 'elicit-decide')?.result).toEqual({
+    action: 'accept',
+    content: { q1_other: 'Use your best judgment and continue without additional user input.' },
+  });
+});

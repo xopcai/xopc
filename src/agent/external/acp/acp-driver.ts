@@ -51,6 +51,7 @@ import type {
   ExternalRuntimeToolResult,
   ExternalSessionControlContext,
 } from '../types.js';
+import { handleAcpElicitationRequest } from './elicitation.js';
 import { AcpJsonRpcClient, AcpRpcError, asRecord, type AcpRecord } from './json-rpc-client.js';
 
 const STOP_TIMEOUT_MS = 1_000;
@@ -990,6 +991,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
         resolvedMode?: string;
         sessionMetaApplied: boolean;
       };
+      const supportsElicitation = context.interactive !== false;
       const buildFingerprint = (boundSessionId: string) => JSON.stringify([
         config.kind,
         cwd,
@@ -997,6 +999,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
         spawnConfig.args,
         instructions?.trim() ?? '',
         context.mcpServers ?? [],
+        supportsElicitation,
         boundSessionId,
       ]);
 
@@ -1008,11 +1011,30 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
           if (!acceptingPromptUpdates || !sessionId || params.sessionId !== sessionId || signal.aborted) {
             return { outcome: { outcome: 'cancelled' } };
           }
+          emittedPromptOutput = true;
           return handleAcpPermissionRequest({
             params, workspace: cwd, runtime: execution.kind,
             permissionMode,
             sessionPolicy,
             requestInteraction,
+          });
+        }
+        if (method === 'elicitation/create') {
+          if (
+            !supportsElicitation
+            || !acceptingPromptUpdates
+            || !sessionId
+            || (typeof params.sessionId === 'string' && params.sessionId !== sessionId)
+            || signal.aborted
+          ) {
+            return { action: 'cancel' };
+          }
+          emittedPromptOutput = true;
+          streamSequencer.flushAll();
+          return handleAcpElicitationRequest({
+            params,
+            requestInteraction,
+            allowMultiQuestion: process.env.XOPC_CLARIFY_MULTI_QUESTION !== 'false',
           });
         }
         throw new AcpRpcError(-32601, `xopc does not implement ACP client method ${method}.`);
@@ -1067,6 +1089,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
                 clientCapabilities: {
                   fs: { readTextFile: false, writeTextFile: false },
                   terminal: false,
+                  ...(supportsElicitation ? { elicitation: { form: {} } } : {}),
                 },
                 clientInfo: { name: 'xopc', title: 'xopc', version: '1' },
               },
@@ -1435,6 +1458,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
           },
           onRequest: (method) => {
             if (method === 'session/request_permission') return { outcome: { outcome: 'cancelled' } };
+            if (method === 'elicitation/create') return { action: 'cancel' };
             throw new AcpRpcError(-32601, `xopc does not implement ACP client method ${method}.`);
           },
           onFailure: () => {
@@ -1542,6 +1566,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
           onNotification: () => {},
           onRequest: (method) => {
             if (method === 'session/request_permission') return { outcome: { outcome: 'cancelled' } };
+            if (method === 'elicitation/create') return { action: 'cancel' };
             throw new AcpRpcError(-32601, `xopc does not implement ACP client method ${method}.`);
           },
           onNonJsonLine: config.onNonJsonLine,

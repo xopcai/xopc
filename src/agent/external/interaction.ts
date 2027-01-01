@@ -127,21 +127,36 @@ function buildClarificationWait(input: {
             : {}),
         },
       }
-    : {
-        kind: 'input' as const,
-        question: req.title
-          ? `${req.title}: ${req.question}`
-          : req.question,
-        ...(req.choices?.length
-          ? {
-              choiceDetails: req.choices.slice(0, 10).map((choice) => ({
-                id: choice.id,
-                label: choice.label,
-                ...(choice.description ? { description: choice.description } : {}),
-              })),
-            }
-          : {}),
-      };
+    : req.questions?.length
+      ? {
+          kind: 'input' as const,
+          schemaVersion: 2 as const,
+          questions: req.questions,
+          question: req.question.trim() || req.questions.map((q) => q.header).join(' / '),
+        }
+      : {
+          kind: 'input' as const,
+          question: req.title
+            ? `${req.title}: ${req.question}`
+            : req.question,
+          ...(req.choices?.length
+            ? (() => {
+                const choiceDetails = req.choices.slice(0, 10).map((choice) => ({
+                  id: choice.id,
+                  label: choice.label,
+                  ...(choice.description ? { description: choice.description } : {}),
+                }));
+                const recommendedChoiceId = req.recommendedChoiceId
+                  && choiceDetails.some((choice) => choice.id === req.recommendedChoiceId)
+                  ? req.recommendedChoiceId
+                  : undefined;
+                return {
+                  choiceDetails,
+                  ...(recommendedChoiceId ? { recommendedChoiceId } : {}),
+                };
+              })()
+            : {}),
+        };
   const normalizedQuestion = normalizeClarificationQuestion(rawPayload);
   const presentation = readClarificationPresentation(normalizedQuestion);
   const expiresAt = req.kind === 'approval' ? now + APPROVAL_TTL_MS : undefined;
@@ -272,7 +287,14 @@ function settleEntry(
         status,
         resolution: response.kind === 'approval'
           ? { kind: 'external_approval', decision: options?.resolutionLabel ?? response.decision }
-          : { kind: 'external_question', text: response.text, choiceId: response.choiceId, cancelled: response.cancelled },
+          : {
+              kind: 'external_question',
+              text: response.text,
+              choiceId: response.choiceId,
+              ...(response.answers ? { answers: response.answers } : {}),
+              ...(response.agentDecide ? { agentDecide: true } : {}),
+              cancelled: response.cancelled,
+            },
         resolvedBy: options?.resolvedBy,
       });
       entry.delegatedTask.onHitlResolved?.({
@@ -450,6 +472,13 @@ export function resolveExternalInteraction(
     return { ok: false, code: 'EXPIRED', clarification: { ...pending.wait, status: 'expired' } };
   }
 
+  if (
+    input.action !== 'answer'
+    && (input.response !== undefined || input.decision !== undefined || input.answers !== undefined)
+  ) {
+    return { ok: false, code: 'INVALID', clarification: pending.wait };
+  }
+
   if (input.action === 'cancel') {
     const cancelledWait: ClarificationWait = {
       ...pending.wait,
@@ -461,6 +490,32 @@ export function resolveExternalInteraction(
     };
     settleEntry(pending, defaultCancelledResponse(pending.request));
     return { ok: true, clarification: cancelledWait, idempotent: false, queued: false };
+  }
+
+  if (input.action === 'agent_decide') {
+    if (pending.request.kind === 'approval') {
+      return { ok: false, code: 'INVALID', clarification: pending.wait };
+    }
+    const agentDecideAnswer = 'Use your best judgment and continue without additional user input.';
+    const decidedWait: ClarificationWait = {
+      ...pending.wait,
+      status: 'resolved',
+      resolution: 'agent_decide',
+      answer: agentDecideAnswer,
+      version: pending.wait.version + 1,
+      updatedAt: Date.now(),
+      resolvedAt: Date.now(),
+    };
+    settleEntry(
+      pending,
+      {
+        kind: 'question',
+        text: agentDecideAnswer,
+        agentDecide: true,
+      },
+      { resolutionLabel: 'agent_decide' },
+    );
+    return { ok: true, clarification: decidedWait, idempotent: false, queued: false };
   }
 
   if (pending.request.kind === 'approval') {
@@ -543,14 +598,16 @@ export function resolveExternalInteraction(
     status: 'resolved',
     resolution: 'answered',
     answer: normalized.answer,
-    response: input.response,
+    ...(normalized.answers ? { answers: normalized.answers } : {}),
+    ...(normalized.response ? { response: normalized.response } : input.response ? { response: input.response } : {}),
     version: pending.wait.version + 1,
     updatedAt: Date.now(),
     resolvedAt: Date.now(),
   };
   settleEntry(pending, {
     kind: 'question',
-    choiceId: input.response?.choiceId,
+    choiceId: normalized.response?.choiceId ?? input.response?.choiceId,
+    ...(normalized.answers ? { answers: normalized.answers } : {}),
     text: normalized.answer,
   });
   return { ok: true, clarification: answeredWait, idempotent: false, queued: false };
