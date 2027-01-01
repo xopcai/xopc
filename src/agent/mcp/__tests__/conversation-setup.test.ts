@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { validateToolArguments } from '@earendil-works/pi-ai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { saveWeixinAccount } from '../../../../extensions/weixin/src/auth/accounts.js';
@@ -294,7 +295,8 @@ it('rechecks a queued continuation after cancellation or target changes', async 
 it('does not resume an old time-sensitive objective after its scope expires', async () => {
   resume.mockResolvedValue(false);
   const goal = await start();
-  await service.command('advance', { setupId: goal.setupId, expectedVersion: goal.version }, context);
+  const ready = await service.command('advance', { setupId: goal.setupId, expectedVersion: goal.version }, context);
+  expect(ready).toMatchObject({ phase: 'ready', continuationQueued: false, instruction: expect.stringContaining('No continuation') });
   vi.spyOn(Date, 'now').mockReturnValue(goal.expiresAt + 1);
   await service.resumePending();
   const expired = await service.command('get', { setupId: goal.setupId }, context) as any;
@@ -677,4 +679,62 @@ it('switches an installed MCP server to OAuth via in-chat reauth', async () => {
   expect(authorizing).toMatchObject({ phase: 'authorizing' });
   const state = await service.interact(goal.setupId, 'get') as any;
   expect(state).toMatchObject({ phase: 'authorizing', authorizationUrl: 'https://open.teambition.com/oauth/authorize' });
+});
+
+it('exposes the stdio execution schema and recovers from malformed and unpinned chat requests', async () => {
+  const tool = createMcpSetupTool({
+    getMcpSetupService: () => service, getCurrentConversationId: () => context.conversationId,
+    getCurrentAgentId: () => context.agentId, canConfigureFromConversation: () => true,
+  });
+  expect(tool.parameters.properties.args).toMatchObject({
+    properties: {
+      execution: { required: expect.arrayContaining(['command', 'sourceUrl']), properties: { args: { type: 'array' } } },
+      plan: { properties: { execution: { type: 'object' } } },
+      evidence: { items: { required: expect.arrayContaining(['documentId', 'quote']) } },
+    },
+  });
+  expect(tool.description).toContain('web_fetch');
+  expect(tool.parameters.properties.args.description).toContain('registry.npmjs.org');
+  const base = { transport: 'stdio', serverId: 'bitwarden', purpose: 'Install' };
+  const unpinned = { command: 'npx', args: ['-y', '@bitwarden/mcp-server'] };
+  const sourceUrl = 'https://github.com/bitwarden/mcp-server';
+  const malformed = { command: 'start', args: { ...base, ...unpinned } };
+  expect(validateToolArguments(tool, { id: 'invalid', name: tool.name, arguments: malformed })).toEqual(malformed);
+  for (const extra of [unpinned, {}, { execution: unpinned }, { execution: { ...unpinned, sourceUrl } }]) {
+    const result = await tool.execute('invalid', { command: 'start', args: { ...base, ...extra } });
+    expect(result.details.result).toMatchObject({ ok: false, nextAction: expect.stringContaining('execution') });
+    expect(JSON.stringify(result.content)).toContain('exact version');
+  }
+  const nested = await tool.execute('invalid', { command: 'start', args: {
+    serverId: 'docs', purpose: 'Connect', plan: { displayName: 'Docs', objective: 'connect_only', transport: 'stdio',
+      execution: { command: 'node', args: ['server.js'], sourceUrl } },
+  } });
+  expect(nested.details.result).toMatchObject({ ok: false, nextAction: expect.stringContaining('directly in args') });
+  const proposal = await tool.execute('invalid', { command: 'propose', args: { discoveryId: crypto.randomUUID() } });
+  expect(proposal.details.result).toMatchObject({ ok: false, nextAction: expect.stringContaining('documentId') });
+  expect(config.mcp?.servers?.bitwarden).toBeUndefined();
+  expect(native.probeMcpConnection).not.toHaveBeenCalled();
+});
+
+it.each(['http', 'streamableHttp', 'streamable_http', 'streamable-http'])('normalizes %s at the chat tool boundary', async transport => {
+  const tool = createMcpSetupTool({
+    getMcpSetupService: () => service, getCurrentConversationId: () => context.conversationId,
+    getCurrentAgentId: () => context.agentId, canConfigureFromConversation: () => true,
+  });
+  const args = { transport, serverId: 'docs', purpose: 'Read', url: 'https://docs.example/service' };
+  const input = validateToolArguments(tool, { id: 'request', name: tool.name, arguments: { command: 'start', args } });
+  expect((await tool.execute('request', input)).details.result).toMatchObject({ phase: 'planned', transport: 'streamable-http' });
+});
+
+it('guides malformed remote requests without suggesting a local executable or probing', async () => {
+  const tool = createMcpSetupTool({
+    getMcpSetupService: () => service, getCurrentConversationId: () => context.conversationId,
+    getCurrentAgentId: () => context.agentId, canConfigureFromConversation: () => true,
+  });
+  for (const args of [{ transport: 'sse' }, { url: 'https://docs.example/mcp', authentication: 'header' }]) {
+    const result = await tool.execute('invalid', { command: 'start', args: { serverId: 'docs', purpose: 'Read', ...args } });
+    expect(result.details.result).toMatchObject({ ok: false, nextAction: expect.stringContaining('secretFields') });
+    expect(JSON.stringify(result.content)).not.toContain('npx');
+  }
+  expect(native.probeMcpConnection).not.toHaveBeenCalled();
 });

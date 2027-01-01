@@ -24,7 +24,9 @@
   Direct the user to `/settings/agent-browser`, or when they explicitly ask for guided Chrome extension setup,
   read `browser/overview.md` and use `xopc_use({ mode: "browser_setup", command: "inspect|start" })`.
 - Connectors & MCP / 外部工具:
-  Direct the user to `/capabilities/connectors` (or use `mcp_setup` when connecting a specific named service/URL).
+  Use `mcp_setup` for a specific service or URL. Use `/capabilities/connectors` for general management.
+  Start directly for a known endpoint (Streamable HTTP by default, SSE only when documented). For a repository, use `web_fetch` to verify the guide and exact package version before starting stdio. Use discovery for a name alone.
+  Follow the tool’s next step. Leave approval and credentials to the secure form, never chat.
 - Skills / Agents:
   Direct the user to `/capabilities/skills` or `/capabilities/agents`.
 - Avatars & Personal Preferences / 头像与个人偏好:

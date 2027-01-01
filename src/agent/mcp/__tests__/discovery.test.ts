@@ -145,3 +145,13 @@ it('distinguishes a completed empty search from incomplete discovery', async () 
   await expect(discover()).resolves.toMatchObject({ outcome: 'incomplete', documents: [] });
   await expect(discover()).resolves.toMatchObject({ outcome: 'references' });
 });
+
+it('keeps all document IDs and instructions in the tool budget even with escaped content', async () => {
+  const urls = Array.from({ length: 5 }, (_, i) => 'https://service.example/' + i);
+  research.search.mockResolvedValueOnce(urls.map(url => ({ url, title: 'Guide' })));
+  for (const url of urls) research.read.mockResolvedValueOnce({ url, text: '"\n'.repeat(8500) });
+  const found = await discover();
+  expect(JSON.stringify(found, null, 2).length).toBeLessThan(48_000);
+  expect(found.documents.map((doc: { url: string }) => doc.url)).toEqual(urls);
+  expect(found.documents[0]).toMatchObject({ truncated: true, id: expect.any(String) });
+});

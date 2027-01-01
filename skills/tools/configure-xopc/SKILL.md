@@ -24,6 +24,8 @@ Load the guidance before choosing actions; do not guess installation commands.
 
 Explain what the user will be able to do, inspect current state, guide only missing steps,
 and verify the outcome. Reuse existing configuration and unfinished setup runs.
+For MCP, inspect with `mcp_setup inspect` only. The shell may run on a different host.
+Submit verified launch details to `mcp_setup start` and let the Gateway check prerequisites during connection.
 Carry out simple non-secret configuration changes yourself through `settings patch` / `settings set_avatar`.
 For interactive setup that requires QR scanning, OAuth login, API keys, provider selection, or OS permissions —
 especially Channels (WeChat, Telegram, Feishu, DingTalk, WeCom, Slack, Discord), Models, Web Search, and Voice —

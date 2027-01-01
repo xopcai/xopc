@@ -10,6 +10,7 @@ import { SecretInput } from '@/components/ui/secret-input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { McpHeaderFields, mcpInputClass } from '@/features/connectors/mcp/mcp-auth-fields';
 import { createMcpHeaderEntry, type McpHeaderEntry } from '@/features/connectors/mcp/mcp-headers-utils';
+import { transportLabel, type SetupTransport } from '@/features/connectors/mcp/mcp-setup-transport';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
@@ -18,7 +19,7 @@ import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
 
 type ReauthMethod = 'bearer' | 'apiKey' | 'headers' | 'oauth' | 'none';
-type Setup = { setupId: string; serverId: string; conversationId: string; version: number;
+type Setup = { transport?: SetupTransport; setupId: string; serverId: string; conversationId: string; version: number;
   displayName?: string; returnChannel?: string; approval?: { accountId: string; peerId: string; endpoint: string; purpose: string };
   endpointOrigin: string;
   reauth?: boolean; defaultAuthMethod?: ReauthMethod;
@@ -30,7 +31,9 @@ type Setup = { setupId: string; serverId: string; conversationId: string; versio
   phase: string; expired: boolean; expiresAt?: number; requiresRecheck?: boolean; authorizationUrl?: string; authState?: string;
   errorCode?: string; replyDelivery?: string; reloadRequired?: boolean; continuationQueued?: boolean; objective?: string };
 const copy = {
-  zh: { title: '连接服务', secret: '访问密钥', hint: '仅保存到凭据服务，不进入聊天或模型。',
+  zh: { starting: '正在启动本地服务并检查连接。首次运行可能需要下载依赖。', executable: '程序', args: '启动参数', cwd: '工作目录', guide: '安装说明', run: '允许运行并连接',
+    localWarning: '程序将在 Gateway 主机运行，可下载依赖并按进程权限访问文件和网络。请核对来源和参数。',
+    title: '连接服务', secret: '访问密钥', hint: '仅保存到凭据服务，不进入聊天或模型。',
     tokenPortal: '去服务方获取 MCP Token', tokenReady: '连接已准备好。获取 Token 后粘贴到下方。', tokenRecipient: '提交后将连接到',
     sourceUnverified: '来源归属尚未独立核实。',
     invalidToken: '密钥未被接受，请核对后重新输入。',
@@ -54,7 +57,9 @@ const copy = {
     returnWeixin: '现在可以关闭此页，返回微信。', closed: '返回微信即可继续对话', reopen: '继续配置',
     deliveryFailed: '连接已完成，结果暂未发送到微信。重发不会重新执行任务。', retryDelivery: '重试发送结果',
     secure: '安全连接', loading: '正在准备连接', checkingDescription: '正在检查服务和所需权限。' },
-  en: { title: 'Connect service', secret: 'Access key', hint: 'Saved to credential storage, never chat or the model.',
+  en: { starting: 'Starting the local service and checking the connection. The first run may download dependencies.', executable: 'Program', args: 'Arguments', cwd: 'Working directory', guide: 'Installation guide', run: 'Allow and connect',
+    localWarning: 'This program runs on the Gateway host. It may download dependencies and access files and the network with the process permissions. Review its source and arguments.',
+    title: 'Connect service', secret: 'Access key', hint: 'Saved to credential storage, never chat or the model.',
     tokenPortal: 'Get an MCP Token from the provider', tokenReady: 'Connection is prepared. Get your Token and paste it below.', tokenRecipient: 'Submitting connects to',
     sourceUnverified: 'Publisher ownership has not been independently verified.',
     invalidToken: 'This key was rejected. Check it and try again.',
@@ -113,6 +118,8 @@ export function McpConversationSetupDialog({ setupId, onClose }: { setupId: stri
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState(false);
   const automatic = useRef('');
+  const previousPhase = useRef<string | undefined>(undefined);
+  const contentRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (data?.reauth && data.defaultAuthMethod && !reauthMethodInitialized) {
@@ -131,7 +138,15 @@ export function McpConversationSetupDialog({ setupId, onClose }: { setupId: stri
   };
   useEffect(() => {
     if (!data || busy || data.expired || data.phase === 'cancelled') return;
-    if (data.phase === 'ready' && !data.reloadRequired && data.returnChannel !== 'weixin') { onClose(data); return; }
+    if (data.phase === 'ready' && !data.reloadRequired && data.returnChannel !== 'weixin') {
+      // Router navigation can lag behind SWR updates and parent renders.
+      const key = setupId + ':close';
+      if (automatic.current !== key) {
+        automatic.current = key;
+        onClose(data);
+      }
+      return;
+    }
     if (actionError) return;
     const action = data.requiresRecheck || data.phase === 'planned' || ['connected', 'error', 'cancelled'].includes(data.authState ?? '') ? 'advance'
       : data.phase === 'oauth_required' ? 'authorize' : undefined;
@@ -159,21 +174,51 @@ export function McpConversationSetupDialog({ setupId, onClose }: { setupId: stri
           ? Boolean(apiKeyHeader.trim() && apiKey.trim())
           : nonEmptyHeaders.length > 0 && nonEmptyHeaders.every(entry => entry.key.trim() && entry.value.trim())
     : fields.every(field => (field.id === 'token' ? token : secrets[field.id] ?? '').trim());
+  const submitDisabled = busy || waitingRetry || !fieldsReady;
   const connected = data?.phase === 'ready' && !data.reloadRequired && !terminal;
   const approval = data?.phase === 'approval_required' && !terminal ? data.approval : undefined;
   const planApproval = data?.phase === 'approval_required' && !terminal ? data.planApproval : undefined;
+  const execution = planApproval?.execution;
+  const protocol = transportLabel(data?.transport ?? (execution ? 'stdio' : undefined), language);
   const needsApproval = Boolean(approval || planApproval && !data?.approveWithToken);
   const tokenRequired = data && (data.approveWithToken || data.phase === 'token_required' || data.phase === 'auth_unknown' && data.canProvideToken || data.phase === 'blocked' && (data.canReplaceToken || data.canProvideToken)) && !data.requiresRecheck && !terminal && !data.reloadRequired;
+  useEffect(() => {
+    if (contentRef.current && previousPhase.current !== data?.phase) contentRef.current.scrollTop = 0;
+    if (tokenRequired && previousPhase.current === 'approval_required' && !busy) {
+      contentRef.current?.querySelector<HTMLInputElement>('input:not(:disabled)')?.focus({ preventScroll: true });
+    }
+    if (!busy) previousPhase.current = data?.phase;
+  }, [data?.phase, tokenRequired, busy]);
   const authorizing = data?.phase === 'authorizing' && !terminal && !data.reloadRequired;
   const deliveryFailed = connected && data?.returnChannel === 'weixin' && data.replyDelivery === 'failed';
   const blocked = (data?.phase === 'blocked' || data?.phase === 'auth_unknown') && !tokenRequired && !terminal;
   const description = data?.expired ? t.expired : data?.phase === 'cancelled' ? t.cancelled : data?.reloadRequired ? t.reload
     : connected ? deliveryFailed ? t.deliveryFailed : data?.replyDelivery === 'delivered' ? t.delivered : data?.returnChannel === 'weixin' && data.continuationQueued ? t.continuing : t.connected
-      : needsApproval ? t.approval : waitingRetry ? (language === 'zh' ? `服务要求等待，将在 ${new Date(data!.nextRetryAt!).toLocaleTimeString()} 后有限重试。` : `Waiting until ${new Date(data!.nextRetryAt!).toLocaleTimeString()} before a bounded retry.`)
+      : data?.transport === 'stdio' && data.phase === 'planned' && !actionError && !error ? t.starting
       : busy ? t.checkingDescription
+      : needsApproval ? actionError ? t.failed : execution ? t.localWarning : t.approval : waitingRetry ? (language === 'zh' ? `服务要求等待，将在 ${new Date(data!.nextRetryAt!).toLocaleTimeString()} 后有限重试。` : `Waiting until ${new Date(data!.nextRetryAt!).toLocaleTimeString()} before a bounded retry.`)
       : data?.phase === 'auth_unknown' && !data.canProvideToken ? (language === 'zh' ? '无法确认服务的认证方式。请核对官方接入文档和服务地址后重新检查。' : 'Could not verify the authentication method. Check the official setup guide and service address, then recheck.')
       : data?.phase === 'auth_unknown' ? (language === 'zh' ? '认证方式尚未确定。若服务提供 Token，可在此输入；如需 OAuth，请核实接入资料后重新检查。' : 'Authentication is not yet determined. Enter a Token only if your service provides one; for OAuth, verify the integration guide and recheck.')
       : tokenRequired ? data.errorCode === 'credential_rejected' ? t.invalidToken : flexibleReauth ? t.reauthDescription : guidedToken ? t.tokenReady : data.canProvideToken ? t.accessDeniedToken : t.tokenDescription : authorizing ? t.waiting : error || blocked || actionError ? t.failed : t.checkingDescription;
+  const review = planApproval && needsApproval ? <section className="space-y-3 text-sm">
+    <dl className="space-y-3 rounded-xl bg-surface-base p-4">
+      {!approval && <div><dt className="text-xs text-fg-muted">{t.purpose}</dt><dd className="break-words">{planApproval.purpose}</dd></div>}
+      {execution ? <>
+        <div><dt className="text-xs text-fg-muted">{t.executable}</dt>
+          <dd><code dir="ltr" className="whitespace-pre-wrap break-all">{execution.command}</code></dd></div>
+        {execution.args.length > 0 && <div><dt className="text-xs text-fg-muted">{t.args}</dt>
+          <dd dir="ltr" className="mt-1 flex flex-wrap gap-1">{execution.args.map((arg, index) =>
+            <code key={index} className="min-w-0 whitespace-pre-wrap break-all rounded border border-edge bg-surface-panel px-1.5 py-0.5 text-xs">{JSON.stringify(arg)}</code>)}</dd></div>}
+        {execution.cwd && <div><dt className="text-xs text-fg-muted">{t.cwd}</dt>
+          <dd><code dir="ltr" className="whitespace-pre-wrap break-all">{execution.cwd}</code></dd></div>}
+        <div><dt className="text-xs text-fg-muted">{t.guide}</dt>
+          <dd><a href={execution.sourceUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center break-all text-accent-fg hover:underline">{execution.sourceUrl}</a></dd></div>
+      </> : !approval && <div><dt className="text-xs text-fg-muted">{t.endpoint}</dt><dd className="break-all">{planApproval.endpoint}</dd></div>}
+    </dl>
+    {!execution && <p className="text-xs text-fg-muted">{t.sourceUnverified}</p>}
+    {planApproval.sources.filter(source => source.url !== execution?.sourceUrl).map(source =>
+      <a key={source.url} href={source.url} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center break-all text-accent-fg hover:underline">{source.url}</a>)}
+  </section> : null;
   const dismiss = () => { if (!busy) { setToken(''); setApiKey(''); setSecrets({}); setCustomHeaders([createMcpHeaderEntry()]); onClose(data); } };
   const primaryClass = 'min-h-12 w-full rounded-xl text-[15px]';
   const Icon = connected ? Check : tokenRequired ? KeyRound : LockKeyhole;
@@ -185,17 +230,17 @@ export function McpConversationSetupDialog({ setupId, onClose }: { setupId: stri
       onPointerDownOutside={event => { if (busy || hasSecret) event.preventDefault(); }}
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}
       className="fixed inset-x-0 bottom-0 z-[70] flex h-[min(36rem,calc(100dvh-1rem))] flex-col overflow-hidden rounded-t-3xl border border-edge bg-surface-overlay text-fg shadow-elevated sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:h-[min(36rem,calc(100dvh-3rem))] sm:w-[28rem] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl">
-      <header className="relative shrink-0 px-6 pb-5 pt-8 text-center sm:px-8">
+      <header className="relative max-h-[40%] shrink-0 overflow-y-auto px-6 pb-4 pt-6 text-center sm:px-8">
         <Button variant="ghost" className="absolute right-2 top-2 size-11 rounded-full p-0" aria-label={t.close} disabled={busy} onClick={dismiss}><X className="size-4" aria-hidden /></Button>
-        <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-surface-hover"><Icon className="size-6 text-accent-fg" strokeWidth={1.6} aria-hidden /></div>
-        <Dialog.Title ref={titleRef} tabIndex={-1} className="break-words text-xl font-semibold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-          {connected ? t.connected : data?.displayName || t.title}
+        {!needsApproval && <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-surface-hover"><Icon className="size-6 text-accent-fg" strokeWidth={1.6} aria-hidden /></div>}
+        <Dialog.Title ref={titleRef} tabIndex={-1} className="px-6 break-words text-xl font-semibold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+          {connected ? t.connected : data?.displayName || data?.serverId || t.title}
         </Dialog.Title>
-        {data && !guidedToken ? <p className="mt-1 truncate text-[13px] text-fg-muted" title={data.endpointOrigin}>{data.endpointOrigin}</p> : null}
+        {data && !guidedToken ? <p className="mt-1 truncate text-[13px] text-fg-muted" title={data.endpointOrigin}>{[protocol, data.transport === 'stdio' ? null : data.endpointOrigin].filter(Boolean).join(' · ')}</p> : null}
         {data?.purpose && !guidedToken && !needsApproval && !connected ? <p className="mt-2 break-words text-sm text-fg">{data.purpose}</p> : null}
-        <Dialog.Description role={(data?.errorCode === 'credential_rejected' || !tokenRequired && (error || actionError || blocked || data?.expired || data?.reloadRequired)) ? 'alert' : undefined} className="mt-3 text-sm leading-relaxed text-fg-muted">{description}</Dialog.Description>
+        <Dialog.Description aria-live="polite" role={(data?.errorCode === 'credential_rejected' || !tokenRequired && (error || actionError || blocked || data?.expired || data?.reloadRequired)) ? 'alert' : undefined} className="mt-3 text-sm leading-relaxed text-fg-muted">{description}</Dialog.Description>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-4 sm:px-8" aria-busy={busy}>
+      <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-4 sm:px-8" aria-busy={busy}>
         {!data && !error ? <div role="status" aria-label={t.loading} className="space-y-3"><Skeleton className="h-12 w-full rounded-xl" /><Skeleton className="h-4 w-3/4" /></div> : null}
         {approval ? <section className="space-y-3">
           <dl className="space-y-3 rounded-2xl bg-surface-base p-4 text-sm">
@@ -204,18 +249,10 @@ export function McpConversationSetupDialog({ setupId, onClose }: { setupId: stri
             <div><dt className="mb-1 text-xs text-fg-muted">{t.purpose}</dt><dd className="break-words leading-relaxed">{approval.purpose}</dd></div>
           </dl>
           <p className="text-xs leading-relaxed text-fg-muted">{t.shared}</p>
-          {planApproval ? <div className="space-y-2 rounded-xl bg-surface-base p-3 text-xs"><p>{language === 'zh' ? '同时审阅本次来源与执行计划：' : 'Also review this source and execution plan:'}</p><pre className="whitespace-pre-wrap break-all">{JSON.stringify(planApproval, null, 2)}</pre></div> : null}
-        </section> : planApproval && needsApproval ? <section className="space-y-3 text-sm">
-          <dl className="space-y-3 rounded-xl bg-surface-base p-4">
-            <div><dt className="text-xs text-fg-muted">{t.purpose}</dt><dd className="break-words">{planApproval.purpose}</dd></div>
-            <div><dt className="text-xs text-fg-muted">{t.endpoint}</dt><dd className="break-all">{planApproval.endpoint}</dd></div>
-          </dl>
-          {planApproval.execution ? <><p>{language === 'zh' ? '将在 Gateway 主机运行以下程序，可能下载指定依赖，并按该主机的进程权限访问文件和网络。' : 'This program runs on the Gateway host, may download the specified dependency and can access files and network with that process’s permissions.'}</p><pre className="whitespace-pre-wrap break-all rounded-xl bg-surface-base p-3 text-xs">{JSON.stringify(planApproval.execution, null, 2)}</pre></> : <p>{language === 'zh' ? '来源归属尚未独立核实。请确认服务和以下资料来源后连接。' : 'Publisher ownership has not been independently verified. Review the service and sources before connecting.'}</p>}
-          {planApproval.sources.length ? <ul className="space-y-1">
-            {planApproval.sources.map(source => <li key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center break-all text-accent-fg">{source.url}</a></li>)}
-          </ul> : null}
-        </section> : tokenRequired && flexibleReauth ? <form id="mcp-setup-secret-form" className="space-y-4" onSubmit={event => {
+          {review}
+        </section> : review ? review : tokenRequired && flexibleReauth ? <form id="mcp-setup-secret-form" className="space-y-4" onSubmit={event => {
           event.preventDefault();
+          if (submitDisabled) return;
           const payload: Record<string, string> = { method: reauthMethod };
           if (reauthMethod === 'bearer') payload.token = token;
           else if (reauthMethod === 'apiKey') { payload.apiKeyHeader = apiKeyHeader; payload.apiKey = apiKey; }
@@ -256,7 +293,7 @@ export function McpConversationSetupDialog({ setupId, onClose }: { setupId: stri
           {reauthMethod === 'none' ? <p className="text-xs leading-relaxed text-fg-muted">{t.noneHint}</p> : null}
           <p id="mcp-secret-hint" className="flex items-start gap-1.5 text-xs leading-relaxed text-fg-muted"><LockKeyhole className="mt-0.5 size-3.5 shrink-0" aria-hidden /><span>{t.hint}</span></p>
           {actionError || data.phase === 'blocked' && !data.canProvideToken ? <p role="alert" className="text-sm text-danger">{t.failed}</p> : null}
-        </form> : tokenRequired ? <form id="mcp-setup-secret-form" className="space-y-3" onSubmit={event => { event.preventDefault(); const value = data.secretFields?.length ? Object.fromEntries(fields.map(field => [field.id, field.id === 'token' ? token : secrets[field.id] ?? ''])) : token; setToken(''); setSecrets({}); void act('token', value); }}>
+        </form> : tokenRequired ? <form id="mcp-setup-secret-form" className="space-y-3" onSubmit={event => { event.preventDefault(); if (submitDisabled) return; const value = data.secretFields?.length ? Object.fromEntries(fields.map(field => [field.id, field.id === 'token' ? token : secrets[field.id] ?? ''])) : token; setToken(''); setSecrets({}); void act('token', value); }}>
           {guidedToken && data.helpUrl ? <a href={data.helpUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 flex-wrap items-center gap-x-2 text-sm font-medium text-accent-fg hover:underline">
             {t.tokenPortal} <span className="break-all text-xs font-normal text-fg-muted">{new URL(data.helpUrl).hostname} ↗</span>
           </a> : null}
@@ -271,7 +308,7 @@ export function McpConversationSetupDialog({ setupId, onClose }: { setupId: stri
           {actionError || data.phase === 'blocked' && !data.canProvideToken ? <p role="alert" className="text-sm text-danger">{t.failed}</p> : null}
         </form> : connected && data?.returnChannel === 'weixin' ? <p role="status" className="py-5 text-center text-sm text-fg-muted">{t.returnWeixin}</p>
           : error || actionError || blocked || data?.expired || data?.reloadRequired ? null
-            : !terminal && !authorizing ? <div role="status" aria-label={t.checking} className="space-y-3"><Skeleton className="h-12 w-full rounded-xl" /><Skeleton className="h-4 w-2/3" /></div> : null}
+            : data && !terminal && !authorizing ? <div role="status" aria-label={t.checking} className="space-y-3"><Skeleton className="h-12 w-full rounded-xl" /><Skeleton className="h-4 w-2/3" /></div> : null}
         {data && !terminal && !connected ? <details className="mt-5 text-sm text-fg-muted">
           <summary className="min-h-11 cursor-pointer py-3 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">{t.details}</summary>
           <div className="space-y-2 pb-2">
@@ -286,11 +323,11 @@ export function McpConversationSetupDialog({ setupId, onClose }: { setupId: stri
         </details> : null}
       </div>
       <footer className="shrink-0 space-y-2 border-t border-edge/60 px-6 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-8">
-        {needsApproval ? <Button variant="primary" className={primaryClass} disabled={busy} onClick={() => void act('approve')}>{busy ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : null}{t.approve}</Button>
-          : tokenRequired ? <Button variant="primary" className={primaryClass} form="mcp-setup-secret-form" type="submit" disabled={busy || !fieldsReady}>{busy ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : null}{busy ? t.checking : flexibleReauth ? t.submitReauth : t.submit}</Button>
+        {needsApproval ? <Button variant="primary" className={primaryClass} disabled={busy} onClick={() => void act('approve')}>{busy ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : null}{busy ? t.checking : execution ? t.run : t.approve}</Button>
+          : tokenRequired ? <Button variant="primary" className={primaryClass} form="mcp-setup-secret-form" type="submit" disabled={submitDisabled}>{busy ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : null}{busy ? t.checking : flexibleReauth ? t.submitReauth : t.submit}</Button>
             : authorizing && data?.authorizationUrl ? <Button asChild variant="primary" className={primaryClass}><a href={data.authorizationUrl} target="_blank" rel="noopener noreferrer">{t.login}</a></Button>
               : deliveryFailed ? <Button variant="primary" className={primaryClass} disabled={busy} onClick={() => void act('retry_delivery')}>{t.retryDelivery}</Button>
-                : blocked || data?.reloadRequired || error ? <Button variant="primary" className={primaryClass} disabled={busy || waitingRetry} onClick={() => { automatic.current = ''; if (data) void act('advance'); else void mutate(); }}>{t.check}</Button>
+                : !connected && (blocked || data?.reloadRequired || error || actionError) ? <Button variant="primary" className={primaryClass} disabled={busy || waitingRetry} onClick={() => { automatic.current = ''; if (data?.phase === 'oauth_required') void act('authorize'); else if (data) void act('advance'); else void mutate(); }}>{t.check}</Button>
                   : connected || terminal ? <Button variant="primary" className={primaryClass} onClick={dismiss}>{data?.returnChannel === 'weixin' ? t.done : t.back}</Button> : null}
         {!connected && !terminal ? <Button variant="ghost" className="min-h-11 w-full rounded-xl text-sm" disabled={busy} onClick={dismiss}>{t.later}</Button> : null}
       </footer>

@@ -10,6 +10,7 @@ import {
   AutomationRunMutationOutputSchema,
   CapabilityResourceInputSchema,
 } from '@xopcai/gateway-contract';
+import { ZodError } from 'zod';
 
 import { builtinAgentReadOnlyError, isBuiltinStarterAgentId } from '../../agent-catalog/id.js';
 import { AutomationCreateCapabilityInputSchema, AutomationUpdatePatchSchema } from '../../automations/capabilities/write.js';
@@ -20,6 +21,7 @@ import {
   type SelfConfigAvatarTarget,
   type SelfConfigDomain,
 } from '../../self-config/index.js';
+import { isQueuedMcpAdvance, proposeHint, remoteStartHint, stdioStartHint } from '../mcp/setup-plan.js';
 import { getDelegationScope } from '../orchestration/delegation-scope.js';
 
 import { deliveryForSelfConfigReceipt, deliveryForXopcResult } from './xopc-use-delivery.js';
@@ -106,9 +108,19 @@ export async function executeMcpSetupCommand(
       },
       dryRun,
     );
-    return okText({ ...details, result });
+    const response = okText({ ...details, result });
+    if (isQueuedMcpAdvance(response.details)) response.terminate = true;
+    return response;
   } catch (error) {
-    return errorText(error instanceof Error ? error.message : String(error), details);
+    const message = error instanceof Error ? error.message : String(error);
+    const invalidInput = error instanceof ZodError;
+    if (command === 'propose' && invalidInput) return errorText(message, details, proposeHint);
+    if (command === 'start' && !args.planId && (invalidInput || (error instanceof Error && 'status' in error && error.status === 400))) {
+      if (args.plan) return errorText(message, details, 'Only propose takes plan. For start put transport and execution (stdio) or url (remote) directly in args alongside serverId and purpose.');
+      const local = args.transport === 'stdio' || (!args.url && (args.execution || args.command));
+      return errorText(message, details, local ? stdioStartHint : remoteStartHint);
+    }
+    return errorText(message, details);
   }
 }
 

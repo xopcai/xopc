@@ -24,9 +24,13 @@ export const localExecutionSchema = z.object({
   }
 });
 export type LocalExecution = z.infer<typeof localExecutionSchema>;
+const transportSchema = z.enum(['streamable-http', 'sse', 'stdio', 'http', 'streamableHttp', 'streamable_http'])
+  .transform(value => value === 'sse' || value === 'stdio' ? value : 'streamable-http' as const)
+  .describe('Use streamable-http by default, sse only for documented legacy SSE, stdio for a local executable.');
+
 export const connectionPlanSchema = z.object({
   displayName: z.string().min(1).max(100), url: z.string().url().max(2048).optional(),
-  transport: z.enum(['streamable-http', 'sse', 'stdio']).default('streamable-http'),
+  transport: transportSchema.default('streamable-http'),
   authentication: z.enum(['auto', 'bearer', 'header', 'none']).default('auto'),
   secretFields: secretFieldsSchema.default([]), helpUrl: z.string().url().max(2048).optional(),
   execution: localExecutionSchema.optional(), objective: z.enum(['connect_only', 'complete_task']),
@@ -40,3 +44,27 @@ export const connectionPlanSchema = z.object({
   }
 });
 export type ConnectionPlan = z.infer<typeof connectionPlanSchema>;
+
+export const targetSchema = z.object({ serverId: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
+  displayName: z.string().min(1).max(100).optional(),
+  url: z.string().url().max(2048).optional(), purpose: z.string().min(1).max(1000), authentication: z.enum(['auto', 'bearer', 'header', 'none']).optional(), expectedRevision: z.string().optional(),
+  planId: z.string().uuid().optional(), expectedPlanVersion: z.number().int().positive().optional(), transport: transportSchema.optional(),
+  secretFields: secretFieldsSchema.optional(), execution: localExecutionSchema.optional(), helpUrl: z.string().url().optional(), objective: z.enum(['connect_only', 'complete_task']).optional() }).strict();
+
+export const discoverSchema = z.object({
+  serviceName: z.string().min(1).max(100), purpose: z.string().min(1).max(1000),
+}).strict();
+
+export const evidenceSchema = z.array(z.object({
+  documentId: z.string().uuid(), quote: z.string().min(1).max(10_000),
+}).strict()).min(1).max(12);
+
+export const remoteStartHint = 'Remote start {serverId,purpose,url,transport,authentication}. Use the exact MCP endpoint. Default to streamable-http, sse only for documented legacy SSE. Use auto for unknown auth or OAuth, bearer for Bearer tokens, header with secretFields [{id,label,location:"header",name}] for custom headers.';
+export const stdioStartHint = 'Local start {serverId,purpose,transport:"stdio",execution:{command,args,sourceUrl}}. Use the guide URL as sourceUrl and omit url. Pin npm packages to an exact version via web_fetch https://registry.npmjs.org/<package>/latest. Describe required env variables in secretFields [{id,label,location:"env",name}].';
+export const proposeHint = 'propose {discoveryId,expectedVersion,plan,evidence:[{documentId,quote}]} with exact quotes supporting every value.';
+
+export function isQueuedMcpAdvance(details: unknown): boolean {
+  const setup = details as { mode?: string; command?: string; result?: { phase?: string; continuationQueued?: boolean } } | undefined;
+  return setup?.mode === 'mcp_setup' && setup.command === 'advance'
+    && setup.result?.phase === 'ready' && setup.result.continuationQueued === true;
+}

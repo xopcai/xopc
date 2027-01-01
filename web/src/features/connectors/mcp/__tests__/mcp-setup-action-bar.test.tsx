@@ -4,11 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ fetchJson: vi.fn(), mutate: vi.fn(), phase: 'token_required' }));
+const api = vi.hoisted(() => ({ fetchJson: vi.fn(), mutate: vi.fn(), transport: '', phase: 'token_required' }));
 vi.mock('@/lib/fetch', () => ({ fetchJson: api.fetchJson }));
 
 vi.mock('swr', () => ({ default: (key: string) => ({ data: key.includes('/conversations/')
-  ? { permitted: true, setup: { setupId: 'goal', serverId: 'docs', displayName: '资料服务', purpose: '查询会员积分', phase: api.phase, version: 1 } }
+  ? { permitted: true, setup: { setupId: 'goal', serverId: 'docs', displayName: '资料服务', purpose: '查询会员积分', phase: api.phase, transport: api.transport, version: 1 } }
   : { setupId: 'goal', serverId: 'docs', displayName: '资料服务', endpointOrigin: 'https://docs.example.com', conversationId: 'original', phase: 'token_required', version: 1 }, mutate: api.mutate }) }));
 vi.mock('@/stores/locale-store', () => ({ useLocaleStore: (select: (state: { language: 'zh' }) => unknown) => select({ language: 'zh' }) }));
 
@@ -18,7 +18,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: ReturnType<typeof createRoot>;
 let container: HTMLDivElement;
 function LocationProbe() { const location = useLocation(); const navigate = useNavigate(); return <><output>{location.pathname}{location.search}</output><button onClick={() => navigate(-1)}>Go back</button></>; }
-beforeEach(() => { api.phase = 'token_required'; container = document.createElement('div'); document.body.append(container); root = createRoot(container); });
+beforeEach(() => { api.transport = ''; api.phase = 'token_required'; container = document.createElement('div'); document.body.append(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
 async function render(entry = '/chat/original?view=compact') {
   await act(async () => { root.render(<MemoryRouter initialEntries={[entry]}><McpSetupActionBar conversationId="original" /><LocationProbe /></MemoryRouter>); });
@@ -62,4 +62,12 @@ it('cancels the pending request directly from chat with the current version', as
     method: 'POST', body: JSON.stringify({ action: 'cancel', expectedVersion: 1 }),
   });
   expect(api.mutate).toHaveBeenCalledWith(expect.any(Function));
+});
+
+it('distinguishes local approval from remote source review in the chat bar', async () => {
+  api.transport = 'stdio';
+  api.phase = 'approval_required';
+  await render();
+  expect(container.querySelector('section a')?.textContent).toBe('查看运行计划');
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('需确认运行权限');
 });

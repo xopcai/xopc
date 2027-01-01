@@ -173,3 +173,56 @@ it('supports flexible auth methods and custom headers for in-chat MCP re-authori
     },
   });
 });
+
+it('shows the local program, each argument and source before approval and prevents duplicate submissions', async () => {
+  const sourceUrl = 'https://example.com/guide';
+  mocks.data = { ...mocks.data, phase: 'approval_required', transport: 'stdio', endpointOrigin: 'Gateway local process',
+    planApproval: { purpose: '读取项目', sources: [{ url: sourceUrl }],
+      execution: { command: 'node', args: ['server file.js', '--read-only'], cwd: '/workspace', sourceUrl } } };
+  await render();
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain('本地进程');
+  expect(dialog.textContent).toContain('Gateway 主机');
+  expect([...dialog.querySelectorAll('code')].map(node => node.textContent)).toEqual(['node', '"server file.js"', '"--read-only"', '/workspace']);
+  expect(dialog.querySelectorAll('a[href="https://example.com/guide"]')).toHaveLength(1);
+  expect(mocks.fetch).not.toHaveBeenCalled();
+  let finish!: () => void;
+  mocks.fetch.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({}); }));
+  await act(async () => button('允许运行并连接').click());
+  expect(button('正在验证连接').disabled).toBe(true);
+  await act(async () => button('正在验证连接').click());
+  expect(mocks.fetch).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(mocks.fetch.mock.calls[0][1].body)).toEqual({ action: 'approve', expectedVersion: 3 });
+  await act(async () => finish());
+});
+
+it.each([['sse', 'SSE'], ['streamable-http', 'Streamable HTTP']])('reviews the full %s endpoint without local program controls', async (transport, label) => {
+  const endpoint = 'https://example.com/service/endpoint';
+  mocks.data = { ...mocks.data, phase: 'approval_required', transport, planApproval: { purpose: 'Connect', endpoint, sources: [] } };
+  await render();
+  expect(document.body.textContent).toContain(label);
+  expect(document.body.textContent).toContain(endpoint);
+  expect(button('允许这次连接')).toBeTruthy();
+  expect(button('允许运行并连接')).toBeUndefined();
+  expect(mocks.fetch).not.toHaveBeenCalled();
+});
+
+it('keeps the same dialog and moves focus to the credential after approval', async () => {
+  mocks.data = { ...mocks.data, phase: 'approval_required', transport: 'sse',
+    planApproval: { purpose: 'Read', endpoint: 'https://example.com/events', sources: [] } };
+  await render();
+  const dialog = document.querySelector('[role="dialog"]');
+  mocks.data = { ...mocks.data, phase: 'token_required', version: 4 };
+  await render();
+  expect(document.querySelector('[role="dialog"]')).toBe(dialog);
+  expect(document.activeElement).toBe(document.querySelector('input'));
+  expect(mocks.fetch).not.toHaveBeenCalled();
+});
+
+it('closes once when the router is still navigating and the ready snapshot refreshes', async () => {
+  mocks.data = { ...mocks.data, phase: 'ready' };
+  await render();
+  mocks.data = { ...mocks.data, version: 5, continuationQueued: true };
+  await act(async () => root.render(<McpConversationSetupDialog setupId="test" onClose={value => onClose(value)} />));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

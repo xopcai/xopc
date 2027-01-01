@@ -201,8 +201,8 @@ export function recoveryHintForXopcError(message: string, details: XopcUseDetail
   return undefined;
 }
 
-export function errorText(message: string, details: XopcUseDetails): AgentToolResult<XopcUseDetails> {
-  const nextAction = recoveryHintForXopcError(message, details);
+export function errorText(message: string, details: XopcUseDetails, hint?: string): AgentToolResult<XopcUseDetails> {
+  const nextAction = hint ?? recoveryHintForXopcError(message, details);
   return {
     content: [{ type: 'text', text: nextAction ? `Error: ${message}\nNext action: ${nextAction}` : `Error: ${message}` }],
     details: { ...details, result: { ok: false, error: message, ...(nextAction ? { nextAction } : {}) } },

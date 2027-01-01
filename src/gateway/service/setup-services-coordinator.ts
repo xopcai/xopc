@@ -58,7 +58,15 @@ export class GatewaySetupServicesCoordinator {
         clientMessageId: `mcp-setup:${goal.id}`,
         delivery: 'next',
         origin: { type: 'system', source: 'internal' },
-        content: `MCP configuration is saved. This is the automatic continuation, not the setup turn. Use tool_search with the exact query mcp__${goal.serverId.replace(/-/g, '_')} to discover this server’s native tools, then complete the original user objective. A natural-language tool search may miss the service; retry with this exact namespace before reporting unavailable tools. For a connection-only request, briefly report the verified connection and its capabilities without reading account data or running business tools. For a task request, finish the original task and report the verified result. A connection check is not a business result. Do not repeat configuration, request secrets, or treat this status as extra write permission. Setup data: ${JSON.stringify({ serverId: goal.serverId, originalObjective: goal.purpose, objective: goal.objective })}`,
+        content: [
+          'MCP configuration is saved. This is the automatic continuation. The host already verified the connection and listed the tools.',
+          `Use tool_search with the exact query mcp__${goal.serverId.replace(/-/g, '_')} to identify this server’s native tools.`,
+          goal.objective === 'connect_only'
+            ? 'The user requested connection only. Tool discovery completes verification. Only use tool_search, then briefly confirm the connection and available capabilities. Do not test by calling tools, running commands or accessing account data.'
+            : 'For a task request, finish the original task and report the verified result. A connection check is not a business result. If only a connection was requested, report capabilities without invoking business tools.',
+          'Do not repeat configuration, request secrets or treat this status as extra write permission.',
+          `Setup data: ${JSON.stringify({ serverId: goal.serverId, originalObjective: goal.purpose, objective: goal.objective })}`,
+        ].join(' '),
       })).ok,
     });
   }

@@ -19,7 +19,7 @@ import { McpConnectionDrafts, McpDraftError, mcpConfigRevision } from './connect
 import { classifyMcpConnectionError } from './connection-errors.js';
 import { registerMobileMcpCallbackRelay, type MobileMcpCallbackTarget } from './mobile-oauth-relay.js';
 import { McpDiscovery, createMcpResearch, type McpResearch } from './discovery.js';
-import { localExecutionSchema, secretFieldsSchema, type SetupSecretField, type LocalExecution } from './setup-plan.js';
+import { targetSchema, type SetupSecretField, type LocalExecution } from './setup-plan.js';
 import { findManagedMcpIntegrations } from './managed-discovery.js';
 import type { McpConnectionProbe } from './connection-setup.js';
 
@@ -27,11 +27,6 @@ type MobileMcpCallbackOptions = { mobileCallbackOrigin?: string; mobileCallbackT
 
 const identity = z.string().min(1).max(200);
 const log = createLogger('McpConversationSetup');
-const targetSchema = z.object({ serverId: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
-  displayName: z.string().min(1).max(100).optional(),
-  url: z.string().url().max(2048).optional(), purpose: z.string().min(1).max(1000), authentication: z.enum(['auto', 'bearer', 'header', 'none']).optional(), expectedRevision: z.string().optional(),
-  planId: z.string().uuid().optional(), expectedPlanVersion: z.number().int().positive().optional(), transport: z.enum(['streamable-http', 'sse', 'stdio']).optional(),
-  secretFields: secretFieldsSchema.optional(), execution: localExecutionSchema.optional(), helpUrl: z.string().url().optional(), objective: z.enum(['connect_only', 'complete_task']).optional() }).strict();
 const setupSchema = z.object({ setupId: identity, expectedVersion: z.number().int().positive().optional() }).strict();
 const serverSchema = z.object({ serverId: identity, expectedRevision: z.string(), enabled: z.boolean().optional() }).strict();
 const reauthSchema = z.object({
@@ -203,7 +198,7 @@ export class McpConversationSetup {
     const nextStep = showSetupCard
       ? 'The app displays a secure connection action in this chat. Briefly tell the user what to do in the form. Do not print a setup link, request credentials in chat, or offer alternate routes while this setup awaits the user. The host resumes after verification.'
       : `Use exactly ${interactionLink} and stop. Credentials belong in that secure form. The host resumes after verification.`;
-    return { setupId: goal.id, serverId: goal.serverId, displayName: goal.displayName, version: goal.version, phase: goal.phase,
+    return { setupId: goal.id, serverId: goal.serverId, transport: goal.transport ?? 'streamable-http', displayName: goal.displayName, version: goal.version, phase: goal.phase,
       expired, reloadRequired: goal.reloadRequired === true, canProvideToken: this.canProvideToken(goal),
       reauth: goal.reauth === true,
       ...(goal.reauth && goal.defaultAuthMethod ? { defaultAuthMethod: goal.defaultAuthMethod } : {}),
@@ -231,8 +226,10 @@ export class McpConversationSetup {
         : goal.phase === 'auth_unknown' ? `Authentication could not be verified. Check the official guide and exact endpoint; do not ask for a Token or claim OAuth works. ${nextStep}`
         : goal.phase === 'blocked' ? 'The connection check failed. Report the safe error code and the remaining blocker. Do not repeatedly retry without resolving the cause.'
         : goal.reloadRequired ? 'Configuration is saved but runtime reload failed. Report the partial result and require a Gateway restart; do not claim the tools are active or tested.'
-        : goal.phase === 'ready' ? 'Configuration is saved. The host queues the original objective once in a fresh turn. If this is that continuation, discover native tools by the exact server namespace and finish the original objective; otherwise stop and let the queued continuation run. Do not repeat installation or invent a successful read.'
-        : goal.phase === 'planned' ? 'Continue automatic steps with advance and the returned version.'
+        : goal.phase === 'ready' ? goal.resumed
+          ? 'Connection verified and saved. The continuation is queued. Leave any remaining work to that turn.'
+          : 'Connection verified and saved. No continuation was queued. Report the connection only, without claiming any follow-up task ran.'
+        : goal.phase === 'planned' ? 'Call advance with setupId and expectedVersion set to the returned version now. No user action is needed yet.'
         : nextStep };
   }
   private cancelGoal(goal: Goal) {
@@ -259,7 +256,7 @@ export class McpConversationSetup {
   }
   private inspect() {
     return { servers: Object.entries(this.options.readConfig().mcp?.servers ?? {}).map(([serverId, server]) => ({
-      serverId, displayName: server.displayName, enabled: server.enabled !== false, transport: server.command ? 'stdio' : 'http',
+      serverId, displayName: server.displayName, enabled: server.enabled !== false, transport: server.command ? 'stdio' : server.type === 'sse' ? 'sse' : 'streamable-http',
       managed: isManagedConnectorServer(server), revision: mcpConfigRevision(server),
       // Never expose configured URLs, headers, environment values or OAuth material to the model.
       hasCredentialReference: Boolean(server.auth || server.headers || server.xopcOAuthCredentialId),

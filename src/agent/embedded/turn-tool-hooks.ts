@@ -29,6 +29,7 @@ import type { ScopedInstructionReader, WorkspaceContextSource } from '../../brai
 import type { BrainStorageProvider } from '../../brain/storage.types.js';
 import type { ContextualLogger } from '../../utils/logger.js';
 import { readWorkspaceRevision } from '../coding/workspace-revision.js';
+import { isQueuedMcpAdvance } from '../mcp/setup-plan.js';
 import { classifyToolSideEffect } from '../orchestration/tool-side-effect.js';
 import { isNestedCodemodePolicy } from './codemode-extension.js';
 import {
@@ -472,6 +473,10 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
         const details = context.result.details as { hostFacts?: { finalUrl?: string } } | undefined;
         if (details?.hostFacts?.finalUrl) state.lastBrowserUrl = details.hostFacts.finalUrl;
       }
+    }
+    // A queued MCP continuation owns the visible reply and has the refreshed tool catalog.
+    if (!context.isError && (context.toolCall.name === 'mcp_setup' || context.toolCall.name === 'xopc_use')) {
+      state.connectionStopped ||= isQueuedMcpAdvance(context.result.details);
     }
     state.connectionStopped ||= brainStorage
       ? await brainStorage.turnState.isConnectionSuspended(conversationId, runId)
