@@ -100,7 +100,8 @@ jobs:
           ORG_GRADLE_PROJECT_XOPC_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_PRODUCTION_KEYSTORE_PASSWORD }}
           ORG_GRADLE_PROJECT_XOPC_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_PRODUCTION_KEY_ALIAS }}
           ORG_GRADLE_PROJECT_XOPC_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PRODUCTION_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleDirectRelease :app:bundleRelease :app:assembleBeta
+        # Release compiles the three variants in the same Kotlin daemon.
+        run: ./gradlew -Pkotlin.daemon.jvmargs=-Xmx5120m :app:assembleDirectRelease :app:bundleRelease :app:assembleBeta
 
       - name: Verify package IDs, versions and signing certificate
         shell: bash

@@ -468,31 +468,6 @@ internal fun MainScreen(
       }
     }
   }
-  val latestAddAttachments by rememberUpdatedState(onAddDraftAttachments)
-  val latestAddCapturedAttachment by rememberUpdatedState(onAddCapturedDraftAttachment)
-  var pickerGatewayId by rememberSaveable { mutableStateOf<String?>(null) }
-  var pickerConversationId by rememberSaveable { mutableStateOf<String?>(null) }
-  val handlePickedAttachments: (List<Uri>) -> Unit = { uris ->
-    val gatewayId = pickerGatewayId
-    val conversationId = pickerConversationId
-    pickerGatewayId = null
-    pickerConversationId = null
-    if (uris.isNotEmpty() && gatewayId != null && connection.profile?.gatewayId == gatewayId) {
-      if (conversationId != null && connection.selectedConversationId == conversationId)
-        latestAddAttachments(gatewayId, conversationId, uris)
-    }
-  }
-  val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-    handlePickedAttachments(listOfNotNull(it))
-  }
-  val singlePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
-    handlePickedAttachments(listOfNotNull(it))
-  }
-  val photoPicker = rememberLauncherForActivityResult(
-    ActivityResultContracts.PickMultipleVisualMedia(ChatAttachmentStore.MAX_ATTACHMENTS),
-  ) {
-    handlePickedAttachments(it)
-  }
   val pairingCameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     pairingPermissionRequesting = false
     if (granted) pairingScannerOpen = true
@@ -516,60 +491,7 @@ internal fun MainScreen(
       }
     }
   }
-  var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
-  var cameraGatewayId by rememberSaveable { mutableStateOf<String?>(null) }
-  var cameraConversationId by rememberSaveable { mutableStateOf<String?>(null) }
-  val cameraPicker = rememberLauncherForActivityResult(CameraTakePictureContract()) { saved ->
-    val uri = cameraUri?.let(Uri::parse)
-    val gatewayId = cameraGatewayId
-    val conversationId = cameraConversationId
-    cameraUri = null
-    cameraGatewayId = null
-    cameraConversationId = null
-    if (uri != null) {
-      if (saved && gatewayId != null && connection.profile?.gatewayId == gatewayId &&
-        conversationId == connection.selectedConversationId) {
-        if (conversationId != null) latestAddCapturedAttachment(gatewayId, conversationId, uri)
-      } else CameraCaptureStore.discard(context, uri)
-    }
-  }
-  val capturePhoto: (String, String) -> Unit = { gatewayId, conversationId ->
-    var uri: Uri? = null
-    try {
-      uri = CameraCaptureStore.create(context)
-      cameraUri = uri.toString()
-      cameraGatewayId = gatewayId
-      cameraConversationId = conversationId
-      cameraPicker.launch(uri)
-    } catch (_: Exception) {
-      uri?.let { CameraCaptureStore.discard(context, it) }
-      cameraUri = null
-      cameraGatewayId = null
-      cameraConversationId = null
-      xopcShowToast(context, R.string.camera_capture_error)
-    }
-  }
-  var pendingCameraGatewayId by rememberSaveable { mutableStateOf<String?>(null) }
-  var pendingCameraConversationId by rememberSaveable { mutableStateOf<String?>(null) }
-  val capturePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-    val gatewayId = pendingCameraGatewayId
-    val conversationId = pendingCameraConversationId
-    pendingCameraGatewayId = null
-    pendingCameraConversationId = null
-    if (granted && gatewayId != null && conversationId != null && connection.profile?.gatewayId == gatewayId &&
-      conversationId == connection.selectedConversationId) {
-      capturePhoto(gatewayId, conversationId)
-    }
-  }
-  val launchCamera: (String, String) -> Unit = { gatewayId, conversationId ->
-    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-      capturePhoto(gatewayId, conversationId)
-    } else if (pendingCameraGatewayId == null) {
-      pendingCameraGatewayId = gatewayId
-      pendingCameraConversationId = conversationId
-      capturePermission.launch(Manifest.permission.CAMERA)
-    }
-  }
+  val pickDraftAttachment = rememberDraftAttachmentPicker(connection, onAddDraftAttachments, onAddCapturedDraftAttachment)
   val navState = rememberMobileTabNavState()
   ExternalIntakeHost(connection, onSearchExternalConversations, onAppendExternalFiles) {
     val targetId = connection.selectedConversationId
@@ -721,27 +643,7 @@ internal fun MainScreen(
     onDismissComposerErrors = onDismissComposerErrors,
     onDraftChange = onDraftChange, onObserveSuggestion = onObserveSuggestion,
     onSendSuggestion = onSendSuggestion, onLoadComposerPalette = onLoadComposerPalette, onRemoveDraftRef = onRemoveDraftRef,
-    onPickDraftAttachment = { kind, conversationId, availableSlots ->
-      val gatewayId = connection.profile?.gatewayId
-      if (gatewayId != null && connection.selectedConversationId == conversationId && availableSlots > 0) {
-        if (kind == "camera") launchCamera(gatewayId, conversationId)
-        else {
-          pickerGatewayId = gatewayId
-          pickerConversationId = conversationId
-          when {
-            kind != "photos" -> documentPicker.launch(arrayOf("*/*"))
-            availableSlots == 1 -> singlePhotoPicker.launch(
-              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
-            else -> photoPicker.launch(PickVisualMediaRequest.Builder()
-              .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
-              .setMaxItems(availableSlots)
-              .setOrderedSelection(true)
-              .build())
-          }
-        }
-      }
-    },
+    onPickDraftAttachment = pickDraftAttachment,
     onRemoveDraftAttachment = onRemoveDraftAttachment,
     onPreviewDraftImage = onPreviewDraftImage,
     onPreviewDraftFile = onPreviewDraftFile,
@@ -910,6 +812,115 @@ internal fun MainScreen(
     message = stringResource(R.string.pairing_camera_permission_settings_message),
     confirmLabel = stringResource(R.string.pairing_camera_permission_settings),
   )
+}
+
+@Composable
+private fun rememberDraftAttachmentPicker(
+  connection: ConnectionUiState,
+  onAddDraftAttachments: (String, String, List<Uri>) -> Unit,
+  onAddCapturedDraftAttachment: (String, String, Uri) -> Unit,
+): (String, String, Int) -> Unit {
+  val context = LocalContext.current
+  val latestAddAttachments by rememberUpdatedState(onAddDraftAttachments)
+  val latestAddCapturedAttachment by rememberUpdatedState(onAddCapturedDraftAttachment)
+  var pickerGatewayId by rememberSaveable { mutableStateOf<String?>(null) }
+  var pickerConversationId by rememberSaveable { mutableStateOf<String?>(null) }
+  val handlePickedAttachments: (List<Uri>) -> Unit = { uris ->
+    val gatewayId = pickerGatewayId
+    val conversationId = pickerConversationId
+    pickerGatewayId = null
+    pickerConversationId = null
+    if (uris.isNotEmpty() && gatewayId != null && connection.profile?.gatewayId == gatewayId) {
+      if (conversationId != null && connection.selectedConversationId == conversationId)
+        latestAddAttachments(gatewayId, conversationId, uris)
+    }
+  }
+  val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+    handlePickedAttachments(listOfNotNull(it))
+  }
+  val singlePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+    handlePickedAttachments(listOfNotNull(it))
+  }
+  val photoPicker = rememberLauncherForActivityResult(
+    ActivityResultContracts.PickMultipleVisualMedia(ChatAttachmentStore.MAX_ATTACHMENTS),
+  ) {
+    handlePickedAttachments(it)
+  }
+  var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
+  var cameraGatewayId by rememberSaveable { mutableStateOf<String?>(null) }
+  var cameraConversationId by rememberSaveable { mutableStateOf<String?>(null) }
+  val cameraPicker = rememberLauncherForActivityResult(CameraTakePictureContract()) { saved ->
+    val uri = cameraUri?.let(Uri::parse)
+    val gatewayId = cameraGatewayId
+    val conversationId = cameraConversationId
+    cameraUri = null
+    cameraGatewayId = null
+    cameraConversationId = null
+    if (uri != null) {
+      if (saved && gatewayId != null && connection.profile?.gatewayId == gatewayId &&
+        conversationId == connection.selectedConversationId) {
+        if (conversationId != null) latestAddCapturedAttachment(gatewayId, conversationId, uri)
+      } else CameraCaptureStore.discard(context, uri)
+    }
+  }
+  val capturePhoto: (String, String) -> Unit = { gatewayId, conversationId ->
+    var uri: Uri? = null
+    try {
+      uri = CameraCaptureStore.create(context)
+      cameraUri = uri.toString()
+      cameraGatewayId = gatewayId
+      cameraConversationId = conversationId
+      cameraPicker.launch(uri)
+    } catch (_: Exception) {
+      uri?.let { CameraCaptureStore.discard(context, it) }
+      cameraUri = null
+      cameraGatewayId = null
+      cameraConversationId = null
+      xopcShowToast(context, R.string.camera_capture_error)
+    }
+  }
+  var pendingCameraGatewayId by rememberSaveable { mutableStateOf<String?>(null) }
+  var pendingCameraConversationId by rememberSaveable { mutableStateOf<String?>(null) }
+  val capturePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val gatewayId = pendingCameraGatewayId
+    val conversationId = pendingCameraConversationId
+    pendingCameraGatewayId = null
+    pendingCameraConversationId = null
+    if (granted && gatewayId != null && conversationId != null && connection.profile?.gatewayId == gatewayId &&
+      conversationId == connection.selectedConversationId) {
+      capturePhoto(gatewayId, conversationId)
+    }
+  }
+  val launchCamera: (String, String) -> Unit = { gatewayId, conversationId ->
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+      capturePhoto(gatewayId, conversationId)
+    } else if (pendingCameraGatewayId == null) {
+      pendingCameraGatewayId = gatewayId
+      pendingCameraConversationId = conversationId
+      capturePermission.launch(Manifest.permission.CAMERA)
+    }
+  }
+  return { kind, conversationId, availableSlots ->
+    val gatewayId = connection.profile?.gatewayId
+    if (gatewayId != null && connection.selectedConversationId == conversationId && availableSlots > 0) {
+      if (kind == "camera") launchCamera(gatewayId, conversationId)
+      else {
+        pickerGatewayId = gatewayId
+        pickerConversationId = conversationId
+        when {
+          kind != "photos" -> documentPicker.launch(arrayOf("*/*"))
+          availableSlots == 1 -> singlePhotoPicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+          )
+          else -> photoPicker.launch(PickVisualMediaRequest.Builder()
+            .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            .setMaxItems(availableSlots)
+            .setOrderedSelection(true)
+            .build())
+        }
+      }
+    }
+  }
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
