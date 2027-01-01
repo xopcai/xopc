@@ -3,17 +3,18 @@ import { Type, type Static } from '@sinclair/typebox';
 
 import type { Config } from '../../config/schema.js';
 import {
-  getStoreConnectorInstallPlan,
   parseStoreConnectorCandidateRef,
 } from '../../capabilities/store-connector.js';
 import { getConnectorConnection, getConnectorInstallation, listConnectorConnections } from '../../storage/sqlite/connector-repository.js';
 import { listConnectorInstances } from '../../connectors/instances.js';
 import {
   buildNativeChannelCoverageResult,
+  hasSlackSearchAccess,
   resolveNativeChannelIdForConnector,
   suppressedComposioConnectorIdsForChannels,
 } from '../../connectors/channel-overlap.js';
-import { resolveConnectionCandidate } from '../../connectors/connection-candidates.js';
+import { mailboxChoices, resolveRequestedConnection } from '../../connectors/connection-discovery.js';
+import { getSessionInputById, getSessionInputState } from '../../storage/sqlite/session-input-repository.js';
 import { connectorPrincipalForSession } from '../../connectors/principal.js';
 import { connectionBindings, requireSessionConnection, publishConnectionWait, reviseCurrentConnectionObjective } from '../../storage/sqlite/connection-wait-repository.js';
 import type { ExternalToolTurnContext } from './types.js';
@@ -182,6 +183,9 @@ export function createExternalToolGatewayTools(
       const suppressedByChannel = !explicitlyRequestedComposio
         ? suppressedComposioConnectorIdsForChannels({ config, activeConnectorIds })
         : new Set<string>();
+      if (config && !hasSlackSearchAccess(config) && /search|mentions?|搜索|提及|提到/i.test(params.purpose)) {
+        suppressedByChannel.delete('slack');
+      }
       const coveredRequirements = params.requirements.filter(item => suppressedByChannel.has(item.candidateRef));
       const remainingRequirements = params.requirements.filter(item => !suppressedByChannel.has(item.candidateRef));
       if (coveredRequirements.length > 0 && remainingRequirements.length === 0) {
@@ -190,41 +194,21 @@ export function createExternalToolGatewayTools(
         return textResult(buildNativeChannelCoverageResult(channelId, firstCovered.candidateRef, config));
       }
       const effectiveRequirements = remainingRequirements.length > 0 ? remainingRequirements : params.requirements;
+      const needs = await Promise.all(effectiveRequirements.map(async item => {
+        const need = await resolveRequestedConnection(item.candidateRef, config);
+        if (item.accountId && need.target.type !== 'connector') throw new Error('This install candidate does not support account selection.');
+        if (item.accountId && need.target.type === 'connector'
+          && !listConnectorConnections({ principalId: principal.principalId, connectorId: need.target.connectorId }).some(connection => connection.accountId === item.accountId)) throw new Error('Unknown account for this app.');
+        return { ...need, accountId: item.accountId, accountSelector: item.accountSelector,
+          key: need.target.type === 'connector' ? `${need.target.connectorId}:${item.accountId ?? item.accountSelector ?? 'default'}` : need.key };
+      }));
+      const activeId = getSessionInputState(context.conversationId).activeInputId;
+      const origin = activeId && getSessionInputById(context.conversationId, activeId);
+      const choices = config && origin && origin.kind !== 'connection_resume'
+        ? await mailboxChoices(config, origin.content, needs, activeConnectorIds) : undefined;
       const result = requireSessionConnection({ conversationId: context.conversationId,
         principalId: principal.principalId, agentId: principal.agentId ?? 'main', summary: params.purpose, checkpoint: params.checkpoint,
-        needs: await Promise.all(effectiveRequirements.map(async item => {
-          const storeRef = parseStoreConnectorCandidateRef(item.candidateRef);
-          const plan = storeRef && config
-            ? await getStoreConnectorInstallPlan(config, storeRef.packageName, storeRef.version)
-            : undefined;
-          let need;
-          if (plan) {
-            if (!plan.definition.provenance) {
-              throw new Error('Store Connector provenance is unavailable.');
-            }
-            need = {
-              key: item.candidateRef,
-              target: {
-                type: 'store-connector' as const,
-                packageName: plan.packageName,
-                connectorId: plan.definition.id,
-                version: plan.version,
-                sha256: plan.definition.provenance.sha256,
-                reviewHash: plan.reviewHash,
-                description: plan.definition.description,
-              },
-              label: plan.definition.displayName,
-              capabilities: plan.definition.capabilities,
-            };
-          } else {
-            need = resolveConnectionCandidate(item.candidateRef, config);
-          }
-          if (item.accountId && need.target.type !== 'connector') throw new Error('This install candidate does not support account selection.');
-          if (item.accountId && need.target.type === 'connector'
-            && !listConnectorConnections({ principalId: principal.principalId, connectorId: need.target.connectorId }).some(connection => connection.accountId === item.accountId)) throw new Error('Unknown account for this app.');
-          return { ...need, accountId: item.accountId, accountSelector: item.accountSelector,
-            key: need.target.type === 'connector' ? `${need.target.connectorId}:${item.accountId ?? item.accountSelector ?? 'default'}` : need.key };
-        })),
+        needs: choices ? [{ ...needs[0]!, sourceChoices: choices }] : needs,
       });
       publishConnectionWait(context.conversationId);
       return textResult({ ...result, ...(result.status === 'connection_required' ? {

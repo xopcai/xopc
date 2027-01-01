@@ -15,6 +15,7 @@ import {
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { projectSourceContextsForLlm } from '../agent/source-context/source-context-projection.js';
 import { TASK_RESULT_DELIVERY_TYPE, parseTaskResultDelivery } from '@xopcai/gateway-contract';
+import { projectConnectorSearchHistory } from './connector-search-history.js';
 import { isRoutineTaskAllocationStatus } from './task-allocation-status.js';
 import { isVoiceConversationMessage, VOICE_AGENT_INSTRUCTION_TYPE, VOICE_CALL_TYPE, VOICE_CHAT_MESSAGE_TYPE, VOICE_TRANSCRIPT_TYPE, voiceTranscriptMessage } from './voice-transcript.js';
 
@@ -713,7 +714,7 @@ export function buildSessionContextForLlm(rows: TranscriptStoredRow[]): AgentMes
       out.push(r);
     }
   }
-  return projectSourceContextsForLlm(projectBrowserVisualContext(sanitizeToolPairs(out)));
+  return projectSourceContextsForLlm(projectBrowserVisualContext(sanitizeToolPairs(out).map(projectConnectorSearchHistory)));
 }
 
 /** Visible chat messages only - no LLM-only audit/context expansion. */

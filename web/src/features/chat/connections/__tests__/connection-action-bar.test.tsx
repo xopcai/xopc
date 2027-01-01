@@ -176,12 +176,12 @@ describe('single connection action area', () => {
     await render(); await click('Skip connection');
     expect(mocked.state.act).toHaveBeenCalledExactlyOnceWith('skip');
   });
-  it('does not render a second continue action after the connection is ready', async () => {
+  it('lets an already connected objective recheck readiness after a lost callback', async () => {
     mocked.state.wait!.phase = 'ready';
     mocked.state.wait!.needs[0].phase = 'ready';
     await render();
-    expect(container.querySelector('section')).toBeNull();
-    expect(mocked.state.act).not.toHaveBeenCalled();
+    await click('Check and continue');
+    expect(mocked.state.act).toHaveBeenCalledWith('check');
   });
   it('requires an explicit scope confirmation for a delayed objective', async () => {
     mocked.state.wait!.phase = 'review_scope'; mocked.state.wait!.needs[0].phase = 'ready';

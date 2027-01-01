@@ -568,26 +568,51 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
 export async function waitForActiveComposioConnection(
   toolkit: string,
   providerConnectionId?: string,
-  timeoutMs = 120_000,
+  timeoutMs?: number,
   attemptId?: string,
   signal?: AbortSignal,
 ): Promise<ComposioConnection> {
-  const deadline = Date.now() + timeoutMs;
+  // The Gateway owns the lifetime of a tracked authorization. Legacy flows have no attempt.
+  const started = Date.now();
+  let deadline = started + (timeoutMs ?? (attemptId ? 600_000 : 120_000));
+  let confirmed = false;
   let delay = 1_500;
   while (Date.now() < deadline) {
     if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
-    if (attemptId) {
-      const attempt = await getComposioAuthorization(attemptId);
+    if (attemptId && !confirmed) {
+      let attempt: ComposioAuthorizationAttempt;
+      try {
+        attempt = await getComposioAuthorization(attemptId);
+      } catch (error) {
+        const status = (error as { status?: number } | null)?.status;
+        if (status !== 429 && status !== 503 && !(error instanceof TypeError)) throw error;
+        await sleepWithAbort(delay, signal);
+        delay = Math.min(10_000, delay * 2);
+        continue;
+      }
       if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
       if (attempt.status === 'failed') throw new Error('Authorization failed or a different account was authorized. The original account was not changed.');
       if (attempt.status === 'expired') throw new Error('Authorization expired. Start a new connection.');
       if (attempt.status !== 'succeeded') {
+        if (timeoutMs === undefined && attempt.expiresAt && attempt.expiresAt > started) {
+          // Allow one final status request after the last polling interval.
+          deadline = attempt.expiresAt + 5_000;
+        }
         await sleepWithAbort(delay, signal);
         delay = Math.min(5_000, delay * 1.5);
         continue;
       }
+      const active = attempt.activeConnection;
+      if (active?.status === 'active' && active.id === attemptId && active.accountId === attempt.accountId
+        && active.providerConnectionId === providerConnectionId && active.toolkit?.toLowerCase() === toolkit.toLowerCase()) {
+        return active;
+      }
+      confirmed = true;
+      if (timeoutMs === undefined) deadline = Date.now() + 30_000;
     }
-    const connection = (await listComposioConnections().catch(() => []))
+    const connections = await listComposioConnections().catch(() => []);
+    if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+    const connection = connections
       .find((item) => (
         item.toolkit.toLowerCase() === toolkit.toLowerCase()
         && item.status === 'active'
@@ -599,12 +624,19 @@ export async function waitForActiveComposioConnection(
   throw new Error('Connection authorization timed out.');
 }
 
-export async function getComposioAuthorization(id: string): Promise<{
-  id: string; status: 'awaiting_user' | 'succeeded' | 'failed' | 'expired'; authorizationUrl?: string; accountId?: string;
-}> {
-  const response = await fetchJson<ApiEnvelope<{ attempt: {
-    id: string; status: 'awaiting_user' | 'succeeded' | 'failed' | 'expired'; authorizationUrl?: string; accountId?: string;
-  } }>>(apiUrl(`/api/connectors/composio/authorizations/${encodeURIComponent(id)}`));
+type ComposioAuthorizationAttempt = {
+  activeConnection?: ComposioConnection;
+  id: string;
+  status: 'awaiting_user' | 'succeeded' | 'failed' | 'expired';
+  authorizationUrl?: string;
+  accountId?: string;
+  expiresAt?: number;
+};
+
+export async function getComposioAuthorization(id: string): Promise<ComposioAuthorizationAttempt> {
+  const response = await fetchJson<ApiEnvelope<{ attempt: ComposioAuthorizationAttempt }>>(
+    apiUrl(`/api/connectors/composio/authorizations/${encodeURIComponent(id)}`),
+  );
   return requirePayload(response, 'Could not check authorization.').attempt;
 }
 

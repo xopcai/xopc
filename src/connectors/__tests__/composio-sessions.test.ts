@@ -247,6 +247,22 @@ describe('ComposioSessionsAdapter', () => {
     })).rejects.toThrow('requires a custom auth config');
   });
 
+  it('does not execute managed profile tools for unrelated historical accounts', async () => {
+    client.mode = 'managed';
+    vi.mocked(client.connectedAccounts.list).mockResolvedValue({ items: [
+      { id: 'ca_new', toolkit: { slug: 'slack' }, status: 'ACTIVE' },
+      { id: 'ca_old', toolkit: { slug: 'gmail' }, status: 'ACTIVE' },
+    ] });
+    upsertConnectorConnection({ id: 'composio-ca_new', connectorId: 'slack', principalId: 'owner',
+      provider: 'composio', providerConnectionId: 'ca_new', status: 'pending', identity: {}, isDefault: false, metadata: { toolkit: 'slack' } });
+    const adapter = new ComposioSessionsAdapter({ clientFactory: async () => client });
+    const selected = await adapter.syncConnections({ principalId: 'owner', onlyConnectionIds: ['composio-ca_new'] });
+    expect(selected.map(item => item.connectorId)).toEqual(['slack']);
+    await adapter.syncConnections({ principalId: 'owner' });
+    expect(session.execute).toHaveBeenCalledTimes(1);
+    expect(session.execute).toHaveBeenCalledWith('SLACK_TEST_AUTH', {}, { account: 'ca_new' });
+  });
+
   it('groups provider authorizations that resolve to the same account identity', async () => {
     client.connectedAccounts.list = vi.fn(async () => ({
       items: [
@@ -370,6 +386,7 @@ describe('ComposioSessionsAdapter', () => {
       context: { principalId: 'owner', installationScope: stateDir },
       installation,
       connection,
+      args: { verbose: true, include_payload: true },
       action: {
         connectorId: installation.connectorId,
         actionId: 'GMAIL_FETCH_EMAILS',
@@ -383,7 +400,7 @@ describe('ComposioSessionsAdapter', () => {
     })).resolves.toMatchObject({ decision: 'allowed' });
 
     expect(client.sessions.create).toHaveBeenCalledWith('xopc_provider_owner', expect.any(Object));
-    expect(session.execute).toHaveBeenCalledWith('GMAIL_FETCH_EMAILS', {}, { account: 'ca_work' });
+    expect(session.execute).toHaveBeenCalledWith('GMAIL_FETCH_EMAILS', { verbose: false, include_payload: false }, { account: 'ca_work' });
   });
 
   it.each(['session', 'authorization', 'request'])('discards a read aborted during %s without a late audit write', async (phase) => {

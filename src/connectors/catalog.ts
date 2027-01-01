@@ -7,6 +7,23 @@ import type { ConnectorDefinition } from './types.js';
 
 const CLOUD_CELL_HIDDEN_BUILTIN_CONNECTORS = new Set(['local-files', 'filesystem']);
 
+// Explicit OAuth alternative to the token-only Store MCP package. Keep the two
+// installations independent and list this route only after the user selects it.
+export const calendarOAuthConnector: ConnectorDefinition = {
+  id: 'googlecalendar',
+  version: '1.0.0',
+  displayName: 'Google Calendar (Composio OAuth)',
+  description: 'Connect Google Calendar through Composio to look up calendar events.',
+  category: 'automation',
+  kind: 'composio',
+  source: 'builtin',
+  branding: { logoUrl: '/connector-icons/google-calendar.svg', source: 'builtin' },
+  capabilities: ['tools'],
+  auth: { mode: 'oauth', provider: 'composio' },
+  setup: {},
+  runtime: { type: 'composio', toolkit: 'googlecalendar', role: 'toolkit' },
+};
+
 function availableBuiltinConnectors(): ConnectorDefinition[] {
   if (!isCloudCellMode()) return [...BUILTIN_CONNECTORS];
   return BUILTIN_CONNECTORS.filter((definition) => !CLOUD_CELL_HIDDEN_BUILTIN_CONNECTORS.has(definition.id));
@@ -40,5 +57,6 @@ export function getConnectorDefinition(connectorId: string, config?: Config): Co
     const installed = installedManagedDefinitions(config).find(definition => definition.id === connectorId);
     if (installed) return installed;
   }
+  if (connectorId === calendarOAuthConnector.id) return calendarOAuthConnector;
   return availableBuiltinConnectors().find(definition => definition.id === connectorId);
 }

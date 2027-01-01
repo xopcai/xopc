@@ -22,6 +22,7 @@ export type ConnectionNeed = {
   capabilities: string[];
   accountId?: string;
   accountSelector?: string;
+  sourceChoices?: Array<{ candidateRef: string; label: string }>;
   connectionId?: string;
   unavailable?: boolean;
   capabilityError?: string;

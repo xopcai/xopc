@@ -17,6 +17,7 @@ import { currentComposioAction, readComposioActions } from '../../connectors/com
 import type { ConnectorActionMetadata, ConnectorInstallationPolicy } from '../../connectors/types.js';
 import { isToolInputSchema } from '../../connectors/connection-capabilities.js';
 import { connectorPrincipalForSession } from '../../connectors/principal.js';
+import { isMetadataSearch } from '../../connectors/search-metadata.js';
 import { connectorIdentitySummary } from '../../connectors/connector-identity.js';
 import { getSessionInputState } from '../../storage/sqlite/session-input-repository.js';
 import { bindObjectiveAccount, connectorObjectiveScope, connectionBinding, connectionBindings, requireSessionConnection, publishConnectionWait } from '../../storage/sqlite/connection-wait-repository.js';
@@ -273,7 +274,11 @@ export class ComposioToolProvider implements ExternalToolProvider {
     const action = storedAction(resolved.installation.connectorId, resolved.actionId);
     if (!action || !isToolInputSchema(action.inputSchema) || action.toolkit !== toolkit
       || SCOPE_ORDER[action.scope] > SCOPE_ORDER[resolved.installation.maxScope]) return undefined;
-    const summary = `Run ${action.actionId} in ${toolkit}.`;
+    const summary = action.actionId === 'GMAIL_FETCH_EMAILS'
+      ? 'Search Gmail message metadata only. Bodies, previews and attachment contents are omitted regardless of payload flags.'
+      : isMetadataSearch(action.actionId)
+        ? `Run ${action.actionId} in ${toolkit}. Search returns metadata only, without message text, descriptions or attachment content.`
+        : `Run ${action.actionId} in ${toolkit}.`;
     const available = this.availableInstallations();
     const accounts = currentAccountConnections(listConnectorConnections({ principalId: available.principalId,
       connectorId: resolved.installation.connectorId }).filter(connection => canAccessConnectorAccount(connection, resolved.installation, available.agentId)
@@ -453,6 +458,10 @@ export class ComposioToolProvider implements ExternalToolProvider {
         });
       }
     } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'connector_quota_exceeded') {
+        return textResult({ status: 'connector_quota_exceeded', retryable: false,
+          message: 'The managed connector execution quota is exhausted for the rolling 24-hour window. The account is connected. No data was retrieved.' });
+      }
       if (action.scope === 'read') {
         const checked = await this.adapter.syncConnections({ principalId: available.principalId }).catch(() => undefined);
         if (checked && !checked.some(item => item.id === connection.id && item.status === 'active')) return requestConnection();

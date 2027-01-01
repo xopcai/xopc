@@ -1315,6 +1315,7 @@
       "composio": "Composio 托管",
       "cli": "本地 CLI"
     },
+    "oauthOpenFailed": "无法打开授权页。请允许弹窗或检查系统浏览器权限后重新连接。",
     "composioSetupSignInRequired": "在下方授权 XOPC Cloud 后，即可直接使用应用连接。",
     "composioSetupStepProject": "打开 Composio 并选择你的项目。",
     "composioSetupStepKey": "进入设置 → 项目设置 → API Keys，复制项目密钥。",
@@ -1333,6 +1334,7 @@
     "composioAuthConfigRequired": "连接当前应用前必须选择一个自定义 Composio 认证配置。",
     "composioAuthConfigUnavailable": "所选 Composio 认证配置已禁用、不可用，或未允许工具路由使用。",
     "composioSessionWritePermissionHint": "连接应用和使用工具时，Composio API Key 必须具有 session_management 写入权限。",
+    "composioAuthorizationExpired": "授权等待已结束。如果已完成授权，请关闭弹窗并检查账号状态，否则请重新连接。",
     "composioSessionWritePermissionRequired": "当前 Composio API Key 缺少 session_management 写入权限。请在 Composio 项目设置的 API Keys 中授予该权限，或换用具备该权限的密钥，然后重试。",
     "connectorBeta": "测试版",
     "connectorExperimental": "实验性",

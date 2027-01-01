@@ -34,11 +34,6 @@ import type {
 } from '@/features/chat/composer/composer.types';
 import { ProjectDirectoryStatus } from '@/features/chat/composer/project-directory-status';
 import type { ComposerDraftSeed } from '@/features/chat/composer/use-composer-editor';
-import {
-  FIRST_CONNECTION_COMPLETED_EVENT,
-  type FirstConnectionCompletedDetail,
-} from '@/features/chat/connections/first-connect-event';
-import { FirstConnectFollowupCard } from '@/features/chat/connections/first-connect-followup-card';
 import { pageContextDraftKey, pageContextDrafts } from '@/features/chat/context/page-context-draft';
 import { PageContextPreview } from '@/features/chat/context/page-context-preview';
 import { ChatFindBar } from '@/features/chat/find/chat-find-bar';
@@ -850,13 +845,11 @@ export function ChatPage({
     onRunningChange?.(running);
   }, [onRunningChange, running]);
 
-  const [firstConnectFollowup, setFirstConnectFollowup] = useState<FirstConnectionCompletedDetail | null>(null);
   const [replyTo, setReplyTo] = useState<ComposerReplyTarget | null>(null);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setFirstConnectFollowup(null);
     setReplyTo(null);
     setHighlightedMessageId(null);
   }, [chatConversationId]);
@@ -919,18 +912,6 @@ export function ChatPage({
       }
     }
   }, [msgSlice.items, scrollToLocalMessageIndex, session, triggerMessageHighlight]);
-
-  useEffect(() => {
-    const activeConversationId = session.decodedKey ?? session.conversationId;
-    if (!activeConversationId) return;
-    const onFirstConnected = (event: Event) => {
-      const detail = (event as CustomEvent<FirstConnectionCompletedDetail>).detail;
-      if (!detail || detail.conversationId !== activeConversationId) return;
-      setFirstConnectFollowup(detail);
-    };
-    window.addEventListener(FIRST_CONNECTION_COMPLETED_EVENT, onFirstConnected);
-    return () => window.removeEventListener(FIRST_CONNECTION_COMPLETED_EVENT, onFirstConnected);
-  }, [session.conversationId, session.decodedKey]);
 
   const handledAutoSendSeedRef = useRef<number | null>(null);
   useEffect(() => {
@@ -995,7 +976,6 @@ export function ChatPage({
   const [touchNextTurnSuggestion, setTouchNextTurnSuggestion] = useState<TouchNextTurnSuggestion | null>(null);
   const touchSuggestionSlotAvailable = !running
     && msgSlice.items.at(-1)?.role === 'assistant'
-    && !firstConnectFollowup
     && !showPersonalCalibration;
   const hasAssistantMessage = useMemo(
     () => msgSlice.items.some((message) => message.role === 'assistant'),
@@ -1043,24 +1023,7 @@ export function ChatPage({
     pushWelcomeDraftSeed,
   ]);
   const messageListTrailingContent = useMemo(() => (
-    firstConnectFollowup ? (
-      <FirstConnectFollowupCard
-        connectorId={firstConnectFollowup.connectorId}
-        label={firstConnectFollowup.label}
-        language={language}
-        disabled={running}
-        onSuggestFirstTask={(prompt) => {
-          setFirstConnectFollowup(null);
-          void handleComposerSend(prompt, []);
-        }}
-        onSomethingElse={() => {
-          setFirstConnectFollowup(null);
-          composerDockRef.current?.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus();
-        }}
-        onDismiss={() => setFirstConnectFollowup(null)}
-        className="mx-auto w-full max-w-[var(--max-width-chat-frame)] px-1 py-3"
-      />
-    ) : showPersonalCalibration ? (
+    showPersonalCalibration ? (
       <ChatAssistantCalibrationCard
         language={language}
         onDismiss={dismissPersonalCalibration}
@@ -1084,11 +1047,7 @@ export function ChatPage({
       </>
     )
   ), [
-    firstConnectFollowup,
     language,
-    running,
-    handleComposerSend,
-    composerDockRef,
     showPersonalCalibration,
     dismissPersonalCalibration,
     embedded,

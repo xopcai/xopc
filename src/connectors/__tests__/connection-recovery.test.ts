@@ -80,11 +80,45 @@ describe('durable connection recovery', () => {
       providerConnectionId: id === 'connection-1' ? 'provider-1' : id, identity: { email: `${id}@example.test` }, status: 'active', isDefault: false, metadata: { toolkit: 'gmail' } });
   }
 
+  it('keeps the current OAuth attempt visible while older accounts exist', async () => {
+    requireWait();
+    await recovery.act(conversationId, action('connect', { needKey: need.key }));
+    activeConnection('old-1');
+    activeConnection('old-2');
+    expect(recovery.snapshot(conversationId).wait?.needs[0]?.phase).toBe('authorizing');
+    activeConnection();
+    searchCapabilities.mockRejectedValueOnce(Object.assign(new Error('slow down'), { status: 429 }));
+    await recovery.poll();
+    expect(getActiveConnectionWait(conversationId)?.intent).toBeDefined();
+    expect(drain).not.toHaveBeenCalled();
+    const wait = getActiveConnectionWait(conversationId)!;
+    updateConnectionWait({ ...wait, lastCheckedAt: Date.now() - 31_000 }, wait.version);
+    await recovery.poll();
+    expect(drain).toHaveBeenCalledOnce();
+    expect(getActiveConnectionWait(conversationId)?.needs[0]?.connectionId).toBe('connection-1');
+  });
+
   it('marks Gmail authorization as a browser flow for mobile clients', () => {
     requireWait();
     expect(recovery.snapshot(conversationId).wait?.needs[0]).toMatchObject({
       phase: 'connect', authorizationMode: 'browser',
     });
+  });
+
+  it('reports exhausted managed quota without requesting another authorization', async () => {
+    activeConnection();
+    upsertConnectorActionMetadata({ connectorId, actionId: 'GMAIL_FETCH_EMAILS', toolkit: 'gmail', scope: 'read', curated: true,
+      inputSchema: { type: 'object' }, cachedAt: new Date().toISOString() });
+    const execute = vi.fn().mockRejectedValue(Object.assign(new Error('quota'), { status: 429, code: 'connector_quota_exceeded' }));
+    const provider = new ComposioToolProvider({ getConfig: () => config,
+      getCurrentContext: () => ({ conversationId, channel: 'webchat', chatId: conversationId }),
+      adapter: { syncConnections, executeWithPolicy: execute } as unknown as ComposioSessionsAdapter });
+    const result = await provider.execute('composio:gmail-local-owner:GMAIL_FETCH_EMAILS', {}, undefined, { toolCallId: 'quota' });
+    expect(JSON.stringify(result)).toContain('connector_quota_exceeded');
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(syncConnections).toHaveBeenCalledTimes(1); // Preflight only.
+    expect(syncConnections.mock.invocationCallOrder[0]).toBeLessThan(execute.mock.invocationCallOrder[0]!);
+    expect(getActiveConnectionWait(conversationId)).toBeFalsy();
   });
 
   it('binds approval to the account and resumes the same objective without accepting changed arguments', async () => {
@@ -769,6 +803,41 @@ describe('durable connection recovery', () => {
     expect(drain).toHaveBeenCalledOnce();
     expect(getActiveConnectionWait(conversationId)?.recoveryError).toBeUndefined();
   });
+  it('persists an exclusive provider choice and rejects a forged selection or premature continuation', async () => {
+    getSqliteDatabase().prepare('UPDATE session_inputs SET content = ? WHERE id = ?').run('Check my unread emails', 'origin');
+    const tool = createExternalToolGatewayTools([], () => ({ conversationId, channel: 'webchat', chatId: conversationId }), () => config)
+      .find(tool => tool.name === 'xopc_require_connection')!;
+    await tool.execute('request', { requirements: [{candidateRef:'outlook'}, {candidateRef:'gmail'}],
+      purpose: 'Check Gmail and Outlook', checkpoint: {completedSteps:[],pendingSteps:['Read emails']} });
+    const wait = getActiveConnectionWait(conversationId)!;
+    expect(wait.needs).toHaveLength(1);
+    const needKey = wait.needs[0]!.key;
+    expect(wait.needs[0]!.sourceChoices).toHaveLength(2);
+    await expect(recovery.act(conversationId, action('check'))).rejects.toThrow('Choose an app');
+    await expect(recovery.act(conversationId, action('replace_source', {needKey,candidateRef:'slack'}))).rejects.toThrow('Unsupported');
+    const result = await recovery.act(conversationId, action('replace_source', {needKey,candidateRef:'gmail'}));
+    expect(result.snapshot.wait?.needs).toMatchObject([{target:{connectorId:'gmail'},phase:'connect'}]);
+    expect(result.snapshot.wait?.needs[0]?.sourceChoices).toBeUndefined();
+    expect(drain).not.toHaveBeenCalled();
+  });
+
+  it('never treats a Store OAuth package alone as an authorized account', async () => {
+    const provenance = {packageName:'gmail',sha256:'c'.repeat(64)};
+    attachStoreComposioToConfig(config, [makeStoreComposioDefinition('gmail','gmail',{provenance})]);
+    const storeNeed = { ...need, target: {type:'store-connector' as const, ...provenance, connectorId:'gmail',
+      version:'1.0.0',reviewHash:'b'.repeat(64),description:'Mail'} };
+    requireSessionConnection({conversationId, principalId:'local-owner',agentId:'main',summary:'Read Gmail',needs:[storeNeed]});
+    expect(recovery.snapshot(conversationId).wait?.needs[0]?.phase).toBe('connect');
+    const result = await recovery.act(conversationId, action('install_complete', {needKey:need.key, instanceId:'gmail'}));
+    expect(result.snapshot.wait?.phase).toBe('needs_connection');
+    await recovery.poll();
+    expect(drain).not.toHaveBeenCalled();
+    activeConnection();
+    await recovery.act(conversationId, action('check'));
+    expect(searchCapabilities).toHaveBeenCalled();
+    expect(drain).toHaveBeenCalledOnce();
+  });
+
   it('preserves the wait through a gateway restart', () => {
     const wait = requireWait();
     finishSessionInputRun(conversationId, 'run-original', 'suspended');

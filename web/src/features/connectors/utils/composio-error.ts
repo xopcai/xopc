@@ -6,6 +6,9 @@ function errorText(error: unknown): string {
 
 export function formatComposioError(error: unknown, t: ConnectorsSettingsMessages): string {
   const message = errorText(error);
+  if (message === 'Connection authorization timed out.' || message === 'Authorization expired. Start a new connection.') {
+    return t.composioAuthorizationExpired;
+  }
   if (
     /APIKey_InsufficientPermissions/i.test(message)
     || /["\\]?code["\\]?\s*:\s*812\b/i.test(message)

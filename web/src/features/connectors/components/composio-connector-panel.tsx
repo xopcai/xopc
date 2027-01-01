@@ -225,7 +225,7 @@ export function ComposioConnectorPanel({
       authAbortRef.current?.abort();
       const controller = new AbortController();
       authAbortRef.current = controller;
-      const connected = await waitForActiveComposioConnection(toolkit, result.connectionId, 120_000, result.attemptId, controller.signal);
+      const connected = await waitForActiveComposioConnection(toolkit, result.connectionId, undefined, result.attemptId, controller.signal);
       if (accountId && connected.accountId !== accountId) throw new Error('A different account was authorized. The original account and its task bindings were not changed.');
       await Promise.all([onChanged?.(), loadComposio()]);
     } catch (authorizeError) {

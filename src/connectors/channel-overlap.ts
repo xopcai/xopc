@@ -61,7 +61,7 @@ export function isNativeChannelConfiguredAndEnabled(
 
   switch (channelId) {
     case 'slack':
-      return hasAccountCredential(raw, ['botToken', 'userToken']) || hasNonEmptyString(process.env.SLACK_BOT_TOKEN);
+      return hasAccountCredential(raw, ['botToken', 'userToken']) || hasNonEmptyString(process.env.SLACK_BOT_TOKEN) || hasNonEmptyString(process.env.SLACK_USER_TOKEN);
     case 'discord':
       return hasAccountCredential(raw, ['botToken']) || hasNonEmptyString(process.env.DISCORD_BOT_TOKEN);
     case 'telegram':
@@ -69,6 +69,18 @@ export function isNativeChannelConfiguredAndEnabled(
     default:
       return true;
   }
+}
+
+export function hasSlackSearchAccess(config: Config): boolean {
+  const slack = asRecord((config.channels as Record<string, unknown> | undefined)?.slack);
+  return Boolean(slack?.enabled && (hasAccountCredential(slack, ['userToken']) || hasNonEmptyString(process.env.SLACK_USER_TOKEN)));
+}
+
+export function availableChannelTool(config: Config | undefined, namespace: string, toolName: string): boolean {
+  const channel = resolveNativeChannelIdForConnector(namespace);
+  if (!config || !channel) return true;
+  if (channel === 'slack' && toolName === 'slack_search_messages') return hasSlackSearchAccess(config);
+  return isNativeChannelConfiguredAndEnabled(config, channel);
 }
 
 /**

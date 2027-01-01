@@ -16,6 +16,7 @@ import {
 } from '../storage/sqlite/connector-repository.js';
 import { reconcileConnectorAccount } from '../storage/sqlite/connector-account-repository.js';
 import { createLogger } from '../utils/logger.js';
+import { searchMetadata } from './search-metadata.js';
 import { enrichComposioSearch } from './composio-actions.js';
 import { connectorIdentityKey, mergeConnectorIdentity } from './connector-identity.js';
 import type {
@@ -381,7 +382,7 @@ export class ComposioSessionsAdapter {
     return rows;
   }
 
-  async syncConnections(context: Pick<ComposioSessionContext, 'principalId' | 'installationScope' | 'backendId'>): Promise<ConnectorConnection[]> {
+  async syncConnections(context: Pick<ComposioSessionContext, 'principalId' | 'installationScope' | 'backendId'> & { onlyConnectionIds?: readonly string[] }): Promise<ConnectorConnection[]> {
     if (!this.injectedClient && !context.backendId) {
       await ensureComposioBackend(this.resolver);
       const results = await Promise.allSettled(listComposioBackends().map(backend => this.syncConnections({ ...context, backendId: backend.id })));
@@ -409,6 +410,7 @@ export class ComposioSessionsAdapter {
         ?? listStoredConnectorConnections({ principalId: context.principalId })
           .find((connection) => connection.provider === 'composio' && connection.providerConnectionId === providerConnectionId
             && (connection.metadata.backendId ?? getConnectorAccount(connection.accountId!)?.backendId) === client.backendId);
+      if (context.onlyConnectionIds && (!existing || !context.onlyConnectionIds.includes(existing.id))) continue;
       const connectorId = existing?.connectorId
         ?? stored.find((connection) => connection.metadata.toolkit === toolkit)?.connectorId
         ?? toolkit;
@@ -439,7 +441,10 @@ export class ComposioSessionsAdapter {
       let identityKey = connectorIdentityKey(toolkit, connection.identity);
       const probe = ({ gmail: 'GMAIL_GET_PROFILE', googledrive: 'GOOGLEDRIVE_GET_ABOUT',
         github: 'GITHUB_GET_THE_AUTHENTICATED_USER', slack: 'SLACK_TEST_AUTH' } as Record<string, string>)[toolkit];
-      if (!identityKey && probe && connection.status === 'active'
+      // Managed profile lookups are billable tool executions. Never fan out across
+      // historical authorizations while listing accounts or checking a different app.
+      const probeAllowed = client.mode !== 'managed' || existing?.status === 'pending';
+      if (probeAllowed && !identityKey && probe && connection.status === 'active'
         && Date.now() - Number(connection.metadata.identityCheckedAt ?? 0) > 300_000) {
         try {
           const identitySession = await this.createSession({ ...context, backendId: client.backendId, toolkits: [toolkit],
@@ -499,6 +504,8 @@ export class ComposioSessionsAdapter {
     agentId?: string;
     conversationId?: string;
     confirmed?: boolean;
+    /** Only for the separately enabled connected-source ingestion pipeline. */
+    sourceIngestion?: boolean;
     /** Recheck authorization immediately before sending an action after session setup. */
     beforeExecute?: () => void;
   }): Promise<{ decision: 'allowed'; result: unknown } | { decision: 'denied' | 'confirmation_required'; reason: string }> {
@@ -554,9 +561,10 @@ export class ComposioSessionsAdapter {
       });
       input.signal?.throwIfAborted();
       input.beforeExecute?.();
-      const result = await session.execute(
+      const minimalGmail = !input.sourceIngestion && input.action.actionId.toUpperCase() === 'GMAIL_FETCH_EMAILS';
+      const response = await session.execute(
         input.action.actionId,
-        input.args ?? {},
+        minimalGmail ? { ...input.args, verbose: false, include_payload: false } : input.args ?? {},
         input.connection ? { account: input.connection.providerConnectionId } : undefined,
       );
       input.signal?.throwIfAborted();
@@ -573,7 +581,7 @@ export class ComposioSessionsAdapter {
         resultStatus: 'success',
         durationMs: Date.now() - startedAt,
       });
-      return { decision: 'allowed', result };
+      return { decision: 'allowed', result: input.sourceIngestion ? response : searchMetadata(input.action.actionId.toUpperCase(), response) };
     } catch (err) {
       input.signal?.throwIfAborted();
       const errorCode = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : undefined;

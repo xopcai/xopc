@@ -249,6 +249,7 @@ class ComposioKnowledgeSourceAdapter implements KnowledgeSourceAdapter {
       for (;;) {
         try {
           return await this.input.adapter.executeWithPolicy({
+            sourceIngestion: true,
             context: { principalId: 'local-owner', toolkits: [this.input.toolkit] },
             installation: { ...this.input.installation, maxScope: 'read', confirmationPolicy: 'never' },
             connection: this.input.connection,

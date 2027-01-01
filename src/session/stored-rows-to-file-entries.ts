@@ -10,6 +10,7 @@ import {
   type SessionMessageEntry,
 } from '@earendil-works/pi-coding-agent';
 
+import { projectConnectorSearchHistory } from './connector-search-history.js';
 import type { TranscriptCompactionRecord } from './transcript-format.js';
 import { VOICE_CALL_TYPE, VOICE_CHAT_MESSAGE_TYPE, VOICE_TRANSCRIPT_TYPE, voiceTranscriptMessage } from './voice-transcript.js';
 import {
@@ -124,7 +125,7 @@ function agentMessageToEntry(
     id: generateShortId(byId),
     parentId,
     timestamp: new Date().toISOString(),
-    message: ensureAssistantRuntimeFields(msg),
+    message: ensureAssistantRuntimeFields(projectConnectorSearchHistory(msg)),
   };
 }
 

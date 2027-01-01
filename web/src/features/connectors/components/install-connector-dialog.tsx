@@ -12,7 +12,7 @@ import { cn } from '@/lib/cn';
 import { isElectron } from '@/lib/electron-env';
 import { settingsInputFocusClass } from '@/lib/form-field-width';
 import { interaction } from '@/lib/interaction';
-import { OAuthProviderConnect } from '@/features/settings/models-hub/oauth-provider-connect';
+import { ConnectorServiceSetup } from './connector-service-setup';
 
 import { formatConnectorMessage } from '../utils/connector-i18n';
 import { connectorDescription } from '../utils/connector-copy';
@@ -34,7 +34,6 @@ import {
 import { ConnectionUsageGuide } from './connection-usage-guide';
 import { ConnectorLogo } from './connector-logo';
 import { ConnectorSetupGuide } from './connector-setup-guide';
-import { ConnectorServiceDialog } from '../connector-service-page';
 import type { InstallDraft } from './install-connector-draft';
 
 const inputClass = cn(
@@ -74,7 +73,7 @@ function StandardInstallConnectorDialog({
   draft: InstallDraft;
   onChange: (draft: InstallDraft) => void;
   onClose: () => void;
-  onInstalled: (instance: ConnectorInstance) => Promise<void>;
+  onInstalled: (instance: ConnectorInstance, accountId?: string) => Promise<void>;
   t: ConnectorsSettingsMessages;
 }) {
   const { connector } = draft;
@@ -91,7 +90,6 @@ function StandardInstallConnectorDialog({
   const [composioAuth, setComposioAuth] = useState<ComposioToolkitAuthState | null>(null);
   const [composioAuthLoading, setComposioAuthLoading] = useState(false);
   const [learnAfterConnect, setLearnAfterConnect] = useState(false);
-  const [serviceDialogOpen, setServiceDialogOpen] = useState(false);
   const authAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => {
@@ -128,11 +126,13 @@ function StandardInstallConnectorDialog({
   }, [composioConfigured, composioToolkit]);
   const submit = useCallback(async () => {
     const electron = isElectron();
+    if (!electron && isComposioToolkit && draft.installing) return;
     const authWindow = isComposioToolkit && !electron ? window.open('', '_blank') : null;
     if (authWindow) authWindow.opener = null;
     setComposioSetupError(null);
     onChange({ ...draft, installing: true, error: null, result: null, health: null });
     try {
+      if (isComposioToolkit && !electron && !authWindow) throw new Error(t.oauthOpenFailed);
       if (isComposioToolkit && !composioConfigured) {
         throw new Error(t.composioSetupSignInRequired);
       }
@@ -165,24 +165,26 @@ function StandardInstallConnectorDialog({
           draft.store.reviewHash,
         )
         : await installConnector(connector.id, { secrets: draft.secrets, config });
+      let connectedAccountId: string | undefined;
       let health: ConnectorHealthResult | null = null;
       try {
         if (isComposioToolkit) {
           {
             const authorization = await startConnectorAuthorization(connector.id);
-            if (!authorization.authorizationUrl) throw new Error('The connection service did not return an authorization URL.');
+            if (!authorization.authorizationUrl) throw new Error(t.oauthOpenFailed);
             if (electron) {
               const openResult = await window.electronAPI?.shell?.openExternalUrl(authorization.authorizationUrl);
               if (!openResult?.ok) throw new Error(openResult?.error ?? 'Could not open the system browser.');
             } else if (authWindow) {
               authWindow.location.href = authorization.authorizationUrl;
             } else {
-              window.open(authorization.authorizationUrl, '_blank', 'noopener,noreferrer');
+              throw new Error(t.oauthOpenFailed);
             }
             authAbortRef.current?.abort();
             const controller = new AbortController();
             authAbortRef.current = controller;
-            const connection = await waitForActiveComposioConnection(composioToolkit!, authorization.connectionId, 120_000, authorization.attemptId, controller.signal);
+            const connection = await waitForActiveComposioConnection(composioToolkit!, authorization.connectionId, undefined, authorization.attemptId, controller.signal);
+            connectedAccountId = connection.accountId;
             authWindow?.close();
             if (canLearnFromConnection && learnAfterConnect) {
               if (!connection.accountId) throw new Error('Connector account is unavailable.');
@@ -202,7 +204,7 @@ function StandardInstallConnectorDialog({
             ? formatComposioError(error, t)
             : error instanceof Error ? error.message : String(error),
         });
-        await onInstalled(instance);
+        // An installed package is not evidence of a successful authorization.
         return;
       }
       if (instance.materialized.type === 'cli' || instance.materialized.type === 'mcp') {
@@ -213,7 +215,8 @@ function StandardInstallConnectorDialog({
         }
       }
       onChange({ ...draft, installing: false, result: instance, health });
-      await onInstalled(instance);
+      if (connectedAccountId) await onInstalled(instance, connectedAccountId);
+      else await onInstalled(instance);
     } catch (error) {
       authWindow?.close();
       onChange({
@@ -222,7 +225,7 @@ function StandardInstallConnectorDialog({
         error: error instanceof Error ? error.message : String(error),
       });
     }
-  }, [canLearnFromConnection, composioAuth, composioConfigured, composioToolkit, connector, draft, isComposioToolkit, learnAfterConnect, onChange, onInstalled, t.composioAuthConfigRequired, t.composioAuthConfigUnavailable, t.composioSetupSignInRequired]);
+  }, [canLearnFromConnection, composioAuth, composioConfigured, composioToolkit, connector, draft, isComposioToolkit, learnAfterConnect, onChange, onInstalled, t.composioAuthConfigRequired, t.composioAuthConfigUnavailable, t.composioSetupSignInRequired, t.oauthOpenFailed]);
 
   const enabledAuthConfigs = composioAuth?.authConfigs.filter(
     (item) => item.status === 'ENABLED' && item.isEnabledForToolRouter,
@@ -283,43 +286,10 @@ function StandardInstallConnectorDialog({
               <Skeleton className="mt-3 h-16 w-full rounded-xl" />
             </section>
           ) : isComposioToolkit && !composioConfigured ? (
-            <section className="rounded-2xl border border-accent/25 bg-accent-soft/50 p-4">
-              <h3 className="text-sm font-semibold text-fg">{t.composioSetupTitle}</h3>
-              <p className="mt-1 text-xs leading-5 text-fg-muted">{t.composioSetupHint}</p>
-              <div className="mt-3">
-                <OAuthProviderConnect
-                  providerId="xopc-cloud"
-                  displayName="XOPC Cloud"
-                  connected={false}
-                  onConnected={() => {
-                    void getComposioSetupStatus().then((status) => {
-                      setComposioSetupStatus(status);
-                      setComposioConfigured(status.configured);
-                    });
-                  }}
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => setServiceDialogOpen(true)}
-                className="mt-3 block text-xs text-accent-fg hover:underline"
-              >
-                {t.composioSetupByok}
-              </button>
-              <ConnectorServiceDialog
-                open={serviceDialogOpen}
-                onOpenChange={(open) => {
-                  setServiceDialogOpen(open);
-                  if (!open) {
-                    void getComposioSetupStatus().then((status) => {
-                      setComposioSetupStatus(status);
-                      setComposioConfigured(status.configured);
-                    });
-                  }
-                }}
-                hideTrigger
-              />
-            </section>
+            <ConnectorServiceSetup t={t} onReady={status => {
+              setComposioSetupStatus(status);
+              setComposioConfigured(true);
+            }} />
           ) : null}
           {isComposioToolkit && canLearnFromConnection ? (
             <label className="flex items-start gap-3 rounded-2xl border border-edge bg-surface-base p-4">

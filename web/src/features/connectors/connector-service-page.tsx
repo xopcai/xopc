@@ -20,10 +20,12 @@ export function ConnectorServiceDialog({
   open,
   onOpenChange,
   hideTrigger = false,
+  onConfigured,
 }: {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   hideTrigger?: boolean;
+  onConfigured?: () => void;
 } = {}) {
   const language = useLocaleStore(state => state.language);
   const t = messages(language).connectorsSettings;
@@ -48,14 +50,14 @@ export function ConnectorServiceDialog({
           </Dialog.Close>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-          <ConnectorServiceForm />
+          <ConnectorServiceForm onConfigured={onConfigured} />
         </div>
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;
 }
 
-function ConnectorServiceForm() {
+function ConnectorServiceForm({ onConfigured }: { onConfigured?: () => void }) {
   const language = useLocaleStore(state => state.language);
   const t = messages(language).connectorsSettings;
   const zh = language.startsWith('zh');
@@ -66,7 +68,12 @@ function ConnectorServiceForm() {
   const [removeId, setRemoveId] = useState<string>();
   async function run(operation: () => Promise<void>) {
     setBusy(true); setFailure(undefined);
-    try { await operation(); setKey(''); await mutate(); }
+    try {
+      await operation();
+      setKey('');
+      const status = await mutate();
+      if (status?.configured) onConfigured?.();
+    }
     catch (cause) { setFailure(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   }
@@ -81,7 +88,7 @@ function ConnectorServiceForm() {
           {data.mode === 'managed' ? (zh ? '当前服务' : 'Current service') : (zh ? '使用 XOPC Cloud' : 'Use XOPC Cloud')}
         </Button>
       </section>
-      <details className="rounded-xl border border-edge p-4">
+      <details open={onConfigured ? true : undefined} className="rounded-xl border border-edge p-4">
         <summary className="cursor-pointer text-sm font-medium">{t.composioSetupByok}</summary>
         <div className="mt-4 space-y-3">
           <ol className="list-inside list-decimal text-sm text-fg-muted"><li>{t.composioSetupStepProject}</li><li>{t.composioSetupStepKey}</li><li>{t.composioSetupStepPaste}</li></ol>

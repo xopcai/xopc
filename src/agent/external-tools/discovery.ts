@@ -1,6 +1,7 @@
 import type { Config } from '../../config/schema.js';
 import { searchStoreConnectorInstallCandidates } from '../../capabilities/store-connector.js';
-import { suppressedComposioConnectorIdsForChannels } from '../../connectors/channel-overlap.js';
+import { namedStoreService, storeServiceQuery } from '../../connectors/connection-discovery.js';
+import { hasSlackSearchAccess, suppressedComposioConnectorIdsForChannels } from '../../connectors/channel-overlap.js';
 import { connectionCandidates } from '../../connectors/connection-candidates.js';
 import { rankConnectionCandidatesByEcosystem } from '../../connectors/connection-ecosystem.js';
 import { connectorPrincipalForSession } from '../../connectors/principal.js';
@@ -54,6 +55,7 @@ export async function discoverExternalTools(deps: {
   const result = await service.search({ ...params, sources: (params.sources?.length ? params.sources : gatewaySources)
     .filter(source => !nativeSources.includes(source)) });
   const config = getConfig?.();
+  const serviceQuery = storeServiceQuery(params.query);
   const activeConnectors = activeConnectorIdsForConversation(getContext?.()?.conversationId);
   const availableExtensionNamespaces = new Set(
     result.tools
@@ -69,6 +71,8 @@ export async function discoverExternalTools(deps: {
         availableExtensionNamespaces,
       })
     : new Set<string>();
+  if (config && serviceQuery === 'slack' && /search|mentions?|搜索|提及|提到/i.test(params.query)
+    && !hasSlackSearchAccess(config)) suppressedConnectorIds.delete('slack');
   const rawCandidates = [
     ...result.connectionCandidates,
     ...connectionCandidates(params.query, {
@@ -84,9 +88,18 @@ export async function discoverExternalTools(deps: {
   const candidates = rankedCandidates.slice(0, params.limit ?? 8);
   let installCandidates: Awaited<ReturnType<typeof searchStoreConnectorInstallCandidates>> = [];
   let installCatalogError: string | undefined;
-  if (!params.sources?.length && result.tools.length === 0 && candidates.length === 0 && config) {
+  const serviceId = serviceQuery.replaceAll(' ', '-');
+  const missingService = namedStoreService(params.query)
+    && !suppressedConnectorIds.has(serviceId) && !activeConnectors.has(serviceId)
+    && !candidates.some(item => item.candidateRef === serviceId || item.label.toLowerCase() === serviceQuery)
+    && !result.tools.some(tool => tool.namespace.toLowerCase().replaceAll('-', ' ') === serviceQuery);
+  if (!params.sources?.length && config && (missingService || (!result.tools.length && !candidates.length))) {
     try {
-      installCandidates = await searchStoreConnectorInstallCandidates(config, params.query, params.limit ?? 5);
+      installCandidates = await searchStoreConnectorInstallCandidates(config, serviceQuery, params.limit ?? 5);
+      if (!installCandidates.length && serviceQuery !== params.query) {
+        installCandidates = await searchStoreConnectorInstallCandidates(config, params.query, params.limit ?? 5);
+      }
+      installCandidates = installCandidates.filter(item => !suppressedConnectorIds.has(item.packageName));
     } catch (error) {
       installCatalogError = error instanceof Error ? error.message : String(error);
     }

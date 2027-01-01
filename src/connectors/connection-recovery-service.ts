@@ -11,7 +11,8 @@ import { cancelConnectionObjective, getActiveConnectionWait, getConnectionWait, 
 import { getConnectorConnection, getConnectorInstallation, listConnectorActionMetadata, listConnectorConnections, upsertConnectorActionMetadata, upsertConnectorInstallation } from '../storage/sqlite/connector-repository.js';
 import { capabilityActions, missingConnectionCapabilities } from './connection-capabilities.js';
 import { connectionCandidateAlternatives, resolveConnectionCandidate } from './connection-candidates.js';
-import { getConnectorDefinition } from './catalog.js';
+import { resolveRequestedConnection } from './connection-discovery.js';
+import { calendarOAuthConnector, getConnectorDefinition } from './catalog.js';
 import { installConnector } from './install.js';
 import { getInstalledConnectorDefinition, listConnectorInstances } from './instances.js';
 import { getConnectorAccount } from '../storage/sqlite/connector-account-repository.js';
@@ -25,6 +26,12 @@ import type { ConnectionNeed, ConnectionNeedView, ConnectionWait, ConnectionWait
 
 const log = createLogger('Connectors:Recovery');
 const SCOPE_ORDER = { read: 1, write: 2, admin: 3 };
+function isTransientConnectionError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const { status, code } = error as { status?: number; code?: string };
+  return code !== 'connector_quota_exceeded' && (status === 429 || status === 503);
+}
+
 const INTENT_TTL = 30 * 60_000;
 const ATTEMPT_TTL = 10 * 60_000;
 export type ConnectionAction = {
@@ -74,6 +81,7 @@ export class ConnectionRecoveryService {
       for (const conversationId of reconcileConnectionWaits()) this.deps.drain(conversationId);
       for (const wait of listConnectionWaitsToCheck()) {
         if (this.busy.has(wait.conversationId) || interruptedConnectionMessage(wait)) continue;
+        if (wait.recoveryError === 'check_failed' && Date.now() - (wait.lastCheckedAt ?? 0) < 30_000) continue;
         await this.act(wait.conversationId, { waitId: wait.id, expectedTranscriptId: wait.transcriptId,
           expectedVersion: wait.version, idempotencyKey: randomUUID(), action: 'check',
         }).catch(() => { /* Preserve the wait; network failures never imply authorization loss. */ });
@@ -157,8 +165,24 @@ export class ConnectionRecoveryService {
     return { transcriptId, revision: getSessionInputState(conversationId).revision, wait: wait ? this.view(wait) : null };
   }
 
+  // Installation proves package identity only. OAuth and tool readiness still need verification.
+  private installedNeed(need: ConnectionNeed): ConnectionNeed {
+    const target = need.target;
+    if (target.type !== 'store-connector' || need.sourceChoices?.length) return need;
+    const config = this.deps.getConfig();
+    const instance = listConnectorInstances(config).find(item => item.connectorId === target.connectorId);
+    const definition = instance && getInstalledConnectorDefinition(config, instance.instanceId);
+    if (definition?.runtime.type !== 'composio' || definition.runtime.role !== 'toolkit'
+      || definition.provenance?.packageName !== target.packageName || definition.provenance.sha256 !== target.sha256
+      || definition.version !== target.version) return need;
+    return { ...resolveConnectionCandidate(target.connectorId, config), key: need.key,
+      accountSelector: need.accountSelector, accountId: need.accountId };
+  }
+
   private view(wait: ConnectionWait, verifiedIds?: Set<string>): ConnectionWaitView {
-    const needs: ConnectionNeedView[] = wait.needs.map(need => {
+    const needs: ConnectionNeedView[] = wait.needs.map(input => {
+      const need = this.installedNeed(input);
+      if (need.sourceChoices?.length) return { ...need, phase: 'blocked', accounts: [], authorizationMode: 'desktop' };
       if (need.target.type === 'store-connector') {
         const target = need.target;
         const instance = listConnectorInstances(this.deps.getConfig()).find(item => item.connectorId === target.connectorId);
@@ -178,7 +202,10 @@ export class ConnectionRecoveryService {
           ...(instance ? { connectionId: instance.instanceId } : {}),
           phase,
           accounts: [],
-          alternatives: [],
+          alternatives: phase === 'install' && target.packageName === 'google-calendar'
+            && target.connectorId === 'google-calendar' && need.capabilities.includes('auth.apiKey')
+            && getConnectorDefinition(calendarOAuthConnector.id, this.deps.getConfig()) === calendarOAuthConnector
+            ? [{ candidateRef: calendarOAuthConnector.id, label: calendarOAuthConnector.displayName }] : [],
           ...(phase === 'blocked' ? { reason: !digestMatches
             ? 'The installed Connector does not match the reviewed Store package.'
             : 'Connector setup is incomplete. Review its settings and try again.' } : {}),
@@ -229,8 +256,8 @@ export class ConnectionRecoveryService {
           : need.connectionId ? active.find(connection => connection.id === need.connectionId)
           : active.length === 1 && !need.accountSelector ? active[0] : undefined;
       const phase = blocked || (selected && need.capabilityError) ? 'blocked' : selected ? 'ready'
-        : active.length > 1 || (need.accountSelector && active.length > 0 && !need.connectionId) ? 'choose_account'
-          : need.attempt && need.attempt.expiresAt > Date.now() ? 'authorizing'
+        : need.attempt && need.attempt.expiresAt > Date.now() ? 'authorizing'
+          : active.length > 1 || (need.accountSelector && active.length > 0 && !need.connectionId) ? 'choose_account'
             : need.unavailable || all.some(connection => ['expired', 'revoked', 'failed'].includes(connection.status)) ? 'reconnect' : 'connect';
       const alternatives = connectionCandidateAlternatives(id, need.capabilities, this.deps.getConfig());
       return { ...need, authorizationMode, alternatives, accountId: selected?.accountId ?? need.accountId, connectionId: selected?.id ?? need.connectionId, phase,
@@ -310,6 +337,7 @@ export class ConnectionRecoveryService {
         return { ...need, capabilityError: missing.length
           ? `${need.label} is connected, but the required tools are unavailable. Retry the tool check; reconnecting will not fix this.` : undefined };
       } catch (err) {
+        if (isTransientConnectionError(err)) throw err;
         log.warn({ err, conversationId: wait.conversationId, connectorId: need.target.connectorId }, 'Connected app capability check failed');
         return { ...need, capabilityError: `${need.label} is connected, but its tools could not be checked. Retry the tool check.` };
       }
@@ -323,7 +351,13 @@ export class ConnectionRecoveryService {
     const cliIds = new Set(instances.filter(item => item.materialized.type === 'cli').map(item => item.connectorId));
     const connectorNeeds = wait.needs.filter(isConnectorNeed);
     const fresh = connectorNeeds.some(need => !cliIds.has(need.target.connectorId))
-      ? await this.adapter.syncConnections({ principalId: wait.principalId }) : [];
+      ? await this.adapter.syncConnections({ principalId: wait.principalId,
+        ...(connectorNeeds.every(need => need.attempt?.connectionId || need.connectionId)
+          ? { onlyConnectionIds: connectorNeeds.map(need => need.attempt?.connectionId
+            ? listConnectorConnections({ principalId: wait.principalId, connectorId: need.target.connectorId })
+              .find(item => item.providerConnectionId === need.attempt?.connectionId)?.id ?? ''
+            : need.connectionId!) } : {}),
+      }) : [];
     for (const connection of currentAccountConnections(listConnectorConnections({ principalId: wait.principalId }))) {
       signal?.throwIfAborted();
       if (connection.provider !== 'cli' || !connectorNeeds.some(need => need.target.connectorId === connection.connectorId)) continue;
@@ -397,6 +431,9 @@ export class ConnectionRecoveryService {
       const matchesTarget = action.action === 'cancel' && action.expectedObjectiveRevision !== undefined
         ? wait.objectiveRevision === action.expectedObjectiveRevision : wait.version === action.expectedVersion;
       if ((wait.status !== 'open' && !(action.action === 'cancel' && wait.status === 'queued')) || !matchesTarget) throw new Error('WAIT_CHANGED');
+      const choice = wait.needs.find(need => need.sourceChoices?.length);
+      if (choice && !['cancel', 'skip', 'replace_source'].includes(action.action)) throw new Error('Choose an app first.');
+      if (action.action !== 'install_complete') wait = { ...wait, needs: wait.needs.map(need => this.installedNeed(need)) };
       wait = { ...wait, lastAction: { key: action.idempotencyKey, action: action.action } };
       if (action.action === 'cancel') {
         const cancelled = wait;
@@ -408,10 +445,20 @@ export class ConnectionRecoveryService {
         this.sweepPendingAuthUrls(wait.id);
       } else if (action.action === 'replace_source') {
         const need = wait.needs.find(need => need.key === action.needKey);
+        if (need?.sourceChoices?.length) {
+          const selected = need.sourceChoices.find(item => item.candidateRef === action.candidateRef);
+          if (!selected) throw new Error('Unsupported replacement.');
+          const replacement = await resolveRequestedConnection(selected.candidateRef, this.deps.getConfig());
+          updateConnectionWait({ ...wait, summary: `${wait.summary}\nSelected app: ${replacement.label}.`,
+            needs: wait.needs.map(item => item.key === need.key ? replacement : item),
+            objectiveRevision: wait.objectiveRevision + 1, intent: undefined }, wait.version);
+          publishConnectionWait(conversationId);
+          return { snapshot: this.snapshot(conversationId) };
+        }
         if (!need || !this.view(wait).needs.find(item => item.key === need.key)?.alternatives?.some(item => item.candidateRef === action.candidateRef)) throw new Error('Unsupported replacement.');
         const baseReplacement = resolveConnectionCandidate(action.candidateRef!, this.deps.getConfig());
         const hasDomainOverlap = need.capabilities.some(cap => baseReplacement.capabilities.includes(cap));
-        const replacement = hasDomainOverlap || need.capabilities.length === 0
+        const replacement = hasDomainOverlap || need.capabilities.length === 0 || need.target.type === 'store-connector'
           ? baseReplacement
           : { ...baseReplacement, capabilities: ['tools'] };
         this.checks.get(wait.id)?.abort(new Error('Connection source replaced'));
@@ -437,6 +484,19 @@ export class ConnectionRecoveryService {
           || definition.version !== need.target.version) {
           throw new Error('The installed Connector does not match the reviewed package.');
         }
+        const installed = this.installedNeed(need);
+        if (installed.target.type === 'connector') {
+          const bound = action.accountId && listConnectorConnections({ principalId: wait.principalId, connectorId: installed.target.connectorId })
+            .find(connection => connection.accountId === action.accountId && connection.status === 'active');
+          if (action.accountId && !bound) throw new Error('Account is unavailable.');
+          wait = updateConnectionWait({ ...wait, checking: undefined, recoveryError: undefined,
+            needs: wait.needs.map(item => item.key === need.key ? { ...installed,
+              ...(bound ? { accountId: bound.accountId, connectionId: bound.id } : {}) } : item),
+            intent: bound ? { objectiveRevision: wait.objectiveRevision, validUntil: Date.now() + INTENT_TTL } : undefined,
+          }, wait.version);
+          publishConnectionWait(conversationId);
+          return { snapshot: this.snapshot(conversationId) };
+        }
         if (['failed', 'disabled', 'not_configured', 'unauthorized', 'degraded'].includes(instance.status)
           || ['missing', 'expired', 'unauthorized'].includes(instance.authStatus ?? '')) {
           throw new Error('Connector setup is incomplete. Finish setup before continuing.');
@@ -446,7 +506,7 @@ export class ConnectionRecoveryService {
           : item), checking: undefined, recoveryError: undefined,
           intent: { objectiveRevision: wait.objectiveRevision, validUntil: Date.now() + INTENT_TTL } }, wait.version);
         const view = this.view(wait);
-        if (view.phase === 'ready') {
+        if (view.phase === 'ready' && view.needs.every(item => item.target.type === 'store-connector')) {
           queueConnectionResolution({ ...wait, needs: view.needs.map(({ phase: _phase, accounts: _accounts, reason: _reason, alternatives: _alternatives, ...item }) => item) }, 'continued');
           log.info({ conversationId, waitId: wait.id, objectiveRevision: wait.objectiveRevision, phase: 'resume_queued' }, 'Connector installation continuation queued');
           this.deps.drain(conversationId);
@@ -575,7 +635,7 @@ export class ConnectionRecoveryService {
       if (ownsLock && wait?.status === 'open' && wait.lastAction?.key === action.idempotencyKey) {
         if (wait.checking) log.warn({ err: error, conversationId, waitId: wait.id, phase: wait.checking.phase }, 'Connection check failed; objective preserved');
         updateConnectionWait({ ...wait, lastAction: undefined,
-          ...(wait.checking ? { checking: undefined, lastCheckedAt: Date.now(), recoveryError: 'check_failed' as const, intent: undefined } : {}),
+          ...(wait.checking ? { checking: undefined, lastCheckedAt: Date.now(), recoveryError: 'check_failed' as const, intent: isTransientConnectionError(error) ? wait.intent : undefined } : {}),
           ...((action.action === 'connect' || action.action === 'reopen') ? { intent: undefined,
             needs: wait.needs.map(need => need.key === action.needKey ? { ...need, attempt: undefined } : need) } : {}),
         }, wait.version);

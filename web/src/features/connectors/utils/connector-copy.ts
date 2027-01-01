@@ -6,7 +6,7 @@ export function connectorDescription(
   connector: ConnectorDefinition,
   t: ConnectorsSettingsMessages,
 ): string {
-  if (connector.description.trim()) return connector.description;
+  if (connector.description.trim() && (connector.source !== 'store' || /\p{Script=Han}/u.test(connector.description) === /\p{Script=Han}/u.test(t.connect))) return connector.description;
   if (connector.runtime.type !== 'composio') return connector.description;
 
   const descriptions = t.connectorDescriptions as Record<string, string>;

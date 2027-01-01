@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { Skeleton } from '@/components/ui/skeleton';
-import { markFirstConnectionCelebrated } from '@/features/chat/connections/first-connect-event';
 import { FirstConnectFollowupCard } from '@/features/chat/connections/first-connect-followup-card';
 import { ConnectorLogo } from '@/features/connectors/components/connector-logo';
 import { InstallConnectorDialog } from '@/features/connectors/components/install-connector-dialog';
@@ -20,6 +19,7 @@ import {
   type ConnectorInstance,
   type StoreConnectorCatalogItem,
 } from '@/features/connectors/connectors-api';
+import { formatComposioError } from '@/features/connectors/utils/composio-error';
 import {
   closeOAuthAuthorizationWindow,
   openOAuthAuthorizationUrl,
@@ -229,7 +229,6 @@ export function AssistantOnboarding({
   }, [busy, displayName, draft.appearance, modelsAvailable, onCreated]);
 
   const markConnected = useCallback(async (connector: ConnectorDefinition) => {
-    markFirstConnectionCelebrated(connector.id);
     setInlineAuth(null);
     setJustConnected({ connectorId: connector.id, label: connector.displayName });
     try {
@@ -316,15 +315,16 @@ export function AssistantOnboarding({
       await waitForActiveComposioConnection(
         connector.runtime.toolkit,
         auth.connectionId,
-        120_000,
+        undefined,
         auth.attemptId,
+        controller.signal,
       );
       if (controller.signal.aborted) return;
       await markConnected(connector);
     } catch (cause) {
       closeOAuthAuthorizationWindow(popup);
       if (controller.signal.aborted) return;
-      const message = cause instanceof Error ? cause.message : String(cause);
+      const message = formatComposioError(cause, messages(language).connectorsSettings);
       setInlineAuth(prev => ({
         connectorId: connector.id,
         connectUrl: prev?.connectUrl ?? null,
@@ -332,7 +332,7 @@ export function AssistantOnboarding({
         errorMessage: message,
       }));
     }
-  }, [instances, markConnected, zh]);
+  }, [instances, language, markConnected, zh]);
 
   const handleReopenAuth = useCallback(async () => {
     if (!inlineAuth?.connectUrl) {

@@ -1,5 +1,7 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
+import type { Config } from '../../config/schema.js';
+import { availableChannelTool } from '../../connectors/channel-overlap.js';
 import type { ExtensionHookRunner } from '../../extensions/index.js';
 import type { ExtensionRegistry } from '../../extensions/types/index.js';
 import { executeToolWithProtection, type ToolExecutorConfig } from '../tools/executor.js';
@@ -14,6 +16,7 @@ import type {
 
 export interface ExtensionToolProviderDeps {
   registry?: ExtensionRegistry;
+  getConfig?: () => Config | undefined;
   disabledTools?: Set<string>;
   getConversationId: () => string | undefined;
   hookRunner?: ExtensionHookRunner;
@@ -31,11 +34,12 @@ export class ExtensionToolProvider implements ExternalToolProvider {
 
   async search(_query: string): Promise<ExternalToolSearchHit[]> {
     if (!this.deps.registry) return [];
+    const config = this.deps.getConfig?.();
     return this.deps.registry.getAllTools()
       .filter((tool) => !this.deps.disabledTools?.has(tool.name))
       .flatMap((tool): ExternalToolSearchHit[] => {
         const extensionId = this.deps.registry!.getToolExtensionId(tool.name);
-        if (!extensionId) return [];
+        if (!extensionId || !availableChannelTool(config, extensionId, tool.name)) return [];
         return [{
           toolRef: externalToolRef(this.source, extensionId, tool.name),
           source: this.source,
@@ -98,7 +102,7 @@ export class ExtensionToolProvider implements ExternalToolProvider {
   private resolve(toolRef: string): { extensionId: string; tool: AgentTool<any, any> } | undefined {
     if (!this.deps.registry) return undefined;
     const parsed = parseExternalToolRef(toolRef, this.source);
-    if (!parsed || this.deps.disabledTools?.has(parsed.toolName)) return undefined;
+    if (!parsed || !availableChannelTool(this.deps.getConfig?.(), parsed.namespace, parsed.toolName) || this.deps.disabledTools?.has(parsed.toolName)) return undefined;
     const tool = this.deps.registry.getTool(parsed.toolName);
     if (!tool || this.deps.registry.getToolExtensionId(parsed.toolName) !== parsed.namespace) {
       return undefined;

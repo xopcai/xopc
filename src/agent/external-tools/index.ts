@@ -42,6 +42,7 @@ export function createDefaultExternalToolGatewayTools(deps: DefaultExternalToolG
     }),
     new ExtensionToolProvider({
       registry: deps.extensionRegistry,
+      getConfig: deps.getConfig,
       disabledTools: deps.disabledTools,
       getConversationId,
       hookRunner: deps.hookRunner,

@@ -159,14 +159,19 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
     let attempt = initialAttempt;
     try {
       if (attempt.status === 'awaiting_user') {
-        await new ComposioSessionsAdapter().syncConnections({ principalId: 'local-owner', backendId: attempt.backend_id ?? undefined });
+        await new ComposioSessionsAdapter().syncConnections({ principalId: 'local-owner', backendId: attempt.backend_id ?? undefined, onlyConnectionIds: [attempt.connection_id] });
         attempt = getAuthorizationAttempt(attempt.id, 'local-owner') ?? attempt;
       }
       const connectionId = attempt.connection_id;
       const connection = listConnectorConnections({ principalId: 'local-owner', connectorId: attempt.connector_id })
         .find(item => item.id === connectionId);
       return c.json({ ok: true, payload: { attempt: { id: attempt.id, status: attempt.status,
-        authorizationUrl: attempt.authorization_url, expiresAt: attempt.expires_at, accountId: connection?.accountId } } });
+        authorizationUrl: attempt.authorization_url, expiresAt: attempt.expires_at, accountId: connection?.accountId,
+        ...(attempt.status === 'succeeded' && connection?.status === 'active' && connection.accountId
+          ? { activeConnection: { id: connection.id, accountId: connection.accountId, providerConnectionId: connection.providerConnectionId,
+            toolkit: connection.metadata.toolkit, status: connection.status,
+            isCurrentAuthorization: getConnectorAccount(connection.accountId)?.currentConnectionId === connection.id } } : {}),
+      } } });
     } catch (err) {
       log.warn({ err, phase: 'authorization_status', backendId: attempt.backend_id, connectorId: attempt.connector_id }, 'Could not synchronize authorization status');
       const localConflict = /constraint failed/i.test(errorMessage(err));

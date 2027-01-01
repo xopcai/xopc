@@ -3,6 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import type { ConnectionNeedView } from '@xopcai/gateway-contract';
 import { Check, ChevronRight, Link2, Loader2, X } from 'lucide-react';
 import { PopoverSelect } from '@/components/ui/popover-select';
+import { ConnectorServiceSetup } from '@/features/connectors/components/connector-service-setup';
 import { InstallConnectorDialog } from '@/features/connectors/components/install-connector-dialog';
 import { buildInitialDraft, type InstallDraft } from '@/features/connectors/components/install-connector-draft';
 import { fetchStoreConnectorInstallPlan } from '@/features/connectors/connectors-api';
@@ -13,7 +14,7 @@ import { ConnectionAccountPrompt } from './connection-account-prompt';
 import { McpSetupActionBar } from './mcp-setup-action-bar';
 
 const copy = {
-  zh: { waiting: '未连账号', reconnectRequired: '授权已过期', install: '一键安装', installing: '正在准备安装', connect: '去连接', reconnect: '去续签', reopen: '重新打开授权页', details: '查看详情', skip: '跳过连接', cancel: '取消这个目标',
+  zh: { chooseSource: '这次使用哪个邮箱？', resume: '检查并继续', waiting: '未连账号', reconnectRequired: '授权已过期', install: '一键安装', installing: '正在准备安装', connect: '去连接', reconnect: '去续签', reopen: '重新打开授权页', details: '查看详情', skip: '跳过连接', cancel: '取消这个目标',
     ready: '已就绪', check: '我已完成授权', authorizing: '等待完成授权', authorizingApp: '正在等待 {{app}} 完成授权…', queued: '已连接，等待继续', queuedSkipped: '等待使用现有信息继续',
     checkingConnection: '正在检查连接', checkingTools: '已连接，正在验证工具', queueHint: '目标已保存，正在等待当前执行结束。',
     safetyNote: '涉及发送、修改或删除前都会先向你确认，随时可断开连接。',
@@ -23,7 +24,7 @@ const copy = {
     account: '选择账号', all: '查看全部连接', close: '关闭', intro: '完成连接后，将自动恢复当前目标。你也可以继续发送消息。',
     callbackHint: '远程电脑无法接收本地回调时，粘贴浏览器地址栏中的完整回调链接。', callbackPlaceholder: '完整回调链接', callbackSubmit: '完成连接',
     replace: '更换应用', switchInline: '或改用：', confirmReplace: '确认改用', apps: '个应用需要连接', preserved: '目标已保留', retry: '重试检查', toolsUnavailable: '应用工具暂不可用', toolsHint: '账号已连接，当前无法使用任务所需工具。可以重试检查，无需重新授权。' },
-  en: { waiting: 'Account not connected', reconnectRequired: 'Authorization expired', install: 'Install', installing: 'Preparing installation', connect: 'Connect', reconnect: 'Renew access', reopen: 'Reopen', details: 'Details', skip: 'Skip connection', cancel: 'Cancel this objective',
+  en: { chooseSource: 'Which mailbox should I use?', resume: 'Check and continue', waiting: 'Account not connected', reconnectRequired: 'Authorization expired', install: 'Install', installing: 'Preparing installation', connect: 'Connect', reconnect: 'Renew access', reopen: 'Reopen', details: 'Details', skip: 'Skip connection', cancel: 'Cancel this objective',
     ready: 'Ready', check: 'Check authorization', authorizing: 'Waiting for authorization', authorizingApp: 'Waiting for {{app}} authorization…', queued: 'Connected, waiting to continue', queuedSkipped: 'Waiting to continue with available information',
     checkingConnection: 'Checking connection', checkingTools: 'Connected, checking tools', queueHint: 'Your objective is saved. Waiting for the current execution to finish.',
     safetyNote: 'Always asks before sending, editing, or deleting anything. Disconnect at any time.',
@@ -38,7 +39,7 @@ const secondary = 'rounded-lg border border-edge px-3 py-1.5 text-sm text-fg hov
 const primary = 'rounded-lg bg-accent px-3 py-1.5 text-sm text-on-accent disabled:opacity-50';
 
 export function ConnectionActionBar({ conversationId }: { conversationId: string }) {
-  const { wait, busy, error, cancellationError, act, dismissError } = useConnectionWait(conversationId);
+  const { wait, busy, error, cancellationError, act, dismissError, setupKey, finishSetup } = useConnectionWait(conversationId);
   const [open, setOpen] = useState(false);
   const [replacement, setReplacement] = useState<{ needKey: string; candidateRef: string; label: string }>();
   const [installDraft, setInstallDraft] = useState<InstallDraft>();
@@ -59,18 +60,21 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
   const checking = wait.recoveryStage === 'checking_connection' || wait.recoveryStage === 'checking_tools';
   const accountNeed = wait.needs.find(need => need.phase === 'choose_account');
   const capabilityFailed = wait.needs.some(need => need.capabilityError);
-  if (wait.phase === 'ready' && !checking && !wait.recoveryError) return <McpSetupActionBar conversationId={conversationId} />;
-  const stateLabel = wait.recoveryStage === 'checking_connection' ? t.checkingConnection
+  const choices = !queued && first.sourceChoices;
+  const setupNeed = !queued && !checking && wait.needs.find(need => need.key === setupKey && ['connect', 'choose_account', 'reconnect'].includes(need.phase));
+  const ready = wait.phase === 'ready' && !checking && !wait.recoveryError;
+  const stateLabel = choices ? t.chooseSource : wait.recoveryStage === 'checking_connection' ? t.checkingConnection
     : wait.recoveryStage === 'checking_tools' ? t.checkingTools : queued ? wait.resolution === 'skipped' ? t.queuedSkipped : t.queued
       : wait.recoveryError === 'check_failed' ? t.checkFailed : wait.recoveryError ? t.interrupted
         : wait.phase === 'ready' ? t.ready : capabilityFailed ? t.toolsUnavailable : accountNeed ? t.account
           : single && first.phase === 'authorizing' ? t.authorizing : reconnecting ? t.reconnectRequired : t.waiting;
-  const mainLabel = queued || checking ? t.details : wait.recoveryError ? t.retry : wait.phase === 'review_scope' ? t.scope
+  const mainLabel = ready ? t.resume : queued || checking ? t.details : wait.recoveryError ? t.retry : wait.phase === 'review_scope' ? t.scope
     : single && first.phase === 'install' ? (preparingInstall ? t.installing : `${t.install} ${first.label}`)
     : single && first.phase === 'connect' ? (language === 'zh' ? `连接 ${first.label}` : `Connect ${first.label}`)
       : single && first.phase === 'reconnect' ? t.reconnect : single && first.phase === 'authorizing' ? t.check : t.details;
   async function prepareStoreInstall(need: ConnectionNeedView = first) {
     if (need.target.type !== 'store-connector') return;
+    setOpen(false);
     setPreparingInstall(true);
     setInstallError(undefined);
     try {
@@ -95,7 +99,7 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
   }
   function primaryAction() {
     if (queued || checking) setOpen(true);
-    else if (wait?.recoveryError) void act('check');
+    else if (ready || wait?.recoveryError) void act('check');
     else if (wait?.phase === 'review_scope') setOpen(true);
     else if (single && first.phase === 'install') void prepareStoreInstall();
     else if (single && ['connect', 'reconnect'].includes(first.phase)) void act('connect', first.key);
@@ -110,27 +114,34 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
       {authorizingSingle
         ? <Loader2 className="size-4 shrink-0 animate-spin text-accent" aria-hidden />
         : <Link2 className="size-4 shrink-0 text-accent" aria-hidden />}
-      <button type="button" className="min-w-0 flex-1 text-left text-sm text-fg" onClick={() => setOpen(true)}>
+      <button type="button" className="min-w-0 flex-1 text-left text-sm text-fg" disabled={Boolean(choices)} onClick={() => setOpen(true)}>
         <span role="status">
           {authorizingSingle
             ? t.authorizingApp.replace('{{app}}', first.label)
-            : single ? `${stateLabel} · ${first.label}` : `${stateLabel} · ${wait.needs.length} ${t.apps}`}
+            : choices ? stateLabel : single ? `${stateLabel} · ${first.label}` : `${stateLabel} · ${wait.needs.length} ${t.apps}`}
         </span>
-        <ChevronRight className="ml-1 inline size-3" aria-hidden />
+        {!choices && <ChevronRight className="ml-1 inline size-3" aria-hidden />}
       </button>
       {authorizingSingle && (
         <button type="button" className={secondary} disabled={busy} onClick={() => void act('reopen', first.key)}>
           {t.reopen}
         </button>
       )}
-      <button type="button" className={accountNeed || queued || checking ? secondary : primary} disabled={(busy && !checking) || preparingInstall} onClick={primaryAction}>
+      {!choices && !setupNeed && <button type="button" className={accountNeed || queued || checking ? secondary : primary} disabled={(busy && !checking) || preparingInstall} onClick={primaryAction}>
         {busy && <Loader2 className="mr-1 inline size-3 animate-spin" aria-hidden />}{mainLabel}
-      </button>
+      </button>}
       {!queued && !checking && <button type="button" className="text-xs text-fg-muted hover:text-fg" disabled={busy} onClick={() => void act('skip')}>{t.skip}</button>}
       <button type="button" className="min-h-11 px-2 text-xs text-fg-muted hover:text-fg" onClick={() => void act('cancel')}>{t.cancel}</button>
     </div>
-    {reconnecting && !checking && !queued ? <p className="mt-1 text-xs text-fg-muted">{t.intro}</p> : null}
-    {single && !queued && !checking && ['connect', 'reconnect'].includes(first.phase) && first.alternatives?.length ? (
+    {choices && <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label={t.chooseSource}>
+      {choices.map(item => <button type="button" key={item.candidateRef} className={secondary} disabled={busy}
+        onClick={() => void act('replace_source', first.key, undefined, item.candidateRef)}>{item.label}</button>)}
+    </div>}
+    {setupNeed && <div className="mt-2 max-h-[40dvh] overflow-y-auto">
+      <ConnectorServiceSetup t={messages(language).connectorsSettings} onReady={finishSetup} />
+    </div>}
+    {!checking && !queued && !capabilityFailed && wait.phase === 'needs_connection' && <p className="mt-1 text-xs text-fg-muted">{t.intro}</p>}
+    {single && !queued && !checking && ['install', 'connect', 'reconnect'].includes(first.phase) && first.alternatives?.length ? (
       <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label={t.replace}>
         <span className="text-xs text-fg-muted">{t.switchInline}</span>
         {first.alternatives.map(alt => (
@@ -152,7 +163,10 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
     {accountNeed && !queued && <ConnectionAccountPrompt key={`${wait.id}:${wait.objectiveRevision}:${accountNeed.key}`}
       need={accountNeed} language={language} disabled={busy || checking}
       onSelect={accountId => void act('select_account', accountNeed.key, accountId)} onConnect={() => void act('connect', accountNeed.key)} />}
-    {(error || installError) && <p role="alert" className="mt-2 text-xs text-fg-muted">{error ?? installError} <button type="button" className="text-accent" onClick={() => void act('check')}>{t.retry}</button></p>}
+    {(error || installError) && <p role="alert" className="mt-2 text-xs text-fg-muted">
+      {error ?? installError}{' '}
+      <button type="button" className="text-accent" onClick={() => { dismissError(); setInstallError(undefined); }}>{t.close}</button>
+    </p>}
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
         <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[60] bg-scrim" />
@@ -172,7 +186,7 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
                   : need.phase === 'ready' ? <span className="text-xs text-fg-muted"><Check className="mr-1 inline size-3" />{t.ready}</span>
                   : need.phase === 'authorizing' ? <button type="button" disabled={busy} className={secondary} onClick={() => void act('check')}>{t.check}</button>
                     : need.phase === 'install' ? <button type="button" disabled={busy || queued || preparingInstall} className={primary} onClick={() => void prepareStoreInstall(need)}>{t.install}</button>
-                      : need.phase !== 'blocked' && need.phase !== 'choose_account' ? <button type="button" disabled={busy || queued} className={primary} onClick={() => void act('connect', need.key)}>{need.phase === 'reconnect' ? t.reconnect : t.connect}</button> : null}
+                      : need.phase !== 'blocked' && need.phase !== 'choose_account' ? <button type="button" disabled={busy || queued} className={primary} onClick={() => { setOpen(false); void act('connect', need.key); }}>{need.phase === 'reconnect' ? t.reconnect : t.connect}</button> : null}
               </div>
               {need.accountId && <p className="break-words text-xs text-fg-muted">{need.accounts.find(account => account.id === need.accountId)?.label ?? need.accountId}</p>}
               {need.alternatives?.length ? <div className="space-y-2">
@@ -183,7 +197,7 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
                 {replacement?.needKey === need.key && <button type="button" className={secondary} disabled={busy}
                   onClick={() => { void act('replace_source', need.key, undefined, replacement.candidateRef); setReplacement(undefined); }}>{t.confirmReplace} {replacement.label}</button>}
               </div> : null}
-              {need.reason && <p className="text-xs text-fg-muted">{need.reason}</p>}
+              {need.reason && <p className="text-xs text-fg-muted">{need.capabilityError ? t.toolsHint : need.reason}</p>}
               {need.phase === 'authorizing' && <div className="flex items-center justify-between text-xs text-fg-muted"><span>{t.authorizing}</span><button type="button" disabled={busy} className="text-accent" onClick={() => void act('reopen', need.key)}>{t.reopen}</button></div>}
 
             </div>)}
@@ -201,9 +215,9 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
       draft={installDraft}
       onChange={setInstallDraft}
       onClose={() => { setInstallDraft(undefined); setInstallNeedKey(undefined); }}
-      onInstalled={async instance => {
+      onInstalled={async (instance, accountId) => {
         if (!installNeedKey) return;
-        const completed = await act('install_complete', installNeedKey, undefined, undefined, instance.instanceId);
+        const completed = await act('install_complete', installNeedKey, accountId, undefined, instance.instanceId);
         if (completed) { setInstallDraft(undefined); setInstallNeedKey(undefined); }
       }}
       t={messages(language).connectorsSettings}
