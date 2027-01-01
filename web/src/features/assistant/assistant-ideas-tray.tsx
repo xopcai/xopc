@@ -669,7 +669,7 @@ export function AssistantIdeasTray({
                                         event.stopPropagation();
                                         handleSelectIdea(item, true);
                                       }}
-                                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-edge bg-surface-panel text-accent-fg opacity-0 transition-all hover:border-accent hover:bg-accent hover:text-on-accent focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent group-hover:opacity-100"
+                                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-edge bg-surface-panel text-accent-fg opacity-0 transition-[opacity,border-color,background-color,color,box-shadow] hover:border-accent hover:bg-accent hover:text-on-accent focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent group-hover:opacity-100"
                                     >
                                       <ArrowUp className="size-3.5" strokeWidth={2.2} aria-hidden />
                                     </button>
