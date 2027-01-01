@@ -501,16 +501,21 @@ export class XopcGatewaySession {
       registerCloudConnectionAuth(normalizedOrigin, tokens.accessToken);
       cloudRuntimeStatus.reset();
       cloudRuntimeStatus.setIdentity(normalizedEmail, (displayName ?? tokens.displayName ?? '').trim());
-      let accessAllowed = true;
-      try {
-        const boot = await this.cloudAuth.bootstrap(tokens.accessToken, normalizedOrigin);
-        cloudRuntimeStatus.updateBootstrap(boot);
-        accessAllowed = boot.accessAllowed !== false;
-      } catch (_) {
-        // Non-fatal: keep going if bootstrap temporarily fails
-      }
-      if (accessAllowed) {
-        void this.cloudAuth.prewarm(tokens.accessToken, normalizedOrigin);
+      if (tokens.bootstrap) {
+        // Server already computed bootstrap and fired async prewarm when eligible.
+        cloudRuntimeStatus.updateBootstrap(tokens.bootstrap);
+      } else {
+        let accessAllowed = true;
+        try {
+          const boot = await this.cloudAuth.bootstrap(tokens.accessToken, normalizedOrigin);
+          cloudRuntimeStatus.updateBootstrap(boot);
+          accessAllowed = boot.accessAllowed !== false;
+        } catch (_) {
+          // Non-fatal: keep going if bootstrap temporarily fails
+        }
+        if (accessAllowed) {
+          void this.cloudAuth.prewarm(tokens.accessToken, normalizedOrigin);
+        }
       }
       return profile;
     } finally {

@@ -64,6 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -1893,7 +1894,11 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           .padding(horizontal = 12.dp, vertical = 8.dp).testTag("chat-floating-header"),
           verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           IconButton(onClick = onCloseAutomationConfiguration,
-            modifier = Modifier.size(44.dp).background(headerFill, CircleShape).testTag("automation-configuration-close")) {
+            modifier = Modifier.size(44.dp).testTag("automation-configuration-close"),
+            colors = IconButtonDefaults.iconButtonColors(
+              containerColor = headerFill,
+              disabledContainerColor = headerFill,
+            )) {
             Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
           }
           Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -1951,29 +1956,37 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           .padding(horizontal = 12.dp, vertical = 8.dp).testTag("chat-floating-header"),
           horizontalAlignment = Alignment.CenterHorizontally,
           verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          val headerButtonColors = IconButtonDefaults.iconButtonColors(
+            containerColor = headerPillColor,
+            disabledContainerColor = headerPillColor,
+          )
           Box(Modifier.fillMaxWidth().height(64.dp)) {
-            Row(Modifier.align(Alignment.TopStart), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.align(Alignment.TopStart), horizontalArrangement = Arrangement.spacedBy(XopcDesignTokens.ItemGap)) {
               if (onCloseProjectChat != null) IconButton(onClick = onCloseProjectChat,
-                modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("project-chat-close")) {
+                modifier = Modifier.size(44.dp).testTag("project-chat-close"),
+                colors = headerButtonColors) {
                 Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
               }
               if (onBackFromChat != null) IconButton(onClick = onBackFromChat,
-                modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("session-chat-back")) {
+                modifier = Modifier.size(44.dp).testTag("session-chat-back"),
+                colors = headerButtonColors) {
                 Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
               } else IconButton(onClick = onOpenSidebar,
-                modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("chat-header-sidebar")) {
+                modifier = Modifier.size(44.dp).testTag("chat-header-sidebar"),
+                colors = headerButtonColors) {
                 Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
               }
             }
             IconButton(onClick = onOpenAssistantOverview,
-              modifier = Modifier.align(Alignment.TopCenter).size(62.dp).background(headerPillColor, CircleShape).semantics {
+              modifier = Modifier.align(Alignment.TopCenter).size(62.dp).semantics {
                 contentDescription = assistantOverviewLabel
-              }.testTag("chat-assistant-overview")) {
+              }.testTag("chat-assistant-overview"),
+              colors = headerButtonColors) {
               AssistantAvatar(connection.me.agentAvatar, assistant.appearance, 62.dp,
                 active = !messageSearchOpen, loading = connection.me.agentAvatarLoading)
             }
             Row(Modifier.align(Alignment.TopEnd),
-              horizontalArrangement = Arrangement.spacedBy(3.dp),
+              horizontalArrangement = Arrangement.spacedBy(XopcDesignTokens.ItemGap),
               verticalAlignment = Alignment.CenterVertically) {
               val browserPreviewStatus = LocalBrowserPreviewStatus.current
               LocalBrowserPreviewOpen.current?.let { openPreview ->
@@ -1989,7 +2002,8 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                 keyboardController?.hide()
                 onStartVoiceCall()
               }, enabled = canStartVoiceCall,
-                modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("chat-header-voice-call")) {
+                modifier = Modifier.size(44.dp).testTag("chat-header-voice-call"),
+                colors = headerButtonColors) {
                 Icon(painterResource(R.drawable.action_call),
                   stringResource(R.string.assistant_action_voice_natural), Modifier.size(21.dp))
               }
@@ -2032,20 +2046,27 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             modelParts = headerModelParts,
             isZh = modelLanguage == "zh",
           )
+          val headerButtonColors = IconButtonDefaults.iconButtonColors(
+            containerColor = headerPillColor,
+            disabledContainerColor = headerPillColor,
+          )
           ChatHeaderBar(
             leading = {
-              Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+              Row(horizontalArrangement = Arrangement.spacedBy(XopcDesignTokens.ItemGap), verticalAlignment = Alignment.CenterVertically) {
                 when {
                   onCloseProjectChat != null -> IconButton(onClick = onCloseProjectChat,
-                    modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("project-chat-close")) {
+                    modifier = Modifier.size(44.dp).testTag("project-chat-close"),
+                    colors = headerButtonColors) {
                     Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
                   }
                   onBackFromChat != null -> IconButton(onClick = onBackFromChat,
-                    modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("session-chat-back")) {
+                    modifier = Modifier.size(44.dp).testTag("session-chat-back"),
+                    colors = headerButtonColors) {
                     Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
                   }
                   else -> IconButton(onClick = onOpenSidebar,
-                    modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("chat-header-sidebar")) {
+                    modifier = Modifier.size(44.dp).testTag("chat-header-sidebar"),
+                    colors = headerButtonColors) {
                     Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
                   }
                 }
@@ -2068,7 +2089,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             },
             trailing = {
               val browserPreviewStatus = LocalBrowserPreviewStatus.current
-              Row(horizontalArrangement = Arrangement.spacedBy(3.dp),
+              Row(horizontalArrangement = Arrangement.spacedBy(XopcDesignTokens.ItemGap),
                 verticalAlignment = Alignment.CenterVertically) {
                 LocalBrowserPreviewOpen.current?.let { openPreview ->
                   BrowserPreviewHeaderButton(
@@ -2096,7 +2117,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   if (taskHeader) taskChrome({ onMessageSearchOpenChange(true) }, { optionsOpen = true }, {
     val taskBrowserStatus = LocalBrowserPreviewStatus.current
     val taskPillColor = floatingPillSurfaceColor(MaterialTheme.colorScheme)
-    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
       LocalBrowserPreviewOpen.current?.let { openPreview ->
         BrowserPreviewHeaderButton(
           onClick = openPreview,

@@ -42,7 +42,24 @@ extension AppState {
         let expiry = tokens.accessTokenExpiresAt
         gatewayTokenExpiries[profile.id] = expiry
         scheduleGatewayRefresh(expiry: expiry)
-        Task { await warmCloudSession(configuration: configuration) }
+        if let bootstrap = tokens.bootstrap {
+            // Server already computed bootstrap and fired async prewarm when eligible.
+            CloudRuntimeStatus.shared.updateBootstrap(bootstrap)
+        } else {
+            Task { await warmCloudSession(configuration: configuration) }
+        }
+        return profile
+    }
+
+    @discardableResult
+    func activateCloudSessionAndEnsureBootstrap(
+        tokens: CloudMobileTokenResponse,
+        name: String = "XOPC Cloud"
+    ) async throws -> GatewayProfile {
+        let profile = try activateCloudSession(tokens: tokens, name: name)
+        if tokens.bootstrap == nil {
+            await warmCloudSession(configuration: gatewayConfiguration)
+        }
         return profile
     }
 

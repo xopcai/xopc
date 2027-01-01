@@ -279,6 +279,31 @@ extension CloudAuthClient {
         return try decode(CloudMobileTokenResponse.self, from: data)
     }
 
+    func signInWithApple(
+        identity: PlatformAuthClient.AppleIdentity,
+        deviceName: String? = nil
+    ) async throws -> CloudMobileTokenResponse {
+        struct Payload: Encodable {
+            let idToken: PlatformAuthClient.AppleIdentity
+            let clientKind: String
+            let deviceName: String?
+        }
+        let body = try JSONEncoder().encode(Payload(
+            idToken: identity,
+            clientKind: Self.clientKindValue,
+            deviceName: deviceName
+        ))
+        let request = makeJSONRequest(path: "/api/cloud/mobile/auth/apple", method: "POST", body: body)
+        let (data, response) = try await perform(request)
+        if response.statusCode == 404 {
+            throw CloudAuthError.socialUnsupported("apple_endpoint_unavailable")
+        }
+        guard (200 ..< 300).contains(response.statusCode) else {
+            throw mapError(statusCode: response.statusCode, data: data)
+        }
+        return try decode(CloudMobileTokenResponse.self, from: data)
+    }
+
     func exchangeSessionCookie(_ cookie: String, deviceName: String? = nil) async throws -> CloudMobileTokenResponse {
         struct Payload: Encodable {
             let clientKind: String

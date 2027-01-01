@@ -73,6 +73,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -545,11 +546,15 @@ internal fun BrowserPreviewHeaderButton(
     animated
   } else 0f
 
+  val containerColor = if (needsUser) attention.fill else pillColor
   IconButton(
     onClick = onClick,
     modifier = modifier
-      .background(if (needsUser) attention.fill else pillColor, CircleShape)
       .testTag("chat-header-browser-preview"),
+    colors = IconButtonDefaults.iconButtonColors(
+      containerColor = containerColor,
+      disabledContainerColor = containerColor,
+    ),
   ) {
     Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
       Icon(

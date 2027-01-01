@@ -4198,7 +4198,7 @@ export struct XopcChatView {
 
   @Builder
   conversationActions() {
-    Row({ space: 3 }) {
+    Row({ space: 8 }) {
       this.browserPreviewButton()
       if (this.assistantConversation) {
         this.voiceCallButton()
@@ -4209,7 +4209,7 @@ export struct XopcChatView {
 
   @Builder
   navigationButtons() {
-    Row({ space: 3 }) {
+    Row({ space: 8 }) {
       if (this.sessionChat && !this.rootChat) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(22).fontColor([this.colors.foreground])

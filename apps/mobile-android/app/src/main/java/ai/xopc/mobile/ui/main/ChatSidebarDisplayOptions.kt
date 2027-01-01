@@ -2,11 +2,8 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,7 +46,6 @@ internal fun SidebarDisplayOptionsButton(
   val hasActiveFilter = display.archivedOnly || display.filter != SidebarSessionFilter.All
   var triggerBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
 
-  val triggerInteraction = remember { MutableInteractionSource() }
   Box {
     val bgColor = when {
       hasActiveFilter -> scheme.primaryContainer
@@ -58,12 +54,11 @@ internal fun SidebarDisplayOptionsButton(
     }
     Box(
       modifier = Modifier
-        .size(width = 40.dp, height = 44.dp)
-        .clickable(
-          interactionSource = triggerInteraction,
-          indication = null,
-          role = Role.Button,
-        ) {
+        .size(44.dp)
+        .onGloballyPositioned { triggerBoundsInRoot = it.boundsInRoot() }
+        .clip(CircleShape)
+        .background(bgColor)
+        .clickable(role = Role.Button) {
           open = !open
           if (!open) expandedSection = null
         }
@@ -71,22 +66,12 @@ internal fun SidebarDisplayOptionsButton(
         .testTag("chat-sidebar-display-options"),
       contentAlignment = Alignment.Center,
     ) {
-      Box(
-        modifier = Modifier
-          .size(36.dp)
-          .onGloballyPositioned { triggerBoundsInRoot = it.boundsInRoot() }
-          .clip(CircleShape)
-          .background(bgColor)
-          .indication(triggerInteraction, LocalIndication.current),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          painterResource(R.drawable.settings_sliders),
-          contentDescription = null,
-          modifier = Modifier.size(16.dp),
-          tint = if (hasActiveFilter) scheme.primary else scheme.onSurface,
-        )
-      }
+      Icon(
+        painterResource(R.drawable.settings_sliders),
+        contentDescription = null,
+        modifier = Modifier.size(21.dp),
+        tint = if (hasActiveFilter) scheme.primary else scheme.onSurface,
+      )
     }
 
     XopcFloatingMenuPopup(

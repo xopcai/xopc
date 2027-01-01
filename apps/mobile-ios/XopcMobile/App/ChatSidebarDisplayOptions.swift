@@ -63,15 +63,14 @@ struct SidebarDisplayOptionsButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 15, weight: .medium))
+                .font(.title3)
                 .foregroundStyle(isActiveFilter ? mobileTheme.action : mobileTheme.foreground)
-                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
                 .background(
                     isActiveFilter ? mobileTheme.accentSoft : (isOpen ? mobileTheme.active : mobileTheme.canvas),
                     in: Circle()
                 )
-                .frame(width: 40, height: 44)
-                .contentShape(.rect)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("显示选项")

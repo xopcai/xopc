@@ -2,7 +2,6 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
 import ai.xopc.mobile.theme.themedCorners
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,10 +11,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,16 +67,20 @@ internal fun ChatContinuousReadButton(
 
   if (showPlayback) {
     Box(modifier = modifier) {
+      val playbackContainerColor = MaterialTheme.colorScheme.primary
       IconButton(
         onClick = { menuOpen = !menuOpen },
         modifier = Modifier
           .size(44.dp)
-          .background(MaterialTheme.colorScheme.primary, CircleShape)
           .semantics {
             selected = continuousSelected
             contentDescription = statusText
           }
           .testTag("chat-header-read-aloud-playback"),
+        colors = IconButtonDefaults.iconButtonColors(
+          containerColor = playbackContainerColor,
+          disabledContainerColor = playbackContainerColor,
+        ),
       ) {
         if (state.phase == "loading") {
           CircularProgressIndicator(
@@ -167,12 +170,15 @@ internal fun ChatContinuousReadButton(
       enabled = enabled,
       modifier = modifier
         .size(44.dp)
-        .background(background, CircleShape)
         .semantics {
           selected = continuousSelected
           contentDescription = label
         }
         .testTag("chat-header-continuous-read"),
+      colors = IconButtonDefaults.iconButtonColors(
+        containerColor = background,
+        disabledContainerColor = background,
+      ),
     ) {
       Icon(
         painter = painterResource(

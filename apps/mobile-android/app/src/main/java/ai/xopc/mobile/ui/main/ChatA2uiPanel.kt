@@ -8,23 +8,38 @@ import ai.xopc.mobile.theme.GeneratedDesignTokens
 import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.LocalStatusColors
 import ai.xopc.mobile.theme.themedCorners
+import androidx.a2ui.compose.runtime.A2uiComponentReference
+import androidx.a2ui.compose.runtime.A2uiComponentScope
+import androidx.a2ui.compose.runtime.A2uiComponentState
 import androidx.a2ui.compose.runtime.A2uiMessageParser
+import androidx.a2ui.compose.runtime.observeA2uiComponentState
+import androidx.a2ui.compose.ui.A2uiCatalog
+import androidx.a2ui.compose.ui.A2uiComponent
 import androidx.a2ui.compose.ui.A2uiMessageProcessor
 import androidx.a2ui.compose.ui.catalog.A2uiBasicCatalogV1
 import androidx.a2ui.model.catalog.functions.A2uiLocaleProvider
 import androidx.a2ui.model.processor.processInput
 import androidx.a2ui.model.protocol.A2uiClientErrorMessage
 import androidx.a2ui.model.protocol.A2uiClientEventMessage
+import android.content.Context
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -41,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -93,6 +110,299 @@ internal fun formatReceiptClock(submittedAtMs: Long, zoneId: ZoneId = ZoneId.sys
   return Instant.ofEpochMilli(submittedAtMs)
     .atZone(zoneId)
     .format(DateTimeFormatter.ofPattern("HH:mm", Locale.US))
+}
+
+internal fun sanitizeA2uiLayoutWeight(rawWeight: Number?): Float? =
+  rawWeight?.toFloat()?.takeIf { it.isFinite() && it > 0f }
+
+private val A2uiLayoutItemSpacing = 8.dp
+private val A2uiColumnLoadingModifier = Modifier.fillMaxWidth().height(40.dp)
+private val A2uiRowLoadingModifier = Modifier.size(64.dp)
+private val A2uiRowWeightedLoadingModifier = Modifier.fillMaxWidth().height(64.dp)
+private val A2uiListVerticalLoadingModifier = Modifier.fillMaxWidth().height(56.dp)
+private val A2uiListHorizontalLoadingModifier = Modifier.fillMaxHeight().width(56.dp)
+
+internal fun createChatA2uiCatalog(context: Context): A2uiCatalog =
+  materialA2uiBasicCatalogV1(
+    image = MaterialA2uiBasicCatalogV1Defaults.image { _, _, _, _, _ -> },
+    video = MaterialA2uiBasicCatalogV1Defaults.video { _, _, _ -> },
+    audioPlayer = MaterialA2uiBasicCatalogV1Defaults.audioPlayer { _, _, _, _ -> },
+    functions = A2uiBasicCatalogV1.Functions(context.applicationContext, A2uiLocaleProvider.Default),
+    row = ChatA2uiRow,
+    column = ChatA2uiColumn,
+    list = ChatA2uiList,
+  )
+
+private fun Modifier.chatA2uiAccessibility(
+  attributes: A2uiBasicCatalogV1.AccessibilityAttributes?,
+): Modifier {
+  val description = listOfNotNull(
+    attributes?.label?.takeIf(String::isNotBlank),
+    attributes?.description?.takeIf(String::isNotBlank),
+  ).joinToString(". ")
+  if (description.isEmpty()) return this
+  return semantics { contentDescription = description }
+}
+
+/**
+ * Scroll-container-safe A2UI List renderer.
+ *
+ * The default `MaterialA2uiBasicCatalogV1List` renders vertical lists as an unbounded `LazyColumn`,
+ * which throws `IllegalStateException` whenever an A2UI surface is hosted inside a chat timeline
+ * `LazyColumn` or a `verticalScroll` sheet. Vertical lists render as a non-scrollable `Column`,
+ * while horizontal lists use `LazyRow` only when width is bounded (and fall back to `Row` when
+ * nested in an unbounded horizontal container) with index-disambiguated keys.
+ */
+private object ChatA2uiList : A2uiBasicCatalogV1.List {
+  @Composable
+  override fun A2uiComponentScope.TypedContent(
+    children: List<A2uiComponentReference>,
+    direction: A2uiBasicCatalogV1.List.Direction,
+    align: A2uiBasicCatalogV1.List.Align,
+    accessibility: A2uiBasicCatalogV1.AccessibilityAttributes?,
+    modifier: Modifier,
+  ) {
+    val itemModifier = when {
+      align != A2uiBasicCatalogV1.List.Align.Stretch -> Modifier
+      direction == A2uiBasicCatalogV1.List.Direction.Vertical -> Modifier.fillMaxWidth()
+      else -> Modifier.fillMaxHeight()
+    }
+    val listModifier = modifier.chatA2uiAccessibility(accessibility)
+    when (direction) {
+      A2uiBasicCatalogV1.List.Direction.Vertical -> {
+        val horizontalAlignment = when (align) {
+          A2uiBasicCatalogV1.List.Align.Start, A2uiBasicCatalogV1.List.Align.Stretch -> Alignment.Start
+          A2uiBasicCatalogV1.List.Align.Center -> Alignment.CenterHorizontally
+          A2uiBasicCatalogV1.List.Align.End -> Alignment.End
+        }
+        Column(
+          modifier = listModifier,
+          verticalArrangement = Arrangement.spacedBy(A2uiLayoutItemSpacing),
+          horizontalAlignment = horizontalAlignment,
+        ) {
+          children.forEachIndexed { index, childRef ->
+            key(childRef.id, childRef.baseDataPath, index) {
+              ChatA2uiChildItem(
+                childState = observeA2uiComponentState(childRef),
+                reference = childRef,
+                containerModifier = itemModifier,
+                contentModifier = itemModifier,
+                loadingModifier = A2uiListVerticalLoadingModifier,
+                label = "ChatA2uiListItemTransition",
+              )
+            }
+          }
+        }
+      }
+      A2uiBasicCatalogV1.List.Direction.Horizontal -> {
+        val verticalAlignment = when (align) {
+          A2uiBasicCatalogV1.List.Align.Start, A2uiBasicCatalogV1.List.Align.Stretch -> Alignment.Top
+          A2uiBasicCatalogV1.List.Align.Center -> Alignment.CenterVertically
+          A2uiBasicCatalogV1.List.Align.End -> Alignment.Bottom
+        }
+        BoxWithConstraints {
+          if (constraints.hasBoundedWidth) {
+            LazyRow(
+              modifier = listModifier,
+              horizontalArrangement = Arrangement.spacedBy(A2uiLayoutItemSpacing),
+              verticalAlignment = verticalAlignment,
+            ) {
+              itemsIndexed(
+                items = children,
+                key = { index, childRef -> Triple(childRef.id, childRef.baseDataPath, index) },
+              ) { _, childRef ->
+                ChatA2uiChildItem(
+                  childState = observeA2uiComponentState(childRef),
+                  reference = childRef,
+                  containerModifier = itemModifier,
+                  contentModifier = itemModifier,
+                  loadingModifier = A2uiListHorizontalLoadingModifier,
+                  label = "ChatA2uiListItemTransition",
+                )
+              }
+            }
+          } else {
+            Row(
+              modifier = listModifier,
+              horizontalArrangement = Arrangement.spacedBy(A2uiLayoutItemSpacing),
+              verticalAlignment = verticalAlignment,
+            ) {
+              children.forEachIndexed { index, childRef ->
+                key(childRef.id, childRef.baseDataPath, index) {
+                  ChatA2uiChildItem(
+                    childState = observeA2uiComponentState(childRef),
+                    reference = childRef,
+                    containerModifier = itemModifier,
+                    contentModifier = itemModifier,
+                    loadingModifier = A2uiListHorizontalLoadingModifier,
+                    label = "ChatA2uiListItemTransition",
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Vertically-unbounded-safe A2UI Column renderer.
+ *
+ * Avoids `ColumnScope.weight(...)` in chat scroll hosts where vertical constraints are infinite
+ * (which otherwise collapses weighted / `justify="stretch"` children to 0px and throws on `weight <= 0`).
+ */
+private object ChatA2uiColumn : A2uiBasicCatalogV1.Column {
+  @Composable
+  override fun A2uiComponentScope.TypedContent(
+    children: List<A2uiComponentReference>,
+    justify: A2uiBasicCatalogV1.Column.Justify,
+    align: A2uiBasicCatalogV1.Column.Align,
+    accessibility: A2uiBasicCatalogV1.AccessibilityAttributes?,
+    modifier: Modifier,
+  ) {
+    val verticalArrangement = when (justify) {
+      A2uiBasicCatalogV1.Column.Justify.Start,
+      A2uiBasicCatalogV1.Column.Justify.Stretch,
+      -> Arrangement.spacedBy(A2uiLayoutItemSpacing, Alignment.Top)
+      A2uiBasicCatalogV1.Column.Justify.Center -> Arrangement.spacedBy(A2uiLayoutItemSpacing, Alignment.CenterVertically)
+      A2uiBasicCatalogV1.Column.Justify.End -> Arrangement.spacedBy(A2uiLayoutItemSpacing, Alignment.Bottom)
+      A2uiBasicCatalogV1.Column.Justify.SpaceBetween -> Arrangement.SpaceBetween
+      A2uiBasicCatalogV1.Column.Justify.SpaceAround -> Arrangement.SpaceAround
+      A2uiBasicCatalogV1.Column.Justify.SpaceEvenly -> Arrangement.SpaceEvenly
+    }
+    val horizontalAlignment = when (align) {
+      A2uiBasicCatalogV1.Column.Align.Start, A2uiBasicCatalogV1.Column.Align.Stretch -> Alignment.Start
+      A2uiBasicCatalogV1.Column.Align.Center -> Alignment.CenterHorizontally
+      A2uiBasicCatalogV1.Column.Align.End -> Alignment.End
+    }
+    val isStretchAlign = align == A2uiBasicCatalogV1.Column.Align.Stretch
+    val columnModifier = (if (isStretchAlign) modifier.fillMaxWidth() else modifier)
+      .chatA2uiAccessibility(accessibility)
+    val childModifier = if (isStretchAlign) Modifier.fillMaxWidth() else Modifier
+
+    Column(
+      modifier = columnModifier,
+      verticalArrangement = verticalArrangement,
+      horizontalAlignment = horizontalAlignment,
+    ) {
+      children.forEachIndexed { index, childRef ->
+        key(childRef.id, childRef.baseDataPath, index) {
+          ChatA2uiChildItem(
+            childState = observeA2uiComponentState(childRef),
+            reference = childRef,
+            containerModifier = childModifier,
+            contentModifier = Modifier,
+            loadingModifier = A2uiColumnLoadingModifier,
+            label = "ChatA2uiColumnChildTransition",
+          )
+        }
+      }
+    }
+  }
+}
+
+/**
+ * A2UI Row renderer that guards `RowScope.weight(...)` against non-positive or non-finite values.
+ */
+private object ChatA2uiRow : A2uiBasicCatalogV1.Row {
+  @Composable
+  override fun A2uiComponentScope.TypedContent(
+    children: List<A2uiComponentReference>,
+    justify: A2uiBasicCatalogV1.Row.Justify,
+    align: A2uiBasicCatalogV1.Row.Align,
+    accessibility: A2uiBasicCatalogV1.AccessibilityAttributes?,
+    modifier: Modifier,
+  ) {
+    val horizontalArrangement = when (justify) {
+      A2uiBasicCatalogV1.Row.Justify.Start,
+      A2uiBasicCatalogV1.Row.Justify.Stretch,
+      -> Arrangement.spacedBy(A2uiLayoutItemSpacing, Alignment.Start)
+      A2uiBasicCatalogV1.Row.Justify.Center -> Arrangement.spacedBy(A2uiLayoutItemSpacing, Alignment.CenterHorizontally)
+      A2uiBasicCatalogV1.Row.Justify.End -> Arrangement.spacedBy(A2uiLayoutItemSpacing, Alignment.End)
+      A2uiBasicCatalogV1.Row.Justify.SpaceBetween -> Arrangement.SpaceBetween
+      A2uiBasicCatalogV1.Row.Justify.SpaceAround -> Arrangement.SpaceAround
+      A2uiBasicCatalogV1.Row.Justify.SpaceEvenly -> Arrangement.SpaceEvenly
+    }
+    val verticalAlignment = when (align) {
+      A2uiBasicCatalogV1.Row.Align.Start, A2uiBasicCatalogV1.Row.Align.Stretch -> Alignment.Top
+      A2uiBasicCatalogV1.Row.Align.Center -> Alignment.CenterVertically
+      A2uiBasicCatalogV1.Row.Align.End -> Alignment.Bottom
+    }
+    val isStretchAlign = align == A2uiBasicCatalogV1.Row.Align.Stretch
+    val isStretchJustify = justify == A2uiBasicCatalogV1.Row.Justify.Stretch
+    val rowModifier = (if (isStretchAlign) modifier.fillMaxHeight() else modifier)
+      .chatA2uiAccessibility(accessibility)
+    val childBaseModifier = if (isStretchAlign) Modifier.fillMaxHeight() else Modifier
+
+    Row(
+      modifier = rowModifier,
+      horizontalArrangement = horizontalArrangement,
+      verticalAlignment = verticalAlignment,
+    ) {
+      children.forEachIndexed { index, childRef ->
+        key(childRef.id, childRef.baseDataPath, index) {
+          val childState = observeA2uiComponentState(childRef)
+          val explicitWeight = sanitizeA2uiLayoutWeight(
+            (childState as? A2uiComponentState.Success)
+              ?.component?.properties?.get(A2uiBasicCatalogV1.WeightProperty),
+          )
+          val weight = explicitWeight ?: if (isStretchJustify) 1f else null
+          val childModifier = if (weight != null) childBaseModifier.weight(weight) else childBaseModifier
+          ChatA2uiChildItem(
+            childState = childState,
+            reference = childRef,
+            containerModifier = childModifier,
+            contentModifier = Modifier,
+            loadingModifier = if (weight != null) A2uiRowWeightedLoadingModifier else A2uiRowLoadingModifier,
+            label = "ChatA2uiRowChildTransition",
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ChatA2uiChildItem(
+  childState: A2uiComponentState,
+  reference: A2uiComponentReference,
+  containerModifier: Modifier,
+  contentModifier: Modifier,
+  loadingModifier: Modifier,
+  label: String,
+) {
+  AnimatedContent(
+    targetState = childState,
+    modifier = containerModifier,
+    label = label,
+    contentKey = { state ->
+      when (state) {
+        is A2uiComponentState.Loading -> "loading"
+        is A2uiComponentState.Error -> "error"
+        is A2uiComponentState.Success -> reference.id to state.component.type
+      }
+    },
+  ) { state ->
+    when (state) {
+      is A2uiComponentState.Error -> Text(
+        text = state.exception.message?.takeIf(String::isNotBlank) ?: "",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+        modifier = contentModifier,
+      )
+      is A2uiComponentState.Loading -> Box(
+        modifier = loadingModifier
+          .clip(themedCorners(GeneratedDesignTokens.RadiusSm))
+          .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)),
+      )
+      is A2uiComponentState.Success -> A2uiComponent(
+        component = state.component,
+        modifier = contentModifier,
+      )
+    }
+  }
 }
 
 @Composable
@@ -152,15 +462,11 @@ internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
 
   val context = LocalContext.current.applicationContext
   val processor = remember(surface.id, packets, context) {
-    A2uiMessageProcessor(catalogs = listOf(materialA2uiBasicCatalogV1(
-      image = MaterialA2uiBasicCatalogV1Defaults.image { _, _, _, _, _ -> },
-      video = MaterialA2uiBasicCatalogV1Defaults.video { _, _, _ -> },
-      audioPlayer = MaterialA2uiBasicCatalogV1Defaults.audioPlayer { _, _, _, _ -> },
-      functions = A2uiBasicCatalogV1.Functions(context, A2uiLocaleProvider.Default),
-    )))
+    A2uiMessageProcessor(catalogs = listOf(createChatA2uiCatalog(context)))
   }
   var renderFailed by remember(processor) { mutableStateOf(false) }
-  val rendered by processor.activeSurfaces.collectAsState()
+  // A snapshot replaces the processor. Never compose a previous surface with detached bindings.
+  val rendered by key(processor) { processor.activeSurfaces.collectAsState() }
 
   LaunchedEffect(processor) {
     val parser = A2uiMessageParser()
@@ -274,7 +580,7 @@ internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
         active = active,
         submitting = actionSubmitting,
         fallback = fallback,
-        surfaceContent = model?.let { m -> { A2uiSurface(surfaceModel = m) } },
+        surfaceContent = model?.let { m -> { key(processor) { A2uiSurface(surfaceModel = m) } } },
       )
     }
 
@@ -325,7 +631,7 @@ internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
             active = active,
             submitting = actionSubmitting,
             fallback = fallback,
-            surfaceContent = model?.let { m -> { A2uiSurface(surfaceModel = m) } },
+            surfaceContent = model?.let { m -> { key(processor) { A2uiSurface(surfaceModel = m) } } },
           )
         }
         if (!active) {

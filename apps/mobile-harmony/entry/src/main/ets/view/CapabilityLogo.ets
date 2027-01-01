@@ -12,6 +12,7 @@ export struct XopcCapabilityLogo {
   @Param extent: number = 48;
   @Param radius: number = -1;
   @Param symbol: Resource | null = null;
+  @Param symbolSize: number = 0;
   @Local colors: XopcThemeColors = appThemeColors;
   @Local loaded: boolean = false;
   @Local fetchedSource: string = '';
@@ -90,7 +91,9 @@ export struct XopcCapabilityLogo {
         if (this.initial) {
           Text(this.initial).fontSize(this.extent * 0.39).fontWeight(FontWeight.Medium).fontColor(this.colors.chat.action)
         } else {
-          SymbolGlyph(this.fallback()).fontSize(this.extent * 0.43).fontColor([this.colors.chat.action])
+          SymbolGlyph(this.fallback())
+            .fontSize(this.symbolSize > 0 ? this.symbolSize : this.extent * 0.43)
+            .fontColor([this.colors.chat.action])
         }
       }
       if (this.source) {

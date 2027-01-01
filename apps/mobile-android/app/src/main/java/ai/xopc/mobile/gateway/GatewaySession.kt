@@ -983,12 +983,18 @@ class GatewaySession internal constructor(
       accessExpiresAt = tokens.accessTokenExpiresAt
     }
     CloudRuntimeStatus.reset()
-    val bootstrap = runCatching { cloudAuth.bootstrap(secureOrigin, tokens.accessToken) }.getOrNull()
-    if (bootstrap != null) {
-      CloudRuntimeStatus.updateBootstrap(bootstrap)
-    }
-    if (bootstrap?.accessAllowed != false) {
-      cloudAuth.prewarm(secureOrigin, tokens.accessToken)
+    val embeddedBootstrap = tokens.bootstrap
+    if (embeddedBootstrap != null) {
+      // Server already computed bootstrap and fired async prewarm when eligible.
+      CloudRuntimeStatus.updateBootstrap(embeddedBootstrap)
+    } else {
+      val bootstrap = runCatching { cloudAuth.bootstrap(secureOrigin, tokens.accessToken) }.getOrNull()
+      if (bootstrap != null) {
+        CloudRuntimeStatus.updateBootstrap(bootstrap)
+      }
+      if (bootstrap?.accessAllowed != false) {
+        cloudAuth.prewarm(secureOrigin, tokens.accessToken)
+      }
     }
     return result
   }

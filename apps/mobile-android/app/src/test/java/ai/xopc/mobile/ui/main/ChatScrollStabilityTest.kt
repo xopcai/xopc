@@ -153,4 +153,40 @@ class ChatScrollStabilityTest {
       )
     }
   }
+
+  @Test
+  fun a2uiCatalogOverridesListColumnAndRowToAvoidNestedVerticalLazyColumnCrash() {
+    val source = mainUiSource("ChatA2uiPanel.kt")
+    assertTrue(
+      "ChatA2uiPanel must pass a scroll-safe list implementation to materialA2uiBasicCatalogV1",
+      source.contains("list = ChatA2uiList"),
+    )
+    assertTrue(
+      "ChatA2uiPanel must pass a scroll-safe column implementation to materialA2uiBasicCatalogV1",
+      source.contains("column = ChatA2uiColumn"),
+    )
+    assertTrue(
+      "ChatA2uiPanel must pass a weight-guarded row implementation to materialA2uiBasicCatalogV1",
+      source.contains("row = ChatA2uiRow"),
+    )
+    assertFalse(
+      "ChatA2uiPanel must never nest a vertical LazyColumn inside chat timeline or verticalScroll sheets",
+      Regex("""(?<![A-Za-z0-9_])LazyColumn\(""").containsMatchIn(source),
+    )
+  }
+
+  @Test
+  fun sanitizeA2uiLayoutWeightRejectsNonPositiveAndNonFiniteValues() {
+    assertNull(sanitizeA2uiLayoutWeight(null))
+    assertNull(sanitizeA2uiLayoutWeight(0))
+    assertNull(sanitizeA2uiLayoutWeight(0.0))
+    assertNull(sanitizeA2uiLayoutWeight(-1))
+    assertNull(sanitizeA2uiLayoutWeight(-0.25f))
+    assertNull(sanitizeA2uiLayoutWeight(Float.NaN))
+    assertNull(sanitizeA2uiLayoutWeight(Double.POSITIVE_INFINITY))
+    assertNull(sanitizeA2uiLayoutWeight(Double.NEGATIVE_INFINITY))
+    assertEquals(1f, sanitizeA2uiLayoutWeight(1)!!, 0.0001f)
+    assertEquals(0.5f, sanitizeA2uiLayoutWeight(0.5)!!, 0.0001f)
+    assertEquals(2.5f, sanitizeA2uiLayoutWeight(2.5f)!!, 0.0001f)
+  }
 }

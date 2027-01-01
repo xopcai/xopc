@@ -151,17 +151,15 @@ private extension ChatSidebarView {
 
             Spacer(minLength: 4)
 
-            // Each 36pt visual circle sits inside a 40x44pt hit target (2pt side inset each) + 6pt spacing = 10pt visual gap.
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Button {
                     onNavigate(.conversationSearch)
                 } label: {
-                    sidebarGlyph("SidebarSearch", size: 16.5)
+                    sidebarGlyph("SidebarSearch", size: 21)
                         .foregroundStyle(mobileTheme.foreground)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
                         .background(mobileTheme.canvas, in: Circle())
-                        .frame(width: 40, height: 44)
-                        .contentShape(.rect)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("搜索对话")
@@ -176,17 +174,17 @@ private extension ChatSidebarView {
     private var bottomToolbar: some View {
         HStack(spacing: 10) {
             Button(action: onNew) {
-                HStack(spacing: 6) {
-                    sidebarGlyph("SidebarCompose", size: 16)
+                HStack(spacing: 8) {
+                    sidebarGlyph("SidebarCompose", size: 20)
                     Text("新建").font(.subheadline.weight(.semibold)).lineLimit(1)
                 }
                 .foregroundStyle(mobileTheme.action)
-                .padding(.leading, 10)
-                .padding(.trailing, 12)
-                .frame(height: 34)
-                .background(mobileTheme.accentSoft, in: Capsule())
+                .padding(.leading, 14)
+                .padding(.trailing, 16)
+                .padding(.vertical, 8)
                 .frame(minHeight: 44)
-                .contentShape(.rect)
+                .background(mobileTheme.accentSoft, in: Capsule())
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("新建对话")
@@ -203,43 +201,43 @@ private extension ChatSidebarView {
 
     private var connectAppsCapsule: some View {
         Button(action: onOpenConnectApps) {
-            HStack(spacing: 3) {
+            HStack(spacing: 5) {
                 if !connectPreviewItems.isEmpty {
-                    HStack(spacing: -4) {
+                    HStack(spacing: -5) {
                         ForEach(Array(connectPreviewItems.prefix(3).enumerated()), id: \.element.id) { idx, item in
                             CapabilityLogo(
                                 reference: item.iconUrl,
                                 origin: gatewayBaseURL,
                                 label: item.preferSymbol ? "" : item.name,
                                 symbol: item.symbol,
-                                extent: 19,
-                                cornerRadius: 5.5
+                                extent: 28,
+                                cornerRadius: 8,
+                                symbolSize: 16
                             )
                             .padding(1.5)
-                            .background(mobileTheme.canvas, in: .rect(cornerRadius: 7))
+                            .background(mobileTheme.canvas, in: .rect(cornerRadius: 9.5))
                             .zIndex(Double(3 - idx))
                         }
                     }
                 } else {
                     Image(systemName: "link")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(mobileTheme.secondary)
-                        .frame(width: 20, height: 20)
-                        .background(mobileTheme.panel, in: .rect(cornerRadius: 5.5))
+                        .frame(width: 28, height: 28)
+                        .background(mobileTheme.panel, in: .rect(cornerRadius: 8))
                         .accessibilityHidden(true)
                 }
                 Image(systemName: "plus")
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(mobileTheme.secondary)
-                    .frame(width: 20, height: 20)
-                    .background(mobileTheme.input, in: .rect(cornerRadius: 5.5))
+                    .frame(width: 28, height: 28)
+                    .background(mobileTheme.input, in: .rect(cornerRadius: 8))
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 6)
-            .frame(height: 32)
+            .padding(.horizontal, 8)
+            .frame(height: 44)
             .background(mobileTheme.canvas, in: Capsule())
-            .frame(minHeight: 44)
-            .contentShape(.rect)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("connect_apps_title")

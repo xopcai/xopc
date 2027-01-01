@@ -66,6 +66,7 @@ export interface XopcCloudTokens {
   userId?: string;
   email?: string;
   displayName?: string;
+  bootstrap?: XopcCloudBootstrap;
 }
 
 export interface XopcCloudCompanionProject {
@@ -305,6 +306,7 @@ interface CloudTokenPayload {
   expiresIn?: number;
   refreshExpiresIn?: number;
   user?: CloudUserPayload;
+  bootstrap?: CloudBootstrapPayload;
 }
 
 interface CloudBootstrapPayload {
@@ -555,7 +557,10 @@ export class XopcCloudAuthClient {
       },
     );
     if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
-    const data = JSON.parse(res.body) as CloudBootstrapPayload;
+    return this.parseBootstrapPayload(JSON.parse(res.body) as CloudBootstrapPayload);
+  }
+
+  private parseBootstrapPayload(data: CloudBootstrapPayload): XopcCloudBootstrap {
     const availableCreditMicro = parseCreditMicroValue(data.credits?.availableCreditMicro);
     const minWakeCreditMicro = parseCreditMicroValue(data.credits?.minWakeCreditMicro);
     const balance = availableCreditMicro !== undefined
@@ -744,6 +749,7 @@ export class XopcCloudAuthClient {
       userId: data.user?.id,
       email: data.user?.email ?? fallbackEmail,
       displayName: data.user?.name,
+      bootstrap: data.bootstrap ? this.parseBootstrapPayload(data.bootstrap) : undefined,
     };
   }
 }

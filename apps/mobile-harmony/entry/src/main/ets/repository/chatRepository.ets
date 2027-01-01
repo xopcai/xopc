@@ -135,7 +135,37 @@ interface XopcBrowserTakeoverActionBody {
   clientId?: string;
 }
 
+interface XopcCachedAppendConfig {
+  transcriptId: string;
+  configVersion: number;
+}
+
 export class XopcChatRepository {
+  private appendConfigCache: Map<string, XopcCachedAppendConfig> = new Map<string, XopcCachedAppendConfig>();
+
+  private appendConfigCacheKey(id: string): string {
+    const gatewayId = gatewaySession.currentProfile()?.gatewayId ?? '';
+    return gatewayId + '|' + id;
+  }
+
+  private rememberAppendConfig(id: string, transcriptId: string | undefined, configVersion: number | undefined): void {
+    if (!transcriptId || configVersion === undefined) return;
+    const key = this.appendConfigCacheKey(id);
+    if (this.appendConfigCache.size >= 128 && !this.appendConfigCache.has(key)) {
+      const oldest = this.appendConfigCache.keys().next().value;
+      if (oldest !== undefined) this.appendConfigCache.delete(oldest);
+    }
+    this.appendConfigCache.set(key, { transcriptId, configVersion });
+  }
+
+  invalidateAppendConfig(id?: string): void {
+    if (id) {
+      this.appendConfigCache.delete(this.appendConfigCacheKey(id));
+      return;
+    }
+    this.appendConfigCache.clear();
+  }
+
   async ensureTaskConversation(taskId: string): Promise<string> {
     const result = JSON.parse(await gatewaySession.request('/api/tasks/' + encodeURIComponent(taskId)
       + '/conversation', 'POST')) as XopcTaskConversationResult;
@@ -780,6 +810,7 @@ export class XopcChatRepository {
     let body: XopcSessionCommand;
     const pending = await localSessionStore.readCommand(id, scope);
     gatewaySession.assertConnection(connection);
+    let usedCachedAppendConfig = false;
     if (pending) {
       input.interactionCapabilities = pending.input.interactionCapabilities;
       if (pending.clientMessageId !== clientMessageId || JSON.stringify(pending.input) !== JSON.stringify(input)) throw new Error('INPUT_PENDING');
@@ -794,12 +825,23 @@ export class XopcChatRepository {
       await localSessionStore.save(draft, scope);
     } else {
       if (realtimeClient.supportsClarificationV2()) input.interactionCapabilities = { clarificationVersions: [1, 2] };
-      const config = await this.config(id);
-      if (!transcriptId) transcriptId = config.transcriptId;
-      if (!transcriptId) transcriptId = (await this.history(id)).session.transcriptId;
-      if (!transcriptId || config.configVersion === undefined) throw new Error('SESSION_IDENTITY_UNAVAILABLE');
-      body = { kind: 'append', clientMessageId, expectedTranscriptId: transcriptId,
-        configVersion: config.configVersion, delivery: 'steer', interrupt: false, input };
+      const cached = this.appendConfigCache.get(this.appendConfigCacheKey(id));
+      let resolvedTranscript = transcriptId;
+      let resolvedConfigVersion: number | undefined;
+      if (cached && (!resolvedTranscript || cached.transcriptId === resolvedTranscript)) {
+        resolvedTranscript = cached.transcriptId;
+        resolvedConfigVersion = cached.configVersion;
+        usedCachedAppendConfig = true;
+      } else {
+        const config = await this.config(id);
+        if (!resolvedTranscript) resolvedTranscript = config.transcriptId;
+        if (!resolvedTranscript) resolvedTranscript = (await this.history(id)).session.transcriptId;
+        resolvedConfigVersion = config.configVersion;
+        this.rememberAppendConfig(id, resolvedTranscript, resolvedConfigVersion);
+      }
+      if (!resolvedTranscript || resolvedConfigVersion === undefined) throw new Error('SESSION_IDENTITY_UNAVAILABLE');
+      body = { kind: 'append', clientMessageId, expectedTranscriptId: resolvedTranscript,
+        configVersion: resolvedConfigVersion, delivery: 'steer', interrupt: false, input };
     }
     gatewaySession.assertConnection(connection);
     await localSessionStore.saveCommand(id, body, scope);
@@ -808,11 +850,35 @@ export class XopcChatRepository {
     try {
       raw = await this.submitInput(id, body, connection, taskId);
     } catch (error) {
-      if (this.rejected(error as Error)) {
+      if (usedCachedAppendConfig && error instanceof XopcHttpError && error.status === 409) {
+        this.invalidateAppendConfig(id);
         await localSessionStore.clearCommand(id, scope);
-        if (draft) { draft.command = undefined; await localSessionStore.save(draft, scope); }
+        const freshConfig = await this.config(id);
+        let freshTranscript = transcriptId || freshConfig.transcriptId;
+        if (!freshTranscript) freshTranscript = (await this.history(id)).session.transcriptId;
+        if (!freshTranscript || freshConfig.configVersion === undefined) throw new Error('SESSION_IDENTITY_UNAVAILABLE');
+        this.rememberAppendConfig(id, freshTranscript, freshConfig.configVersion);
+        body = { kind: 'append', clientMessageId, expectedTranscriptId: freshTranscript,
+          configVersion: freshConfig.configVersion, delivery: 'steer', interrupt: false, input };
+        gatewaySession.assertConnection(connection);
+        await localSessionStore.saveCommand(id, body, scope);
+        gatewaySession.assertConnection(connection);
+        try {
+          raw = await this.submitInput(id, body, connection, taskId);
+        } catch (retryError) {
+          if (this.rejected(retryError as Error)) {
+            await localSessionStore.clearCommand(id, scope);
+          }
+          throw retryError as Error;
+        }
+      } else {
+        if (this.rejected(error as Error)) {
+          this.invalidateAppendConfig(id);
+          await localSessionStore.clearCommand(id, scope);
+          if (draft) { draft.command = undefined; await localSessionStore.save(draft, scope); }
+        }
+        throw error as Error;
       }
-      throw error as Error;
     }
     const result = JSON.parse(raw) as XopcPayload<XopcSessionCommandResult>;
     gatewaySession.assertConnection(connection);
@@ -844,6 +910,7 @@ export class XopcChatRepository {
       workingDirectoryLocked: true, effectiveWorkspacePath: '' };
     const result = JSON.parse(await gatewaySession.request('/api/sessions/' + encodeURIComponent(id) + '/agent-config')) as XopcPayload<XopcAgentConfig>;
     if (!result.payload) throw new Error('INVALID_AGENT_CONFIG');
+    this.rememberAppendConfig(id, result.payload.transcriptId, result.payload.configVersion);
     return result.payload;
   }
   async setModel(id: string, model: string, thinkingLevel?: string, configVersion?: number): Promise<XopcAgentConfig | undefined> {
@@ -862,6 +929,8 @@ export class XopcChatRepository {
       'PATCH', JSON.stringify(body))) as XopcPayload<XopcAgentConfig>;
     gatewaySession.assertConnection(connection);
     if (!result.payload) throw new Error('INVALID_AGENT_CONFIG');
+    this.invalidateAppendConfig(id);
+    this.rememberAppendConfig(id, result.payload.transcriptId, result.payload.configVersion);
     return result.payload;
   }
   async setServiceTier(id: string, serviceTier: string): Promise<XopcAgentConfig | undefined> {
@@ -881,6 +950,8 @@ export class XopcChatRepository {
       'PATCH', JSON.stringify(body))) as XopcPayload<XopcAgentConfig>;
     gatewaySession.assertConnection(connection);
     if (!result.payload) throw new Error('INVALID_AGENT_CONFIG');
+    this.invalidateAppendConfig(id);
+    this.rememberAppendConfig(id, result.payload.transcriptId, result.payload.configVersion);
     return result.payload;
   }
   async interactionPolicy(id: string): Promise<XopcSessionInteractionPolicyPayload> {

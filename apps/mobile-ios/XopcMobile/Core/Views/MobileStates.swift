@@ -503,7 +503,6 @@ struct BottomActionSearchBar<Actions: View>: View {
                     .background {
                         Capsule()
                             .fill(theme.panel)
-                            .shadow(color: .black.opacity(0.09), radius: 6, y: 2)
                     }
                     .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
             }
@@ -556,7 +555,6 @@ struct BottomActionSearchBar<Actions: View>: View {
                 .background {
                     Circle()
                         .fill(hasActiveQuery ? theme.action.opacity(0.14) : theme.panel)
-                        .shadow(color: .black.opacity(0.09), radius: 6, y: 2)
                 }
                 .contentShape(.circle)
         }
@@ -637,7 +635,6 @@ struct BottomActionSearchBar<Actions: View>: View {
                 .background {
                     Circle()
                         .fill(theme.panel)
-                        .shadow(color: .black.opacity(0.09), radius: 6, y: 2)
                 }
                 .contentShape(.circle)
         }

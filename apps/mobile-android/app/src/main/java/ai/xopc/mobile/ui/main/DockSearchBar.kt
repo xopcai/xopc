@@ -50,7 +50,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -72,7 +71,6 @@ import androidx.compose.ui.unit.dp
 
 internal val ROOT_DOCK_CONTROL_HEIGHT = 48.dp
 internal val ROOT_DOCK_HORIZONTAL_PADDING = 12.dp
-internal val ROOT_DOCK_SHADOW_ELEVATION = 3.dp
 internal val ROOT_DOCK_TOP_PADDING = 4.dp
 internal val ROOT_DOCK_TAB_SPACING = 8.dp - FLOATING_TAB_BAR_TOP_PADDING
 internal val ROOT_DOCK_KEYBOARD_SPACING = 6.dp
@@ -183,7 +181,7 @@ internal fun DockSearchBar(
   val motionAllowed = rememberMotionAllowed()
   val fill = floatingPillSurfaceColor(scheme)
   val fieldSurface = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT)
-    .shadow(ROOT_DOCK_SHADOW_ELEVATION, themedCorners(XopcDesignTokens.RadiusComposer)).background(fill)
+    .clip(themedCorners(XopcDesignTokens.RadiusComposer)).background(fill)
   Box(
     Modifier.fillMaxWidth().then(if (expanded) Modifier.navigationBarsPadding() else Modifier)
       .padding(start = ROOT_DOCK_HORIZONTAL_PADDING, end = ROOT_DOCK_HORIZONTAL_PADDING, top = ROOT_DOCK_TOP_PADDING,
@@ -256,7 +254,7 @@ internal fun DockSearchBar(
             },
             modifier = Modifier
               .size(ROOT_DOCK_CONTROL_HEIGHT)
-              .shadow(ROOT_DOCK_SHADOW_ELEVATION, CircleShape)
+              .clip(CircleShape)
               .background(fill, CircleShape)
               .testTag("dock-search-close"),
           ) {
@@ -333,7 +331,7 @@ internal fun PageBottomSearchBar(
   }
   val fieldSurface = Modifier
     .height(ROOT_DOCK_CONTROL_HEIGHT)
-    .shadow(ROOT_DOCK_SHADOW_ELEVATION, themedCorners(XopcDesignTokens.RadiusComposer))
+    .clip(themedCorners(XopcDesignTokens.RadiusComposer))
     .background(fill)
 
   Box(
@@ -431,7 +429,7 @@ internal fun PageBottomSearchBar(
             },
             modifier = Modifier
               .size(ROOT_DOCK_CONTROL_HEIGHT)
-              .shadow(ROOT_DOCK_SHADOW_ELEVATION, CircleShape)
+              .clip(CircleShape)
               .background(fill, CircleShape)
               .testTag(closeTag),
           ) {
@@ -596,6 +594,7 @@ internal fun BottomActionSearchBar(
   bottomInset: Dp = 0.dp,
   hasTabBarBelow: Boolean = false,
   backdropColor: Color = MaterialTheme.colorScheme.background,
+  surfaceColor: Color = floatingPillSurfaceColor(MaterialTheme.colorScheme),
   searchButtonTag: String = "bottom-search-open",
   inputTag: String = "bottom-search-input",
   clearTag: String = "bottom-search-clear",
@@ -621,7 +620,7 @@ internal fun BottomActionSearchBar(
     }
   }
 
-  val fill = floatingPillSurfaceColor(scheme)
+  val fill = surfaceColor
   val hasActiveQuery = query.trim().isNotEmpty()
   val bottomSpacing = bottomInset + when {
     expanded -> ROOT_DOCK_KEYBOARD_SPACING
@@ -629,7 +628,7 @@ internal fun BottomActionSearchBar(
     else -> 8.dp
   }
   val fieldSurface = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT)
-    .shadow(ROOT_DOCK_SHADOW_ELEVATION, themedCorners(XopcDesignTokens.RadiusComposer))
+    .clip(themedCorners(XopcDesignTokens.RadiusComposer))
     .background(fill)
 
   Box(
@@ -720,7 +719,7 @@ internal fun BottomActionSearchBar(
             },
             modifier = Modifier
               .size(ROOT_DOCK_CONTROL_HEIGHT)
-              .shadow(ROOT_DOCK_SHADOW_ELEVATION, CircleShape)
+              .clip(CircleShape)
               .background(fill, CircleShape)
               .testTag(closeButtonTag),
           ) {
@@ -736,7 +735,7 @@ internal fun BottomActionSearchBar(
             onClick = onOpen,
             modifier = Modifier
               .size(ROOT_DOCK_CONTROL_HEIGHT)
-              .shadow(ROOT_DOCK_SHADOW_ELEVATION, CircleShape)
+              .clip(CircleShape)
               .background(if (hasActiveQuery) scheme.primaryContainer else fill, CircleShape)
               .semantics { contentDescription = label }
               .testTag(searchButtonTag),
@@ -748,7 +747,7 @@ internal fun BottomActionSearchBar(
               tint = if (hasActiveQuery) scheme.onPrimaryContainer else scheme.onSurface,
             )
           }
-          Box(Modifier.weight(1f, fill = false).shadow(ROOT_DOCK_SHADOW_ELEVATION, CircleShape)) {
+          Box(Modifier.weight(1f, fill = false)) {
             actions()
           }
         }
@@ -773,6 +772,7 @@ internal fun DockCreateButton(
       .testTag(tag),
     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
     shape = CircleShape,
+    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
     colors = ButtonDefaults.buttonColors(
       containerColor = MaterialTheme.colorScheme.primaryContainer,
       contentColor = MaterialTheme.colorScheme.onPrimaryContainer,

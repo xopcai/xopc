@@ -105,6 +105,7 @@ internal fun PairingScreen(
   var cloudOtp by remember { mutableStateOf("") }
   var cloudOtpSent by rememberSaveable { mutableStateOf(false) }
   var cloudBusyAction by remember { mutableStateOf<String?>(null) }
+  var lastSocialLaunchAtMs by remember { mutableStateOf(0L) }
   var cloudResendSeconds by remember { mutableIntStateOf(0) }
   var cloudError by remember { mutableStateOf<String?>(null) }
   var pendingSocialProvider by rememberSaveable { mutableStateOf<String?>(null) }
@@ -320,6 +321,9 @@ internal fun PairingScreen(
             cloudError = null
           },
           onSocialClick = { provider ->
+            val nowMs = System.currentTimeMillis()
+            if (cloudBusyAction != null || nowMs - lastSocialLaunchAtMs < 1_500L) return@CloudSignInContent
+            lastSocialLaunchAtMs = nowMs
             cloudBusyAction = "social:$provider"
             cloudError = null
             scope.launch {

@@ -293,7 +293,6 @@ private extension PageBottomSearchBar {
                 .background {
                     Circle()
                         .fill(theme.panel)
-                        .shadow(color: .black.opacity(0.09), radius: 6, y: 2)
                 }
                 .contentShape(.circle)
         }

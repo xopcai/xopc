@@ -398,7 +398,7 @@ private extension CloudSignInScreen {
                 otp: trimmedOTP,
                 deviceName: CloudAuthClient.currentDeviceName()
             )
-            try appState.activateCloudSession(tokens: tokens)
+            try await appState.activateCloudSessionAndEnsureBootstrap(tokens: tokens)
             onSignedIn()
         } catch {
             errorMessage = error.localizedDescription
@@ -423,11 +423,18 @@ private extension CloudSignInScreen {
             let user = credential.fullName.map {
                 PlatformAuthClient.AppleUser(name: .init(firstName: $0.givenName, lastName: $0.familyName))
             }
-            let tokens = try await platformAccount.signInAndExchangeForCloud(
-                with: .init(token: token, nonce: nonce, user: user),
-                deviceName: CloudAuthClient.currentDeviceName()
-            )
-            try appState.activateCloudSession(tokens: tokens)
+            let identity = PlatformAuthClient.AppleIdentity(token: token, nonce: nonce, user: user)
+            let deviceName = CloudAuthClient.currentDeviceName()
+            let tokens: CloudMobileTokenResponse
+            do {
+                tokens = try await cloudClient.signInWithApple(identity: identity, deviceName: deviceName)
+            } catch CloudAuthError.socialUnsupported {
+                tokens = try await platformAccount.signInAndExchangeForCloud(
+                    with: identity,
+                    deviceName: deviceName
+                )
+            }
+            try await appState.activateCloudSessionAndEnsureBootstrap(tokens: tokens)
             onSignedIn()
         } catch let authError as ASAuthorizationError where authError.code == .canceled {
             return
@@ -455,7 +462,7 @@ private extension CloudSignInScreen {
                 redirectURI: authRequest.redirectURI,
                 deviceName: CloudAuthClient.currentDeviceName()
             )
-            try appState.activateCloudSession(tokens: tokens)
+            try await appState.activateCloudSessionAndEnsureBootstrap(tokens: tokens)
             onSignedIn()
         } catch let authError as ASWebAuthenticationSessionError where authError.code == .canceledLogin {
             return

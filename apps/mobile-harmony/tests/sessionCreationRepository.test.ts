@@ -107,8 +107,9 @@ describe('local-first session creation', () => {
   it('submits successive steer messages with distinct identities and cooperative delivery', async () => {
     const repository = new XopcChatRepository();
     const config = JSON.stringify({ payload: { configVersion: 3 } });
+    // First send fetches agent-config once; second hot send reuses cached appendConfig.
     mock.request.mockResolvedValueOnce(config).mockResolvedValueOnce(response('steer-1'))
-      .mockResolvedValueOnce(config).mockResolvedValueOnce(response('steer-2'));
+      .mockResolvedValueOnce(response('steer-2'));
     const audio = { type: 'voice', name: 'voice.m4a', mimeType: 'audio/mp4', size: 1, data: 'YQ==' };
 
     await expect(repository.send('draft-1', 'Use a shorter answer', 'steer-1', 'transcript-1', [])).resolves.toBe('run-1');
@@ -119,7 +120,24 @@ describe('local-first session creation', () => {
       { kind: 'append', delivery: 'steer', interrupt: false, clientMessageId: 'steer-1', input: { content: 'Use a shorter answer' } },
       { kind: 'append', delivery: 'steer', interrupt: false, clientMessageId: 'steer-2', input: { content: '', attachments: [audio] } },
     ]);
+    expect(mock.request.mock.calls.filter(call => String(call[0]).endsWith('/agent-config'))).toHaveLength(1);
     expect(mock.clearCommand).toHaveBeenCalledTimes(2);
+  });
+
+  it('invalidates cached appendConfig and retries once on 409 conflict', async () => {
+    const repository = new XopcChatRepository();
+    mock.request
+      .mockResolvedValueOnce(JSON.stringify({ payload: { configVersion: 3 } }))
+      .mockResolvedValueOnce(response('steer-1'))
+      .mockRejectedValueOnce(httpError(409))
+      .mockResolvedValueOnce(JSON.stringify({ payload: { configVersion: 4 } }))
+      .mockResolvedValueOnce(response('steer-2'));
+
+    await expect(repository.send('draft-1', 'first', 'steer-1', 'transcript-1', [])).resolves.toBe('run-1');
+    await expect(repository.send('draft-1', 'second', 'steer-2', 'transcript-1', [])).resolves.toBe('run-1');
+
+    const posts = mock.request.mock.calls.filter(call => call[1] === 'POST').map(call => JSON.parse(call[2]));
+    expect(posts.map(p => p.configVersion)).toEqual([3, 3, 4]);
   });
 
   it('does not accept a mismatched receipt as successful delivery', async () => {

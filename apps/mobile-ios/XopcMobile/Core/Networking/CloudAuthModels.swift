@@ -47,6 +47,7 @@ struct CloudMobileTokenResponse: Decodable, Equatable, Sendable {
     let baseUrl: String
     let user: CloudUserSummary?
     let tenant: CloudTenantSummary?
+    let bootstrap: CloudBootstrapPayload?
 
     var resolvedBaseURL: URL {
         URL(string: baseUrl) ?? CloudAuthClient.defaultBaseURL

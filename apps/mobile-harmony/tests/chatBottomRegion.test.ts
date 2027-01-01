@@ -281,6 +281,7 @@ describe('chat bottom region composition', () => {
     const header = chat.slice(chat.indexOf('  voiceCallButton()'), chat.indexOf('  chatWorkspace()'));
     expect(header).toContain("$r('sys.symbol.phone')");
     const actions = header.slice(header.indexOf('  conversationActions()'), header.indexOf('  navigationButtons()'));
+    expect(actions).toContain('Row({ space: 8 })');
     expect(actions).not.toContain(".id('chat-header-actions')");
     expect(actions).not.toContain(".id('chat-header-switch-session')");
     expect(actions).toContain('if (this.assistantConversation)');

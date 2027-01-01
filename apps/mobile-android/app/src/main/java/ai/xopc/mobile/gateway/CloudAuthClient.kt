@@ -65,6 +65,7 @@ data class CloudTokens(
   val userId: String? = null,
   val email: String? = null,
   val displayName: String? = null,
+  val bootstrap: CloudBootstrap? = null,
 )
 
 data class CloudCompanionProject(
@@ -521,7 +522,10 @@ class CloudAuthClient(
       mapOf("Authorization" to "Bearer $accessToken"),
     )
     if (res.status !in 200..299) throw parseCloudError(res)
-    val json = JSONObject(res.body)
+    return parseBootstrap(JSONObject(res.body))
+  }
+
+  private fun parseBootstrap(json: JSONObject): CloudBootstrap {
     val user = json.optJSONObject("user")
     val credits = json.optJSONObject("credits")
     val cell = json.optJSONObject("cell")
@@ -724,6 +728,7 @@ class CloudAuthClient(
       else -> now + 30L * 24L * 3_600_000L
     }
     val user = json.optJSONObject("user")
+    val embeddedBootstrap = json.optJSONObject("bootstrap")?.let(::parseBootstrap)
     return CloudTokens(
       accessToken = access,
       refreshToken = refresh,
@@ -732,6 +737,7 @@ class CloudAuthClient(
       userId = user?.optString("id")?.takeIf(String::isNotBlank),
       email = user?.optString("email")?.takeIf(String::isNotBlank) ?: fallbackEmail,
       displayName = user?.optString("name")?.takeIf(String::isNotBlank),
+      bootstrap = embeddedBootstrap,
     )
   }
 

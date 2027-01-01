@@ -740,6 +740,7 @@ internal fun ConnectAppsSheet(
         onCollapse = ::collapseSearch,
         onClose = { collapseSearch(); updateQuery("") },
         backdropColor = scheme.surface,
+        surfaceColor = scheme.surfaceContainer,
         searchButtonTag = "connect-apps-open-search",
         inputTag = "connect-apps-search-input",
         closeButtonTag = "connect-apps-search-clear",
@@ -748,7 +749,7 @@ internal fun ConnectAppsSheet(
         Surface(
           modifier = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT),
           shape = CircleShape,
-          color = floatingPillSurfaceColor(scheme),
+          color = scheme.surfaceContainer,
         ) {
           Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
             DockCreateButton(stringResource(R.string.connect_apps_create), "connect-apps-add-mcp") {

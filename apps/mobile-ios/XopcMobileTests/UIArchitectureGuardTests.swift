@@ -85,8 +85,13 @@ struct UIArchitectureGuardTests {
     }
 
     @Test func noDecorativeBordersOrShadowsInAppOrFeatures() throws {
+        let dockCoreFiles = [
+            "Core/Views/MobileTheme.swift",
+            "Core/Views/MobileStates.swift",
+            "Core/Views/PageBottomSearchBar.swift",
+        ].map { Self.iosSourceRoot.appendingPathComponent($0) }
         let files = Self.swiftFiles(under: "Features") + Self.swiftFiles(under: "App")
-        let shadowOffenders = try files.filter { url in
+        let shadowOffenders = try (files + dockCoreFiles).filter { url in
             try String(contentsOf: url, encoding: .utf8).contains(".shadow(")
         }.map(\.lastPathComponent)
         #expect(shadowOffenders.isEmpty, "Use flat layered surface colors instead of .shadow() in: \(shadowOffenders)")

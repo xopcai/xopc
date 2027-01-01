@@ -97,6 +97,7 @@ struct CapabilityLogo: View {
     let symbol: String
     var extent: CGFloat = 48
     var cornerRadius: CGFloat?
+    var symbolSize: CGFloat?
 
     @Environment(\.mobileTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
@@ -122,7 +123,7 @@ struct CapabilityLogo: View {
             } else if let initials {
                 Text(verbatim: initials).font(.system(size: extent * 0.39, weight: .medium))
             } else {
-                SwiftUI.Image(systemName: symbol).font(.system(size: extent * 0.43))
+                SwiftUI.Image(systemName: symbol).font(.system(size: symbolSize ?? extent * 0.43))
             }
         }
         .foregroundStyle(theme.action)

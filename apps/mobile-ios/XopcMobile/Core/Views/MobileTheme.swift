@@ -233,21 +233,19 @@ enum MobileDockLayout {
 
 private struct MobileDockSurfaceModifier: ViewModifier {
     let theme: MobileTheme
-    let elevated: Bool
 
     func body(content: Content) -> some View {
         let shape = MobileDockLayout.controlShape(theme)
         content.background {
             shape
                 .fill(theme.panel)
-                .shadow(color: .black.opacity(elevated ? 0.08 : 0), radius: 6, y: 2)
         }
     }
 }
 
 extension View {
-    func mobileDockControlSurface(_ theme: MobileTheme, elevated: Bool = true) -> some View {
-        modifier(MobileDockSurfaceModifier(theme: theme, elevated: elevated))
+    func mobileDockControlSurface(_ theme: MobileTheme, elevated _: Bool = false) -> some View {
+        modifier(MobileDockSurfaceModifier(theme: theme))
     }
 
     func mobileDockBackdrop(_ canvas: Color, extendsToBottomSafeArea: Bool = true) -> some View {

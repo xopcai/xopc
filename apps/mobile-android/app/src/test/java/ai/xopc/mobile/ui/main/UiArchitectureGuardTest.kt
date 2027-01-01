@@ -123,7 +123,7 @@ class UiArchitectureGuardTest {
     )
     val shadowOffenders = files.filter {
       val text = it.readText()
-      text.contains("shadowElevation") || text.contains("tonalElevation")
+      text.contains("shadowElevation") || text.contains("tonalElevation") || text.contains(".shadow(")
     }.map { it.name }
     assertTrue(
       "Use flat layered surface colors instead of shadow/tonal elevation in: $shadowOffenders",
@@ -615,5 +615,31 @@ class UiArchitectureGuardTest {
     assertEquals(listOf("skill-a", "skill-b"), reset.items.map { it.id })
     assertEquals(listOf("ops" to "Operations"), reset.categories)
     assertFalse(reset.incomplete)
+  }
+
+  @Test
+  fun floatingChatHeaderIconButtonsUseContainerColorWithoutOverflowingTouchTarget() {
+    val chatScreen = File(uiMainDir(), "AssistantChatScreen.kt").readText()
+    val readAloud = File(uiMainDir(), "ChatReadAloudChrome.kt").readText()
+    val browserPreview = File(uiMainDir(), "BrowserPreview.kt").readText()
+
+    assertFalse(
+      "AssistantChatScreen header buttons must use IconButtonDefaults.iconButtonColors instead of .background(..., CircleShape) which bleeds into 48dp minimumInteractiveComponentSize",
+      Regex("""\.size\(44\.dp\)\s*\.background\([^)]+,\s*CircleShape\)""").containsMatchIn(chatScreen),
+    )
+    assertFalse(
+      "AssistantChatScreen header action rows must not use cramped 3.dp spacing",
+      chatScreen.contains("Arrangement.spacedBy(3.dp)"),
+    )
+    assertFalse(
+      "ChatContinuousReadButton must use IconButtonDefaults.iconButtonColors instead of .background(..., CircleShape) on IconButton modifier",
+      readAloud.contains(".background("),
+    )
+    val previewHeader = browserPreview.substringAfter("internal fun BrowserPreviewHeaderButton(")
+      .substringBefore("\n@Composable")
+    assertTrue(
+      "BrowserPreviewHeaderButton must paint its pill via IconButtonDefaults.iconButtonColors",
+      previewHeader.contains("IconButtonDefaults.iconButtonColors("),
+    )
   }
 }

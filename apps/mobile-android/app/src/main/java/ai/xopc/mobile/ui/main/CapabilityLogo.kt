@@ -169,6 +169,7 @@ internal fun CapabilityLogo(
   fallback: Int,
   extent: Dp = 48.dp,
   shape: Shape? = null,
+  fallbackIconSize: Dp = extent * 0.43f,
 ) {
   val source = logoSource(reference, origin)
   val bitmap by key(source) {
@@ -190,7 +191,7 @@ internal fun CapabilityLogo(
       val word = label.trim()
       val initials = latinInitials.find(word)?.value?.uppercase()
         ?: word.takeIf(String::isNotEmpty)?.let { String(Character.toChars(it.codePointAt(0))) }
-      if (initials == null) ActionIcon(fallback, color = colors.primary, size = extent * 0.43f)
+      if (initials == null) ActionIcon(fallback, color = colors.primary, size = fallbackIconSize)
       else Text(initials, color = colors.onPrimaryContainer, fontSize = (extent.value * 0.39f).sp)
     }
   }
