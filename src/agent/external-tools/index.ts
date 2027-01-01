@@ -1,3 +1,4 @@
+import { ConnectProvider } from './connect-provider.js';
 import type { Config } from '../../config/schema.js';
 import type { ExtensionHookRunner } from '../../extensions/index.js';
 import type { ExtensionRegistry } from '../../extensions/types/index.js';
@@ -33,6 +34,7 @@ export interface DefaultExternalToolGatewayDeps {
 export function createDefaultExternalToolGatewayTools(deps: DefaultExternalToolGatewayDeps) {
   const getConversationId = () => getEmbeddedExecutionSession() ?? deps.getCurrentContext()?.conversationId;
   const providers: ExternalToolProvider[] = [
+    new ConnectProvider(deps.getConfig, getConversationId),
     new CliToolProvider({ getConfig: deps.getConfig, getCurrentContext: deps.getCurrentContext, agentId: deps.agentId }),
     new ComposioToolProvider({
       getConfig: deps.getConfig,

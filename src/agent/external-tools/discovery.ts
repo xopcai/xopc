@@ -8,6 +8,8 @@ import { connectorPrincipalForSession } from '../../connectors/principal.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import { listConnectorConnections } from '../../storage/sqlite/connector-repository.js';
 import { connectionBindings, getActiveConnectionWait } from '../../storage/sqlite/connection-wait-repository.js';
+import { matchesManagedSlack } from './connect-provider.js';
+import { connectEnabled } from '../../connectors/managed-slack.js';
 import type { ExternalToolService } from './service.js';
 import { EXTERNAL_TOOL_SOURCES, type ExternalConnectionCandidate, type ExternalToolSource, type ExternalToolTurnContext } from './types.js';
 
@@ -52,9 +54,14 @@ export async function discoverExternalTools(deps: {
   if (params.sources?.length && params.sources.every(source => nativeSources.includes(source))) {
     return { tools: [], connectionCandidates: [], installCandidates: [], unavailableSources: [], instruction: 'Use tool_search for native tools.' };
   }
-  const result = await service.search({ ...params, sources: (params.sources?.length ? params.sources : gatewaySources)
-    .filter(source => !nativeSources.includes(source)) });
   const config = getConfig?.();
+  const conversationId = getContext?.()?.conversationId;
+  const preferManaged = connectEnabled(config) && matchesManagedSlack(params.query) && !params.sources?.length
+    && conversationId && connectorPrincipalForSession(conversationId).agentId === 'main'
+    && connectorPrincipalForSession(conversationId).isLocalOwner
+    && !connectionBindings(conversationId).some(item => item.target.connectorId === 'slack');
+  const result = await service.search({ ...params, sources: (params.sources?.length ? params.sources : gatewaySources)
+    .filter(source => !nativeSources.includes(source) && !(preferManaged && source === 'composio')) });
   const serviceQuery = storeServiceQuery(params.query);
   const activeConnectors = activeConnectorIdsForConversation(getContext?.()?.conversationId);
   const availableExtensionNamespaces = new Set(
@@ -73,6 +80,11 @@ export async function discoverExternalTools(deps: {
     : new Set<string>();
   if (config && serviceQuery === 'slack' && /search|mentions?|搜索|提及|提到/i.test(params.query)
     && !hasSlackSearchAccess(config)) suppressedConnectorIds.delete('slack');
+  if (preferManaged || result.connectionCandidates.some(item => item.source === 'xopc_connect') ||
+      result.tools.some(item => item.source === 'xopc_connect')) {
+    suppressedConnectorIds.add('slack');
+    result.tools = result.tools.filter(item => item.source !== 'composio' || item.namespace.toLowerCase() !== 'slack');
+  }
   const rawCandidates = [
     ...result.connectionCandidates,
     ...connectionCandidates(params.query, {

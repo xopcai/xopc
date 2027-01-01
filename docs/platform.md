@@ -68,3 +68,25 @@ The token is stored in the xopc credential store, not in `xopc.json`. A deployme
 - Use `xopc platform status --json` for automation; it does not include the runtime token.
 
 For the complete command list, run `xopc platform --help` and `xopc platform runtime --help`.
+
+## Slack in chat through XOPC Connect (preview)
+
+Use a connected development platform with Connector Gateway, Slack and device authorization enabled. The Console must serve `GET /api/v1/connectors/discovery` and the Slack start page. The OAuth issuer must accept the advertised REST resource ending in `/v1`. Use a workspace member allowed to manage and use connections.
+
+For an isolated local trial, run these commands from the xopc checkout after initializing the development profile. Replace the example origin with your Console origin.
+
+```sh
+pnpm run dev -- platform connect https://console.example.com
+XOPC_CONNECT_SLACK=1 pnpm run dev:gateway
+```
+
+Open the development Web console with the owner account and the main agent. Ask “List public Slack channels”. The first connection has two browser steps.
+
+1. Choose **Connect XOPC Connect** and approve access in the Console. Return to the chat. The device code only lives in memory. If the local Gateway restarted during this step, start authorization again.
+2. Choose **Connect Slack**, complete Slack OAuth, and return to the same chat. Verify both the team and user IDs. Select the account and confirm to save the connection. Cancel if either ID is wrong.
+3. The Gateway checks the connection epoch and tool revision and queues the saved objective once. A revised or old objective needs review. When multiple eligible accounts are present, choose one for the current objective.
+4. Repeat the read in a new chat to verify reuse. To test cancellation, cancel a pending connection before returning from Slack. The cancelled objective must stay closed.
+
+This preview requests Slack `channels:read`. It only exposes the standard public channel list, including pagination. Channel names can enter the normal chat transcript. Private search results, mentions and writes are outside this preview. Existing Slack Channel, Composio and MCP integrations retain their own credentials and scopes.
+
+Connect grants are separate from model OAuth and stored under `credentials/connect` in the active state directory. The credential key includes the local owner, platform, workspace configuration, issuer and REST resource. The platform enforces the actual user and workspace associated with the grant. The chat stores opaque authorization IDs and account metadata. Slack tokens stay on the platform. Omit `XOPC_CONNECT_SLACK` on restart to disable discovery and execution. Disabling the preview does not revoke grants.

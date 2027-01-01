@@ -23,7 +23,7 @@ export function ConnectionAccountPrompt({ need, language, disabled, onSelect, on
         <span className="min-w-0 break-words">{account.label}</span>
       </label>)}
     </div>
-    <p className="text-xs text-fg-muted">{zh ? '选择仅用于本次目标，选定后会自动继续。' : 'This choice applies to this objective only. It will continue after selection.'}</p>
+    <p className="text-xs text-fg-muted">{need.managed?.stage === 'confirm' ? (zh ? '确认后将保存此 Slack 连接并继续原任务。' : 'Confirmation saves this Slack connection and resumes the task.') : zh ? '选择仅用于本次目标，选定后会自动继续。' : 'This choice applies to this objective only. It will continue after selection.'}</p>
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" disabled={disabled || !valid} onClick={() => { if (valid && selected) onSelect(selected); }}
         className="min-h-11 rounded-lg bg-accent px-3 py-2 text-sm text-on-accent disabled:opacity-50">

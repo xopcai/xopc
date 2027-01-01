@@ -157,6 +157,13 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
         ))}
       </div>
     ) : null}
+    {single && first.managed && !queued && <p className="mt-2 text-xs text-fg-muted">
+      {first.managed.failure
+        ? language === 'zh' ? '授权未完成或连接已变化。请重新连接 Slack。' : 'Authorization failed or the connection changed. Reconnect Slack.'
+        : first.managed.stage === 'device'
+          ? language === 'zh' ? '先授权 XOPC Connect，然后返回这里连接 Slack。' : 'Authorize XOPC Connect first, then return here to connect Slack.'
+          : language === 'zh' ? '仅请求读取公开频道列表。确认工作区和用户后将继续原任务。' : 'Only public channel listing is requested. Confirm the workspace and user to resume.'}
+    </p>}
     {wait.queueBlocked && <p className="mt-2 text-xs text-fg-muted">{wait.blockedInputId ? t.interruptedInputHint : t.queueHint}</p>}
     {wait.lastCheckedAt && <p className="mt-2 text-xs text-fg-muted">{t.lastChecked}: {new Date(wait.lastCheckedAt).toLocaleTimeString(language === 'zh' ? 'zh-CN' : 'en-US')}</p>}
     {accountNeed && !queued && <p className="mt-2 line-clamp-2 break-words text-sm text-fg-muted">{wait.summary}</p>}

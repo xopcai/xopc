@@ -1,3 +1,5 @@
+import { ConnectProvider } from '../../agent/external-tools/connect-provider.js';
+import { ExternalToolService } from '../../agent/external-tools/service.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -285,6 +287,124 @@ describe('durable connection recovery', () => {
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     }
   }
+
+  it.each(['confirm', 'deny', 'cancel', 'reset'])('recovers Slack in authenticated chat after %s', async outcome => {
+    getSqliteDatabase().prepare('UPDATE session_inputs SET content = ? WHERE id = ?').run('List my Slack channels', 'origin');
+    vi.stubEnv('XOPC_CONNECT_SLACK', '1');
+    vi.stubEnv('XOPC_CREDENTIALS_DIR', join(dir, 'credentials'));
+    const issuer = 'https://console.example';
+    const rest = 'https://connect.example/v1';
+    config.platform = { mode: 'connected', url: issuer, discovery: {
+      platformId: 'fixture', displayName: 'Test', deploymentMode: 'development', region: 'local', schemaVersion: '1',
+      endpoints: { authorizationServer: issuer, controlApi: issuer + '/api/v1' },
+      capabilities: { connectors: true }, protocols: { xopc: { min: '1', max: '1' }, mcp: [], a2a: [] },
+    } };
+    const account = { teamId: 'T1', userId: 'U1', label: 'Example' };
+    const attempt = { attemptId: 'attempt1', expiresAt: new Date(Date.now() + 600000).toISOString() };
+    let confirmed = 0;
+    let epoch = 1;
+    const native = globalThis.fetch;
+    const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.startsWith('http://127.0.0.1')) return native(input, init);
+      expect(init?.redirect).toBe('error');
+      if (url === issuer + '/api/v1/connectors/discovery') return Response.json({
+        schemaVersion: '1', platformId: 'fixture', authorizationServer: issuer, rest, features: ['managed'],
+      });
+      if (url.startsWith(issuer + '/oauth/')) {
+        expect((init?.body as URLSearchParams).get('resource')).toBe(rest);
+        if (url.endsWith('/device_authorization')) return Response.json({ device_code: 'secret-device', interval: 0.001,
+          expires_in: 600, verification_uri_complete: issuer + '/oauth/device?user_code=test' });
+        return Response.json({ access_token: 'secret-access', refresh_token: 'secret-refresh', expires_in: 3600,
+          scope: 'connectors:read connectors:manage connectors:execute offline_access' });
+      }
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer secret-access');
+      if (url === rest + '/connections') return Response.json({ items: confirmed ? [{
+        connectorId: 'slack', backend: 'xopc_connect', connectionId: 'selected', account, epoch,
+        status: 'active', capabilities: { 'channels.list': { state: 'ready' } },
+      }] : [] });
+      if (url === rest + '/authorizations') return Response.json({ ...attempt, status: 'pending',
+        authorizationUrl: issuer + '/api/v1/connectors/slack/start?attempt=attempt1' });
+      if (url.endsWith('/attempt1') && init?.method === 'DELETE') return new Response(null, { status: 204 });
+      if (url.endsWith('/attempt1')) return Response.json({ ...attempt, status: outcome === 'deny' ? 'denied' : 'awaiting_confirmation', account });
+      if (url.endsWith('/attempt1/confirm')) {
+        expect(JSON.parse(String(init?.body))).toEqual({ teamId: 'T1', userId: 'U1' });
+        confirmed++;
+        return Response.json({ ...attempt, status: 'succeeded', connectionId: 'selected', account });
+      }
+      if (url === rest + '/tools?connectionId=selected') return Response.json({ items: [
+        { name: 'slack_list_channels', revision: 'r1', effect: 'read', delivery: 'standard', approval: 'never' },
+      ] });
+      if (url.endsWith('/slack_list_channels/execute')) {
+        expect(JSON.parse(String(init?.body))).toEqual({ connectionId: 'selected', revision: 'r1', arguments: {} });
+        return Response.json({ status: 'succeeded', result: { channels: [{ id: 'C1', name: 'general' }], nextCursor: null } });
+      }
+      throw new Error('Unexpected request');
+    });
+    try {
+      const provider = new ConnectProvider(() => config, () => conversationId);
+      const context = () => ({ conversationId, channel: 'webchat', chatId: 'recovery', origin });
+      const tools = createExternalToolGatewayTools([provider], context, () => config);
+      const search = await tools.find(tool => tool.name === 'xopc_tool_search')!.execute('search', { query: 'Slack list channels' });
+      expect(JSON.stringify(search)).toContain('xopc-connect-slack');
+      await tools.find(tool => tool.name === 'xopc_require_connection')!.execute('require', {
+        requirements: [{ candidateRef: 'xopc-connect-slack' }], purpose: 'List Slack channels',
+        checkpoint: { completedSteps: [], pendingSteps: ['List Slack channels'] },
+      });
+      finishSessionInputRun(conversationId, 'run-original', 'suspended');
+      const needKey = getActiveConnectionWait(conversationId)!.needs[0]!.key;
+      await withAuthenticatedGateway(async (base, headers) => {
+        const send = async (body: ConnectionAction) => {
+          const response = await fetch(base + '/actions', { method: 'POST', headers, body: JSON.stringify(body) });
+          const result = await response.json() as { payload: { authorizationUrl?: string } };
+          expect(response.status, JSON.stringify(result)).toBe(200);
+          return result.payload;
+        };
+        expect((await fetch(base)).status).toBe(401);
+        expect((await send(action('connect', { needKey }))).authorizationUrl).toContain('/oauth/device');
+        await new Promise(resolve => setTimeout(resolve, 5));
+        await recovery.poll();
+        expect((await send(action('connect', { needKey }))).authorizationUrl).toContain('/slack/start');
+        expect(JSON.stringify(getActiveConnectionWait(conversationId))).not.toMatch(/secret-|https:/);
+        const restarted = new ConnectionRecoveryService({ getConfig: () => config,
+          saveConfig: async () => ({ saved: true }), drain });
+        reconcileConnectionWaits(true);
+        if (outcome === 'cancel') await send(action('cancel'));
+        if (outcome === 'reset') resetSessionRecord(conversationId, dir);
+        await Promise.all([restarted.poll(), restarted.poll()]);
+        if (outcome !== 'confirm') {
+          expect(confirmed).toBe(0);
+          expect(drain).not.toHaveBeenCalled();
+          if (outcome === 'deny') expect(recovery.snapshot(conversationId).wait?.needs[0]).toMatchObject({
+            phase: 'reconnect', managed: { failure: 'denied' },
+          });
+          else expect(recovery.snapshot(conversationId).wait).toBeNull();
+          return;
+        }
+        expect(recovery.snapshot(conversationId).wait?.needs[0]).toMatchObject({ phase: 'choose_account', accounts: [{ label: 'Example · T1 · U1' }] });
+        expect(drain).not.toHaveBeenCalled();
+        const select = action('select_account', { needKey, accountId: 'attempt1' });
+        await send(select);
+        await send(select);
+        expect(confirmed).toBe(1);
+        expect(drain).toHaveBeenCalledTimes(1);
+      });
+      if (outcome !== 'confirm') return;
+      const input = claimNextSessionInput(conversationId, 'resume')!;
+      expect(input.content).toContain('List my Slack channels');
+      expect(input.content).toContain('List Slack channels');
+      expect(await recovery.preflight(input)).toBe(true);
+      const service = new ExternalToolService([provider]);
+      const [hit] = (await service.search({ query: 'Slack list channels' })).tools;
+      const [tool] = (await service.describe([hit!.toolRef])).tools;
+      const execute = () => service.execute({ toolRef: tool!.toolRef, revision: tool!.revision, context: { toolCallId: 'call' } });
+      expect(JSON.stringify(await execute())).toContain('general');
+      epoch++;
+      await expect(execute()).rejects.toThrow('unavailable');
+      expect(await recovery.preflight(input)).toBe(false);
+      expect(syncConnections).not.toHaveBeenCalled();
+    } finally { mock.mockRestore(); }
+  });
 
   it('cancels a queued continuation and acknowledges a duplicate cancellation', async () => {
     requireWait(); activeConnection();

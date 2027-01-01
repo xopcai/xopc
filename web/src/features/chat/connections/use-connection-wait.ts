@@ -26,6 +26,16 @@ export function useConnectionWait(conversationId: string) {
     if (waiting && !localDraft) void mutate();
   }, [waiting, localDraft, mutate]);
   const wait = data?.wait;
+  useEffect(() => {
+    if (!wait?.needs.some(need => need.managed && need.phase === 'authorizing')) return;
+    const refresh = () => { void mutate(); };
+    window.addEventListener('focus', refresh);
+    const timer = window.setInterval(refresh, 10000);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.clearInterval(timer);
+    };
+  }, [wait, mutate]);
   const nextExpiry = Math.min(...(wait?.needs ?? []).map(need =>
     need.phase === 'authorizing' && need.attempt ? need.attempt.expiresAt : Infinity));
   useEffect(() => {
@@ -64,7 +74,7 @@ export function useConnectionWait(conversationId: string) {
     });
     const need = wait.needs.find(item => item.key === needKey);
     try {
-      if (action === 'connect' && need?.authorizationMode === 'browser' && !need.accountId) {
+      if (action === 'connect' && need?.authorizationMode === 'browser' && !need.managed && !need.accountId) {
         const status = await getComposioSetupStatus();
         if (current.current?.wait?.id !== wait.id || current.current.wait.version !== wait.version || !status.configured) {
           closeOAuthAuthorizationWindow(popup);

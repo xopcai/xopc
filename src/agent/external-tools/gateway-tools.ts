@@ -13,6 +13,7 @@ import {
   resolveNativeChannelIdForConnector,
   suppressedComposioConnectorIdsForChannels,
 } from '../../connectors/channel-overlap.js';
+import { managedSlackId } from '../../connectors/managed-slack.js';
 import { mailboxChoices, resolveRequestedConnection } from '../../connectors/connection-discovery.js';
 import { getSessionInputById, getSessionInputState } from '../../storage/sqlite/session-input-repository.js';
 import { connectorPrincipalForSession } from '../../connectors/principal.js';
@@ -161,8 +162,8 @@ export function createExternalToolGatewayTools(
             return need.target.connectorId === item.candidateRef
               && Boolean(need.connectionId) && (!item.accountId || item.accountId === need.accountId)
               && (!item.accountSelector || item.accountSelector === need.accountSelector)
-              && listConnectorConnections({ principalId: principal.principalId, connectorId: need.target.connectorId })
-                .some(connection => connection.id === need.connectionId && connection.status === 'active');
+              && (need.managed?.stage === 'ready' || listConnectorConnections({ principalId: principal.principalId, connectorId: need.target.connectorId })
+                .some(connection => connection.id === need.connectionId && connection.status === 'active'));
           }
           const storeTarget = parseStoreConnectorCandidateRef(item.candidateRef);
           return Boolean(storeTarget && need.target.packageName === storeTarget.packageName
@@ -194,6 +195,14 @@ export function createExternalToolGatewayTools(
         return textResult(buildNativeChannelCoverageResult(channelId, firstCovered.candidateRef, config));
       }
       const effectiveRequirements = remainingRequirements.length > 0 ? remainingRequirements : params.requirements;
+      if (effectiveRequirements.some(item => item.candidateRef === managedSlackId)) {
+        const active = getSessionInputState(context.conversationId).activeInputId;
+        const input = active && getSessionInputById(context.conversationId, active);
+        if (principal.agentId !== 'main' || !input || input.taskRunId ||
+          (input.kind !== 'connection_resume' && input.origin.type === 'system')) {
+          throw new Error('Connect requires an interactive owner conversation.');
+        }
+      }
       const needs = await Promise.all(effectiveRequirements.map(async item => {
         const need = await resolveRequestedConnection(item.candidateRef, config);
         if (item.accountId && need.target.type !== 'connector') throw new Error('This install candidate does not support account selection.');

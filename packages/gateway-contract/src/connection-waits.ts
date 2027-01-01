@@ -26,6 +26,16 @@ export type ConnectionNeed = {
   connectionId?: string;
   unavailable?: boolean;
   capabilityError?: string;
+  managed?: {
+    platformId: string;
+    backendId: string;
+    grant?: string;
+    stage: 'device' | 'slack' | 'confirm' | 'choose' | 'ready';
+    accounts?: Array<{ id: string; label: string; teamId: string; userId: string; epoch?: number }>;
+    epoch?: number;
+    revision?: string;
+    failure?: 'denied' | 'expired' | 'failed' | 'changed';
+  };
   attempt?: { id: string; connectionId?: string; expiresAt: number };
 };
 

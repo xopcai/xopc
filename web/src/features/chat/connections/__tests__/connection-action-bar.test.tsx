@@ -48,6 +48,23 @@ describe('single connection action area', () => {
     container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   });
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
+  it('requires explicit confirmation of the Slack team and user before resuming', async () => {
+    mocked.state.wait!.needs = [{
+      key: 'slack', target: { type: 'connector', connectorId: 'xopc-connect-slack' },
+      label: 'Slack', capabilities: ['channels.list'], phase: 'choose_account', authorizationMode: 'browser',
+      managed: { platformId: 'test', backendId: 'backend', stage: 'confirm' },
+      accounts: [{ id: 'attempt', label: 'Workspace · T1 · U1' }],
+    }];
+    await render();
+    expect(container.textContent).toContain('Workspace · T1 · U1');
+    expect(container.textContent).toContain('Confirmation saves this Slack connection');
+    await click('Use selected account and continue');
+    expect(mocked.state.act).not.toHaveBeenCalled();
+    await act(async () => container.querySelector<HTMLInputElement>('input[type=radio]')!.click());
+    await click('Use selected account and continue');
+    expect(mocked.state.act).toHaveBeenCalledWith('select_account', 'slack', 'attempt');
+  });
+
   it('keeps cancellation failure visible when execution has already removed the waiting bar', async () => {
     mocked.state.wait = null;
     mocked.state.cancellationError = 'Cancellation was not confirmed';

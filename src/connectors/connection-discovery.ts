@@ -1,3 +1,4 @@
+import { managedNeed, managedSlackId } from './managed-slack.js';
 import type { ConnectionNeed } from '@xopcai/gateway-contract';
 
 import { getStoreConnectorInstallPlan, parseStoreConnectorCandidateRef, searchStoreConnectorInstallCandidates } from '../capabilities/store-connector.js';
@@ -37,6 +38,7 @@ export function storeServiceQuery(query: string): string {
 }
 
 export async function resolveRequestedConnection(candidateRef: string, config?: Config): Promise<ConnectionNeed> {
+  if (candidateRef === managedSlackId) return managedNeed(config);
   const store = parseStoreConnectorCandidateRef(candidateRef);
   if (!store || !config) return resolveConnectionCandidate(candidateRef, config);
   const plan = await getStoreConnectorInstallPlan(config, store.packageName, store.version);

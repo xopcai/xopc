@@ -1,3 +1,4 @@
+import { advanceManaged, managedView } from './managed-slack.js';
 import { describeCliAction, verifyCliConnection } from './cli/runtime.js';
 import { getCliAdapter } from './cli/adapterRegistry.js';
 import { randomUUID } from 'node:crypto';
@@ -182,6 +183,7 @@ export class ConnectionRecoveryService {
   private view(wait: ConnectionWait, verifiedIds?: Set<string>): ConnectionWaitView {
     const needs: ConnectionNeedView[] = wait.needs.map(input => {
       const need = this.installedNeed(input);
+      if (need.managed) return managedView(need);
       if (need.sourceChoices?.length) return { ...need, phase: 'blocked', accounts: [], authorizationMode: 'desktop' };
       if (need.target.type === 'store-connector') {
         const target = need.target;
@@ -303,9 +305,14 @@ export class ConnectionRecoveryService {
     });
   }
 
-  private async checkCapabilities(wait: ConnectionWait, verified: Set<string>): Promise<ConnectionWait['needs']> {
+  private async checkCapabilities(wait: ConnectionWait, verified: Set<string>, signal: AbortSignal, action?: ConnectionAction): Promise<ConnectionWait['needs']> {
     const views = this.view({ ...wait, needs: wait.needs.map(need => ({ ...need, capabilityError: undefined })) }, verified).needs;
     return Promise.all(wait.needs.map(async need => {
+      if (need.managed) {
+        const input = action?.action === 'select_account' && need.key === action.needKey
+          ? action : { action: 'check', idempotencyKey: wait.id };
+        return (await advanceManaged(this.deps.getConfig(), need, input, signal)).need;
+      }
       if (need.target.type !== 'connector') return need;
       if (views.find(view => view.key === need.key)?.phase !== 'ready') return { ...need, capabilityError: undefined };
       try {
@@ -349,7 +356,7 @@ export class ConnectionRecoveryService {
     const config = this.deps.getConfig();
     const instances = listConnectorInstances(config);
     const cliIds = new Set(instances.filter(item => item.materialized.type === 'cli').map(item => item.connectorId));
-    const connectorNeeds = wait.needs.filter(isConnectorNeed);
+    const connectorNeeds = wait.needs.filter(isConnectorNeed).filter(need => !need.managed);
     const fresh = connectorNeeds.some(need => !cliIds.has(need.target.connectorId))
       ? await this.adapter.syncConnections({ principalId: wait.principalId,
         ...(connectorNeeds.every(need => need.attempt?.connectionId || need.connectionId)
@@ -386,8 +393,8 @@ export class ConnectionRecoveryService {
       if (getConnectionWait(wait.id)?.version !== wait.version) return false;
       wait = this.markChecking(wait, 'tools');
       const verified = new Set(fresh.filter(item => item.status === 'active').map(item => item.id));
-      wait.needs = wait.needs.map(need => isConnectorNeed(need) ? { ...need, unavailable: !fresh.some(item => item.id === need.connectionId && item.status === 'active') } : need);
-      wait.needs = await this.boundedCheck(wait.id, () => this.checkCapabilities(wait!, verified));
+      wait.needs = wait.needs.map(need => isConnectorNeed(need) && !need.managed ? { ...need, unavailable: !fresh.some(item => item.id === need.connectionId && item.status === 'active') } : need);
+      wait.needs = await this.boundedCheck(wait.id, signal => this.checkCapabilities(wait!, verified, signal));
       const checkedNeeds = this.view(wait, verified).needs;
       const ready = checkedNeeds.every(need => need.phase === 'ready');
       const latest = getConnectionWait(wait.id);
@@ -435,6 +442,21 @@ export class ConnectionRecoveryService {
       if (choice && !['cancel', 'skip', 'replace_source'].includes(action.action)) throw new Error('Choose an app first.');
       if (action.action !== 'install_complete') wait = { ...wait, needs: wait.needs.map(need => this.installedNeed(need)) };
       wait = { ...wait, lastAction: { key: action.idempotencyKey, action: action.action } };
+      const managed = wait.needs.find(item => item.key === action.needKey && item.managed);
+      if (managed && (action.action === 'connect' || action.action === 'reopen')) {
+        const result = await this.boundedCheck(wait.id, signal => advanceManaged(this.deps.getConfig(), managed, action, signal));
+        if (getConnectionWait(wait.id)?.version !== wait.version) throw new Error('WAIT_CHANGED');
+        updateConnectionWait({ ...wait, recoveryError: undefined, checking: undefined,
+          intent: { objectiveRevision: wait.objectiveRevision, validUntil: Date.now() + INTENT_TTL },
+          needs: wait.needs.map(item => item.key === managed.key ? result.need : item) }, wait.version);
+        publishConnectionWait(conversationId);
+        return { snapshot: this.snapshot(conversationId), authorizationUrl: result.authorizationUrl };
+      }
+      if (action.action === 'cancel' || action.action === 'skip') {
+        for (const item of wait.needs) {
+          if (item.managed && item.attempt) void advanceManaged(this.deps.getConfig(), item, action).catch(() => {});
+        }
+      }
       if (action.action === 'cancel') {
         const cancelled = wait;
         runSqliteWriteTransaction(() => {
@@ -558,7 +580,7 @@ export class ConnectionRecoveryService {
         log.info({ conversationId, waitId: wait.id, objectiveRevision: wait.objectiveRevision, phase: 'authorization_started' }, 'Connection authorization started');
         return { snapshot: this.snapshot(conversationId), authorizationUrl: auth.connectUrl };
       } else {
-        if (action.action === 'select_account') {
+        if (action.action === 'select_account' && !managed) {
           const need = this.view(wait).needs.find(item => item.key === action.needKey);
           const connection = need?.target.type === 'connector'
             ? currentAccountConnections(listConnectorConnections({ principalId: wait.principalId, connectorId: need.target.connectorId }))
@@ -577,6 +599,7 @@ export class ConnectionRecoveryService {
         if (!latest || latest.version !== wait.version || latest.status !== 'open') throw new Error('WAIT_CHANGED');
         const currentNeeds = this.view(wait).needs;
         let needs: ConnectionWait['needs'] = wait.needs.map(need => {
+          if (need.managed) return need;
           if (need.target.type === 'store-connector') {
             const selected = currentNeeds.find(item => item.key === need.key);
             return selected?.phase === 'ready'
@@ -592,7 +615,7 @@ export class ConnectionRecoveryService {
             : { ...need, unavailable: !fresh.some(item => item.connectorId === id && item.status === 'active'
               && (!need.connectionId || item.id === need.connectionId) && (!need.accountId || item.accountId === need.accountId)) };
         });
-        if (action.action === 'select_account') {
+        if (action.action === 'select_account' && !managed) {
           const need = needs.find(item => item.key === action.needKey);
           if (!need || need.target.type !== 'connector') throw new Error('Account selection is unavailable.');
           const id = need.target.connectorId;
@@ -601,21 +624,23 @@ export class ConnectionRecoveryService {
           needs = needs.map(item => item.key === need.key ? { ...item, connectionId: connection.id, accountId: connection.accountId, unavailable: false, attempt: undefined } : item);
         }
         for (const selected of this.view({ ...wait, needs }, verified).needs) {
-          if (selected.target.type === 'connector' && (selected.phase === 'ready' || (selected.capabilityError && selected.connectionId))) {
+          if (!selected.managed && selected.target.type === 'connector' && (selected.phase === 'ready' || (selected.capabilityError && selected.connectionId))) {
             await this.ensureInstallation(wait, selected.target.connectorId);
           }
         }
         wait = this.markChecking({ ...wait, needs }, 'tools');
-        needs = await this.boundedCheck(wait.id, () => this.checkCapabilities({ ...wait!, needs }, verified));
+        needs = await this.boundedCheck(wait.id, signal => this.checkCapabilities({ ...wait!, needs }, verified, signal, action));
         if (getConnectionWait(wait.id)?.version !== wait.version) throw new Error('WAIT_CHANGED');
         const scope = action.action === 'confirm_scope' || (action.confirmUnchangedScope && !wait.reviewRequired)
           ? { scopeConfirmedAt: Date.now(), reviewRequired: false } : {};
         const readinessPhase = this.view({ ...wait, ...scope, needs, checking: undefined, recoveryError: undefined }, verified).phase;
         const readyWithoutReview = readinessPhase === 'ready';
+        const waitingForClick = needs.some(need => need.managed && need.managed.stage !== 'ready')
+          && !needs.some(need => need.attempt && need.managed?.stage !== 'confirm');
         wait = updateConnectionWait({ ...wait, needs,
           checking: undefined, lastCheckedAt: Date.now(), recoveryError: undefined,
           ...scope,
-          ...(needs.some(need => need.capabilityError) || (readinessPhase === 'review_scope' && action.action !== 'confirm_scope') ? { intent: undefined }
+          ...(waitingForClick || needs.some(need => need.capabilityError) || (readinessPhase === 'review_scope' && action.action !== 'confirm_scope') ? { intent: undefined }
             : readyWithoutReview || action.action === 'confirm_scope'
               ? { intent: { objectiveRevision: wait.objectiveRevision, validUntil: Date.now() + INTENT_TTL } }
               : {}),
