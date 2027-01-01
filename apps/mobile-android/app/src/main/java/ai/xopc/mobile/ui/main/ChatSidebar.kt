@@ -105,6 +105,8 @@ internal enum class SidebarConversationAction(val key: String) {
   MarkRead("mark-read"), Pin("pin"), Unpin("unpin"), Rename("rename"), Share("share"), Archive("archive"), Unarchive("unarchive"), Delete("delete"),
 }
 
+internal const val HORIZONTAL_SWIPE_DIRECTION_RATIO: Float = 1.75f
+
 internal fun classifyHorizontalSwipeMove(
   offsetX: Float,
   offsetY: Float,
@@ -115,7 +117,7 @@ internal fun classifyHorizontalSwipeMove(
   val absX = abs(offsetX)
   val absY = abs(offsetY)
   if (absY > touchSlop && absY >= absX) return HorizontalSwipeMoveDecision.Yield
-  if (absX >= touchSlop && absX >= absY * 1.25f) {
+  if (absX >= touchSlop && absX >= absY * HORIZONTAL_SWIPE_DIRECTION_RATIO) {
     if (offsetX < 0f && !allowLeft || offsetX > 0f && !allowRight) {
       return HorizontalSwipeMoveDecision.Yield
     }
@@ -250,7 +252,7 @@ internal fun Modifier.horizontalSwipe(
             if (!prepared && currentPrepare != null) {
               val earlyInAllowedDir = (allowRight && offset.x > touchSlop * 0.35f) ||
                 (allowLeft && offset.x < -touchSlop * 0.35f)
-              if (earlyInAllowedDir && abs(offset.x) > abs(offset.y)) {
+              if (earlyInAllowedDir && abs(offset.x) >= abs(offset.y) * HORIZONTAL_SWIPE_DIRECTION_RATIO) {
                 prepared = true
                 currentPrepare?.invoke()
               }

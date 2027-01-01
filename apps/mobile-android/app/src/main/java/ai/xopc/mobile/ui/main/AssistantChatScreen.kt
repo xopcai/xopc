@@ -545,6 +545,10 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   val scrollKeyboardDismissGuard = remember(readingPosition, dismissKeyboardThresholdPx) {
     ChatScrollKeyboardDismissGuard(dismissKeyboardThresholdPx)
   }
+  val scrollDirectionDeadzonePx = with(density) { 12.dp.toPx() }
+  val scrollDirectionTracker = remember(readingPosition, scrollDirectionDeadzonePx) {
+    ChatScrollDirectionTracker(scrollDirectionDeadzonePx)
+  }
   val latestKeyboardActive by rememberUpdatedState(imeOccupying || composerFocused)
   val latestDismissKeyboard by rememberUpdatedState {
     focusManager.clearFocus(force = true)
@@ -744,7 +748,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     userScrolledTowardLatest = false
     latestOnLoadOlderHistory()
   }
-  val messageScrollDirection = remember(readingPosition, scrollKeyboardDismissGuard) {
+  val messageScrollDirection = remember(readingPosition, scrollKeyboardDismissGuard, scrollDirectionTracker) {
     object : NestedScrollConnection {
       override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         if (source == NestedScrollSource.UserInput && available.y != 0f) {
@@ -758,6 +762,10 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               !latestConnection.historyLoadingOlder && !latestConnection.historyOlderError) {
               triggerLoadOlderHistory()
             }
+            if (atBottomEdge && !followBottom && scrollDirectionTracker.onVerticalUserDrag(available.y)) {
+              waitingForUserScrollEnd = true
+              userScrolledTowardLatest = true
+            }
             return Offset.Zero
           }
           jumpJob?.cancel()
@@ -765,13 +773,14 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           followBottom = false
           positionedAtLatest = true
           waitingForUserScrollEnd = true
-          userScrolledTowardLatest = available.y < 0f
+          userScrolledTowardLatest = scrollDirectionTracker.onVerticalUserDrag(available.y)
         }
         return Offset.Zero
       }
 
       override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
         scrollKeyboardDismissGuard.resetGesture()
+        scrollDirectionTracker.reset()
         return Velocity.Zero
       }
     }
@@ -799,6 +808,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     }.collect { (scrolling, waiting) ->
       if (!scrolling) {
         scrollKeyboardDismissGuard.resetGesture()
+        scrollDirectionTracker.reset()
         if (waiting) {
           waitingForUserScrollEnd = false
           if (userScrolledTowardLatest && latestIsVisible(latestLabelGapPxState)) {
@@ -853,8 +863,16 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     return latestIsVisible(1) || (!messageListState.canScrollForward && layout.visibleItemsInfo.isNotEmpty())
   }
   suspend fun scrollMessagesToBottom(force: Boolean = false) {
-    if (jumpJob != null || waitingForUserScrollEnd || olderAnchor != null ||
-      (positionedAtLatest && !followBottom && !force)) {
+    if (!shouldAllowAutoFollowScroll(
+        hasJumpJob = jumpJob != null,
+        waitingForUserScrollEnd = waitingForUserScrollEnd,
+        hasOlderAnchor = olderAnchor != null,
+        isScrollInProgress = messageListState.isScrollInProgress,
+        isUserDragged = messageDraggedState.value,
+        positionedAtLatest = positionedAtLatest,
+        followBottom = followBottom,
+        force = force,
+      )) {
       if (!positionedAtLatest && messageListState.layoutInfo.totalItemsCount > 0) {
         positionedAtLatest = true
       }
@@ -899,7 +917,8 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         generatedMedia.items.isNotEmpty(), activeSuggestionIdState,
         latestRowIndexState,
         layout.totalItemsCount, layout.viewportSize.height, layout.beforeContentPadding, layout.afterContentPadding,
-        tailOverflow, timelineTailHeight, followBottom, waitingForUserScrollEnd)
+        tailOverflow, timelineTailHeight, followBottom, waitingForUserScrollEnd,
+        messageListState.isScrollInProgress, messageDraggedState.value)
     }.conflate().collect {
       // Layout info can change during a LazyColumn measure. Only the initial scroll forces a remeasure.
       if (!positionedAtLatest) withFrameNanos { }
@@ -1215,9 +1234,19 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           }
           val trackMusicBounds = musicPlaying && activeMusic?.conversationId == selectedMessageConversationId
           LazyColumn(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = timelineAlpha }.testTag("assistant-message-list")
-            .pointerInput(messageListState) {
+            .pointerInput(messageListState, scrollDirectionTracker) {
               awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val latest = latestConnection
+                if (latestFollowBottom && shouldPauseAutoFollowOnTouchDown(
+                    activeRunId = latest.activeRunId,
+                    sending = latest.sending,
+                    hasLiveMessages = latest.liveMessages.isNotEmpty(),
+                  )) {
+                  followBottom = false
+                  userScrolledTowardLatest = false
+                  scrollDirectionTracker.reset()
+                }
                 val flingTapGuardActive = messageListState.isScrollInProgress && !messageDraggedState.value &&
                   latestJumpJob == null && !latestFollowBottom
                 if (!flingTapGuardActive) return@awaitEachGesture
@@ -1364,12 +1393,16 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           ) {
           ChatMessageCard(message, onReading = {
             val latest = latestConnection
-            if (latest.activeRunId != null || latest.sending) {
+            if (shouldPauseAutoFollowOnTouchDown(
+                activeRunId = latest.activeRunId,
+                sending = latest.sending,
+                hasLiveMessages = latest.liveMessages.isNotEmpty(),
+              )) {
               followBottom = false
               userScrolledTowardLatest = false
             }
           },
-            streaming = followBottom && connection.activeRunId != null && isLive,
+            streaming = connection.activeRunId != null && isLive,
             actionsEnabled = message.id in historyMessageIds ||
               message.text.isNotBlank() ||
               (connection.activeRunId != null && message.role == "assistant" && message.turnId == connection.activeRunId),

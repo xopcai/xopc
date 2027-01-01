@@ -670,10 +670,14 @@ class MobileTabNavigationTest {
       HorizontalSwipeMoveDecision.Yield,
       classifyHorizontalSwipeMove(offsetX = -48f, offsetY = 4f, touchSlop = slop, allowLeft = false, allowRight = true),
     )
-    // Diagonal rightward drag past touchSlop suppresses accidental card click without starting drag prematurely
+    // Diagonal rightward drag past touchSlop (ratio < 1.75) suppresses accidental card click without starting drag prematurely
     assertEquals(
       HorizontalSwipeMoveDecision.SuppressTapAndContinue,
       classifyHorizontalSwipeMove(offsetX = 28f, offsetY = 23f, touchSlop = slop, allowLeft = false, allowRight = true),
+    )
+    assertEquals(
+      HorizontalSwipeMoveDecision.SuppressTapAndContinue,
+      classifyHorizontalSwipeMove(offsetX = 36f, offsetY = 24f, touchSlop = slop, allowLeft = false, allowRight = true),
     )
     // Small tap jitter stays Continue so taps fire normally
     assertEquals(

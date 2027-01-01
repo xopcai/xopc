@@ -65,4 +65,69 @@ class ChatSelectionHelperTest {
     assertEquals(18f, wrapped.touchSlop, 0f)
     assertEquals(8000f, wrapped.maximumFlingVelocity, 0f)
   }
+
+  @Test
+  fun selectionMenuLifecycleTrackerHandlesOverlappingShowAndResetWithoutFlicker() {
+    val tracker = ChatSelectionMenuLifecycleTracker()
+    assertFalse(tracker.isActive)
+
+    assertTrue(tracker.onSessionStart())
+    assertTrue(tracker.isActive)
+
+    // Overlapping session (e.g., selection handle drag re-showing toolbar before old coroutine ends)
+    assertFalse(tracker.onSessionStart())
+    assertTrue(tracker.isActive)
+
+    // Ending first session while second is active keeps selection active.
+    assertFalse(tracker.onSessionEnd())
+    assertTrue(tracker.isActive)
+
+    // Ending final session transitions back to inactive.
+    assertTrue(tracker.onSessionEnd())
+    assertFalse(tracker.isActive)
+
+    // Extra end calls are no-ops.
+    assertFalse(tracker.onSessionEnd())
+
+    // Reset reports whether a session was active.
+    assertFalse(tracker.reset())
+    assertTrue(tracker.onSessionStart())
+    assertTrue(tracker.reset())
+    assertFalse(tracker.isActive)
+  }
+
+  @Test
+  fun actionModeTrackerTracksOwnerHandoffAndOverlappingModesWithoutStaleLock() {
+    XopcActionModeTracker.resetForTest()
+    val ownerA = Any()
+    val ownerB = Any()
+    val mode1 = Any()
+    val mode2 = Any()
+
+    // Non-chat ActionMode (e.g., composer input paste menu) does not activate any chat message.
+    XopcActionModeTracker.onStarted(mode1)
+    assertFalse(XopcActionModeTracker.isOwnerActive(ownerA))
+    XopcActionModeTracker.onFinished(mode1)
+
+    // Message A builds context menu and starts floating ActionMode.
+    XopcActionModeTracker.markMenuOwner(ownerA)
+    XopcActionModeTracker.onStarted(mode1)
+    assertTrue(XopcActionModeTracker.isOwnerActive(ownerA))
+    assertFalse(XopcActionModeTracker.isOwnerActive(ownerB))
+
+    // Selecting directly in Message B overlaps mode2 before mode1 finishes.
+    XopcActionModeTracker.markMenuOwner(ownerB)
+    XopcActionModeTracker.onStarted(mode2)
+    XopcActionModeTracker.onFinished(mode1)
+    assertFalse(XopcActionModeTracker.isOwnerActive(ownerA))
+    assertTrue(XopcActionModeTracker.isOwnerActive(ownerB))
+
+    // Finishing final ActionMode clears ownership so subsequent non-chat ActionModes stay isolated.
+    XopcActionModeTracker.onFinished(mode2)
+    assertFalse(XopcActionModeTracker.isOwnerActive(ownerB))
+    XopcActionModeTracker.onStarted(Any())
+    assertFalse(XopcActionModeTracker.isOwnerActive(ownerB))
+
+    XopcActionModeTracker.resetForTest()
+  }
 }

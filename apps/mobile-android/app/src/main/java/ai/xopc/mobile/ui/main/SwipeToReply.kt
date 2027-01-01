@@ -73,7 +73,7 @@ internal data class SwipeToReplyArmStep(
  */
 internal object SwipeToReplyPhysics {
   const val SLOP_DP: Float = 10f
-  const val DIRECTION_RATIO: Float = 1.25f
+  const val DIRECTION_RATIO: Float = 1.75f
   const val EDGE_EXCLUSION_DP: Float = 24f
   const val THRESHOLD_DP: Float = 56f
   const val REENTER_DP: Float = 44f

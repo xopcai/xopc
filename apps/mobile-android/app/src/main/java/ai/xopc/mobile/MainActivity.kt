@@ -92,6 +92,14 @@ class MainActivity : ComponentActivity() {
   private val deviceDataPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { ai.xopc.mobile.gateway.DeviceDataTools.permissionResult() }
   override fun onResume() { super.onResume(); ai.xopc.mobile.gateway.DeviceLocation.attach(this, locationPermissions); ai.xopc.mobile.gateway.DeviceDataTools.attach(this, deviceDataPicker, deviceDataPermission) }
   override fun onStop() { ai.xopc.mobile.gateway.DeviceLocation.detach(this); ai.xopc.mobile.gateway.DeviceDataTools.detach(this); super.onStop() }
+  override fun onActionModeStarted(mode: android.view.ActionMode?) {
+    super.onActionModeStarted(mode)
+    ai.xopc.mobile.ui.main.XopcActionModeTracker.onStarted(mode)
+  }
+  override fun onActionModeFinished(mode: android.view.ActionMode?) {
+    ai.xopc.mobile.ui.main.XopcActionModeTracker.onFinished(mode)
+    super.onActionModeFinished(mode)
+  }
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)

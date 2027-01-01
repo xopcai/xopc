@@ -164,4 +164,97 @@ class ChatKeyboardScrollPolicyTest {
     dynamicBottom = 112.dp
     assertEquals(120.dp, overlay.calculateBottomPadding())
   }
+
+  @Test
+  fun scrollDirectionTrackerIgnoresFingerLiftWobbleAndCommitsRealReversal() {
+    val tracker = ChatScrollDirectionTracker(directionDeadzonePx = 36f)
+
+    // Dragging up toward older messages keeps towardLatest = false.
+    assertFalse(tracker.onVerticalUserDrag(deltaY = 24f))
+    assertFalse(tracker.onVerticalUserDrag(deltaY = 40f))
+
+    // Small downward finger-lift wobble below deadzone must NOT flip towardLatest to true.
+    assertFalse(tracker.onVerticalUserDrag(deltaY = -4f))
+    assertFalse(tracker.onVerticalUserDrag(deltaY = -12f))
+
+    // Intentional downward drag crossing deadzone commits towardLatest = true.
+    assertTrue(tracker.onVerticalUserDrag(deltaY = -24f))
+
+    // Small upward wobble while dragging down must NOT flip back to false.
+    assertTrue(tracker.onVerticalUserDrag(deltaY = 10f))
+
+    // Reset clears committed direction for the next gesture.
+    tracker.reset()
+    assertFalse(tracker.onVerticalUserDrag(deltaY = 0f))
+  }
+
+  @Test
+  fun touchDownAutoFollowPauseOnlyTriggersDuringActiveStreamOrSend() {
+    // Idle conversation: tapping to dismiss IME must preserve bottom-tracking.
+    assertFalse(shouldPauseAutoFollowOnTouchDown(activeRunId = null, sending = false, hasLiveMessages = false))
+
+    // Active run, pending send, or live streaming rows: pause immediately on ACTION_DOWN.
+    assertTrue(shouldPauseAutoFollowOnTouchDown(activeRunId = "run-1", sending = false, hasLiveMessages = false))
+    assertTrue(shouldPauseAutoFollowOnTouchDown(activeRunId = null, sending = true, hasLiveMessages = false))
+    assertTrue(shouldPauseAutoFollowOnTouchDown(activeRunId = null, sending = false, hasLiveMessages = true))
+  }
+
+  @Test
+  fun autoFollowScrollBlocksWhileUserIsDraggingOrFlingingUnlessForced() {
+    // Active drag blocks programmatic auto-follow snap even when followBottom is still true.
+    assertFalse(
+      shouldAllowAutoFollowScroll(
+        hasJumpJob = false,
+        waitingForUserScrollEnd = false,
+        hasOlderAnchor = false,
+        isScrollInProgress = false,
+        isUserDragged = true,
+        positionedAtLatest = true,
+        followBottom = true,
+        force = false,
+      ),
+    )
+
+    // Active fling blocks programmatic auto-follow snap.
+    assertFalse(
+      shouldAllowAutoFollowScroll(
+        hasJumpJob = false,
+        waitingForUserScrollEnd = false,
+        hasOlderAnchor = false,
+        isScrollInProgress = true,
+        isUserDragged = false,
+        positionedAtLatest = true,
+        followBottom = true,
+        force = false,
+      ),
+    )
+
+    // Settled timeline with followBottom enabled allows auto-follow.
+    assertTrue(
+      shouldAllowAutoFollowScroll(
+        hasJumpJob = false,
+        waitingForUserScrollEnd = false,
+        hasOlderAnchor = false,
+        isScrollInProgress = false,
+        isUserDragged = false,
+        positionedAtLatest = true,
+        followBottom = true,
+        force = false,
+      ),
+    )
+
+    // Explicit forced jump overrides active scroll state.
+    assertTrue(
+      shouldAllowAutoFollowScroll(
+        hasJumpJob = false,
+        waitingForUserScrollEnd = false,
+        hasOlderAnchor = false,
+        isScrollInProgress = true,
+        isUserDragged = false,
+        positionedAtLatest = true,
+        followBottom = false,
+        force = true,
+      ),
+    )
+  }
 }

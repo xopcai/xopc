@@ -13,14 +13,16 @@ import org.junit.Test
 
 class ChatScrollStabilityTest {
 
-  private fun assistantChatScreenSource(): String {
+  private fun mainUiSource(fileName: String): String {
     val candidates = listOf(
-      File("src/main/java/ai/xopc/mobile/ui/main/AssistantChatScreen.kt"),
-      File("app/src/main/java/ai/xopc/mobile/ui/main/AssistantChatScreen.kt"),
+      File("src/main/java/ai/xopc/mobile/ui/main/$fileName"),
+      File("app/src/main/java/ai/xopc/mobile/ui/main/$fileName"),
     )
     return candidates.firstOrNull { it.isFile }?.readText()
-      ?: error("Could not locate AssistantChatScreen.kt from ${File(".").absolutePath}")
+      ?: error("Could not locate $fileName from ${File(".").absolutePath}")
   }
+
+  private fun assistantChatScreenSource(): String = mainUiSource("AssistantChatScreen.kt")
 
   @Test
   fun chatMessagePaddingUsesStructuralEquality() {
@@ -115,5 +117,40 @@ class ChatScrollStabilityTest {
       "AssistantChatScreen LazyColumn must not attach imeNestedScroll(), which causes IME/tab-bar flicker on scroll",
       source.contains(".imeNestedScroll("),
     )
+  }
+
+  @Test
+  fun streamingCardStateIsDecoupledFromFollowBottomToPreventMidTouchTeardown() {
+    val assistantSource = mainUiSource("AssistantChatScreen.kt")
+    val sideChatSource = mainUiSource("SideChatSheet.kt")
+    assertFalse(
+      "AssistantChatScreen must not couple ChatMessageCard.streaming to followBottom",
+      assistantSource.contains("streaming = followBottom &&"),
+    )
+    assertFalse(
+      "SideChatSheet must not couple ChatMessageCard.streaming to followBottom",
+      sideChatSource.contains("streaming = followBottom &&"),
+    )
+  }
+
+  @Test
+  fun embeddedChatWebViewsUseNestedScrollBridge() {
+    val embeddedWebViewFiles = listOf(
+      "MathMarkdownView.kt",
+      "ChartMarkdownView.kt",
+      "ChatPreviewPanel.kt",
+      "ChatMcpAppPanel.kt",
+    )
+    for (fileName in embeddedWebViewFiles) {
+      val source = mainUiSource(fileName)
+      assertTrue(
+        "$fileName must construct ChatNestedScrollWebView so vertical scrolls chain to LazyColumn",
+        source.contains("ChatNestedScrollWebView("),
+      )
+      assertFalse(
+        "$fileName must not construct a raw WebView() that swallows vertical chat scrolls",
+        Regex("""(?<![A-Za-z0-9_])WebView\(""").containsMatchIn(source),
+      )
+    }
   }
 }

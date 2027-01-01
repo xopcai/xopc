@@ -538,7 +538,7 @@ private fun SandboxedChatPreviewWebView(
   AndroidView(
     modifier = modifier,
     factory = { ctx ->
-      WebView(ctx).apply {
+      ChatNestedScrollWebView(ctx, allowInternalVerticalScroll = true).apply {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = false
         settings.allowFileAccess = false

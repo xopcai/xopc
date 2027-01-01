@@ -178,7 +178,7 @@ private fun ChartWebContent(source: String, id: String, expanded: Boolean, handl
       }
     }).build()
     runCatching {
-      WebView(context).apply {
+      ChatNestedScrollWebView(context, allowInternalVerticalScroll = false).apply {
         handle.view = this
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         settings.javaScriptEnabled = true

@@ -615,7 +615,7 @@ internal fun MathMarkdownView(source: String, streaming: Boolean, modifier: Modi
             }
           }).build()
           runCatching {
-            WebView(androidContext).apply {
+            ChatNestedScrollWebView(androidContext, allowInternalVerticalScroll = false).apply {
               setBackgroundColor(android.graphics.Color.TRANSPARENT)
               settings.javaScriptEnabled = true
               settings.domStorageEnabled = false

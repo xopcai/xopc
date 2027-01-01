@@ -34,9 +34,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
+import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.TextToolbar
@@ -409,6 +419,79 @@ internal class ScrollFriendlySelectionViewConfiguration(
   override val doubleTapTimeoutMillis: Long = 0L
 }
 
+/**
+ * Reference-counted active-session tracker for text selection context menus.
+ * Handles overlapping coroutine cancellations (e.g., dragging a selection handle) without
+ * spuriously flickering the active state to false while another toolbar session is open.
+ */
+internal class ChatSelectionMenuLifecycleTracker {
+  private var activeSessions: Int = 0
+
+  val isActive: Boolean
+    get() = activeSessions > 0
+
+  fun onSessionStart(): Boolean {
+    activeSessions += 1
+    return activeSessions == 1
+  }
+
+  fun onSessionEnd(): Boolean {
+    if (activeSessions <= 0) return false
+    activeSessions -= 1
+    return activeSessions == 0
+  }
+
+  fun reset(): Boolean {
+    val wasActive = activeSessions > 0
+    activeSessions = 0
+    return wasActive
+  }
+}
+
+/**
+ * Tracks active native Android floating [android.view.ActionMode] sessions and the most recent
+ * [ChatTextSelection] owner that built context menu components.
+ *
+ * Needed because Compose Foundation 1.10+ defaults `LocalTextContextMenuToolbarProvider` to `null`
+ * and installs its internal `AndroidTextContextMenuToolbarProvider` inside `SelectionContainer`.
+ */
+internal object XopcActionModeTracker {
+  private val activeModes = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+  private var actionModeActive by mutableStateOf(false)
+  private var activeOwnerToken by mutableStateOf<Any?>(null)
+
+  fun markMenuOwner(ownerToken: Any) {
+    activeOwnerToken = ownerToken
+  }
+
+  fun onStarted(mode: Any?) {
+    if (mode != null) activeModes.add(mode)
+    actionModeActive = activeModes.isNotEmpty()
+  }
+
+  fun onFinished(mode: Any?) {
+    if (mode != null) activeModes.remove(mode)
+    actionModeActive = activeModes.isNotEmpty()
+    if (!actionModeActive) {
+      activeOwnerToken = null
+    }
+  }
+
+  fun clearOwner(ownerToken: Any) {
+    if (activeOwnerToken === ownerToken) {
+      activeOwnerToken = null
+    }
+  }
+
+  fun isOwnerActive(ownerToken: Any): Boolean = actionModeActive && activeOwnerToken === ownerToken
+
+  fun resetForTest() {
+    activeModes.clear()
+    actionModeActive = false
+    activeOwnerToken = null
+  }
+}
+
 @Composable
 internal fun ChatTextSelection(enabled: Boolean, content: @Composable () -> Unit) {
   if (!enabled) {
@@ -419,6 +502,8 @@ internal fun ChatTextSelection(enabled: Boolean, content: @Composable () -> Unit
   val callbacks = LocalMarkdownSelectionCallbacks.current
   val latestCallbacks by rememberUpdatedState(callbacks)
   val baseToolbar = LocalTextToolbar.current
+  val baseToolbarProvider = LocalTextContextMenuToolbarProvider.current
+  val baseClipboard = LocalClipboard.current
   val baseViewConfiguration = LocalViewConfiguration.current
   val scrollFriendlyViewConfiguration = remember(baseViewConfiguration) {
     ScrollFriendlySelectionViewConfiguration(baseViewConfiguration)
@@ -426,10 +511,76 @@ internal fun ChatTextSelection(enabled: Boolean, content: @Composable () -> Unit
   val sideChatLabel = stringResource(R.string.side_chat_ask_action)
   val replyLabel = stringResource(R.string.assistant_reply)
   val moreLabel = stringResource(R.string.assistant_message_more)
-  var selectionActive by remember { mutableStateOf(false) }
+  val ownerToken = remember { Any() }
+  val menuLifecycle = remember { ChatSelectionMenuLifecycleTracker() }
+  var providerMenuActive by remember { mutableStateOf(false) }
+  var legacyToolbarActive by remember { mutableStateOf(false) }
   var latestCopyAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+  var latestContextMenuCopyItem by remember { mutableStateOf<TextContextMenuItem?>(null) }
+  var pendingSideChatHandler by remember { mutableStateOf<((String) -> Unit)?>(null) }
   val hasToolbarHooks = callbacks.onSelectionActiveChange != null || callbacks.onAskInSideChat != null
   val hasContextMenuActions = callbacks.onAskInSideChat != null || callbacks.onReply != null || callbacks.onMoreActions != null
+  val effectiveSelectionActive = providerMenuActive ||
+    legacyToolbarActive ||
+    (hasToolbarHooks && XopcActionModeTracker.isOwnerActive(ownerToken))
+  var lastReportedSelectionActive by remember { mutableStateOf(false) }
+
+  LaunchedEffect(effectiveSelectionActive, hasToolbarHooks) {
+    val target = hasToolbarHooks && effectiveSelectionActive
+    if (target != lastReportedSelectionActive) {
+      lastReportedSelectionActive = target
+      latestCallbacks.onSelectionActiveChange?.invoke(target)
+    }
+  }
+
+  val wrappedClipboard = remember(baseClipboard, callbacks.onAskInSideChat != null) {
+    if (callbacks.onAskInSideChat == null) {
+      baseClipboard
+    } else {
+      object : Clipboard {
+        override suspend fun getClipEntry(): ClipEntry? = baseClipboard.getClipEntry()
+
+        override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+          val sideChatHandler = pendingSideChatHandler
+          if (sideChatHandler != null) {
+            pendingSideChatHandler = null
+            val snippet = clipEntry?.clipData?.takeIf { it.itemCount > 0 }
+              ?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+            if (snippet.isNotEmpty()) {
+              sideChatHandler(snippet)
+            }
+            return
+          }
+          baseClipboard.setClipEntry(clipEntry)
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+        override val nativeClipboard: ClipboardManager
+          get() = baseClipboard.nativeClipboard
+      }
+    }
+  }
+
+  val wrappedToolbarProvider = remember(baseToolbarProvider, hasToolbarHooks) {
+    if (baseToolbarProvider == null || !hasToolbarHooks) {
+      baseToolbarProvider
+    } else {
+      object : TextContextMenuProvider {
+        override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+          if (menuLifecycle.onSessionStart()) {
+            providerMenuActive = true
+          }
+          try {
+            baseToolbarProvider.showTextContextMenu(dataProvider)
+          } finally {
+            if (menuLifecycle.onSessionEnd()) {
+              providerMenuActive = false
+            }
+          }
+        }
+      }
+    }
+  }
 
   val wrappedToolbar = remember(baseToolbar, hasToolbarHooks) {
     if (!hasToolbarHooks) {
@@ -447,10 +598,7 @@ internal fun ChatTextSelection(enabled: Boolean, content: @Composable () -> Unit
           onSelectAllRequested: (() -> Unit)?,
         ) {
           latestCopyAction = onCopyRequested
-          if (!selectionActive) {
-            selectionActive = true
-            latestCallbacks.onSelectionActiveChange?.invoke(true)
-          }
+          legacyToolbarActive = true
           baseToolbar.showMenu(
             rect,
             onCopyRequested,
@@ -462,21 +610,24 @@ internal fun ChatTextSelection(enabled: Boolean, content: @Composable () -> Unit
 
         override fun hide() {
           latestCopyAction = null
-          if (selectionActive) {
-            selectionActive = false
-            latestCallbacks.onSelectionActiveChange?.invoke(false)
-          }
+          legacyToolbarActive = false
           baseToolbar.hide()
         }
       }
     }
   }
 
-  androidx.compose.runtime.DisposableEffect(hasToolbarHooks) {
+  androidx.compose.runtime.DisposableEffect(ownerToken, hasToolbarHooks) {
     onDispose {
       latestCopyAction = null
-      if (selectionActive) {
-        selectionActive = false
+      latestContextMenuCopyItem = null
+      pendingSideChatHandler = null
+      XopcActionModeTracker.clearOwner(ownerToken)
+      menuLifecycle.reset()
+      providerMenuActive = false
+      legacyToolbarActive = false
+      if (lastReportedSelectionActive) {
+        lastReportedSelectionActive = false
         latestCallbacks.onSelectionActiveChange?.invoke(false)
       }
     }
@@ -484,23 +635,46 @@ internal fun ChatTextSelection(enabled: Boolean, content: @Composable () -> Unit
 
   CompositionLocalProvider(
     LocalTextToolbar provides wrappedToolbar,
+    LocalTextContextMenuToolbarProvider provides wrappedToolbarProvider,
+    LocalClipboard provides wrappedClipboard,
     LocalViewConfiguration provides scrollFriendlyViewConfiguration,
   ) {
     val selectionModifier = Modifier
-      .claimSidebarRightSwipe(selectionActive)
+      .claimSidebarRightSwipe(effectiveSelectionActive)
+      .then(
+        if (hasToolbarHooks) {
+          Modifier.filterTextContextMenuComponents { component ->
+            XopcActionModeTracker.markMenuOwner(ownerToken)
+            if (component is TextContextMenuItem && component.key == TextContextMenuKeys.CopyKey) {
+              latestContextMenuCopyItem = component
+            }
+            true
+          }
+        } else {
+          Modifier
+        },
+      )
       .then(
         if (hasContextMenuActions) {
           Modifier.appendTextContextMenuComponents {
             latestCallbacks.onAskInSideChat?.let { askSideChat ->
               item("xopc-inline-side-chat", sideChatLabel, R.drawable.chat_dock_conversations) {
-                val copyAction = latestCopyAction
-                if (copyAction != null) {
-                  copyAction()
-                  val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                  val snippet = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
-                    ?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
-                  if (snippet.isNotEmpty()) {
-                    askSideChat(snippet)
+                val copyItem = latestContextMenuCopyItem
+                if (copyItem != null) {
+                  pendingSideChatHandler = askSideChat
+                  copyItem.onClick.invoke(object : TextContextMenuSession {
+                    override fun close() = Unit
+                  })
+                } else {
+                  val legacyCopy = latestCopyAction
+                  if (legacyCopy != null) {
+                    legacyCopy()
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    val snippet = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+                      ?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                    if (snippet.isNotEmpty()) {
+                      askSideChat(snippet)
+                    }
                   }
                 }
                 close()

@@ -24,7 +24,7 @@ class SwipeToReplyPhysicsTest {
   @Test
   fun physicsConstantsMatchSpecification() {
     assertEquals(10f, SwipeToReplyPhysics.SLOP_DP, 0.001f)
-    assertEquals(1.25f, SwipeToReplyPhysics.DIRECTION_RATIO, 0.001f)
+    assertEquals(1.75f, SwipeToReplyPhysics.DIRECTION_RATIO, 0.001f)
     assertEquals(24f, SwipeToReplyPhysics.EDGE_EXCLUSION_DP, 0.001f)
     assertEquals(56f, SwipeToReplyPhysics.THRESHOLD_DP, 0.001f)
     assertEquals(44f, SwipeToReplyPhysics.REENTER_DP, 0.001f)
@@ -108,10 +108,10 @@ class SwipeToReplyPhysicsTest {
     assertEquals(SwipeToReplyGestureLock.Rejected, SwipeToReplyPhysics.evaluateGestureLock(20f, 2f, 10f))
     // Vertical scroll rejected.
     assertEquals(SwipeToReplyGestureLock.Rejected, SwipeToReplyPhysics.evaluateGestureLock(-8f, 18f, 10f))
-    // Diagonal where |dx| <= |dy| * 1.25 rejected.
-    assertEquals(SwipeToReplyGestureLock.Rejected, SwipeToReplyPhysics.evaluateGestureLock(-12f, 10f, 10f))
+    // Diagonal where |dx| <= |dy| * 1.75 rejected so curved thumb scrolls yield to LazyColumn.
+    assertEquals(SwipeToReplyGestureLock.Rejected, SwipeToReplyPhysics.evaluateGestureLock(-16f, 10f, 10f))
     // Dominant leftward drag locks.
-    assertEquals(SwipeToReplyGestureLock.LockedLeft, SwipeToReplyPhysics.evaluateGestureLock(-16f, 10f, 10f))
+    assertEquals(SwipeToReplyGestureLock.LockedLeft, SwipeToReplyPhysics.evaluateGestureLock(-20f, 10f, 10f))
   }
 
   @Test

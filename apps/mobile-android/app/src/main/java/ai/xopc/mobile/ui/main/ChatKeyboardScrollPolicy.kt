@@ -33,6 +33,72 @@ internal class ChatScrollKeyboardDismissGuard(
 }
 
 /**
+ * Hysteresis-backed vertical scroll direction tracker for chat timelines.
+ *
+ * Prevents a single-frame finger-lift wobble at the end of an upward drag from flipping
+ * "scrolling toward latest" to true and prematurely re-locking auto-follow at the bottom.
+ */
+internal class ChatScrollDirectionTracker(
+  private val directionDeadzonePx: Float,
+) {
+  private var pendingDirection: Int = 0
+  private var pendingDistancePx: Float = 0f
+  private var committedTowardLatest: Boolean = false
+
+  fun onVerticalUserDrag(deltaY: Float): Boolean {
+    if (deltaY == 0f) return committedTowardLatest
+    val direction = if (deltaY < 0f) -1 else 1
+    if (direction != pendingDirection) {
+      pendingDirection = direction
+      pendingDistancePx = abs(deltaY)
+    } else {
+      pendingDistancePx += abs(deltaY)
+    }
+    if (pendingDistancePx >= directionDeadzonePx) {
+      committedTowardLatest = direction < 0
+    }
+    return committedTowardLatest
+  }
+
+  fun reset() {
+    pendingDirection = 0
+    pendingDistancePx = 0f
+    committedTowardLatest = false
+  }
+}
+
+/**
+ * Returns true when an initial touch-down on the chat timeline should pause auto-follow.
+ * Only pauses while a run is actively streaming, sending, or rendering live output so that
+ * tapping an idle conversation to dismiss the IME still keeps bottom-tracking intact.
+ */
+internal fun shouldPauseAutoFollowOnTouchDown(
+  activeRunId: String?,
+  sending: Boolean,
+  hasLiveMessages: Boolean,
+): Boolean = activeRunId != null || sending || hasLiveMessages
+
+/**
+ * Gates programmatic auto-follow scrolls so `requestScrollToItem` never snaps the timeline
+ * back to the bottom while the user is actively dragging or flinging.
+ */
+internal fun shouldAllowAutoFollowScroll(
+  hasJumpJob: Boolean,
+  waitingForUserScrollEnd: Boolean,
+  hasOlderAnchor: Boolean,
+  isScrollInProgress: Boolean,
+  isUserDragged: Boolean,
+  positionedAtLatest: Boolean,
+  followBottom: Boolean,
+  force: Boolean,
+): Boolean {
+  if (hasJumpJob || waitingForUserScrollEnd || hasOlderAnchor) return false
+  if (!force && (isScrollInProgress || isUserDragged)) return false
+  if (positionedAtLatest && !followBottom && !force) return false
+  return true
+}
+
+/**
  * On Android API 30+, `WindowInsets.isImeVisible` flips to `false` at the start of the hide
  * animation while `WindowInsets.ime` is still animating down from full keyboard height to 0.
  * Keep chrome in its IME-active layout until the IME inset actually reaches 0 so the tab bar

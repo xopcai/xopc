@@ -18,6 +18,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,6 +79,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -194,7 +199,9 @@ internal fun SideChatModalSheet(
   var switcherOpen by remember { mutableStateOf(false) }
   var selectionExpanded by remember { mutableStateOf(false) }
   var followBottom by remember(sideChatId) { mutableStateOf(true) }
+  var userScrolledTowardLatest by remember(sideChatId) { mutableStateOf(false) }
   var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  val listDraggedState = listState.interactionSource.collectIsDraggedAsState()
 
   val photoPicker = rememberLauncherForActivityResult(
     ActivityResultContracts.PickMultipleVisualMedia(ChatAttachmentStore.MAX_ATTACHMENTS),
@@ -215,23 +222,37 @@ internal fun SideChatModalSheet(
   val scrollKeyboardDismissGuard = remember(sideChatId, dismissThresholdPx) {
     ChatScrollKeyboardDismissGuard(dismissThresholdPx)
   }
+  val scrollDirectionDeadzonePx = with(density) { 12.dp.toPx() }
+  val scrollDirectionTracker = remember(sideChatId, scrollDirectionDeadzonePx) {
+    ChatScrollDirectionTracker(scrollDirectionDeadzonePx)
+  }
   val latestImeOccupying by rememberUpdatedState(imeOccupying)
+  val latestFollowBottom by rememberUpdatedState(followBottom)
+  val latestIsRunning by rememberUpdatedState(isRunning)
+  val latestHasLiveMessages by rememberUpdatedState(liveMessageIds.isNotEmpty())
   val latestDismissKeyboard by rememberUpdatedState {
     focusManager.clearFocus(force = true)
     keyboardController?.hide()
     Unit
   }
 
-  val scrollDirection = remember(scrollKeyboardDismissGuard) {
+  val scrollDirection = remember(listState, scrollKeyboardDismissGuard, scrollDirectionTracker) {
     object : NestedScrollConnection {
       override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: NestedScrollSource): androidx.compose.ui.geometry.Offset {
         if (source == NestedScrollSource.UserInput && available.y != 0f) {
           if (scrollKeyboardDismissGuard.onVerticalUserDrag(available.y, latestImeOccupying)) {
             latestDismissKeyboard()
           }
-          if (available.y > 0f) {
-            followBottom = false
+          val atTopOfShortList = available.y > 0f && !listState.canScrollBackward && !listState.canScrollForward
+          val atBottomEdge = available.y < 0f && !listState.canScrollForward
+          if (atTopOfShortList || atBottomEdge) {
+            if (atBottomEdge && !latestFollowBottom && scrollDirectionTracker.onVerticalUserDrag(available.y)) {
+              userScrolledTowardLatest = true
+            }
+            return androidx.compose.ui.geometry.Offset.Zero
           }
+          followBottom = false
+          userScrolledTowardLatest = scrollDirectionTracker.onVerticalUserDrag(available.y)
         }
         return androidx.compose.ui.geometry.Offset.Zero
       }
@@ -241,6 +262,7 @@ internal fun SideChatModalSheet(
         available: androidx.compose.ui.unit.Velocity,
       ): androidx.compose.ui.unit.Velocity {
         scrollKeyboardDismissGuard.resetGesture()
+        scrollDirectionTracker.reset()
         return androidx.compose.ui.unit.Velocity.Zero
       }
     }
@@ -254,18 +276,20 @@ internal fun SideChatModalSheet(
   }
   val showLiveStatus = endedReason == null && (isRunning || runProgress.terminalStatus != null)
   val tailSignature = rows.lastOrNull()?.let { "${it.renderId}:${it.text.length}" }.orEmpty()
-  LaunchedEffect(rows.size, tailSignature, showLiveStatus, followBottom) {
-    if (!followBottom) return@LaunchedEffect
+  LaunchedEffect(rows.size, tailSignature, showLiveStatus, followBottom, listState.isScrollInProgress, listDraggedState.value) {
+    if (!followBottom || listState.isScrollInProgress || listDraggedState.value) return@LaunchedEffect
     val totalItems = rows.size + (if (showLiveStatus) 1 else 0)
     if (totalItems > 0) {
       listState.scrollToItem(totalItems - 1)
     }
   }
-  LaunchedEffect(listState.isScrollInProgress) {
-    if (!listState.isScrollInProgress) {
+  LaunchedEffect(listState.isScrollInProgress, listDraggedState.value) {
+    if (!listState.isScrollInProgress && !listDraggedState.value) {
       scrollKeyboardDismissGuard.resetGesture()
-      if (!listState.canScrollForward) {
+      scrollDirectionTracker.reset()
+      if (userScrolledTowardLatest && !listState.canScrollForward) {
         followBottom = true
+        userScrolledTowardLatest = false
       }
     }
   }
@@ -415,6 +439,20 @@ internal fun SideChatModalSheet(
         modifier = Modifier
           .fillMaxWidth()
           .fillMaxHeight()
+          .pointerInput(listState, scrollDirectionTracker) {
+            awaitEachGesture {
+              awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+              if (latestFollowBottom && shouldPauseAutoFollowOnTouchDown(
+                  activeRunId = if (latestIsRunning) sideChatId else null,
+                  sending = false,
+                  hasLiveMessages = latestHasLiveMessages,
+                )) {
+                followBottom = false
+                userScrolledTowardLatest = false
+                scrollDirectionTracker.reset()
+              }
+            }
+          }
           .nestedScroll(scrollDirection)
           .testTag("side-chat-message-list"),
         contentPadding = PaddingValues(
@@ -463,9 +501,16 @@ internal fun SideChatModalSheet(
             ChatMessageCard(
               message = row,
               onReading = {
-                if (isRunning) followBottom = false
+                if (shouldPauseAutoFollowOnTouchDown(
+                    activeRunId = if (isRunning) sideChatId else null,
+                    sending = false,
+                    hasLiveMessages = liveMessageIds.isNotEmpty(),
+                  )) {
+                  followBottom = false
+                  userScrolledTowardLatest = false
+                }
               },
-              streaming = followBottom && isStreamingRow,
+              streaming = isStreamingRow,
               revealAnswer = row.answerConfirmed && !row.conversationSurface && isLive,
               actionsEnabled = row.text.isNotBlank() || (isRunning && row.role == "assistant"),
               onMore = { messageActionsId = row.renderId },
