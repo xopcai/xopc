@@ -1,4 +1,5 @@
 import {
+  normalizeQuestionAnswers,
   readClarificationPresentation,
   type ClarificationResponseAction,
   type ClarificationSubmission,
@@ -735,9 +736,15 @@ export class GatewayAgentRunner {
                       : (['approve', 'approve_session', 'deny'] as Array<'approve' | 'approve_session' | 'deny'>),
                   },
                 }
-              : {
-                  ...(cond.request.choices?.length ? { choiceDetails: cond.request.choices } : {}),
-                }),
+              : cond.request.questions?.length
+                ? {
+                    schemaVersion: 2 as const,
+                    questions: cond.request.questions,
+                  }
+                : {
+                    ...(cond.request.choices?.length ? { choiceDetails: cond.request.choices } : {}),
+                    ...(cond.request.recommendedChoiceId ? { recommendedChoiceId: cond.request.recommendedChoiceId } : {}),
+                  }),
             checkpoint: {
               objectiveSummary: cond.request.question,
               completedSteps: [],
@@ -783,12 +790,34 @@ export class GatewayAgentRunner {
           return { ok: false as const, code: 'NOT_FOUND' as const, clarification: undefined };
         }
         const rawDecision = input.decision ?? input.response?.choiceId;
-        const answerText = input.response?.text
-          ?? input.answers?.[0]?.text
-          ?? input.answers?.[0]?.choiceIds?.join(', ')
-          ?? input.response?.choiceId
-          ?? '';
         const isCancelled = input.action === 'cancel';
+        const isAgentDecide = input.action === 'agent_decide';
+        if (isAgentDecide && cond.externalKind === 'approval') {
+          return { ok: false as const, code: 'INVALID' as const, clarification: undefined };
+        }
+        let answerText = '';
+        if (isAgentDecide) {
+          answerText = 'Use your best judgment and continue without additional user input.';
+        } else if (!isCancelled && cond.externalKind !== 'approval') {
+          if (cond.request.questions?.length) {
+            try {
+              answerText = normalizeQuestionAnswers(cond.request.questions, input.answers).answer;
+            } catch {
+              return { ok: false as const, code: 'INVALID' as const, clarification: undefined };
+            }
+          } else {
+            const matchedChoice = input.response?.choiceId
+              ? cond.request.choices?.find((choice) => choice.id === input.response?.choiceId)
+              : undefined;
+            const freeText = input.response?.text?.trim() ?? '';
+            answerText = matchedChoice && freeText
+              ? `Choice: ${matchedChoice.label}\nAdditional information: ${freeText}`
+              : matchedChoice?.label
+                ?? freeText
+                ?? input.response?.choiceId
+                ?? '';
+          }
+        }
         const settled = settleDelegatedExternalTaskWait({
           promptId: input.id,
           status: isCancelled ? 'cancelled' : 'resolved',
@@ -796,7 +825,7 @@ export class GatewayAgentRunner {
             ? { kind: 'external_parked_cancelled' }
             : cond.externalKind === 'approval'
               ? { kind: 'external_approval', decision: rawDecision ?? 'deny' }
-              : { kind: 'external_question', text: answerText },
+              : { kind: 'external_question', text: answerText, ...(isAgentDecide ? { agentDecide: true } : {}) },
           resolvedBy: { kind: 'user', id: input.responseActor?.principalId },
         });
         if (settled) {

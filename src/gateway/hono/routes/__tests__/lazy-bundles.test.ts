@@ -632,7 +632,7 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/self-config-other')).toBeUndefined();
   });
   it('maps personal Agent routes without catching neighboring paths', () => {
-    for (const path of ['/api/assistant', '/api/assistant/unread', '/api/assistant/read', '/api/assistant/onboarding', '/api/assistant/profile', '/api/assistant/conversation/reset', '/api/assistant/avatar', '/api/assistant/activity', '/api/assistant/schedules', '/api/assistant/schedules/schedule-id', '/api/assistant/schedules/schedule-id/run']) {
+    for (const path of ['/api/assistant', '/api/assistant/unread', '/api/assistant/read', '/api/assistant/onboarding', '/api/assistant/profile', '/api/assistant/conversation/reset', '/api/assistant/avatar', '/api/assistant/activity']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('assistant');
     }
     for (const path of ['/api/proactivity/settings', '/api/proactivity/outreach/outreach-id/provenance', '/api/proactivity/outreach/outreach-id/feedback', '/api/proactivity/attention/thread-id', '/api/proactivity/interests', '/api/proactivity/attention/thread-id/strategy/rollback']) {

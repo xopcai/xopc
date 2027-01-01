@@ -6,11 +6,7 @@ import { writeAgentAvatarFromBase64 } from '../../agents-admin.js';
 import { getAssistantOwnerId } from '../../security/gateway-principal.js';
 import { markAssistantRead, assistantUnreadSnapshot } from '../../../assistant/unread.js';
 import { getAssistant, resolveMessageReactionsEnabled, type AssistantRecord } from '../../../assistant/repository.js';
-import { isAssistantSchedule, assistantScheduleInput } from '../../../assistant/schedules.js';
-import { AutomationScheduleSchema } from '../../../automations/domain/validation.js';
-import { getAutomation } from '../../../automations/storage/index.js';
 import { countPendingProactiveItems } from '../../../proactive-hub/repository.js';
-import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
 import { listDeliverables } from '../../../tasks/task-deliverables.js';
 import { legacyNaturalModel } from '../../../voice/realtime/omniRoute.js';
 import { naturalVoiceModelOptions } from '../../../voice/platform-settings.js';
@@ -50,16 +46,6 @@ const ActivityQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).default(0),
   view: z.enum(['work', 'deliverables']).optional(),
 });
-const AssistantScheduleSchema = z.object({
-  name: z.string().trim().min(1).max(100),
-  instruction: z.string().trim().min(1).max(50_000),
-  locale: z.enum(['zh', 'en']),
-  schedule: AutomationScheduleSchema,
-}).strict();
-const AssistantSchedulePatchSchema = AssistantScheduleSchema.partial().extend({
-  enabled: z.boolean().optional(),
-  expectedRevision: z.number().int().nonnegative(),
-}).refine(value => Object.keys(value).length > 1);
 const ConversationResetSchema = z.object({
   expectedTranscriptId: z.string().trim().min(1).optional(),
 }).strict();
@@ -72,83 +58,6 @@ export function registerAssistantRoutes(authenticated: Hono, deps: Authenticated
   });
   const owner = getAssistantOwnerId;
 
-  authenticated.get('/api/assistant/schedules', async c => {
-    const ownerId = owner(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    const profile = getAssistant(ownerId);
-    if (profile?.state !== 'ready') return c.json({ ok: true, payload: [] });
-    const items = await deps.service.automationServiceInstance.list();
-    return c.json({ ok: true, payload: items.filter(item => isAssistantSchedule(item, profile.conversationId, profile.agentId)) });
-  });
-
-  authenticated.post('/api/assistant/schedules', deps.strictRateLimitMiddleware, async c => {
-    const ownerId = owner(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    const profile = getAssistant(ownerId);
-    if (profile?.state !== 'ready') return c.json({ ok: false, error: 'Personal Agent is unavailable' }, 409);
-    const parsed = AssistantScheduleSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success || !parsed.data.schedule) return c.json({ ok: false, error: 'Invalid Personal schedule' }, 400);
-    const { name, instruction, locale, schedule } = parsed.data;
-    try {
-      const automation = await deps.service.automationServiceInstance.create(
-        assistantScheduleInput(profile, { id: undefined, name, instruction, locale, schedule }),
-      );
-      return c.json({ ok: true, payload: automation }, 201);
-    } catch (error) {
-      return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);
-    }
-  });
-
-  authenticated.patch('/api/assistant/schedules/:id', deps.strictRateLimitMiddleware, async c => {
-    const ownerId = owner(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    const profile = getAssistant(ownerId);
-    if (profile?.state !== 'ready') return c.json({ ok: false, error: 'Personal Agent is unavailable' }, 409);
-    const parsed = AssistantSchedulePatchSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ ok: false, error: 'Invalid Personal schedule changes' }, 400);
-    const service = deps.service.automationServiceInstance;
-    const id = c.req.param('id');
-    const { name, instruction, locale, schedule, enabled, expectedRevision } = parsed.data;
-    try {
-      const result = runSqliteWriteTransaction(() => {
-        const current = getAutomation(id);
-        if (!isAssistantSchedule(current, profile.conversationId, profile.agentId)) return { status: 'missing' } as const;
-        if (current.updatedAtMs !== expectedRevision) return { status: 'conflict' } as const;
-        const automation = service.updateAtomically(id, {
-          ...(name !== undefined ? { name } : {}),
-          ...(enabled !== undefined ? { enabled } : {}),
-          ...(schedule ? { trigger: { kind: 'schedule', schedule } } : {}),
-          ...(instruction !== undefined || locale !== undefined ? {
-            action: { ...current.action, instruction: instruction ?? current.action.instruction, locale: locale ?? current.action.locale },
-          } : {}),
-        });
-        return { status: 'updated', automation } as const;
-      });
-      if (result.status === 'missing') return c.json({ ok: false, error: 'Personal schedule not found' }, 404);
-      if (result.status === 'conflict') return c.json({ ok: false, error: 'The schedule changed. Reload and try again.' }, 409);
-      service.refreshSchedule();
-      return c.json({ ok: true, payload: result.automation });
-    } catch (error) {
-      return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);
-    }
-  });
-
-  authenticated.post('/api/assistant/schedules/:id/run', deps.strictRateLimitMiddleware, async c => {
-    const ownerId = owner(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    const profile = getAssistant(ownerId);
-    if (profile?.state !== 'ready') return c.json({ ok: false, error: 'Personal Agent is unavailable' }, 409);
-    const id = c.req.param('id');
-    if (!isAssistantSchedule(getAutomation(id), profile.conversationId, profile.agentId)) {
-      return c.json({ ok: false, error: 'Personal schedule not found' }, 404);
-    }
-    try {
-      const run = await deps.service.automationServiceInstance.runNow(id);
-      return c.json({ ok: true, payload: run }, 202);
-    } catch (error) {
-      return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);
-    }
-  });
   authenticated.put('/api/assistant/avatar', deps.strictRateLimitMiddleware, async c => {
     const ownerId = owner(c);
     if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);

@@ -28,12 +28,6 @@ export type AutomationAction =
       model?: string;
       timeoutSeconds?: number;
   } | {
-      kind: 'assistant_task';
-      conversationId: string;
-      agentId: string;
-      instruction: string;
-      locale: 'zh' | 'en';
-    } | {
       kind: 'task_command';
       taskId: string;
       command: TaskCommand;

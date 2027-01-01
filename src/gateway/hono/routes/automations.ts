@@ -8,8 +8,6 @@ import { capabilityHttpContext, capabilityHttpError } from '../../../capabilitie
 import { getAutomationSetup, openAutomationConfiguration } from '../../../automations/configuration-conversation.js';
 import { resolveDefaultAgentId } from '../../../agent/agent-scope.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
-import { getAssistantOwnerId } from '../../security/gateway-principal.js';
-import { getAssistant } from '../../../assistant/repository.js';
 
 function parseProjectId(raw: string | undefined): string | undefined {
   const trimmed = raw?.trim();
@@ -33,23 +31,16 @@ export function registerAutomationRoutes(authenticated: Hono, deps: Authenticate
     try {
       const body = await c.req.json().catch(() => { throw new CapabilityError('INVALID_INPUT', 'Invalid JSON body'); });
       if (!body || typeof body !== 'object' || Array.isArray(body)
-        || Object.keys(body).some(key => !['automationId', 'projectId', 'runId', 'assistantLocale'].includes(key))
+        || Object.keys(body).some(key => !['automationId', 'projectId', 'runId'].includes(key))
         || (body.automationId !== undefined && typeof body.automationId !== 'string')
         || (body.projectId !== undefined && typeof body.projectId !== 'string')
-        || (body.runId !== undefined && typeof body.runId !== 'string')
-        || (body.assistantLocale !== undefined && (body.assistantLocale !== 'zh' && body.assistantLocale !== 'en'
-          || body.automationId !== undefined || body.projectId !== undefined || body.runId !== undefined))) {
+        || (body.runId !== undefined && typeof body.runId !== 'string')) {
         throw new CapabilityError('INVALID_INPUT', 'Invalid automation configuration scope');
       }
       const projectId = body.projectId?.trim() || undefined;
       if (projectId && !service.projects?.get(projectId)) throw new CapabilityError('NOT_FOUND', 'Project not found');
-      const ownerId = body.assistantLocale ? getAssistantOwnerId(c) : null;
-      if (body.assistantLocale && !ownerId) throw new CapabilityError('FORBIDDEN', 'Owner access is required');
-      const profile = ownerId ? getAssistant(ownerId) : null;
-      if (ownerId && profile?.state !== 'ready') throw new CapabilityError('NOT_FOUND', 'Personal Agent is unavailable');
       const conversationId = openAutomationConfiguration({ agentId: resolveDefaultAgentId(),
-        automationId: body.automationId?.trim() || undefined, projectId, runId: body.runId?.trim() || undefined,
-        personal: profile ? { conversationId: profile.conversationId, locale: body.assistantLocale } : undefined });
+        automationId: body.automationId?.trim() || undefined, projectId, runId: body.runId?.trim() || undefined });
       return c.json({ conversationId }, 200);
     } catch (error) { return capabilityHttpError(c, error); }
   });

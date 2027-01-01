@@ -6,14 +6,13 @@ import { CapabilityError, defineAtomicCapability, type CapabilityDispatcher } fr
 import { getAutomation, getAutomationRun, markAutomationRunRead, markAllAutomationRunsRead } from '../storage/index.js';
 import { AutomationInvalidSourceError, AutomationInvalidAgentError, AutomationInvalidScheduleError, AutomationAlreadyExistsError, AutomationAlreadyRunningError, type AutomationService } from '../service/automation-service.js';
 import { AutomationTriggerSchema, CreateAutomationSchema, UpdateAutomationSchema } from '../domain/validation.js';
-import type { Automation, AutomationTrigger } from '../domain/types.js';
+import type { AutomationTrigger } from '../domain/types.js';
 import type { ProjectService } from '../../projects/project-service.js';
 import { getAutomationEventForRun } from '../events/index.js';
 import { DurableState } from '../../storage/sqlite/durable-state.js';
 import { LocalAppAutomationSubmitSchema } from '../../local-apps/capabilities/projections.js';
 import { getSessionMetadata } from '../../storage/sqlite/session-repository.js';
 import { getAssistantByConversation } from '../../assistant/repository.js';
-import { assistantScheduleInput } from '../../assistant/schedules.js';
 
 const triggerRequest = z.union([AutomationTriggerSchema, z.object({ kind: z.literal('schedule'),
   schedule: z.object({ kind: z.literal('once'), afterMs: z.number().int().min(1).max(366 * 86400000) }).strict() }).strict()]);
@@ -29,11 +28,10 @@ export function materializeAutomationTrigger(trigger: z.infer<typeof triggerRequ
 
 export const AutomationCreateCapabilityInputSchema = CreateAutomationSchema
   .omit({ state: true, management: true, trigger: true }).extend({ trigger: triggerRequest })
-  .refine(input => input.action.kind !== 'system' && input.action.kind !== 'assistant_task', { message: 'This action requires its dedicated creation flow' });
+  .refine(input => input.action.kind !== 'system', { message: 'This action requires its dedicated creation flow' });
 export const AutomationUpdatePatchSchema = z.object({ ...UpdateAutomationSchema.shape,
   trigger: triggerRequest.optional(), state: z.never().optional(), management: z.never().optional() })
-  .strict().refine(data => Object.keys(data).length > 0, { message: 'At least one field must be provided' })
-  .refine(data => data.action?.kind !== 'assistant_task', { message: 'This action requires its dedicated creation flow' });
+  .strict().refine(data => Object.keys(data).length > 0, { message: 'At least one field must be provided' });
 
 function assertManagedOperation(
   automation: NonNullable<ReturnType<typeof getAutomation>>,
@@ -211,27 +209,17 @@ export function registerAutomationWriteCapabilities(dispatcher: CapabilityDispat
       requireProject(projectId);
       try {
         const trigger = materializeAutomationTrigger(input.trigger);
-        const personal = setup?.personal;
-        let automation: Automation;
-        if (personal) {
-          const profile = getAssistantByConversation(personal.conversationId);
-          if (profile?.state !== 'ready') {
-            throw new CapabilityError('NOT_FOUND', 'Personal Agent is unavailable');
-          }
-          if (projectId || trigger.kind !== 'schedule' || !trigger.schedule || input.action.kind !== 'agent' || input.action.mcpSourceId) {
-            throw new CapabilityError('INVALID_INPUT', 'Personal schedules require a schedule and a Personal Agent task instruction');
-          }
-          const request = assistantScheduleInput(profile, {
-            id: input.id, name: input.name, description: input.description, enabled: input.enabled,
-            schedule: trigger.schedule, instruction: input.action.instruction, locale: personal.locale,
-            notificationPolicy: input.delivery?.notificationPolicy,
-          });
-          automation = validateSchedule(() => service.createAtomically(request));
-        } else {
-          automation = validateSchedule(() => service.createAtomically({
-            ...input, projectId, delivery: service.bindConversationDelivery(context.conversationId, input.delivery), trigger,
-          }));
-        }
+        const assistant = context.conversationId ? getAssistantByConversation(context.conversationId) : null;
+        const action = assistant?.state === 'ready' && input.action.kind === 'agent' && !input.action.agentId
+          ? { ...input.action, agentId: assistant.agentId }
+          : input.action;
+        const automation = validateSchedule(() => service.createAtomically({
+          ...input,
+          action,
+          projectId,
+          delivery: service.bindConversationDelivery(context.conversationId, input.delivery),
+          trigger,
+        }));
         bindAutomationSetup(context.conversationId, automation.id);
         return { ok: true as const, automation: { ...automation } };
       }

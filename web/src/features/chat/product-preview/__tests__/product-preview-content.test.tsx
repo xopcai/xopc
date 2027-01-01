@@ -53,20 +53,15 @@ describe('chat product previews', () => {
     expect(dialog.textContent).not.toContain('Open full page');
   });
 
-  it('opens a Personal Agent scheduled task in the personal schedule modal', async () => {
+  it('opens an Ada-assigned scheduled task in the unified automation edit modal', async () => {
     useLocaleStore.setState({ language: 'zh' });
     mocks.getAutomation.mockResolvedValue({ automation: { id: 'p-sched-1', name: 'AI 新闻早报', enabled: true,
-      action: { kind: 'assistant_task', agentId: 'personal', conversationId: 'conv-1', instruction: '整理今天最重要的 AI 新闻', locale: 'zh' },
-      management: { owner: 'assistant', editable: ['enabled', 'trigger'], runnable: true, deletable: true },
+      action: { kind: 'agent', agentId: 'assistant-f815d4b478fa', instruction: '整理今天最重要的 AI 新闻' },
       trigger: { kind: 'schedule', schedule: { kind: 'cron', expr: '0 9 * * *', tz: 'Asia/Shanghai' } },
       conversationMode: 'new_session', delivery: { notificationPolicy: 'attention', destinations: [] }, state: {}, createdAtMs: 1, updatedAtMs: 1 } });
     await render('/automations?automation=p-sched-1', true);
     const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain('编辑自动化');
-    expect(dialog.querySelector('input')?.value).toBe('AI 新闻早报');
     expect(dialog.querySelector('textarea')?.value).toBe('整理今天最重要的 AI 新闻');
-    expect(dialog.textContent).toContain('暂停');
-    expect(dialog.textContent).toContain('立即运行');
     expect(dialog.textContent).toContain('保存');
     expect(dialog.textContent).not.toContain('打开独立页面');
   });

@@ -8,8 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { withReturnTo } from '@/lib/navigation-return';
 import { useLocaleStore } from '@/stores/locale-store';
 import { automationApi } from '@/features/automations/automation-api';
-import { AutomationEditDialog, refreshAutomationViews } from '@/features/automations/automation-task-card';
-import { AssistantScheduleDialog, refreshAssistantSchedules, type AssistantSchedule } from '@/features/assistant/assistant-schedules';
+import { AutomationEditDialog } from '@/features/automations/automation-task-card';
 import { Button } from '@/components/ui/button';
 
 import type { ProductPreviewTarget } from './product-preview-route';
@@ -34,19 +33,6 @@ function AutomationTaskDetailsDialog({ target, backgroundPath, onClose }: { targ
   const language = useLocaleStore(state => state.language);
   const { data, error, mutate } = useSWR(['automation-card', target.id], () => automationApi.get(target.id), { revalidateOnFocus: false, shouldRetryOnError: false });
   if (data?.automation) {
-    if (data.automation.action.kind === 'assistant_task') {
-      return <AssistantScheduleDialog
-        key={data.automation.id}
-        zh={language === 'zh'}
-        schedule={data.automation as AssistantSchedule}
-        onClose={onClose}
-        onSaved={() => {
-          void refreshAutomationViews();
-          void refreshAssistantSchedules();
-          onClose();
-        }}
-      />;
-    }
     if (data.automation.action.kind === 'agent' && !data.automation.management) {
       return <AutomationEditDialog key={data.automation.id} automation={data.automation} language={language} onClose={onClose} />;
     }

@@ -159,7 +159,7 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
   const followingVisible = tab === 'following';
   const deliverablesVisible = tab === 'deliverables';
   const followingDataActive = visible && (followingVisible || followingVisited);
-  const { data: schedulesData, error: schedulesError } = useAssistantSchedules(scope, visible);
+  const { data: schedulesData, items: schedules, error: schedulesError } = useAssistantSchedules(scope, visible);
   const { schedules: chatWatches, error: chatWatchesError } = useAssistantChatWatches(scope, visible);
   const { data: focusRulesData, error: focusRulesError } = useProactiveFocusRules(followingDataActive && scope !== 'new');
   const { data: pendingPromotionsData } = usePendingAutonomyPromotions(visible && scope !== 'new');
@@ -208,7 +208,6 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
   const handleChatPrompt = (text: string) => handoffToAssistantChat(text, scope, closePanel);
   const row = (item: AssistantWorkItem, dateInHeading = false) => <li key={item.id}><WorkRow item={item} zh={zh} scope={scope} personalHref={personalHref} dateInHeading={dateInHeading} onNavigate={closePanel} /></li>;
   const spaceLabel = messages(zh ? 'zh' : 'en').productNavigation.domains.space;
-  const schedules = schedulesData?.payload ?? [];
   const enabledSchedulesCount = schedules.filter(item => item.enabled).length;
   const focusRules = Array.isArray(focusRulesData) ? focusRulesData : [];
   const pendingPromotionsCount = Array.isArray(pendingPromotionsData)

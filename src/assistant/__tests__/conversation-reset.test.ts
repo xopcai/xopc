@@ -19,7 +19,6 @@ import { appendTranscriptEntry, loadLlmMessagesForSession } from '../../storage/
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { applyUserProfilePatch, getUserProfileSnapshot } from '../../user-model/profile.js';
 import { getAssistant, isAssistantConversation, assistantAgentId, assistantConversationId } from '../repository.js';
-import { isAssistantSchedule, assistantScheduleInput } from '../schedules.js';
 import { markAssistantRead, assistantUnreadSnapshot } from '../unread.js';
 
 vi.mock('../../agent/embedded/runs.js', () => ({
@@ -106,12 +105,11 @@ describe('POST /api/assistant/conversation/reset', () => {
     expect(previousTranscriptId).toBeTruthy();
 
     applyUserProfilePatch({ callName: 'Joyce' });
-    const schedule = await ctx.automationService.create(assistantScheduleInput(initial, {
+    const schedule = await ctx.automationService.create({
       name: 'Morning brief',
-      instruction: 'Summarize my calendar',
-      locale: 'en',
-      schedule: { kind: 'interval', everyMs: 3_600_000 },
-    }));
+      trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 3_600_000 } },
+      action: { kind: 'agent', agentId: initial.agentId, instruction: 'Summarize my calendar' },
+    });
 
     appendTranscriptEntry(ctx.conversationId, { role: 'user', content: 'Hello Ada' });
     appendTranscriptEntry(ctx.conversationId, { role: 'assistant', content: [{ type: 'text', text: 'Hi Joyce!' }] });
@@ -203,7 +201,10 @@ describe('POST /api/assistant/conversation/reset', () => {
       thinkingLevel: 'off',
     });
     expect(getUserProfileSnapshot().callName).toBe('Joyce');
-    expect(isAssistantSchedule(await ctx.automationService.get(schedule.id), updated.conversationId, updated.agentId)).toBe(true);
+    expect(await ctx.automationService.get(schedule.id)).toMatchObject({
+      id: schedule.id,
+      action: { kind: 'agent', agentId: updated.agentId, instruction: 'Summarize my calendar' },
+    });
 
     // Unread snapshot and proactivity queues are cleanly settled.
     expect(assistantUnreadSnapshot(ctx.conversationId)).toEqual({

@@ -276,40 +276,6 @@ describe('personal Agent identity', () => {
       expect((await (await fetch(`${deliverablesUrl}&offset=2`, { headers })).json()).payload.items[0])
         .toMatchObject({ reference: { id: 'worker-note' } });
       await automationService.initialize();
-      const scheduleUrl = `${url}/schedules`;
-      expect((await fetch(scheduleUrl)).status).toBe(401);
-      const scheduleInput = { name: 'Scheduled AI digest', instruction: 'Prepare a short AI digest.', locale: 'en',
-        schedule: { kind: 'cron', expr: '0 9 * * 1-5', tz: 'Asia/Shanghai' } };
-      const createdSchedule = await fetch(scheduleUrl, { method: 'POST', headers, body: JSON.stringify(scheduleInput) });
-      expect(createdSchedule.status).toBe(201);
-      const { payload: schedule } = await createdSchedule.json();
-      expect(schedule).toMatchObject({ action: { kind: 'assistant_task', conversationId, agentId }, state: { nextRunAtMs: expect.any(Number) } });
-      const editScheduleUrl = `${scheduleUrl}/${schedule.id}`;
-      const paused = await fetch(editScheduleUrl, { method: 'PATCH', headers, body: JSON.stringify({ enabled: false, expectedRevision: schedule.updatedAtMs }) });
-      expect(paused.status).toBe(200);
-      expect((await paused.json()).payload.enabled).toBe(false);
-      expect((await fetch(editScheduleUrl, { method: 'PATCH', headers, body: JSON.stringify({ enabled: true, expectedRevision: schedule.updatedAtMs }) })).status).toBe(409);
-      const runNow = await fetch(`${editScheduleUrl}/run`, { method: 'POST', headers });
-      expect(runNow.status).toBe(202);
-      const { payload: scheduledRun } = await runNow.json();
-      await vi.waitFor(async () => expect((await automationService.getRun(scheduledRun.id))?.status).toBe('succeeded'));
-      const task = tasks.getByIdempotencyKey(`personal-schedule:${scheduledRun.id}`)!;
-      expect(task).toMatchObject({ title: scheduleInput.name, body: scheduleInput.instruction });
-      expect(getSqliteDatabase().prepare('SELECT conversation_id, request_input_id FROM task_origin_links WHERE task_id = ?').get(task.id))
-        .toEqual({ conversation_id: conversationId, request_input_id: null });
-      expect(new TaskRunRepository().getActiveRoot(task.id)?.executorRef).toMatchObject({ agentId });
-      const listedSchedules = await fetch(scheduleUrl, { headers });
-      expect((await listedSchedules.json()).payload).toMatchObject([{ id: schedule.id, enabled: false }]);
-      const timed = await fetch(scheduleUrl, { method: 'POST', headers, body: JSON.stringify({ ...scheduleInput,
-        name: 'One-time Personal digest', schedule: { kind: 'once', at: new Date(Date.now() + 1000).toISOString() },
-      }) });
-      expect(timed.status).toBe(201);
-      await vi.waitFor(() => {
-        const tasksForSchedule = getSqliteDatabase().prepare(`SELECT t.task_id FROM tasks t
-          JOIN task_origin_links origin ON origin.task_id = t.task_id WHERE origin.conversation_id = ? AND t.title = ?`)
-          .all(conversationId, 'One-time Personal digest');
-        expect(tasksForSchedule).toHaveLength(1);
-      }, { timeout: 7000 });
       const phoneKeys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
       createDevice({ id: 'personal-phone', displayName: 'Phone', platform: 'harmonyos',
         publicKeyJwk: phoneKeys.publicKey.export({ format: 'jwk' }), scopes: [...DEFAULT_MOBILE_SCOPES] });

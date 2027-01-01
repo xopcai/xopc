@@ -139,6 +139,21 @@ export function getAssistantByConversation(conversationId: string): AssistantRec
   return agent.id === assistantAgentId(ownerId) ? toRecord(ownerId, agent, session) : null;
 }
 
+export function getAssistantByAgentId(agentId: string): AssistantRecord | null {
+  const session = personalSession('agent_id', agentId);
+  if (!session) return null;
+  const agent = new AgentCatalogRepository().get(session.agent_id);
+  if (!agent) return null;
+  let ownerId = DEFAULT_PERSONAL_OWNER_ID;
+  if (session.custom_data_json) {
+    try {
+      const parsed = JSON.parse(session.custom_data_json) as { ownerId?: unknown };
+      if (typeof parsed.ownerId === 'string' && parsed.ownerId.trim()) ownerId = parsed.ownerId.trim();
+    } catch { /* ignore invalid custom_data_json */ }
+  }
+  return agent.id === assistantAgentId(ownerId) ? toRecord(ownerId, agent, session) : null;
+}
+
 export function isAssistantConversation(conversationId: string): boolean {
   if (!isXopcDatabaseOpen()) return false;
   const session = personalSession('conversation_id', conversationId);

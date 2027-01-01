@@ -96,9 +96,6 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
     return 'tasks.write';
   }
   if (method === 'GET' && path === '/api/chat-schedules') return 'sessions.read';
-  if (path === '/api/assistant/schedules' || path.startsWith('/api/assistant/schedules/')) {
-    return methodScope(method, 'automations.read', 'automations.write');
-  }
   if (path === '/api/assistant' || path.startsWith('/api/assistant/')) {
     return methodScope(method, 'sessions.read', 'sessions.write');
   }

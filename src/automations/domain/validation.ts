@@ -66,8 +66,6 @@ export const AutomationTriggerSchema = z.discriminatedUnion('kind', [
 ]);
 
 export const AutomationActionSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('assistant_task'), conversationId: nonEmptyString.max(200), agentId: nonEmptyString.max(64),
-    instruction: nonEmptyString.max(50000), locale: z.enum(['zh', 'en']) }).strict(),
   z.object({
     kind: z.literal('agent'),
     agentId: optionalTrimmedString(64),

@@ -93,9 +93,7 @@ it('closes task creation, persistent configuration, live reads and revision-safe
     expect(await (await fetch(`${base}/configuration-conversations/${conversationId}`, { headers })).json()).toEqual({ automation: null, deleted: true });
     expect(buildAutomationSetupContext(conversationId)).toContain('The task was deleted');
 
-    expect((await open({ assistantLocale: 'fr' })).status).toBe(400);
-    expect((await open({ projectId: project.id, assistantLocale: 'zh' })).status).toBe(400);
-    expect((await open({ assistantLocale: 'zh' })).status).toBe(404);
+    expect((await open({ assistantLocale: 'zh' })).status).toBe(400);
     const personal = createConversation({ agentId, customData: { assistant: true } }, dir);
     setSessionConfig(personal.key, { fixedModel: true }, dir);
     const scopedTool = (id: string) => createAutomationTool({
@@ -107,27 +105,29 @@ it('closes task creation, persistent configuration, live reads and revision-safe
       return (await res.json() as { conversationId: string }).conversationId;
     };
     const projectSetup = await scopedSetup({ projectId: project.id });
-    const personalSetup = await scopedSetup({ assistantLocale: 'zh' });
     expect(await service.list()).toHaveLength(0);
     expect(buildAutomationSetupContext(projectSetup)).toContain(project.id);
-    expect(buildAutomationSetupContext(personalSetup)).toContain('creates a new Personal Agent task');
     const projectTool = scopedTool(projectSetup);
     await expect(projectTool.execute('wrong-project', { action: 'create', automation: { ...input, projectId: 'other' } }))
       .rejects.toMatchObject({ code: 'INVALID_INPUT' });
     const scopedProject = await projectTool.execute('project-create', { action: 'create', automation: input });
     expect(scopedProject.details.automation).toMatchObject({ projectId: project.id, action: { kind: 'agent' } });
-    const personalTool = scopedTool(personalSetup);
-    await expect(personalTool.execute('manual', { action: 'create', automation: { ...input, trigger: { kind: 'manual' } } }))
-      .rejects.toMatchObject({ code: 'INVALID_INPUT' });
-    const scopedPersonal = await personalTool.execute('personal-create', { action: 'create', automation: input });
-    expect(scopedPersonal.details.automation).toMatchObject({
+    // Creating an automation directly from Ada's main conversation creates a unified standard agent automation defaulting to Ada.
+    const personalChatTool = scopedTool(personal.key);
+    const fromAda = await personalChatTool.execute('ada-create', { action: 'create', automation: input });
+    expect(fromAda.details.automation).toMatchObject({
       trigger: input.trigger,
-      action: { kind: 'assistant_task', conversationId: personal.key, agentId, locale: 'zh', instruction: input.action.instruction },
+      action: { kind: 'agent', agentId, instruction: input.action.instruction },
     });
-    expect(getAutomationSetup(personalSetup)).toMatchObject({ automationId: (scopedPersonal.details.automation as { id: string }).id });
-    const personalList = await fetch(base.replace('/automations', '/assistant/schedules'), { headers });
-    expect(personalList.status).toBe(200);
-    expect(await personalList.json()).toMatchObject({ payload: [scopedPersonal.details.automation] });
+    expect((fromAda.details.automation as { management?: unknown }).management).toBeUndefined();
+    const globalList = await fetch(base, { headers });
+    expect(globalList.status).toBe(200);
+    expect(await globalList.json()).toMatchObject({
+      automations: expect.arrayContaining([
+        expect.objectContaining({ id: (scopedProject.details.automation as { id: string }).id }),
+        expect.objectContaining({ id: (fromAda.details.automation as { id: string }).id }),
+      ]),
+    });
   } finally {
     if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); rmSync(dir, { recursive: true, force: true });

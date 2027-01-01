@@ -92,10 +92,9 @@ describe('AssistantTaskPanel 3-tab and chat-first Following flow', () => {
           },
         };
       }
-      if (target.includes('/api/assistant/schedules')) {
+      if (target.includes('/api/automations')) {
         return {
-          ok: true,
-          payload: [
+          automations: [
             {
               id: 'sched-1',
               name: 'Daily briefing',
@@ -103,8 +102,23 @@ describe('AssistantTaskPanel 3-tab and chat-first Following flow', () => {
               updatedAtMs: 1_700_000_000_000,
               createdAtMs: 1_700_000_000_000,
               trigger: { kind: 'schedule', schedule: { kind: 'cron', expr: '0 9 * * *', tz: 'Asia/Shanghai' } },
-              action: { kind: 'assistant_task', instruction: 'Summarize my day' },
+              action: { kind: 'agent', instruction: 'Summarize my day' },
+              conversationMode: 'new_session',
+              delivery: { notificationPolicy: 'attention', destinations: [] },
               state: { nextRunAtMs: Date.now() + 3_600_000 },
+            },
+            {
+              id: 'system-proactivity',
+              name: 'Personal AI attention checks',
+              enabled: true,
+              updatedAtMs: 1_700_000_000_000,
+              createdAtMs: 1_700_000_000_000,
+              trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 60_000 } },
+              action: { kind: 'system', capability: 'proactivity.tick' },
+              management: { owner: 'proactivity', editable: [], runnable: false, deletable: false },
+              conversationMode: 'new_session',
+              delivery: { notificationPolicy: 'none', destinations: [] },
+              state: {},
             },
           ],
         };
