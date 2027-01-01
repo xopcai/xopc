@@ -47,12 +47,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun NoteRecordingCapture(
@@ -62,6 +64,7 @@ internal fun NoteRecordingCapture(
   insets: PaddingValues,
   onClose: () -> Unit,
   onFinished: (NoteRecording) -> Unit,
+  onInsertTimestamp: ((noteId: String, clipIndex: Int, elapsedMs: Long) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val view = LocalView.current
@@ -448,10 +451,35 @@ internal fun NoteRecordingCapture(
             }
           }
 
+          val isChinese = localeTag.startsWith("zh", ignoreCase = true)
           Row(
             Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
+            if (onInsertTimestamp != null && targetNoteId != null) {
+              FilledTonalButton(
+                onClick = {
+                  val resolvedId = targetNoteId ?: return@FilledTonalButton
+                  val clipNum = activeRecording?.clipIndex ?: 1
+                  val currentMs = recorder.elapsedMs
+                  onInsertTimestamp(resolvedId, clipNum, currentMs)
+                  val ref = formatRecordingTimestampRef(clipNum, currentMs, isChinese)
+                  xopcShowToast(context, context.getString(R.string.notes_timestamp_inserted, ref))
+                },
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                modifier = Modifier.height(48.dp).testTag("voice-note-insert-timestamp"),
+              ) {
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(5.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  ActionIcon(R.drawable.action_clock, size = 16.dp, color = MaterialTheme.colorScheme.primary)
+                  Text(stringResource(R.string.notes_timestamp_insert), maxLines = 1)
+                }
+              }
+            }
             FilledTonalButton(
               onClick = {
                 if (recorder.phase == "paused") {
@@ -594,6 +622,9 @@ internal fun NoteRecordingsSection(
   onDismissSuggestions: () -> Unit,
   onSuggestionAction: (prompt: String?) -> Unit,
   suggestionsBusy: Boolean = false,
+  seekRequest: Pair<String, Long>? = null,
+  seekRequestVersion: Int = 0,
+  onSeekRequestHandled: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   if (recordings.isEmpty()) return
@@ -615,11 +646,13 @@ internal fun NoteRecordingsSection(
   var audioFailed by remember(activeClip.id) { mutableStateOf(false) }
   var positionMs by remember(activeClip.id) { mutableLongStateOf(0L) }
   var totalDurationMs by remember(activeClip.id) { mutableLongStateOf(activeClip.durationMs.coerceAtLeast(0L)) }
+  var pendingSeekMs by remember(activeClip.id) { mutableStateOf<Long?>(null) }
 
   DisposableEffect(activeClip.id) {
     onDispose {
       loadJob?.cancel()
       loadJob = null
+      pendingSeekMs = null
       runCatching { player?.stop() }
       player?.release()
       player = null
@@ -635,13 +668,35 @@ internal fun NoteRecordingsSection(
     }
   }
 
+  fun seekMediaPlayer(mp: MediaPlayer, targetMs: Long) {
+    val clamped = targetMs.coerceAtLeast(0L)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      mp.seekTo(clamped, MediaPlayer.SEEK_CLOSEST)
+    } else {
+      mp.seekTo(clamped.toInt())
+    }
+  }
+
+  fun clampSeekPosition(rawMs: Long, durationMs: Long): Long {
+    val nonNeg = rawMs.coerceAtLeast(0L)
+    return if (durationMs > 0L) nonNeg.coerceAtMost((durationMs - 200L).coerceAtLeast(0L)) else nonNeg
+  }
+
   fun togglePlay(seekToMs: Long? = null) {
-    if (audioLoading || !activeClip.hasAudio) return
+    if (!activeClip.hasAudio || activeClip.status != "ready") return
+    if (audioLoading) {
+      // Remember the latest seek target while preparing instead of silently dropping it.
+      if (seekToMs != null) pendingSeekMs = seekToMs
+      return
+    }
     val current = player
     if (current != null) {
       if (seekToMs != null) {
-        runCatching { current.seekTo(seekToMs.toInt().coerceAtLeast(0)) }
-        positionMs = seekToMs
+        val dur = runCatching { current.duration.toLong() }.getOrDefault(totalDurationMs)
+        if (dur > 0L) totalDurationMs = dur
+        val clamped = clampSeekPosition(seekToMs, dur)
+        runCatching { seekMediaPlayer(current, clamped) }
+        positionMs = clamped
         if (!playing) {
           ai.xopc.mobile.playback.MusicPlayback.pause()
           current.start()
@@ -659,6 +714,7 @@ internal fun NoteRecordingsSection(
       }
       return
     }
+    pendingSeekMs = seekToMs
     loadJob?.cancel()
     loadJob = scope.launch {
       audioLoading = true
@@ -690,11 +746,30 @@ internal fun NoteRecordingsSection(
           playing = false
           positionMs = 0L
         }
-        if (seekToMs != null && seekToMs > 0L) {
-          runCatching { ready.seekTo(seekToMs.toInt()) }
-          positionMs = seekToMs
+        val dur = runCatching { ready.duration.toLong() }.getOrDefault(0L)
+        if (dur > 0L) totalDurationMs = dur
+        val requestedSeek = pendingSeekMs
+        pendingSeekMs = null
+        if (requestedSeek != null) {
+          val clamped = clampSeekPosition(requestedSeek, dur)
+          if (clamped > 0L) {
+            val seekDone = CompletableDeferred<Unit>()
+            ready.setOnSeekCompleteListener {
+              ready.setOnSeekCompleteListener(null)
+              seekDone.complete(Unit)
+            }
+            runCatching { seekMediaPlayer(ready, clamped) }
+              .onFailure { seekDone.complete(Unit) }
+            withTimeoutOrNull(500L) { seekDone.await() }
+            ready.setOnSeekCompleteListener(null)
+            if (!isActive) {
+              ready.release()
+              preparing = null
+              return@launch
+            }
+          }
+          positionMs = clamped
         }
-        if (ready.duration > 0) totalDurationMs = ready.duration.toLong()
         ready.start()
         player = ready
         preparing = null
@@ -708,6 +783,14 @@ internal fun NoteRecordingsSection(
         audioLoading = false
         loadJob = null
       }
+    }
+  }
+
+  LaunchedEffect(activeClip.id, seekRequestVersion) {
+    val req = seekRequest ?: return@LaunchedEffect
+    if (seekRequestVersion > 0 && req.first == activeClip.id) {
+      togglePlay(seekToMs = req.second)
+      onSeekRequestHandled()
     }
   }
 

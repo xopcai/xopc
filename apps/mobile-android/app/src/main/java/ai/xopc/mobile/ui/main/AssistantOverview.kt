@@ -133,6 +133,7 @@ internal fun AssistantOverview(
   var following by remember(agent.conversationId) { mutableStateOf(AssistantOverviewList<ProactiveFollowingSnapshot>()) }
   var promotions by remember(agent.conversationId) { mutableStateOf(AssistantOverviewList<List<AutonomyPromotion>>()) }
   var schedules by remember(agent.conversationId) { mutableStateOf(AssistantOverviewList<List<AutomationSummary>>()) }
+  var projectNames by remember(agent.conversationId) { mutableStateOf<Map<String, String>>(emptyMap()) }
   var focusRules by remember(agent.conversationId) { mutableStateOf(AssistantOverviewList<List<ProactiveFocusRule>>()) }
   var deliveries by remember(access, agent.conversationId) { mutableStateOf(AssistantOverviewList<AssistantDeliveryPage>()) }
   var followingOpened by remember(access, agent.conversationId) { mutableStateOf(tab == AssistantOverviewTab.Following) }
@@ -229,6 +230,12 @@ internal fun AssistantOverview(
     }
   }
 
+  val hasProjectSchedules = schedules.value.orEmpty().any { !it.projectId.isNullOrBlank() }
+  LaunchedEffect(access, agent.conversationId, hasProjectSchedules) {
+    if (access == null || !hasProjectSchedules) return@LaunchedEffect
+    projectNames = runInterruptible(Dispatchers.IO) { access.projectNames() }
+  }
+
   LaunchedEffect(access, agent.conversationId, followingOpened, focusRuleRevision) {
     if (!followingOpened) return@LaunchedEffect
     val previous = focusRules.value
@@ -316,6 +323,7 @@ internal fun AssistantOverview(
     following = following,
     promotions = promotions,
     schedules = schedules,
+    projectNames = projectNames,
     focusRules = focusRules,
     deliveries = deliveries,
     busyIds = busyIds,
@@ -373,7 +381,7 @@ internal fun AssistantOverview(
     onToggleSchedule = { task ->
       runMutation(
         key = "schedule-${task.id}",
-        block = { checkNotNull(access).setScheduleEnabled(task.id, !task.enabled, task.updatedAtMs) },
+        block = { checkNotNull(access).setScheduleEnabled(task, !task.enabled) },
         onSuccess = { scheduleRevision++ },
       )
     },
@@ -381,7 +389,7 @@ internal fun AssistantOverview(
       runMutation(
         key = "schedule-${task.id}",
         successToastRes = R.string.assistant_overview_run_started,
-        block = { checkNotNull(access).runScheduleNow(task.id) },
+        block = { checkNotNull(access).runScheduleNow(task) },
         onSuccess = { scheduleRevision++ },
       )
     },
@@ -415,6 +423,7 @@ internal fun AssistantOverviewContent(
   following: AssistantOverviewList<ProactiveFollowingSnapshot> = AssistantOverviewList(ProactiveFollowingSnapshot(), loading = false),
   promotions: AssistantOverviewList<List<AutonomyPromotion>> = AssistantOverviewList(emptyList(), loading = false),
   schedules: AssistantOverviewList<List<AutomationSummary>> = AssistantOverviewList(emptyList(), loading = false),
+  projectNames: Map<String, String> = emptyMap(),
   focusRules: AssistantOverviewList<List<ProactiveFocusRule>> = AssistantOverviewList(emptyList(), loading = false),
   deliveries: AssistantOverviewList<AssistantDeliveryPage> = AssistantOverviewList(),
   proactive: AssistantOverviewList<List<AssistantPendingItem>> = AssistantOverviewList(loading = false),
@@ -764,6 +773,7 @@ internal fun AssistantOverviewContent(
                   val adjustPrompt = stringResource(R.string.assistant_overview_prefill_adjust_schedule, task.name)
                   FollowingScheduleRow(
                     task = task,
+                    projectName = task.projectId?.let(projectNames::get),
                     busy = "schedule-${task.id}" in busyIds,
                     onOpen = { onOpenSchedule(task.id) },
                     onToggleEnabled = { onToggleSchedule(task) },
@@ -1390,6 +1400,7 @@ private fun RecurringFollowUpRow(
 @Composable
 private fun FollowingScheduleRow(
   task: AutomationSummary,
+  projectName: String? = null,
   busy: Boolean,
   onOpen: () -> Unit,
   onToggleEnabled: () -> Unit,
@@ -1433,12 +1444,33 @@ private fun FollowingScheduleRow(
           tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(
-            text = task.name,
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              text = task.name,
+              style = MaterialTheme.typography.titleSmall,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+            if (!projectName.isNullOrBlank()) {
+              Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+              ) {
+                Text(
+                  text = projectName,
+                  style = MaterialTheme.typography.labelSmall,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+              }
+            }
+          }
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(
               Modifier

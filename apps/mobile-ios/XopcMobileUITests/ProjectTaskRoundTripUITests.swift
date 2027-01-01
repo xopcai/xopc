@@ -87,7 +87,7 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         app.buttons["新建项目笔记"].tap()
         XCTAssertTrue(app.navigationBars["新建笔记"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["note-toolbar-undo"].exists)
-        XCTAssertTrue(app.buttons["note-toolbar-record"].exists)
+        XCTAssertTrue(app.buttons["note-toolbar-ai"].exists)
         XCTAssertTrue(app.buttons["note-toolbar-done"].exists)
         let editorAttachment = XCTAttachment(screenshot: app.screenshot())
         editorAttachment.name = "34-project-note-editor"
@@ -146,10 +146,13 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         let created = app.staticTexts[name].firstMatch
         XCTAssertTrue(created.waitForExistence(timeout: 15))
         created.tap()
-        XCTAssertTrue(app.buttons["启用"].waitForExistence(timeout: 10))
+        let settingsButton = app.buttons["automation-conversation-settings"]
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 10))
+        settingsButton.tap()
+        XCTAssertTrue(app.buttons["automation-control-toggle"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["自定义计划"].exists)
         verifyAutomationDefinitionExpansion()
-        app.selectPageOption("automation-menu-edit", from: "automation-detail-menu")
+        app.buttons["automation-control-edit"].tap()
         XCTAssertTrue(app.navigationBars["编辑自动化"].waitForExistence(timeout: 5))
         app.buttons["高级排期"].tap()
         XCTAssertEqual(app.textFields["Cron 表达式"].value as? String, "0 0 1 1 *")
@@ -161,7 +164,7 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         app.buttons["automation-definition-toggle"].tap()
         let edited = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "edited")).firstMatch
         XCTAssertTrue(edited.waitForExistence(timeout: 12))
-        XCTAssertTrue(app.buttons["启用"].exists)
+        XCTAssertTrue(app.buttons["automation-control-toggle"].exists)
         try await verifyPauseResume(name: name, token: token)
         captureAutomationScreenshot("23-project-automation-paused-result")
     }
@@ -208,12 +211,14 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
     private func verifyPauseResume(name: String, token: String) async throws {
         let initiallyPaused = try await automationByName(name, token: token)?["enabled"] as? Bool
         XCTAssertEqual(initiallyPaused, false)
-        app.buttons["启用"].tap()
-        XCTAssertTrue(app.buttons["暂停"].waitForExistence(timeout: 12))
+        let toggle = app.buttons["automation-control-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+        toggle.tap()
+        XCTAssertTrue(app.buttons["暂停任务"].waitForExistence(timeout: 12))
         let resumed = try await automationByName(name, token: token)?["enabled"] as? Bool
         XCTAssertEqual(resumed, true)
-        app.buttons["暂停"].tap()
-        XCTAssertTrue(app.buttons["启用"].waitForExistence(timeout: 12))
+        toggle.tap()
+        XCTAssertTrue(app.buttons["恢复任务"].waitForExistence(timeout: 12))
         let pausedAgain = try await automationByName(name, token: token)?["enabled"] as? Bool
         XCTAssertEqual(pausedAgain, false)
     }

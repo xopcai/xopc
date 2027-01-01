@@ -134,6 +134,96 @@ extension NoteMarkdownCodec {
         return result
     }
 
+    /// Merges an AI edit proposal into `original` according to `mode` without duplicating
+    /// existing content when the patch operations are additive or section-scoped.
+    static func mergeAiProposal(
+        original: String,
+        operations: [NotePatchOperation],
+        mode: NoteAiApplyMode
+    ) -> String {
+        let patched = applyNotePatch(markdown: original, operations: operations)
+        switch mode {
+        case .replace, .saveAsNew:
+            return patched
+        case .append:
+            return mergeAiAppend(original: original, patched: patched, operations: operations)
+        }
+    }
+
+    static func deriveAiNewNoteTitle(
+        currentTitle: String,
+        noteTitle: String?,
+        updatedMarkdown: String,
+        locale: Locale = AppLocalization.selectedLocale
+    ) -> String {
+        let trimmedCurrent = currentTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSaved = noteTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let baseTitle = !trimmedCurrent.isEmpty ? trimmedCurrent : trimmedSaved
+        if !baseTitle.isEmpty {
+            return baseTitle.hasSuffix("(AI)") ? baseTitle : "\(baseTitle) (AI)"
+        }
+        if let firstHeading = parseNoteDocument(updatedMarkdown).first(where: { $0.kind == .heading }) {
+            let headingText = stripInlineMarkdown(firstHeading.text).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !headingText.isEmpty {
+                return headingText
+            }
+        }
+        return NotePresentation.isChineseLocale(locale) ? "AI 整理笔记" : "AI Note"
+    }
+
+    private static func mergeAiAppend(
+        original: String,
+        patched: String,
+        operations: [NotePatchOperation]
+    ) -> String {
+        let trimmedExisting = original.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+        let trimmedPatched = patched.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedExisting.isEmpty {
+            return trimmedPatched
+        }
+        if trimmedPatched.isEmpty || trimmedPatched == trimmedExisting {
+            return original
+        }
+
+        let appendBody: String
+        if trimmedPatched.hasPrefix(trimmedExisting) {
+            let suffix = String(trimmedPatched.dropFirst(trimmedExisting.count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            appendBody = suffix
+        } else if trimmedPatched.hasSuffix(trimmedExisting) {
+            let prefix = String(trimmedPatched.dropLast(trimmedExisting.count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            appendBody = prefix
+        } else if let extracted = extractScopedOperationPayload(from: operations) {
+            appendBody = extracted
+        } else {
+            appendBody = trimmedPatched
+        }
+
+        guard !appendBody.isEmpty else { return original }
+        return "\(trimmedExisting)\n\n---\n\n\(appendBody)"
+    }
+
+    private static func extractScopedOperationPayload(from operations: [NotePatchOperation]) -> String? {
+        guard !operations.isEmpty else { return nil }
+        let scopedTypes: Set<String> = ["appendSection", "prependSection", "insertAt", "replaceSection"]
+        guard operations.allSatisfy({ scopedTypes.contains($0.type) }) else { return nil }
+        let fragments: [String] = operations.compactMap { operation in
+            switch operation.type {
+            case "appendSection", "prependSection":
+                let formatted = formatSection(heading: operation.heading ?? "", markdown: operation.markdown ?? "")
+                return formatted.isEmpty ? nil : formatted
+            case "insertAt", "replaceSection":
+                let body = (operation.markdown ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return body.isEmpty ? nil : body
+            default:
+                return nil
+            }
+        }
+        let joined = fragments.joined(separator: "\n\n")
+        return joined.isEmpty ? nil : joined
+    }
+
     private static func operationOffset(_ operation: NotePatchOperation) -> Int {
         if operation.type == "replaceRange" {
             return operation.from ?? -1

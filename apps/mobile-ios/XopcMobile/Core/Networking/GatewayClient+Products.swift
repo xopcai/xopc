@@ -267,7 +267,7 @@ extension GatewayClient {
     }
 
     func deleteNote(_ note: NoteDetail) async throws {
-        let body = try encoder.encode(RevisionMutation(expectedRevision: note.remoteVersion))
+        let body = try encoder.encode(RevisionMutation(expectedRevision: note.remoteVersion.map(Int64.init)))
         let _: DeleteEnvelope = try await request(path: "/api/notes/\(note.id)", method: "DELETE", body: body)
     }
 
@@ -406,7 +406,8 @@ extension GatewayClient {
     }
 
     func fetchAutomation(id: String) async throws -> AutomationRecord {
-        let response: AutomationDetailEnvelope = try await request(path: "/api/automations/\(id)")
+        let segment = try pathSegment(id)
+        let response: AutomationDetailEnvelope = try await request(path: "/api/automations/\(segment)")
         return response.automation
     }
 
@@ -422,25 +423,29 @@ extension GatewayClient {
     }
 
     func fetchAutomationRun(id: String) async throws -> AutomationRunRecord {
-        let response: AutomationRunDetailEnvelope = try await request(path: "/api/automation-runs/\(id)")
+        let segment = try pathSegment(id)
+        let response: AutomationRunDetailEnvelope = try await request(path: "/api/automation-runs/\(segment)")
         return response.run
     }
 
     func fetchAutomationRunEvents(id: String) async throws -> [AutomationRunEvent] {
-        let response: AutomationRunEventsEnvelope = try await request(path: "/api/automation-runs/\(id)/events")
+        let segment = try pathSegment(id)
+        let response: AutomationRunEventsEnvelope = try await request(path: "/api/automation-runs/\(segment)/events")
         return response.events
     }
 
     func cancelAutomationRun(id: String) async throws {
+        let segment = try pathSegment(id)
         let response: AutomationCancelEnvelope = try await request(
-            path: "/api/automation-runs/\(id)/cancel", method: "POST", body: encoder.encode(EmptyMutation())
+            path: "/api/automation-runs/\(segment)/cancel", method: "POST", body: encoder.encode(EmptyMutation())
         )
         guard response.cancelled else { throw GatewayClientError.server("未能取消此次运行") }
     }
 
     func rerunAutomation(id: String) async throws -> AutomationRunRecord {
+        let segment = try pathSegment(id)
         let response: AutomationRunDetailEnvelope = try await request(
-            path: "/api/automation-runs/\(id)/rerun", method: "POST", body: encoder.encode(EmptyMutation())
+            path: "/api/automation-runs/\(segment)/rerun", method: "POST", body: encoder.encode(EmptyMutation())
         )
         return response.run
     }
@@ -448,6 +453,7 @@ extension GatewayClient {
     func updateScheduledAutomation(_ automation: AutomationRecord, name: String, instruction: String,
                                    cron: String, enabled: Bool) async throws -> AutomationRecord
     {
+        let segment = try pathSegment(automation.id)
         let schedule = AutomationSchedule(
             kind: "cron", everyMs: nil, anchorMs: nil, cronExpression: cron,
             timeZone: automation.trigger.schedule?.timeZone, onceAt: nil
@@ -464,16 +470,17 @@ extension GatewayClient {
         )
         let body = try encoder.encode(mutation)
         let response: AutomationDetailEnvelope = try await request(
-            path: "/api/automations/\(automation.id)", method: "PATCH", body: body
+            path: "/api/automations/\(segment)", method: "PATCH", body: body
         )
         return response.automation
     }
 
     func setAutomation(_ automation: AutomationRecord, enabled: Bool) async throws -> AutomationRecord {
+        let segment = try pathSegment(automation.id)
         let action = enabled ? "resume" : "pause"
-        let body = try encoder.encode(RevisionMutation(expectedRevision: Int(automation.updatedAtMs)))
+        let body = try encoder.encode(RevisionMutation(expectedRevision: automation.updatedAtMs))
         let response: AutomationDetailEnvelope = try await request(
-            path: "/api/automations/\(automation.id)/\(action)",
+            path: "/api/automations/\(segment)/\(action)",
             method: "POST",
             body: body
         )
@@ -481,18 +488,47 @@ extension GatewayClient {
     }
 
     func deleteAutomation(_ automation: AutomationRecord) async throws {
-        let body = try encoder.encode(RevisionMutation(expectedRevision: Int(automation.updatedAtMs)))
+        let segment = try pathSegment(automation.id)
+        let body = try encoder.encode(RevisionMutation(expectedRevision: automation.updatedAtMs))
         let response: AutomationDeleteEnvelope = try await request(
-            path: "/api/automations/\(automation.id)", method: "DELETE", body: body
+            path: "/api/automations/\(segment)", method: "DELETE", body: body
         )
         guard response.removed else { throw GatewayClientError.invalidResponse }
     }
 
     func runAutomation(id: String) async throws -> String {
+        let segment = try pathSegment(id)
         let body = try encoder.encode(EmptyMutation())
-        let response: AutomationRunEnvelope = try await request(path: "/api/automations/\(id)/run", method: "POST", body: body)
+        let response: AutomationRunEnvelope = try await request(path: "/api/automations/\(segment)/run", method: "POST", body: body)
         guard let id = response.run?.id else { throw GatewayClientError.invalidResponse }
         return id
+    }
+
+    func openAutomationConversation(
+        automationId: String? = nil,
+        runId: String? = nil,
+        projectId: String? = nil
+    ) async throws -> ConversationSelection {
+        struct Response: Decodable {
+            let conversationId: String
+        }
+        let body = AutomationConversationScopePayload(
+            automationId: automationId,
+            runId: runId,
+            projectId: projectId
+        )
+        let response: Response = try await request(
+            path: "/api/automations/configuration-conversations",
+            method: "POST",
+            body: encoder.encode(body)
+        )
+        guard UUID(uuidString: response.conversationId) != nil else { throw GatewayClientError.invalidResponse }
+        return .existing(id: response.conversationId, title: "", agentId: "main")
+    }
+
+    func fetchAutomationConfiguration(conversationID: String) async throws -> AutomationConfigurationEnvelope {
+        let segment = try pathSegment(conversationID)
+        return try await request(path: "/api/automations/configuration-conversations/\(segment)")
     }
 
     func fetchDefaultFileSpace() async throws -> FileSpace {
@@ -1106,8 +1142,27 @@ private struct NoteAiEditRequest: Encodable {
     let context: NoteAiEditContext
 }
 
+struct AutomationConversationScopePayload: Encodable, Equatable {
+    let automationId: String?
+    let runId: String?
+    let projectId: String?
+
+    init(automationId: String? = nil, runId: String? = nil, projectId: String? = nil) {
+        self.automationId = Self.normalized(automationId)
+        self.runId = Self.normalized(runId)
+        self.projectId = Self.normalized(projectId)
+    }
+
+    private static func normalized(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+}
+
 private struct RevisionMutation: Encodable {
-    let expectedRevision: Int?
+    let expectedRevision: Int64?
 }
 
 private struct EmptyMutation: Encodable {}

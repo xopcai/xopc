@@ -288,34 +288,70 @@ export struct XopcSpaceContainerView {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column() {
-        Row({ space: 8 }) {
-          if (this.isPinnedTabRoot) {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.line_3_horizontal')).fontSize(22).fontColor([this.colors.foreground])
+        Stack({ alignContent: Alignment.Center }) {
+          Row({ space: 8 }) {
+            if (this.isPinnedTabRoot) {
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph($r('sys.symbol.line_3_horizontal')).fontSize(22).fontColor([this.colors.foreground])
+              }
+              .id('space-open-sidebar')
+              .width(44)
+              .height(44)
+              .padding(0)
+              .backgroundColor(this.colors.panel)
+              .hitTestBehavior(HitTestMode.Default)
+              .clickEffect(xopcClickEffect())
+              .onClick((): void => { this.onOpenSidebar(); })
+            } else {
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph(xopcBackIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
+              }
+              .id('space-back')
+              .width(44)
+              .height(44)
+              .padding(0)
+              .backgroundColor(this.colors.panel)
+              .hitTestBehavior(HitTestMode.Default)
+              .clickEffect(xopcClickEffect())
+              .onClick((): void => { this.onBack(); })
             }
-            .id('space-open-sidebar')
+
+            Blank().layoutWeight(1)
+
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
+            }
+            .id('space-reload')
             .width(44)
             .height(44)
             .padding(0)
             .backgroundColor(this.colors.panel)
+            .hitTestBehavior(HitTestMode.Default)
             .clickEffect(xopcClickEffect())
-            .onClick((): void => { this.onOpenSidebar(); })
-          } else {
+            .accessibilityText('刷新应用')
+            .onClick((): void => { void this.prepareSpaceRuntime(true); })
+
             Button({ type: ButtonType.Circle }) {
-              SymbolGlyph(xopcBackIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
+              SymbolGlyph($r('sys.symbol.gearshape')).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
             }
-            .id('space-back')
+            .id('space-settings')
             .width(44)
             .height(44)
             .padding(0)
             .backgroundColor(this.colors.panel)
+            .hitTestBehavior(HitTestMode.Default)
             .clickEffect(xopcClickEffect())
-            .onClick((): void => { this.onBack(); })
+            .accessibilityText('应用设置')
+            .onClick((): void => { this.showQuickSettings = true; })
           }
+          .width('100%')
+          .height(44)
+          .alignItems(VerticalAlign.Center)
+          .hitTestBehavior(HitTestMode.None)
 
           Column({ space: 2 }) {
             Text(this.space.name || this.space.extensionId)
-              .fontSize(17)
+              .fontSize(16)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.colors.foreground)
               .maxLines(1)
@@ -324,58 +360,32 @@ export struct XopcSpaceContainerView {
               Row({ space: 6 }) {
                 if (this.isOffline) {
                   Text('离线已保存')
-                    .fontSize(11)
+                    .fontSize(10)
                     .fontColor(this.colors.warningForeground)
                     .backgroundColor(this.colors.warningFill)
-                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .padding({ left: 6, right: 6, top: 1, bottom: 1 })
                     .borderRadius(6)
                 }
                 if (this.pendingCount > 0) {
                   Text('待同步 ' + this.pendingCount.toString())
-                    .fontSize(11)
+                    .fontSize(10)
                     .fontColor(this.colors.secondary)
-                    .backgroundColor(this.colors.panel)
-                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                    .borderRadius(6)
                 }
                 if (this.conflicts.length > 0) {
                   Text('冲突 ' + this.conflicts.length.toString())
-                    .fontSize(11)
+                    .fontSize(10)
                     .fontColor(this.colors.danger)
-                    .backgroundColor(this.colors.panel)
-                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                    .borderRadius(6)
                     .onClick((): void => { this.showConflicts = true; })
                 }
               }
             }
           }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
-          }
-          .id('space-reload')
-          .width(44)
-          .height(44)
-          .padding(0)
+          .constraintSize({ minHeight: 44, maxWidth: '48%' })
+          .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+          .borderRadius(22)
           .backgroundColor(this.colors.panel)
-          .clickEffect(xopcClickEffect())
-          .accessibilityText('刷新应用')
-          .onClick((): void => { void this.prepareSpaceRuntime(true); })
-
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.gearshape')).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
-          }
-          .id('space-settings')
-          .width(44)
-          .height(44)
-          .padding(0)
-          .backgroundColor(this.colors.panel)
-          .clickEffect(xopcClickEffect())
-          .accessibilityText('应用设置')
-          .onClick((): void => { this.showQuickSettings = true; })
+          .alignItems(HorizontalAlign.Center)
+          .justifyContent(FlexAlign.Center)
         }
         .width('100%')
         .padding({
@@ -384,7 +394,7 @@ export struct XopcSpaceContainerView {
           top: 8,
           bottom: 8,
         })
-        .alignItems(VerticalAlign.Center)
+        .backgroundColor(Color.Transparent)
 
         if (!this.seedBannerDismissed && (this.space.seedRecordCount ?? 0) > 0) {
           Row({ space: 8 }) {

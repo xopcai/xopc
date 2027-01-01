@@ -95,8 +95,7 @@ private extension CloudAuthEntryView {
     }
 
     var welcomeScreen: some View {
-        VStack(spacing: 0) {
-            welcomeHeader
+        ZStack(alignment: .top) {
             GeometryReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -113,10 +112,12 @@ private extension CloudAuthEntryView {
                             .padding(.bottom, 20)
                     }
                     .padding(.horizontal, 20)
+                    .padding(.top, 60)
                     .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .top)
                 }
                 .scrollIndicators(.hidden)
             }
+            welcomeHeader
         }
         .background(mobileTheme.canvas.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
@@ -124,25 +125,31 @@ private extension CloudAuthEntryView {
 
     var welcomeHeader: some View {
         HStack(spacing: 10) {
-            Image("LaunchLogo")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 28, height: 28)
-                .accessibilityHidden(true)
-            Text("xopc")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(mobileTheme.foreground)
+            HStack(spacing: 8) {
+                Image("LaunchLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 24, height: 24)
+                    .accessibilityHidden(true)
+                Text("xopc")
+                    .font(.headline)
+                    .foregroundStyle(mobileTheme.foreground)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background(mobileTheme.panel, in: Capsule())
+
             Spacer(minLength: 0)
+
             if let onOpenSettings {
-                MobileHeaderIconButton("设置", systemImage: "gearshape", tone: .neutral) {
+                MobileHeaderIconButton("设置", systemImage: "gearshape", tone: .neutral, size: 44) {
                     onOpenSettings()
                 }
                 .accessibilityIdentifier("welcome-settings-button")
             }
         }
-        .frame(height: 52)
-        .padding(.horizontal, 20)
-        .padding(.top, 4)
+        .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+        .padding(.vertical, 8)
     }
 
     var welcomeHero: some View {

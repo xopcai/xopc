@@ -86,14 +86,16 @@ export interface XopcProjectResult { project: XopcProject; }
 export interface XopcProjectWrite { name?: string; description?: string; brief?: string | null; status?: string; }
 export interface XopcSchedule { kind: string; expr?: string; tz?: string; at?: string; everyMs?: number; }
 export interface XopcTrigger { kind: string; schedule?: XopcSchedule; }
-export interface XopcAutomationAction { kind: string; instruction?: string; }
+export interface XopcAutomationAction { kind: string; instruction?: string; agentId?: string; model?: string; }
+export interface XopcAutomationDelivery { notificationPolicy?: string; }
 export interface XopcAutomationState {
   nextRunAtMs?: number; runningRunId?: string; lastRunAtMs?: number; lastRunStatus?: string;
   lastError?: string; consecutiveFailures?: number;
 }
-export interface XopcAutomationManagement { editable: string[]; runnable: boolean; deletable: boolean; }
+export interface XopcAutomationManagement { owner?: string; editable: string[]; runnable: boolean; deletable: boolean; }
 export interface XopcAutomation {
   id: string; name: string; description?: string; enabled: boolean; trigger: XopcTrigger; action: XopcAutomationAction;
+  delivery?: XopcAutomationDelivery;
   conversationMode?: string; state?: XopcAutomationState; projectId?: string; updatedAtMs?: number;
   management?: XopcAutomationManagement;
 }
@@ -101,9 +103,12 @@ export interface XopcAutomationWrite { name: string; trigger: XopcTrigger; actio
 export interface XopcAutomationList { automations: XopcAutomation[]; }
 export interface XopcAutomationResult { automation: XopcAutomation; }
 export interface XopcAutomationRun {
-  id: string; status: string; createdAtMs?: number; startedAtMs?: number; endedAtMs?: number; durationMs?: number;
+  id: string; status: string; automationId?: string; automationName?: string; manual?: boolean; conversationId?: string;
+  createdAtMs?: number; startedAtMs?: number; endedAtMs?: number; durationMs?: number;
   summary?: string; error?: string;
 }
 export interface XopcAutomationRunResult { run: XopcAutomationRun; }
 export interface XopcAutomationRuns { runs: XopcAutomationRun[]; }
+export interface XopcAutomationRunEvent { id: string; message: string; createdAtMs?: number; }
+export interface XopcAutomationRunEvents { events: XopcAutomationRunEvent[]; }
 export interface XopcWorkspacePage { items: XopcWorkspaceItem[]; hasMore: boolean; }

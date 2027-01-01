@@ -13,7 +13,8 @@ extension NoteDetailView {
                     controller: recordingCapture,
                     onTogglePause: { recordingCapture.togglePause() },
                     onFinish: { Task { await finishActiveRecordingClip() } },
-                    onCancel: { Task { await cancelActiveRecordingClip() } }
+                    onCancel: { Task { await cancelActiveRecordingClip() } },
+                    onInsertTimestamp: { insertRecordingTimestamp() }
                 )
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -26,7 +27,11 @@ extension NoteDetailView {
                 configuration: configuration,
                 noteID: activeNoteID,
                 attachments: note?.attachments ?? [],
+                updatedAt: note?.updatedAt,
+                status: note?.status,
+                pinned: note?.pinned == true,
                 initialFocusBlock: initialFocusBlock,
+                focusAtEndOnAppear: focusAtEndOnEdit,
                 externalRevision: externalEditorRevision,
                 undoTrigger: undoTrigger,
                 redoTrigger: redoTrigger,
@@ -72,7 +77,8 @@ extension NoteDetailView {
                         controller: recordingCapture,
                         onTogglePause: { recordingCapture.togglePause() },
                         onFinish: { Task { await finishActiveRecordingClip() } },
-                        onCancel: { Task { await cancelActiveRecordingClip() } }
+                        onCancel: { Task { await cancelActiveRecordingClip() } },
+                        onInsertTimestamp: { insertRecordingTimestamp() }
                     )
                 }
 
@@ -105,6 +111,16 @@ extension NoteDetailView {
                     if !attachments.isEmpty {
                         NoteAttachmentsSection(configuration: configuration, noteID: note.id, attachments: attachments)
                     }
+
+                    if note.status != "trashed" {
+                        Color.clear
+                            .frame(maxWidth: .infinity, minHeight: 260)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                enterEditingAtEnd()
+                            }
+                            .accessibilityIdentifier("note-reading-trailing-tap")
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 10)
@@ -130,7 +146,8 @@ extension NoteDetailView {
                         controller: recordingCapture,
                         onTogglePause: { recordingCapture.togglePause() },
                         onFinish: { Task { await finishActiveRecordingClip() } },
-                        onCancel: { Task { await cancelActiveRecordingClip() } }
+                        onCancel: { Task { await cancelActiveRecordingClip() } },
+                        onInsertTimestamp: { insertRecordingTimestamp() }
                     )
                 }
 
@@ -191,6 +208,9 @@ extension NoteDetailView {
                     },
                     onOpenAttachment: { attachment in
                         Task { await openAttachmentPreview(attachment) }
+                    },
+                    onSeekRecordingClip: { clipIndex, seconds in
+                        seekToRecordingClip(clipIndex: clipIndex, seconds: seconds)
                     }
                 )
                 .environment(\.chatTextSelectionEnabled, true)

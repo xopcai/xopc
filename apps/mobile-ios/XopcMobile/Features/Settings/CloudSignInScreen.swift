@@ -80,22 +80,23 @@ struct CloudSignInScreen: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            headerBar
+        ZStack(alignment: .top) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     heroSection
                     authCard
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 16)
+                .padding(.top, 76)
                 .padding(.bottom, 36)
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
+            headerBar
         }
         .background(mobileTheme.canvas.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .mobileInteractivePopEnabled()
         .interactiveDismissDisabled(busy)
         .task {
             if let discovered = await cloudClient.fetchAuthProviders() {
@@ -118,52 +119,42 @@ private extension CloudSignInScreen {
     }
 
     var headerBar: some View {
-        HStack {
-            if isPushedInNavigationStack {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.backward")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(mobileTheme.foreground)
-                        .frame(width: 36, height: 36)
-                        .background(mobileTheme.panel, in: Circle())
+        ChatHeaderBarLayout(spacing: 8) {
+            Group {
+                if isPushedInNavigationStack {
+                    MobileHeaderIconButton("返回", systemImage: "chevron.backward", tone: .neutral, size: 44) {
+                        dismiss()
+                    }
+                    .disabled(busy)
+                } else if canCancel {
+                    Button {
+                        dismiss()
+                    } label: {
+                        MobileHeaderTextPill(title: "取消")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
+                } else {
+                    Color.clear.frame(width: 0, height: 0)
                 }
-                .buttonStyle(.plain)
-                .disabled(busy)
-                .accessibilityLabel(localized("返回"))
-            } else if canCancel {
-                Button {
-                    dismiss()
-                } label: {
-                    MobileHeaderTextPill(title: "取消")
-                }
-                .buttonStyle(.plain)
-                .disabled(busy)
-            } else {
-                Spacer().frame(width: 36, height: 36)
             }
 
-            Spacer()
+            MobileHeaderTitlePill(title: Text("XOPC Cloud"))
 
-            Text("XOPC Cloud")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(mobileTheme.foreground)
-
-            Spacer()
-
-            if let onOpenSettings {
-                MobileHeaderIconButton("设置", systemImage: "gearshape", tone: .neutral) {
-                    focusedField = nil
-                    onOpenSettings()
+            Group {
+                if let onOpenSettings {
+                    MobileHeaderIconButton("设置", systemImage: "gearshape", tone: .neutral, size: 44) {
+                        focusedField = nil
+                        onOpenSettings()
+                    }
+                    .disabled(busy)
+                } else {
+                    Color.clear.frame(width: 0, height: 0)
                 }
-                .disabled(busy)
-            } else {
-                Spacer().frame(width: 36, height: 36)
             }
         }
-        .frame(height: 52)
         .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+        .padding(.vertical, 8)
     }
 
     var heroSection: some View {

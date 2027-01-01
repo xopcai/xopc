@@ -287,49 +287,52 @@ internal fun MobileMoreScreen(
     }
   }
 
-  Box(
-    Modifier.fillMaxSize().padding(insets).background(scheme.background)
+  XopcFloatingHeaderScaffold(
+    modifier = Modifier.fillMaxSize().padding(insets).background(scheme.background)
       .then(if (editing) Modifier else sidebarGesture),
-  ) {
-  Column(
-    Modifier.fillMaxSize(),
-    horizontalAlignment = Alignment.CenterHorizontally,
-  ) {
-    XopcPageHeader(
-      backTag = "more-back",
-      onBack = {
-        if (asDestination && (localSearchOpen || localQuery.isNotBlank())) {
-          localSearchOpen = false
-          localQuery = ""
-        } else {
-          onSidebar()
-        }
-      },
-      title = stringResource(if (editing) R.string.more_reorder else R.string.tab_more),
-      leadingContent = when {
-        editing -> { { MoreHeaderButton(R.drawable.action_close, R.string.progress_cancel, "more-reorder-cancel", ::cancelEditing) } }
-        asDestination -> null
-        else -> { { MoreHeaderButton(R.drawable.action_menu, R.string.chat_open_drawer, "more-sidebar", onSidebar) } }
-      },
-      actions = {
-        if (editing) {
-          MoreHeaderButton(R.drawable.action_check_circle, R.string.more_reorder_done, "more-reorder-done", ::saveOrder)
-        } else {
-          MoreHeaderButton(R.drawable.action_settings, R.string.settings_title, "more-settings") {
-            onOpen(MobileRoute.Settings())
+    header = {
+      XopcPageHeader(
+        backTag = "more-back",
+        onBack = {
+          if (asDestination && (localSearchOpen || localQuery.isNotBlank())) {
+            localSearchOpen = false
+            localQuery = ""
+          } else {
+            onSidebar()
           }
-        }
-      },
-    )
-    LazyVerticalGrid(
-      columns = GridCells.Fixed(2),
-      modifier = Modifier.widthIn(max = 592.dp).fillMaxWidth().weight(1f).testTag("more-list"),
-      contentPadding = PaddingValues(
-        start = 16.dp,
-        end = 16.dp,
-        top = 12.dp,
-        bottom = if (asDestination && !editing) BOTTOM_SEARCH_CLEARANCE else bottomInset + 16.dp,
-      ),
+        },
+        title = stringResource(if (editing) R.string.more_reorder else R.string.tab_more),
+        leadingContent = when {
+          editing -> { { MoreHeaderButton(R.drawable.action_close, R.string.progress_cancel, "more-reorder-cancel", ::cancelEditing) } }
+          asDestination -> null
+          else -> { { MoreHeaderButton(R.drawable.action_menu, R.string.chat_open_drawer, "more-sidebar", onSidebar) } }
+        },
+        actions = {
+          if (editing) {
+            MoreHeaderButton(R.drawable.action_check_circle, R.string.more_reorder_done, "more-reorder-done", ::saveOrder)
+          } else {
+            MoreHeaderButton(R.drawable.action_settings, R.string.settings_title, "more-settings") {
+              onOpen(MobileRoute.Settings())
+            }
+          }
+        },
+      )
+    },
+  ) { headerTopPadding ->
+    Box(Modifier.fillMaxSize()) {
+      Column(
+        Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        LazyVerticalGrid(
+          columns = GridCells.Fixed(2),
+          modifier = Modifier.widthIn(max = 592.dp).fillMaxWidth().weight(1f).testTag("more-list"),
+          contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = headerTopPadding + 8.dp,
+            bottom = if (asDestination && !editing) BOTTOM_SEARCH_CLEARANCE else bottomInset + 16.dp,
+          ),
       verticalArrangement = Arrangement.spacedBy(12.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -393,6 +396,7 @@ internal fun MobileMoreScreen(
       closeTag = "more-open-search-close",
       modifier = Modifier.align(Alignment.BottomCenter),
     )
+  }
   }
   }
 }

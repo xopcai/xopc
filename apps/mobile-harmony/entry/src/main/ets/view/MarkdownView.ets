@@ -15,6 +15,7 @@ import { XopcHistoryMedia } from '../model/chat';
 import { XopcNoteAttachment } from '../model/note';
 import { XopcMobileRoute } from '../model/home';
 import { noteAttachmentIdFromUri } from '../common/noteDocument';
+import { parseRecordingTimestampRef } from '../common/notePresentation';
 import { internalMessageLink } from '../common/messageLink';
 import { normalizedFileMimeType } from '../common/filePreview';
 import { markdownReadingBlocks, markdownBlockGap, markdownPreviewBlocks, markdownPreviewBlockLines,
@@ -48,11 +49,14 @@ struct XopcMarkdownInline {
   @Param streaming: boolean = false;
   @Param allowMath: boolean = true;
   @Event onOpenLink: (href: string) => void = (_href: string): void => {};
+  @Event onRecordingTimestampTap: (clipIndex: number, seconds: number) => void =
+    (_clipIndex: number, _seconds: number): void => {};
   @Event onPreviewTap: () => void = (): void => {};
   @Event onReading: () => void = (): void => {};
   @Local projection: XopcMarkdownInlineProjection = new XopcMarkdownInlineProjection();
   private fadeTimer: number = -1;
   private ready: boolean = false;
+  private lastSpanHandledAt: number = 0;
   @Local selecting: boolean = false;
   private lineBreaks?: i18n.BreakIterator;
   private acceptsAppendBoundary(previous: string, next: string): boolean {
@@ -102,9 +106,22 @@ struct XopcMarkdownInline {
     return 26;
   }
   private spanWeight(kind: string): FontWeight {
+    if (kind === 'recording_timestamp') return FontWeight.Medium;
     if (kind === 'bold' || this.strong) return this.compactReading ? FontWeight.Medium : FontWeight.Bold;
     if (this.headingLevel > 0) return this.compactReading ? FontWeight.Medium : FontWeight.Bold;
     return FontWeight.Normal;
+  }
+  private handleSpanClick(span: XopcMarkdownRenderSpan): void {
+    this.lastSpanHandledAt = Date.now();
+    if (span.kind === 'recording_timestamp') {
+      const parsed = parseRecordingTimestampRef(span.text);
+      if (parsed) {
+        this.onRecordingTimestampTap(parsed.clipIndex, parsed.seconds);
+        return;
+      }
+    }
+    if (span.href) void this.openTarget(span.href);
+    else this.onPreviewTap();
   }
   private async openTarget(href: string): Promise<void> {
     if (internalMessageLink(href)) { this.onOpenLink(href); return; }
@@ -130,33 +147,46 @@ struct XopcMarkdownInline {
               .fontWeight(this.spanWeight(span.kind))
               .fontStyle(span.kind === 'italic' ? FontStyle.Italic : FontStyle.Normal)
               .fontFamily(span.kind === 'code' ? 'monospace' : 'sans-serif')
-              .fontColor(span.kind === 'highlight' ? this.colors.highlightFg(span.highlightTone)
+              .fontColor(span.kind === 'recording_timestamp' ? this.colors.accent
+                : span.kind === 'highlight' ? this.colors.highlightFg(span.highlightTone)
                 : span.href ? this.colors.accent : this.muted ? this.colors.secondary : this.colors.foreground)
-              .textBackgroundStyle(span.kind === 'highlight'
-                ? { color: this.colors.highlightBg(span.highlightTone), radius: 4 }
-                : span.kind === 'code'
-                  ? { color: this.colors.grouped, radius: 4 }
-                  : { color: Color.Transparent })
-              .decoration({ type: span.href ? TextDecorationType.Underline : span.kind === 'strike' ? TextDecorationType.LineThrough : TextDecorationType.None })
-              .onClick((): void => {
-                if (span.href) this.openTarget(span.href);
-                else this.onPreviewTap();
+              .textBackgroundStyle(span.kind === 'recording_timestamp'
+                ? { color: this.colors.accentSoft, radius: 6 }
+                : span.kind === 'highlight'
+                  ? { color: this.colors.highlightBg(span.highlightTone), radius: 4 }
+                  : span.kind === 'code'
+                    ? { color: this.colors.grouped, radius: 4 }
+                    : { color: Color.Transparent })
+              .decoration({
+                type: span.kind === 'recording_timestamp' ? TextDecorationType.None
+                  : span.href ? TextDecorationType.Underline
+                  : span.kind === 'strike' ? TextDecorationType.LineThrough
+                  : TextDecorationType.None
               })
+              .onClick((): void => { this.handleSpanClick(span); })
             if (span.addedText) {
               Span(span.addedText)
                 .fontWeight(this.spanWeight(span.kind))
                 .fontStyle(span.kind === 'italic' ? FontStyle.Italic : FontStyle.Normal)
                 .fontFamily(span.kind === 'code' ? 'monospace' : 'sans-serif')
                 .fontColor(span.fresh ? this.colors.secondary
+                  : span.kind === 'recording_timestamp' ? this.colors.accent
                   : span.kind === 'highlight' ? this.colors.highlightFg(span.highlightTone)
                   : span.href ? this.colors.accent : this.muted ? this.colors.secondary : this.colors.foreground)
-                .textBackgroundStyle(span.kind === 'highlight'
-                  ? { color: this.colors.highlightBg(span.highlightTone), radius: 4 }
-                  : span.kind === 'code'
-                    ? { color: this.colors.grouped, radius: 4 }
-                    : { color: Color.Transparent })
-                .decoration({ type: span.href ? TextDecorationType.Underline : span.kind === 'strike' ? TextDecorationType.LineThrough : TextDecorationType.None })
-                .onClick((): void => { if (span.href) this.openTarget(span.href); else this.onPreviewTap(); })
+                .textBackgroundStyle(span.kind === 'recording_timestamp'
+                  ? { color: this.colors.accentSoft, radius: 6 }
+                  : span.kind === 'highlight'
+                    ? { color: this.colors.highlightBg(span.highlightTone), radius: 4 }
+                    : span.kind === 'code'
+                      ? { color: this.colors.grouped, radius: 4 }
+                      : { color: Color.Transparent })
+                .decoration({
+                  type: span.kind === 'recording_timestamp' ? TextDecorationType.None
+                    : span.href ? TextDecorationType.Underline
+                    : span.kind === 'strike' ? TextDecorationType.LineThrough
+                    : TextDecorationType.None
+                })
+                .onClick((): void => { this.handleSpanClick(span); })
             }
           }, (span: XopcMarkdownRenderSpan): string => span.id)
         }.fontSize(this.textSize)
@@ -174,7 +204,10 @@ struct XopcMarkdownInline {
           })
           .textAlign(this.alignment === 'right' ? TextAlign.End : this.alignment === 'center' ? TextAlign.Center : TextAlign.Start)
           // Text's click recognizer also dispatches clicks to its child spans.
-          .onClick((): void => { this.onPreviewTap(); }, Number.isFinite(this.lineLimit) ? CHAT_MESSAGE_TAP_SLOP_VP : -1)
+          .onClick((): void => {
+            if (Date.now() - this.lastSpanHandledAt < 120) return;
+            this.onPreviewTap();
+          }, Number.isFinite(this.lineLimit) ? CHAT_MESSAGE_TAP_SLOP_VP : -1)
       }
     }.width('100%')
   }
@@ -410,6 +443,8 @@ export struct XopcMarkdownView {
   @Event onPreviewTap: () => void = (): void => {};
   @Event onBlockTap: (blockIndex: number) => void = (_blockIndex: number): void => {};
   @Event onToggleTask: (taskIndex: number, checked: boolean) => void = (_taskIndex: number, _checked: boolean): void => {};
+  @Event onRecordingTimestampTap: (clipIndex: number, seconds: number) => void =
+    (_clipIndex: number, _seconds: number): void => {};
   @Event onReading: () => void = (): void => {};
   @Event onInlineSelectionChange: (segmentId: string, selectedText: string) => void =
     (_segmentId: string, _selectedText: string): void => {};
@@ -746,6 +781,7 @@ export struct XopcMarkdownView {
               streaming: this.streaming && index === this.blocks.length - 1,
               onReading: this.onReading,
               onPreviewTap: (): void => { this.onBlockTap(index); },
+              onRecordingTimestampTap: this.onRecordingTimestampTap,
               onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1)
           }.width('100%').padding({ left: 12, right: 14, top: 12, bottom: 12 })
             .borderRadius(this.colors.corner(14)).backgroundColor(this.calloutFill(block.calloutKind || 'NOTE'))
@@ -863,6 +899,7 @@ export struct XopcMarkdownView {
               streaming: this.streaming && index === this.blocks.length - 1,
               onReading: this.onReading,
               onPreviewTap: (): void => { this.onBlockTap(index); },
+              onRecordingTimestampTap: this.onRecordingTimestampTap,
               onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1).margin({ top: 5 })
           }.width('100%').alignItems(VerticalAlign.Top).padding({ left: Math.min(block.level, 6) * 14 })
         } else if (block.kind === 'list') {
@@ -874,6 +911,7 @@ export struct XopcMarkdownView {
               streaming: this.streaming && index === this.blocks.length - 1,
               onReading: this.onReading,
               onPreviewTap: (): void => { this.onBlockTap(index); },
+              onRecordingTimestampTap: this.onRecordingTimestampTap,
               onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1)
           }.width('100%').alignItems(VerticalAlign.Top).padding({ left: Math.min(block.level, 6) * 12 })
         } else if (block.kind === 'heading' && this.collapsibleHeadings) {
@@ -889,6 +927,7 @@ export struct XopcMarkdownView {
               streaming: this.streaming && index === this.blocks.length - 1,
               onReading: this.onReading,
               onPreviewTap: (): void => { this.onBlockTap(index); },
+              onRecordingTimestampTap: this.onRecordingTimestampTap,
               onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1)
           }.width('100%').alignItems(VerticalAlign.Top)
         } else if (block.kind === 'quote') {
@@ -899,6 +938,7 @@ export struct XopcMarkdownView {
               streaming: this.streaming && index === this.blocks.length - 1,
               onReading: this.onReading,
               onPreviewTap: (): void => { this.onBlockTap(index); },
+              onRecordingTimestampTap: this.onRecordingTimestampTap,
               onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1)
           }.width('100%').padding({ left: 10, right: 12, top: 8, bottom: 8 })
             .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.grouped).alignItems(VerticalAlign.Top)
@@ -907,6 +947,7 @@ export struct XopcMarkdownView {
           streaming: this.streaming && index === this.blocks.length - 1,
           onReading: this.onReading,
           onPreviewTap: (): void => { this.onBlockTap(index); },
+          onRecordingTimestampTap: this.onRecordingTimestampTap,
           onOpenLink: (href: string): void => { this.openInternalLink(href); } }).width('100%').padding({ left: block.kind === 'quote' ? 12 : block.kind === 'list' ? Math.min(block.level, 6) * 12 : 0 }) }
   }
 

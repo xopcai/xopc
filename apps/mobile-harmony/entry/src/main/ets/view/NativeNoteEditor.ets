@@ -1,7 +1,9 @@
 import {
   applyHighlightToText,
+  applyMarkdownLineShortcut,
   cloneNoteBlock,
   createEmptyNoteBlock,
+  demoteOrMergeBlock,
   noteAttachmentIdFromUri,
   parseNoteDocument,
   parseNoteInlineRuns,
@@ -18,6 +20,10 @@ import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcNoteAttachment } from '../model/note';
 import { XopcHistoryMedia } from '../model/chat';
 import { XopcChatMediaView } from './ChatMediaView';
+
+/** Sentinel value for initialFocusBlock that focuses the last block (or appends an empty trailing paragraph). */
+export const NOTE_FOCUS_END: number = -2;
+const KEYCODE_BACKSPACE: number = 2055;
 
 /**
  * Native WYSIWYG block+inline note editor with a 5-slot floating keyboard accessory capsule,
@@ -43,6 +49,7 @@ export struct XopcNativeNoteEditor {
   @Event onImageTap: (attachmentId: string) => void = (_attachmentId: string): void => {};
   @Event onCursorBlockChange: (blockIndex: number) => void = (_blockIndex: number): void => {};
   @Event onHistoryChange: (canUndo: boolean, canRedo: boolean) => void = (_canUndo: boolean, _canRedo: boolean): void => {};
+  @Event onQuickPhoto: () => void = (): void => {};
   @Event onOpenInsert: () => void = (): void => {};
   @Event onDismissEditing: () => void = (): void => {};
 
@@ -58,25 +65,42 @@ export struct XopcNativeNoteEditor {
   private undoStack: string[] = [];
   private redoStack: string[] = [];
   private changeTimer: number = -1;
+  private focusTimer: number = -1;
+  private scrollEndTimer: number = -1;
+  private suppressScrollDismissUntil: number = 0;
+  private lastBackspaceHandledAt: number = 0;
+  private autoAppendedBlockId: string = '';
+  private pendingEmit: boolean = false;
+  private pendingCaretBlockIndex: number = -1;
+  private pendingCaretOffset: number = -1;
+  private initialAutoFocusIndex: number = -1;
+  private mounted: boolean = false;
   private listScroller: Scroller = new Scroller();
+  private textControllers: Map<string, TextAreaController> = new Map<string, TextAreaController>();
 
   aboutToAppear(): void {
+    this.mounted = true;
     this.hydrateFromMarkdown(this.markdown, true);
-    if (this.initialFocusBlock >= 0 && this.initialFocusBlock < this.blocks.length) {
-      this.selectBlock(this.initialFocusBlock);
+    if (this.initialFocusBlock === NOTE_FOCUS_END) {
+      this.focusAtEnd();
+    } else if (this.initialFocusBlock >= 0 && this.initialFocusBlock < this.blocks.length) {
+      this.initialAutoFocusIndex = this.initialFocusBlock;
+      this.selectBlock(this.initialFocusBlock, true);
     } else if (this.blocks.length > 0) {
-      this.selectBlock(0);
+      this.initialAutoFocusIndex = -1;
+      this.selectBlock(0, false);
     }
   }
 
   aboutToDisappear(): void {
-    this.cancelChangeTimer();
+    this.mounted = false;
+    this.cancelFocusTimers();
     this.emitImmediate();
+    this.textControllers.clear();
   }
 
   @Monitor('flushRevision')
   onFlushRequested(): void {
-    this.cancelChangeTimer();
     this.emitImmediate();
     this.onFlushed();
   }
@@ -103,6 +127,7 @@ export struct XopcNativeNoteEditor {
     else if (this.insertCommand === 'callout') this.insertStructuredBlock('callout');
     else if (this.insertCommand === 'code') this.insertStructuredBlock('code');
     else if (this.insertCommand === 'divider') this.insertStructuredBlock('divider');
+    else if (this.insertCommand.startsWith('text:')) this.insertInlineText(this.insertCommand.slice(5));
     else if (this.insertCommand === 'link') {
       this.formatPanelOpen = false;
       this.linkLabelDraft = this.selectedTextInActiveBlock();
@@ -112,7 +137,11 @@ export struct XopcNativeNoteEditor {
   }
 
   private hydrateFromMarkdown(source: string, resetHistory: boolean): void {
+    this.cancelChangeTimer();
+    this.pendingEmit = false;
     this.lastMarkdown = source;
+    this.autoAppendedBlockId = '';
+    this.textControllers.clear();
     this.blocks = parseNoteDocument(source);
     if (this.activeBlockIndex >= this.blocks.length) {
       this.activeBlockIndex = Math.max(0, this.blocks.length - 1);
@@ -125,16 +154,99 @@ export struct XopcNativeNoteEditor {
     this.onCursorBlockChange(this.activeBlockIndex);
   }
 
+  private controllerForBlock(blockId: string): TextAreaController {
+    let controller = this.textControllers.get(blockId);
+    if (!controller) {
+      controller = new TextAreaController();
+      this.textControllers.set(blockId, controller);
+    }
+    return controller;
+  }
+
+  private blockAt(index: number, fallback: XopcNoteDocBlock): XopcNoteDocBlock {
+    return index >= 0 && index < this.blocks.length ? this.blocks[index] : fallback;
+  }
+
+  private applyCaretPosition(index: number, offset: number): void {
+    const target = this.blocks[index];
+    if (!target || !this.isTextBlockKind(target.kind)) return;
+    const clampedOffset = Math.max(0, Math.min(offset, target.text.length));
+    this.selectionStart = clampedOffset;
+    this.selectionEnd = clampedOffset;
+    try {
+      this.controllerForBlock(target.id).caretPosition(clampedOffset);
+    } catch (_error) {}
+  }
+
   private notifyHistory(): void {
     this.onHistoryChange(this.undoStack.length > 0, this.redoStack.length > 0);
   }
 
-  private selectBlock(index: number): void {
+  private isTextBlockKind(kind: XopcNoteBlockKind): boolean {
+    return kind === 'paragraph' || kind === 'heading' || kind === 'bullet'
+      || kind === 'numbered' || kind === 'todo' || kind === 'quote' || kind === 'callout' || kind === 'code';
+  }
+
+  private isNonTextTrailingKind(kind: XopcNoteBlockKind): boolean {
+    return kind === 'image' || kind === 'table' || kind === 'divider' || kind === 'attachment' || kind === 'code';
+  }
+
+  private cancelFocusTimers(): void {
+    if (this.focusTimer >= 0) clearTimeout(this.focusTimer);
+    if (this.scrollEndTimer >= 0) clearTimeout(this.scrollEndTimer);
+    this.focusTimer = -1;
+    this.scrollEndTimer = -1;
+  }
+
+  private focusAtEnd(): void {
+    const last = this.blocks.length > 0 ? this.blocks[this.blocks.length - 1] : undefined;
+    if (!last || this.isNonTextTrailingKind(last.kind)) {
+      const trailing = createEmptyNoteBlock('paragraph', '');
+      this.autoAppendedBlockId = trailing.id;
+      this.blocks = this.blocks.concat([trailing]);
+    }
+    const targetIndex = Math.max(0, this.blocks.length - 1);
+    const targetTextLen = this.blocks[targetIndex]?.text.length ?? 0;
+    this.initialAutoFocusIndex = targetIndex;
+    this.selectBlock(targetIndex, true, targetTextLen);
+    if (this.scrollEndTimer >= 0) clearTimeout(this.scrollEndTimer);
+    this.scrollEndTimer = setTimeout((): void => {
+      this.scrollEndTimer = -1;
+      if (!this.mounted) return;
+      this.listScroller.scrollEdge(Edge.Bottom);
+    }, 32);
+  }
+
+  private selectBlock(index: number, requestKeyboard: boolean = true, caretOffset?: number): void {
     const clamped = Math.max(0, Math.min(index, Math.max(0, this.blocks.length - 1)));
+    const target = this.blocks[clamped];
+    const resolvedCaret = target && this.isTextBlockKind(target.kind)
+      ? Math.max(0, Math.min(caretOffset !== undefined ? caretOffset : target.text.length, target.text.length))
+      : 0;
     this.activeBlockIndex = clamped;
-    this.selectionStart = 0;
-    this.selectionEnd = 0;
+    this.selectionStart = resolvedCaret;
+    this.selectionEnd = resolvedCaret;
+    this.onSelection('');
     this.onCursorBlockChange(clamped);
+    if (requestKeyboard && !this.readOnly) {
+      if (target && this.isTextBlockKind(target.kind)) {
+        this.pendingCaretBlockIndex = clamped;
+        this.pendingCaretOffset = resolvedCaret;
+        this.suppressScrollDismissUntil = Date.now() + 450;
+        if (this.focusTimer >= 0) clearTimeout(this.focusTimer);
+        this.focusTimer = setTimeout((): void => {
+          this.focusTimer = -1;
+          if (!this.mounted || this.readOnly) return;
+          try {
+            this.getUIContext().getFocusController().requestFocus('note-block-input-' + clamped.toString());
+          } catch (_error) {}
+          this.applyCaretPosition(clamped, resolvedCaret);
+        }, 16);
+      }
+    } else {
+      this.pendingCaretBlockIndex = -1;
+      this.pendingCaretOffset = -1;
+    }
   }
 
   private activeBlock(): XopcNoteDocBlock | undefined {
@@ -147,11 +259,22 @@ export struct XopcNativeNoteEditor {
     return block.text.slice(this.selectionStart, this.selectionEnd);
   }
 
+  private cleanBlocksForSerialize(source: XopcNoteDocBlock[]): XopcNoteDocBlock[] {
+    if (this.autoAppendedBlockId && source.length > 1) {
+      const last = source[source.length - 1];
+      if (last.id === this.autoAppendedBlockId && last.kind === 'paragraph' && last.text.length === 0) {
+        return source.slice(0, -1);
+      }
+    }
+    return source;
+  }
+
   private commitBlocks(nextBlocks: XopcNoteDocBlock[], recordUndo: boolean = true, immediate: boolean = false): void {
     const ensured = nextBlocks.length ? nextBlocks : [createEmptyNoteBlock('paragraph', '')];
-    const nextMarkdown = serializeNoteDocument(ensured);
+    const nextMarkdown = serializeNoteDocument(this.cleanBlocksForSerialize(ensured));
     this.blocks = ensured;
     if (nextMarkdown === this.lastMarkdown) return;
+    this.autoAppendedBlockId = '';
     if (recordUndo) {
       this.undoStack.push(this.lastMarkdown);
       if (this.undoStack.length > 80) this.undoStack.shift();
@@ -161,8 +284,10 @@ export struct XopcNativeNoteEditor {
     this.lastMarkdown = nextMarkdown;
     if (immediate) {
       this.cancelChangeTimer();
+      this.pendingEmit = false;
       this.onChange(nextMarkdown);
     } else {
+      this.pendingEmit = true;
       this.scheduleEmit();
     }
   }
@@ -171,12 +296,16 @@ export struct XopcNativeNoteEditor {
     this.cancelChangeTimer();
     this.changeTimer = setTimeout((): void => {
       this.changeTimer = -1;
+      this.pendingEmit = false;
       this.onChange(this.lastMarkdown);
     }, 140);
   }
 
   private emitImmediate(): void {
-    const serialized = serializeNoteDocument(this.blocks);
+    this.cancelChangeTimer();
+    if (!this.pendingEmit) return;
+    this.pendingEmit = false;
+    const serialized = serializeNoteDocument(this.cleanBlocksForSerialize(this.blocks));
     if (serialized !== this.lastMarkdown) {
       this.lastMarkdown = serialized;
     }
@@ -206,10 +335,74 @@ export struct XopcNativeNoteEditor {
     this.onChange(next);
   }
 
+  private handleBlockBackspace(index: number): boolean {
+    const now = Date.now();
+    if (now - this.lastBackspaceHandledAt < 80) return true;
+    const result = demoteOrMergeBlock(this.blocks, index);
+    if (!result.changed) return false;
+    this.lastBackspaceHandledAt = now;
+    if (this.autoAppendedBlockId && this.blocks[index]?.id === this.autoAppendedBlockId) {
+      this.autoAppendedBlockId = '';
+    }
+    this.commitBlocks(result.blocks, true, true);
+    this.selectBlock(result.focusIndex, true, result.caretOffset);
+    return true;
+  }
+
+  private insertInlineText(rawText: string): void {
+    const token = rawText.trim();
+    if (!token) return;
+    const current = this.activeBlock();
+    if (current && this.isTextBlockKind(current.kind) && current.kind !== 'code') {
+      const hasRange = this.selectionEnd > this.selectionStart;
+      const start = hasRange
+        ? Math.max(0, Math.min(this.selectionStart, current.text.length))
+        : Math.max(0, Math.min(this.selectionStart >= 0 ? this.selectionStart : current.text.length, current.text.length));
+      const end = hasRange ? Math.max(start, Math.min(this.selectionEnd, current.text.length)) : start;
+      const before = current.text.slice(0, start);
+      const after = current.text.slice(end);
+      const leadSep = before.length > 0 && !before.endsWith(' ') && !before.endsWith('\n') ? ' ' : '';
+      const trailSep = after.length === 0 || (!after.startsWith(' ') && !after.startsWith('\n')) ? ' ' : '';
+      const inserted = leadSep + token + trailSep;
+      const nextText = before + inserted + after;
+      const next = this.blocks.map((item: XopcNoteDocBlock, idx: number): XopcNoteDocBlock => {
+        if (idx !== this.activeBlockIndex) return item;
+        const copy = cloneNoteBlock(item);
+        copy.text = nextText;
+        return copy;
+      });
+      this.commitBlocks(next, true, true);
+      this.selectBlock(this.activeBlockIndex, true, start + inserted.length);
+      return;
+    }
+    const insertAt = Math.max(0, Math.min(this.activeBlockIndex + 1, this.blocks.length));
+    const created = createEmptyNoteBlock('paragraph', token + ' ');
+    const next = this.blocks.map((item: XopcNoteDocBlock): XopcNoteDocBlock => cloneNoteBlock(item));
+    next.splice(insertAt, 0, created);
+    this.commitBlocks(next, true, true);
+    this.selectBlock(insertAt, true, created.text.length);
+  }
+
   private updateBlockText(index: number, value: string): void {
     if (index < 0 || index >= this.blocks.length) return;
     const current = this.blocks[index];
     if (current.text === value) return;
+    if (current.id === this.autoAppendedBlockId && value.length > 0) {
+      this.autoAppendedBlockId = '';
+    }
+
+    // Markdown line-start shortcuts (e.g. `# `, `- `, `1. `, `[ ] `, `> `, `---`)
+    const shortcut = applyMarkdownLineShortcut(current, value);
+    if (shortcut) {
+      const next = this.blocks.map((item: XopcNoteDocBlock): XopcNoteDocBlock => cloneNoteBlock(item));
+      next.splice(index, 1, ...shortcut.blocks);
+      const targetIndex = index + shortcut.focusOffset;
+      const targetTextLen = shortcut.blocks[shortcut.focusOffset]?.text.length ?? 0;
+      const caretOffset = current.text.length === 0 ? targetTextLen : 0;
+      this.commitBlocks(next, true, false);
+      this.selectBlock(targetIndex, true, caretOffset);
+      return;
+    }
 
     // Handle smart Enter continuation for list/todo/heading blocks
     if (value.endsWith('\n') && (current.kind === 'todo' || current.kind === 'bullet' || current.kind === 'numbered' || current.kind === 'heading')) {
@@ -229,7 +422,7 @@ export struct XopcNativeNoteEditor {
       inserted.order = followKind === 'numbered' ? current.order + 1 : 1;
       next.splice(index + 1, 0, inserted);
       this.commitBlocks(next, true, false);
-      this.selectBlock(index + 1);
+      this.selectBlock(index + 1, true);
       return;
     }
 
@@ -244,6 +437,9 @@ export struct XopcNativeNoteEditor {
 
   private setActiveBlockStyle(kind: XopcNoteBlockKind, level: number = 0): void {
     if (this.activeBlockIndex < 0 || this.activeBlockIndex >= this.blocks.length) return;
+    if (this.blocks[this.activeBlockIndex]?.id === this.autoAppendedBlockId) {
+      this.autoAppendedBlockId = '';
+    }
     const next = this.blocks.map((item: XopcNoteDocBlock, idx: number): XopcNoteDocBlock => {
       if (idx !== this.activeBlockIndex) return item;
       const copy = cloneNoteBlock(item);
@@ -477,33 +673,33 @@ export struct XopcNativeNoteEditor {
   @Builder
   renderedInlinePreview(block: XopcNoteDocBlock, index: number) {
     Text() {
-      if (!block.text) {
+      if (!this.blockAt(index, block).text) {
         Span(index === 0 ? $r('app.string.note_editor_placeholder') : ' ')
           .fontColor(this.colors.tertiary)
       } else {
-        ForEach(parseNoteInlineRuns(block.text), (run: XopcNoteInlineRun) => {
+        ForEach(parseNoteInlineRuns(this.blockAt(index, block).text), (run: XopcNoteInlineRun) => {
           Span(run.text)
-            .fontWeight(block.kind === 'heading' || run.bold ? FontWeight.Bold : FontWeight.Normal)
+            .fontWeight(this.blockAt(index, block).kind === 'heading' || run.bold ? FontWeight.Bold : FontWeight.Normal)
             .fontStyle(run.italic ? FontStyle.Italic : FontStyle.Normal)
             .fontFamily(run.code ? 'monospace' : 'sans-serif')
             .fontColor(run.highlight ? this.colors.highlightFg(run.highlight)
               : run.href ? this.colors.accent
-              : (block.kind === 'todo' && block.checked) || block.kind === 'quote' ? this.colors.secondary
+              : (this.blockAt(index, block).kind === 'todo' && this.blockAt(index, block).checked) || this.blockAt(index, block).kind === 'quote' ? this.colors.secondary
               : this.colors.foreground)
             .textBackgroundStyle(run.highlight
               ? { color: this.colors.highlightBg(run.highlight), radius: 4 }
               : run.code ? { color: this.colors.grouped, radius: 4 } : { color: Color.Transparent })
             .decoration({
               type: run.href ? TextDecorationType.Underline
-                : (run.strike || (block.kind === 'todo' && block.checked)) ? TextDecorationType.LineThrough
+                : (run.strike || (this.blockAt(index, block).kind === 'todo' && this.blockAt(index, block).checked)) ? TextDecorationType.LineThrough
                 : TextDecorationType.None
             })
-        }, (run: XopcNoteInlineRun, runIdx: number): string => block.id + ':' + runIdx.toString() + ':' + run.text.length.toString())
+        }, (run: XopcNoteInlineRun, runIdx: number): string => this.blockAt(index, block).id + ':' + runIdx.toString() + ':' + run.text.length.toString() + ':' + (run.bold ? 'b' : '') + (run.italic ? 'i' : '') + (run.strike ? 's' : '') + (run.code ? 'c' : '') + run.highlight)
       }
     }
       .width('100%')
-      .fontSize(this.textFontSize(block))
-      .lineHeight(this.textLineHeight(block))
+      .fontSize(this.textFontSize(this.blockAt(index, block)))
+      .lineHeight(this.textLineHeight(this.blockAt(index, block)))
       .padding({ top: 6, bottom: 6 })
       .onClick((): void => {
         this.formatPanelOpen = false;
@@ -514,39 +710,69 @@ export struct XopcNativeNoteEditor {
   @Builder
   editableTextSurface(block: XopcNoteDocBlock, index: number) {
     if (this.activeBlockIndex === index && !this.readOnly) {
-      TextArea({ text: block.text, placeholder: index === 0 ? $r('app.string.note_editor_placeholder') : '' })
+      TextArea({
+        text: this.blockAt(index, block).text,
+        placeholder: index === 0 ? $r('app.string.note_editor_placeholder') : '',
+        controller: this.controllerForBlock(this.blockAt(index, block).id),
+      })
         .id('note-block-input-' + index.toString())
         .width('100%')
-        .fontSize(this.textFontSize(block))
-        .lineHeight(this.textLineHeight(block))
-        .fontWeight(block.kind === 'heading' ? FontWeight.Bold : FontWeight.Normal)
-        .fontColor((block.kind === 'todo' && block.checked) || block.kind === 'quote' ? this.colors.secondary : this.colors.foreground)
+        .fontSize(this.textFontSize(this.blockAt(index, block)))
+        .lineHeight(this.textLineHeight(this.blockAt(index, block)))
+        .fontWeight(this.blockAt(index, block).kind === 'heading' ? FontWeight.Bold : FontWeight.Normal)
+        .fontColor((this.blockAt(index, block).kind === 'todo' && this.blockAt(index, block).checked) || this.blockAt(index, block).kind === 'quote' ? this.colors.secondary : this.colors.foreground)
         .placeholderColor(this.colors.tertiary)
         .backgroundColor(Color.Transparent)
         .padding({ left: 0, right: 0, top: 6, bottom: 6 })
-        .defaultFocus(this.initialFocusBlock === index)
+        .defaultFocus(this.initialAutoFocusIndex === index)
         .onFocus((): void => {
           this.formatPanelOpen = false;
+          this.suppressScrollDismissUntil = Date.now() + 350;
           this.activeBlockIndex = index;
           this.onCursorBlockChange(index);
+          if (this.pendingCaretBlockIndex === index && this.pendingCaretOffset >= 0) {
+            const offset = this.pendingCaretOffset;
+            this.pendingCaretBlockIndex = -1;
+            this.pendingCaretOffset = -1;
+            this.applyCaretPosition(index, offset);
+          }
         })
         .onTextSelectionChange((start: number, end: number): void => {
           this.selectionStart = start;
           this.selectionEnd = end;
-          const selected = end > start ? block.text.slice(start, end) : '';
+          const liveText = this.blocks[index]?.text ?? '';
+          const selected = end > start ? liveText.slice(start, end) : '';
           this.onSelection(selected);
         })
         .onChange((value: string): void => {
           this.updateBlockText(index, value);
         })
+        .onWillDelete((info: DeleteValue): boolean => {
+          if (info.direction === TextDeleteDirection.BACKWARD
+            && info.deleteOffset === 0
+            && info.deleteValue.length === 0
+            && this.selectionStart === 0
+            && this.selectionEnd === 0) {
+            if (this.handleBlockBackspace(index)) return false;
+          }
+          return true;
+        })
+        .onKeyEvent((event: KeyEvent): void => {
+          if (event.type === KeyType.Down
+            && event.keyCode === KEYCODE_BACKSPACE
+            && this.selectionStart === 0
+            && this.selectionEnd === 0) {
+            this.handleBlockBackspace(index);
+          }
+        })
     } else {
-      this.renderedInlinePreview(block, index)
+      this.renderedInlinePreview(this.blockAt(index, block), index)
     }
   }
 
   @Builder
   blockRow(block: XopcNoteDocBlock, index: number) {
-    if (block.kind === 'divider') {
+    if (this.blockAt(index, block).kind === 'divider') {
       Row({ space: 8 }) {
         Column().layoutWeight(1).height(1).backgroundColor(this.colors.border)
         if (this.activeBlockIndex === index && !this.readOnly) {
@@ -557,26 +783,26 @@ export struct XopcNativeNoteEditor {
         }
       }.width('100%').height(28).alignItems(VerticalAlign.Center)
         .onClick((): void => { this.selectBlock(index); })
-    } else if (block.kind === 'image') {
+    } else if (this.blockAt(index, block).kind === 'image') {
       Column({ space: 6 }) {
         Stack({ alignContent: Alignment.TopEnd }) {
           Column() {
             XopcChatMediaView({
-              file: this.attachmentMediaForBlock(block),
+              file: this.attachmentMediaForBlock(this.blockAt(index, block)),
               conversationId: this.noteId,
               noteInlineImage: true,
             })
-          }.width(block.compactImage ? 168 : '100%')
+          }.width(this.blockAt(index, block).compactImage ? 168 : '100%')
             .borderRadius(this.colors.corner(14))
             .clipShape(this.colors.cornerClip(14))
             .onClick((): void => {
               this.selectBlock(index);
-              const attId = noteAttachmentIdFromUri(block.href);
+              const attId = noteAttachmentIdFromUri(this.blockAt(index, block).href);
               if (attId) this.onImageTap(attId);
             })
           if (!this.readOnly) {
             Row({ space: 6 }) {
-              Button(block.compactImage ? $r('app.string.note_image_wide') : $r('app.string.note_image_compact'), { type: ButtonType.Normal })
+              Button(this.blockAt(index, block).compactImage ? $r('app.string.note_image_wide') : $r('app.string.note_image_compact'), { type: ButtonType.Normal })
                 .height(28).padding({ left: 10, right: 10 }).fontSize(11).fontWeight(FontWeight.Medium)
                 .fontColor(this.colors.foreground).backgroundColor(this.colors.panel).borderRadius(14)
                 .onClick((): void => { this.toggleImageCompact(index); })
@@ -586,20 +812,20 @@ export struct XopcNativeNoteEditor {
                 .onClick((): void => { this.removeBlock(index); })
             }.padding(8)
           }
-        }.width(block.compactImage ? 168 : '100%')
+        }.width(this.blockAt(index, block).compactImage ? 168 : '100%')
       }.width('100%').padding({ top: 4, bottom: 4 }).alignItems(HorizontalAlign.Start)
-    } else if (block.kind === 'attachment') {
+    } else if (this.blockAt(index, block).kind === 'attachment') {
       Row({ space: 8 }) {
         Column() {
-          if (this.attachmentMediaForBlock(block).type === 'audio') {
+          if (this.attachmentMediaForBlock(this.blockAt(index, block)).type === 'audio') {
             XopcChatMediaView({
-              file: this.attachmentMediaForBlock(block),
+              file: this.attachmentMediaForBlock(this.blockAt(index, block)),
               conversationId: this.noteId,
               inlineVoice: true,
             }).padding({ left: 8, right: 8 }).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.grouped)
           } else {
             XopcChatMediaView({
-              file: this.attachmentMediaForBlock(block),
+              file: this.attachmentMediaForBlock(this.blockAt(index, block)),
               conversationId: this.noteId,
               compact: true,
               compactAvailable: true,
@@ -615,10 +841,10 @@ export struct XopcNativeNoteEditor {
         }
       }.width('100%').padding({ top: 4, bottom: 4 }).alignItems(VerticalAlign.Center)
         .onClick((): void => { this.selectBlock(index); })
-    } else if (block.kind === 'code') {
+    } else if (this.blockAt(index, block).kind === 'code') {
       Column({ space: 6 }) {
         Row({ space: 8 }) {
-          Text(block.language || 'code').fontSize(11).fontFamily('monospace').fontWeight(FontWeight.Medium)
+          Text(this.blockAt(index, block).language || 'code').fontSize(11).fontFamily('monospace').fontWeight(FontWeight.Medium)
             .fontColor(this.colors.secondary).layoutWeight(1)
           if (!this.readOnly) {
             Button({ type: ButtonType.Circle }) {
@@ -627,31 +853,51 @@ export struct XopcNativeNoteEditor {
               .onClick((): void => { this.removeBlock(index); })
           }
         }.width('100%')
-        TextArea({ text: block.text, placeholder: 'code…' })
+        TextArea({
+          text: this.blockAt(index, block).text,
+          placeholder: 'code…',
+          controller: this.controllerForBlock(this.blockAt(index, block).id),
+        })
+          .id('note-block-input-' + index.toString())
           .width('100%').fontFamily('monospace').fontSize(14).lineHeight(21)
           .fontColor(this.colors.foreground).placeholderColor(this.colors.tertiary)
           .backgroundColor(Color.Transparent).padding(0)
           .enabled(!this.readOnly)
-          .onFocus((): void => { this.formatPanelOpen = false; this.selectBlock(index); })
+          .onFocus((): void => {
+            this.formatPanelOpen = false;
+            this.suppressScrollDismissUntil = Date.now() + 350;
+            this.activeBlockIndex = index;
+            this.onCursorBlockChange(index);
+            if (this.pendingCaretBlockIndex === index && this.pendingCaretOffset >= 0) {
+              const offset = this.pendingCaretOffset;
+              this.pendingCaretBlockIndex = -1;
+              this.pendingCaretOffset = -1;
+              this.applyCaretPosition(index, offset);
+            }
+          })
           .onChange((value: string): void => { this.updateBlockText(index, value); })
       }.width('100%').padding(12).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.grouped)
         .margin({ top: 4, bottom: 4 })
-    } else if (block.kind === 'table') {
+    } else if (this.blockAt(index, block).kind === 'table') {
       Column({ space: 6 }) {
         Scroll() {
           Column({ space: 2 }) {
             Row({ space: 2 }) {
-              ForEach(block.headers, (headerText: string, colIndex: number) => {
+              ForEach(this.blockAt(index, block).headers, (headerText: string, colIndex: number) => {
                 TextInput({ text: headerText, placeholder: '—' })
                   .width(120).height(38).fontSize(14).fontWeight(FontWeight.Medium)
                   .fontColor(this.colors.foreground).backgroundColor(this.colors.active)
                   .borderRadius(this.colors.corner(8)).padding({ left: 10, right: 10 })
                   .enabled(!this.readOnly)
-                  .onFocus((): void => { this.formatPanelOpen = false; this.selectBlock(index); })
+                  .onFocus((): void => {
+                    this.formatPanelOpen = false;
+                    this.suppressScrollDismissUntil = Date.now() + 350;
+                    this.selectBlock(index, false);
+                  })
                   .onChange((value: string): void => { this.updateTableHeader(index, colIndex, value); })
-              }, (_h: string, colIndex: number): string => block.id + ':h:' + colIndex.toString())
+              }, (_h: string, colIndex: number): string => this.blockAt(index, block).id + ':h:' + colIndex.toString())
             }
-            ForEach(block.rows, (row: string[], rowIndex: number) => {
+            ForEach(this.blockAt(index, block).rows, (row: string[], rowIndex: number) => {
               Row({ space: 2 }) {
                 ForEach(row, (cell: string, colIndex: number) => {
                   TextInput({ text: cell, placeholder: '' })
@@ -659,59 +905,63 @@ export struct XopcNativeNoteEditor {
                     .fontColor(this.colors.foreground).backgroundColor(this.colors.panel)
                     .borderRadius(this.colors.corner(8)).padding({ left: 10, right: 10 })
                     .enabled(!this.readOnly)
-                    .onFocus((): void => { this.formatPanelOpen = false; this.selectBlock(index); })
+                    .onFocus((): void => {
+                      this.formatPanelOpen = false;
+                      this.suppressScrollDismissUntil = Date.now() + 350;
+                      this.selectBlock(index, false);
+                    })
                     .onChange((value: string): void => { this.updateTableCell(index, rowIndex, colIndex, value); })
-                }, (_c: string, colIndex: number): string => block.id + ':r:' + rowIndex.toString() + ':' + colIndex.toString())
+                }, (_c: string, colIndex: number): string => this.blockAt(index, block).id + ':r:' + rowIndex.toString() + ':' + colIndex.toString())
               }
-            }, (_row: string[], rowIndex: number): string => block.id + ':row:' + rowIndex.toString())
+            }, (_row: string[], rowIndex: number): string => this.blockAt(index, block).id + ':row:' + rowIndex.toString())
           }.alignItems(HorizontalAlign.Start)
         }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
       }.width('100%').padding(8).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.grouped)
         .margin({ top: 4, bottom: 4 })
-        .onClick((): void => { this.selectBlock(index); })
-    } else if (block.kind === 'callout') {
+        .onClick((): void => { this.selectBlock(index, false); })
+    } else if (this.blockAt(index, block).kind === 'callout') {
       Row({ space: 10 }) {
-        Column().width(3).constraintSize({ minHeight: 28 }).borderRadius(2).backgroundColor(this.calloutTint(block.calloutKind))
-        SymbolGlyph($r('sys.symbol.lightbulb')).fontSize(17).fontColor([this.calloutTint(block.calloutKind)]).margin({ top: 8 })
+        Column().width(3).constraintSize({ minHeight: 28 }).borderRadius(2).backgroundColor(this.calloutTint(this.blockAt(index, block).calloutKind))
+        SymbolGlyph($r('sys.symbol.lightbulb')).fontSize(17).fontColor([this.calloutTint(this.blockAt(index, block).calloutKind)]).margin({ top: 8 })
         Column() {
-          this.editableTextSurface(block, index)
+          this.editableTextSurface(this.blockAt(index, block), index)
         }.layoutWeight(1)
       }.width('100%').padding({ left: 12, right: 12, top: 6, bottom: 6 })
-        .borderRadius(this.colors.corner(14)).backgroundColor(this.calloutFill(block.calloutKind))
+        .borderRadius(this.colors.corner(14)).backgroundColor(this.calloutFill(this.blockAt(index, block).calloutKind))
         .alignItems(VerticalAlign.Top).margin({ top: 4, bottom: 4 })
-    } else if (block.kind === 'quote') {
+    } else if (this.blockAt(index, block).kind === 'quote') {
       Row({ space: 10 }) {
         Column().width(3).constraintSize({ minHeight: 26 }).borderRadius(2).backgroundColor(this.colors.border)
         Column() {
-          this.editableTextSurface(block, index)
+          this.editableTextSurface(this.blockAt(index, block), index)
         }.layoutWeight(1)
       }.width('100%').padding({ left: 10, right: 10, top: 4, bottom: 4 })
         .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.grouped)
         .alignItems(VerticalAlign.Top).margin({ top: 3, bottom: 3 })
-    } else if (block.kind === 'todo') {
+    } else if (this.blockAt(index, block).kind === 'todo') {
       Row({ space: 4 }) {
         Button({ type: ButtonType.Circle }) {
-          SymbolGlyph(block.checked ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.circle'))
-            .fontSize(20).fontColor([block.checked ? this.colors.accent : this.colors.tertiary])
+          SymbolGlyph(this.blockAt(index, block).checked ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.circle'))
+            .fontSize(20).fontColor([this.blockAt(index, block).checked ? this.colors.accent : this.colors.tertiary])
         }.width(36).height(36).padding(0).backgroundColor(Color.Transparent)
           .onClick((): void => { this.toggleTodoChecked(index); })
         Column() {
-          this.editableTextSurface(block, index)
+          this.editableTextSurface(this.blockAt(index, block), index)
         }.layoutWeight(1)
-      }.width('100%').padding({ left: Math.min(block.level, 3) * 18 }).alignItems(VerticalAlign.Top)
-    } else if (block.kind === 'bullet' || block.kind === 'numbered') {
+      }.width('100%').padding({ left: Math.min(this.blockAt(index, block).level, 3) * 18 }).alignItems(VerticalAlign.Top)
+    } else if (this.blockAt(index, block).kind === 'bullet' || this.blockAt(index, block).kind === 'numbered') {
       Row({ space: 6 }) {
-        Text(block.kind === 'bullet' ? '•' : block.order.toString() + '.')
+        Text(this.blockAt(index, block).kind === 'bullet' ? '•' : this.blockAt(index, block).order.toString() + '.')
           .fontSize(16).lineHeight(25).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
           .padding({ top: 6 })
         Column() {
-          this.editableTextSurface(block, index)
+          this.editableTextSurface(this.blockAt(index, block), index)
         }.layoutWeight(1)
-      }.width('100%').padding({ left: 6 + Math.min(block.level, 3) * 18 }).alignItems(VerticalAlign.Top)
+      }.width('100%').padding({ left: 6 + Math.min(this.blockAt(index, block).level, 3) * 18 }).alignItems(VerticalAlign.Top)
     } else {
       Column() {
-        this.editableTextSurface(block, index)
-      }.width('100%').padding({ top: block.kind === 'heading' ? 6 : 0 })
+        this.editableTextSurface(this.blockAt(index, block), index)
+      }.width('100%').padding({ top: this.blockAt(index, block).kind === 'heading' ? 6 : 0 })
     }
   }
 
@@ -869,15 +1119,18 @@ export struct XopcNativeNoteEditor {
           .accessibilityText($r('app.string.note_checklist')).clickEffect(xopcClickEffect())
           .onClick((): void => { this.setActiveBlockStyle('todo', 0); })
 
-        // Slot 3: Insert Table
+        // Slot 3: Direct Photo insert
         Button({ type: ButtonType.Normal }) {
-          SymbolGlyph($r('sys.symbol.square_grid_2x2')).fontSize(18).fontColor([this.colors.foreground])
-        }.id('note-tool-table').layoutWeight(1).height(40).borderRadius(20)
+          SymbolGlyph($r('sys.symbol.picture')).fontSize(19).fontColor([this.colors.foreground])
+        }.id('note-tool-photo').layoutWeight(1).height(40).borderRadius(20)
           .backgroundColor(Color.Transparent)
-          .accessibilityText($r('app.string.note_insert_table')).clickEffect(xopcClickEffect())
-          .onClick((): void => { this.insertStructuredBlock('table'); })
+          .accessibilityText($r('app.string.note_choose_photo')).clickEffect(xopcClickEffect())
+          .onClick((): void => {
+            this.formatPanelOpen = false;
+            this.onQuickPhoto();
+          })
 
-        // Slot 4: Unified + Insert menu (Photos, Camera, Audio, File, Callout, Code, Link, Divider)
+        // Slot 4: Unified + Insert menu (Photos, Camera, Audio, File, Table, Callout, Code, Link, Divider)
         Button({ type: ButtonType.Normal }) {
           SymbolGlyph($r('sys.symbol.plus')).fontSize(19).fontColor([this.colors.foreground])
         }.id('note-tool-insert').layoutWeight(1).height(40).borderRadius(20)
@@ -919,18 +1172,24 @@ export struct XopcNativeNoteEditor {
         }, (block: XopcNoteDocBlock): string => block.id)
         ListItem() {
           // Generous tap target below the last block to append a fresh paragraph
-          Column().width('100%').height(120).onClick((): void => {
+          Column().width('100%').height(160).onClick((): void => {
             const last = this.blocks[this.blocks.length - 1];
             if (!last || last.kind !== 'paragraph' || last.text.trim().length > 0) {
-              const next = this.blocks.concat([createEmptyNoteBlock('paragraph', '')]);
-              this.commitBlocks(next, false, false);
-              this.selectBlock(next.length - 1);
+              const trailing = createEmptyNoteBlock('paragraph', '');
+              this.autoAppendedBlockId = trailing.id;
+              this.blocks = this.blocks.concat([trailing]);
+              this.selectBlock(this.blocks.length - 1, true);
             } else {
-              this.selectBlock(this.blocks.length - 1);
+              this.selectBlock(this.blocks.length - 1, true);
             }
           })
         }
       }.layoutWeight(1).width('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
+        .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource): void => {
+          if (source === ScrollSource.DRAG && Math.abs(offset) > 2 && Date.now() > this.suppressScrollDismissUntil) {
+            this.getUIContext().getFocusController().clearFocus();
+          }
+        })
 
       if (this.linkBarOpen && !this.readOnly) {
         Row({ space: 8 }) {

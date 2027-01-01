@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum MobileThemePreset: String, CaseIterable, Identifiable {
     case `default`, porcelain, emerald, clay
@@ -122,7 +123,7 @@ struct MobileHeaderTitlePill: View {
             .foregroundStyle(theme.foreground)
             .lineLimit(1)
             .padding(.horizontal, 16)
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
             .background(theme.panel, in: Capsule())
     }
 }
@@ -136,7 +137,7 @@ struct MobileHeaderIconLabel: View {
     @Environment(\.mobileTheme) private var theme
     let systemImage: String
     var tone: MobileHeaderPillTone = .neutral
-    var size: CGFloat = 40
+    var size: CGFloat = 44
 
     private var fill: Color {
         tone == .accent ? theme.active : theme.panel
@@ -160,14 +161,14 @@ struct MobileHeaderIconButton: View {
     let title: LocalizedStringKey
     let systemImage: String
     var tone: MobileHeaderPillTone = .neutral
-    var size: CGFloat = 40
+    var size: CGFloat = 44
     let action: () -> Void
 
     init(
         _ title: LocalizedStringKey,
         systemImage: String,
         tone: MobileHeaderPillTone = .neutral,
-        size: CGFloat = 40,
+        size: CGFloat = 44,
         action: @escaping () -> Void
     ) {
         self.title = title
@@ -197,7 +198,7 @@ struct MobileHeaderTextPill: View {
             .foregroundStyle(tone == .accent ? theme.action : theme.foreground)
             .lineLimit(1)
             .padding(.horizontal, 14)
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
             .background(tone == .accent ? theme.active : theme.panel, in: Capsule())
             .contentShape(Capsule())
     }
@@ -283,11 +284,11 @@ extension View {
     }
 
     func mobilePlainPageTitle(_ title: Text) -> some View {
-        mobilePageTitle(title) {
-            title.font(.system(.headline, weight: .medium))
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-        }
+        mobilePageTitle(title)
+    }
+
+    func mobileInteractivePopEnabled() -> some View {
+        background(MobileInteractivePopEnabler())
     }
 
     @ViewBuilder
@@ -344,5 +345,59 @@ struct MobilePressStyle: ButtonStyle {
                 in: RoundedRectangle(cornerRadius: radius, style: .continuous)
             )
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+private struct MobileInteractivePopEnabler: UIViewControllerRepresentable {
+    func makeUIViewController(context _: Context) -> UIViewController {
+        EnablerController()
+    }
+
+    func updateUIViewController(_ uiViewController: UIViewController, context _: Context) {
+        (uiViewController as? EnablerController)?.enableInteractivePop()
+    }
+
+    private final class PopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
+        weak var navigationController: UINavigationController?
+
+        func gestureRecognizerShouldBegin(_: UIGestureRecognizer) -> Bool {
+            (navigationController?.viewControllers.count ?? 0) > 1
+        }
+    }
+
+    private final class EnablerController: UIViewController {
+        private let popDelegate = PopGestureDelegate()
+        private weak var previousDelegate: (any UIGestureRecognizerDelegate)?
+        private var installedDelegate = false
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            enableInteractivePop()
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            restoreInteractivePop()
+        }
+
+        func enableInteractivePop() {
+            guard let nav = navigationController, nav.viewControllers.count > 1,
+                  let recognizer = nav.interactivePopGestureRecognizer else { return }
+            if !installedDelegate {
+                previousDelegate = recognizer.delegate
+                installedDelegate = true
+            }
+            popDelegate.navigationController = nav
+            recognizer.isEnabled = true
+            recognizer.delegate = popDelegate
+        }
+
+        private func restoreInteractivePop() {
+            guard installedDelegate, let recognizer = navigationController?.interactivePopGestureRecognizer else { return }
+            if recognizer.delegate === popDelegate {
+                recognizer.delegate = previousDelegate
+            }
+            installedDelegate = false
+        }
     }
 }

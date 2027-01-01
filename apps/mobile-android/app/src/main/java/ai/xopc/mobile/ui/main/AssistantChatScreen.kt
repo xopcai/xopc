@@ -132,6 +132,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Velocity
 import ai.xopc.mobile.gateway.MemoryPatchRequest
 import ai.xopc.mobile.gateway.MemoryReceipt
+import ai.xopc.mobile.gateway.AutomationRunSummary
+import ai.xopc.mobile.gateway.AutomationSummary
 import ai.xopc.mobile.gateway.MemoryRepository
 import ai.xopc.mobile.gateway.TurnMemoryReference
 import kotlinx.coroutines.CancellationException
@@ -224,6 +226,16 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   sessionTitleOverride: String? = null,
   isTaskChatRoute: Boolean = false,
   isAutomationSetupRoute: Boolean = false,
+  isAutomationConversationRoute: Boolean = false,
+  automationItem: AutomationSummary? = null,
+  automationRuns: List<AutomationRunSummary> = emptyList(),
+  focusedAutomationRunId: String? = null,
+  automationHeader: (@Composable () -> Unit)? = null,
+  onOpenAutomationSheet: ((String?) -> Unit)? = null,
+  onRepairAutomationRun: ((AutomationRunSummary) -> Unit)? = null,
+  onCancelAutomationRun: ((String) -> Unit)? = null,
+  onRerunAutomationRun: ((String) -> Unit)? = null,
+  automationRunActionBusy: Boolean = false,
   isActive: Boolean = true,
   taskChrome: @Composable (() -> Unit, () -> Unit, @Composable () -> Unit) -> Unit = { _, _, _ -> }) {
   val focusManager = LocalFocusManager.current
@@ -579,7 +591,16 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       it.expiresAt > System.currentTimeMillis()
   }
   val leadingRows = (if (hasHandoffIncoming) 1 else 0) + (if (connection.historyBefore != null) 1 else 0)
-  val latestRowIndex = leadingRows + displayMessages.size + (if (hasUnanchoredMedia) 1 else 0) +
+  val timelineItems = remember(automationRuns, displayMessages) {
+    if (automationRuns.isEmpty()) {
+      displayMessages.mapIndexed { index, message ->
+        AutomationTimelineEntry.ChatEntry(index, message, message.timestampMs ?: 0L)
+      }
+    } else {
+      interleaveAutomationTimeline(automationRuns, displayMessages)
+    }
+  }
+  val latestRowIndex = leadingRows + timelineItems.size + (if (hasUnanchoredMedia) 1 else 0) +
     unanchoredBrowserForms.size + unanchoredBrowserTakeovers.size +
     (if (showStagedProgress || showAssistantWaiting) 1 else 0) + answeredSecrets.size +
     (if (hasHandoffOutgoing) 1 else 0) +
@@ -683,15 +704,17 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     }
   }
   val handleJumpToMessage: (String) -> Unit = { targetId ->
-    val targetIndex = displayMessages.indexOfFirst { msg ->
-      msg.transcriptEntryId == targetId ||
-        msg.id == targetId ||
-        targetId in msg.sourceIds ||
-        msg.renderId == targetId ||
-        msg.clientMessageId == targetId
+    val targetEntryIndex = timelineItems.indexOfFirst { entry ->
+      entry is AutomationTimelineEntry.ChatEntry && (
+        entry.message.transcriptEntryId == targetId ||
+          entry.message.id == targetId ||
+          targetId in entry.message.sourceIds ||
+          entry.message.renderId == targetId ||
+          entry.message.clientMessageId == targetId
+      )
     }
-    if (targetIndex >= 0) {
-      val targetRenderId = displayMessages[targetIndex].renderId
+    if (targetEntryIndex >= 0) {
+      val targetRenderId = (timelineItems[targetEntryIndex] as AutomationTimelineEntry.ChatEntry).message.renderId
       jumpJob?.cancel()
       highlightJob?.cancel()
       waitingForUserScrollEnd = false
@@ -701,7 +724,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       userScrolledTowardLatest = false
       val job = jumpScope.launch(start = CoroutineStart.LAZY) {
         try {
-          messageListState.animateScrollToItem(leadingRows + targetIndex)
+          messageListState.animateScrollToItem(leadingRows + targetEntryIndex)
         } finally {
           if (jumpJob == coroutineContext[Job]) jumpJob = null
         }
@@ -853,7 +876,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   LaunchedEffect(connection.historyLoadingOlder, displayMessages.firstOrNull()?.renderId) {
     val saved = olderAnchor ?: return@LaunchedEffect
     if (connection.historyLoadingOlder) return@LaunchedEffect
-    val index = displayMessages.indexOfFirst { it.renderId == saved.first }
+    val index = timelineItems.indexOfFirst { it.key == saved.first }
     if (index >= 0) messageListState.requestScrollToItem(leadingRows + index, -saved.second)
     olderAnchor = null
   }
@@ -929,6 +952,20 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       }
     }
   }
+  var scrolledFocusedAutomationRunId by remember(readingPosition) { mutableStateOf<String?>(null) }
+  LaunchedEffect(focusedAutomationRunId, timelineItems.size, connection.historyLoading) {
+    val targetRunId = focusedAutomationRunId ?: return@LaunchedEffect
+    if (connection.historyLoading || scrolledFocusedAutomationRunId == targetRunId) return@LaunchedEffect
+    val targetIndex = timelineItems.indexOfFirst { it.key == "automation-run-$targetRunId" }
+    if (targetIndex >= 0) {
+      scrolledFocusedAutomationRunId = targetRunId
+      if (targetIndex < timelineItems.lastIndex) {
+        followBottom = false
+        positionedAtLatest = true
+        messageListState.scrollToItem(leadingRows + targetIndex)
+      }
+    }
+  }
   LaunchedEffect(scrollToTopRevision) {
     if (scrollToTopRevision > 0 && displayMessages.isNotEmpty()) {
       val layout = messageListState.layoutInfo
@@ -958,9 +995,9 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     else -> { { connection.selectedConversationId?.let(onRetryConversation) } }
   }
   val chatTopInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
-  val scopedHeader = isAutomationSetupRoute || connection.automationConfigurationChat
-  val taskHeader = isTaskChatRoute || isTaskChat(connection)
-  var headerHeightPx by remember(scopedHeader, taskHeader, isAssistantChat) { mutableIntStateOf(0) }
+  val scopedHeader = automationHeader == null && (isAutomationSetupRoute || connection.automationConfigurationChat)
+  val taskHeader = automationHeader == null && (isTaskChatRoute || isTaskChat(connection))
+  var headerHeightPx by remember(automationHeader != null, scopedHeader, taskHeader, isAssistantChat) { mutableIntStateOf(0) }
   val headerClearance = if (headerHeightPx > 0) with(LocalDensity.current) { headerHeightPx.toDp() }
     else chatTopInset + if (isAssistantChat) 110.dp else 72.dp
   val topClearancePx = with(density) { headerClearance.toPx() }
@@ -993,13 +1030,13 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   val starterLocale = if (modelLanguage == "zh") "zh" else "en"
   val starterProjectId = connection.context?.project?.id?.takeIf(String::isNotBlank)
     ?: connection.projectChatOriginId?.takeIf(String::isNotBlank)
-  val isEmptyForWelcome = !connection.historyLoading && displayMessages.isEmpty() && generatedCards.isEmpty() &&
+  val isEmptyForWelcome = !connection.historyLoading && displayMessages.isEmpty() && automationRuns.isEmpty() && generatedCards.isEmpty() &&
     answeredSecrets.isEmpty() && connection.browserInputForms.isEmpty() && connection.browserTakeovers.isEmpty() &&
     !connection.chatError &&
     connection.historyBefore == null && connection.activeRunId == null &&
     connection.liveText.isBlank() && connection.optimisticText.isBlank() && !showStagedProgress
   val isStarterEligible = chatStarters != null && starterGatewayId != null &&
-    !isTaskChat(connection) && !connection.automationConfigurationChat
+    !isTaskChat(connection) && !connection.automationConfigurationChat && !isAutomationConversationRoute
   LaunchedEffect(isStarterEligible, starterGatewayId, starterProjectId, starterLocale, connection.selectedConversationId) {
     if (isStarterEligible) {
       chatStarters.ensureLoaded(starterGatewayId, starterLocale, starterProjectId)
@@ -1060,9 +1097,9 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           .testTag("assistant-read-aloud-error"), scopeKey = reader)
       val topBannerActive = statusIssue != null || reader.state.error.isNotEmpty()
       val contentTopClearance = if (topBannerActive) 0.dp else timelineHeaderClearance
-      if (connection.historyLoading && displayMessages.isEmpty()) {
+      if (connection.historyLoading && displayMessages.isEmpty() && automationRuns.isEmpty()) {
         Box(modifier = Modifier.weight(1f).padding(top = contentTopClearance)) { AssistantHistorySkeleton() }
-      } else if (!connection.historyLoading && displayMessages.isEmpty() && generatedCards.isEmpty() &&
+      } else if (!connection.historyLoading && displayMessages.isEmpty() && automationRuns.isEmpty() && generatedCards.isEmpty() &&
         answeredSecrets.isEmpty() && !connection.chatError &&
         connection.historyBefore == null && connection.activeRunId == null &&
         connection.liveText.isBlank() && connection.optimisticText.isBlank() && !showStagedProgress) {
@@ -1135,7 +1172,19 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               }
             }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-          if (connection.automationConfigurationChat) AutomationConfigurationWelcome()
+          if (isAutomationConversationRoute) {
+            Box(
+              modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                text = stringResource(R.string.automation_conversation_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+              )
+            }
+          } else if (connection.automationConfigurationChat) AutomationConfigurationWelcome()
           else if (isStarterEligible) {
             val activeProjectTitle = connection.context?.project?.title?.takeIf(String::isNotBlank)
               ?: connection.projectWelcome?.projectName?.takeIf(String::isNotBlank)
@@ -1331,11 +1380,40 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         val latestMessageId = displayMessages.lastOrNull {
           it.role == "user" || it.role == "assistant"
         }?.id
-        itemsIndexed(
-          displayMessages,
-          key = { _, message -> message.renderId },
-          contentType = { _, message -> message.role },
-        ) { index, message ->
+        val lastTimelineKey = timelineItems.lastOrNull()?.key
+        items(
+          timelineItems,
+          key = { it.key },
+          contentType = { entry ->
+            when (entry) {
+              is AutomationTimelineEntry.RunEntry -> "automation-run"
+              is AutomationTimelineEntry.ChatEntry -> entry.message.role
+            }
+          },
+        ) { entry ->
+          when (entry) {
+            is AutomationTimelineEntry.RunEntry -> {
+              val run = entry.run
+              val runTailMeasurement = if (entry.key == lastTimelineKey) {
+                Modifier.onSizeChanged { timelineTailHeight = it.height }
+              } else Modifier
+              AutomationRunTimelineEntry(
+                run = run,
+                automationName = automationItem?.name.orEmpty(),
+                readOnly = false,
+                actionBusy = automationRunActionBusy,
+                onOpenSheet = { onOpenAutomationSheet?.invoke(null) },
+                onOpenDiagnostics = { onOpenAutomationSheet?.invoke(run.id) },
+                onCopyText = onCopyMessageText,
+                onRepairWithAda = onRepairAutomationRun?.let { handler -> { handler(run) } },
+                onCancelRun = { onCancelAutomationRun?.invoke(run.id) },
+                onRerun = { onRerunAutomationRun?.invoke(run.id) },
+                modifier = runTailMeasurement,
+              )
+            }
+            is AutomationTimelineEntry.ChatEntry -> {
+          val index = entry.index
+          val message = entry.message
           val isLive = message.sourceIds.any(liveMessageIds::contains)
           val isStreamingMessage = !message.answerConfirmed || (connection.activeRunId != null && isLive && message.role == "assistant")
           val isFailedMessage = message.role == "user" && message.id in failedQueuedIds
@@ -1348,7 +1426,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           val timeSeparator = ChatTimeFormatter.separatorLabel(index, timestampNowMs, locale, is24Hour = is24HourFormat) {
             displayMessages[it].timestampMs
           }
-          val tailMeasurement = if (message.renderId == displayMessages.lastOrNull()?.renderId) {
+          val tailMeasurement = if (entry.key == lastTimelineKey) {
             Modifier.onSizeChanged { timelineTailHeight = it.height }
           } else Modifier
           val animatePlacement = shouldAnimateTimelinePlacement(
@@ -1638,6 +1716,8 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               ) { if (trackMusicBounds) musicCardBounds = it }
             }
           }
+            }
+          }
         }
         generatedCards[""]?.let { cards ->
           item(key = "generated-media-unanchored") {
@@ -1792,7 +1872,16 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(chatTopInset)
       .background(canvas)
       .testTag("chat-status-bar-background"))
-    if (scopedHeader) {
+    if (automationHeader != null) {
+      Box(
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .fillMaxWidth()
+          .onSizeChanged { headerHeightPx = it.height },
+      ) {
+        automationHeader()
+      }
+    } else if (scopedHeader) {
       val headerFill = LocalChatColors.current.card
       Surface(
         color = canvas,

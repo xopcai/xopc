@@ -281,6 +281,7 @@ private extension AssistantOverview {
             following: store.following,
             promotions: store.promotions,
             schedules: store.schedules,
+            projectNames: store.projectNames,
             focusRules: store.focusRules,
             isInitialLoading: store.isFollowingInitialLoading,
             followingError: store.followingError,

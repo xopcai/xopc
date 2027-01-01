@@ -5,8 +5,8 @@ import ai.xopc.mobile.gateway.AutomationRunSummary
 import ai.xopc.mobile.gateway.AutomationSummary
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -23,28 +24,81 @@ import org.junit.Test
 class AutomationScreensTest {
   @get:Rule val composeTestRule = createAndroidComposeRule<ComponentActivity>()
 
-  private val enabled = AutomationSummary("auto-1", "Morning brief", "Daily summary", true,
-    "schedule", "0 9 * * *", "Summarize my day", null, 1000L, null, null, null, 123L)
-  private val paused = AutomationSummary("auto-2", "Weekly review", "", false,
-    "manual", "", "Review the week", null, null, null, null, null)
-  private val run = AutomationRunSummary("run-1", "auto-1", "Morning brief", "succeeded",
-    "Done", null, "chat-1", 1000L, 1100L, 100L)
+  private val enabled = AutomationSummary(
+    id = "auto-1",
+    name = "Morning brief",
+    description = "Daily summary",
+    enabled = true,
+    triggerKind = "schedule",
+    schedule = "0 9 * * *",
+    instruction = "Summarize my day",
+    projectId = null,
+    nextRunAtMs = 1000L,
+    lastRunAtMs = null,
+    lastRunStatus = null,
+    lastError = null,
+    updatedAtMs = 123L,
+  )
+  private val paused = AutomationSummary(
+    id = "auto-2",
+    name = "Weekly review",
+    description = "",
+    enabled = false,
+    triggerKind = "manual",
+    schedule = "",
+    instruction = "<page_automation_context>internal</page_automation_context> Review the week",
+    projectId = null,
+    nextRunAtMs = null,
+    lastRunAtMs = null,
+    lastRunStatus = null,
+    lastError = null,
+    updatedAtMs = 124L,
+  )
+  private val run = AutomationRunSummary(
+    id = "run-1",
+    automationId = "auto-1",
+    automationName = "Morning brief",
+    status = "succeeded",
+    summary = "Done",
+    error = null,
+    conversationId = "chat-1",
+    createdAtMs = 1000L,
+    startedAtMs = 1100L,
+    durationMs = 41_000L,
+  )
 
-  @Test fun automationListFiltersAndOpensDetail() {
+  @Test fun automationListFiltersSearchesPreviewAndOpensTaskConversation() {
     var opened = ""
     var toggled = ""
+    var created = 0
     var filter by mutableStateOf("all")
     composeTestRule.setContent {
       Column {
-        AutomationFilterMenuButton(listOf(enabled, paused), filter = filter, onFilter = { filter = it })
-        AutomationListContent(AutomationUiState(items = listOf(enabled, paused)), "gateway-1", {}, { opened = it },
-          searchOpen = true, filter = filter, onFilter = { filter = it }, onToggle = { id, action -> toggled = "$id:$action" })
+        AutomationHeaderActionPill(
+          items = listOf(enabled, paused),
+          filter = filter,
+          onFilter = { filter = it },
+          onCreate = { created++ },
+        )
+        AutomationListContent(
+          state = AutomationUiState(items = listOf(enabled, paused)),
+          gatewayId = "gateway-1",
+          onRefresh = {},
+          onOpen = { opened = it },
+          searchOpen = true,
+          filter = filter,
+          onFilter = { filter = it },
+          onToggle = { id, action -> toggled = "$id:$action" },
+        )
       }
     }
+    composeTestRule.onNodeWithTag("automation-create").performClick()
+    assertEquals(1, created)
     composeTestRule.onNodeWithTag("automation-filter-button").performClick()
     composeTestRule.onNodeWithTag("automation-filter-all").assertIsSelected()
     composeTestRule.onNodeWithTag("automation-filter-paused").performClick()
     composeTestRule.onNodeWithTag("automation-auto-1").assertDoesNotExist()
+    composeTestRule.onNodeWithText("page_automation_context", substring = true).assertDoesNotExist()
     composeTestRule.onNodeWithTag("automation-auto-2").performClick()
     assertEquals("auto-2", opened)
     composeTestRule.onNodeWithTag("automation-filter-button").performClick()
@@ -52,31 +106,27 @@ class AutomationScreensTest {
     composeTestRule.onNodeWithTag("automation-card-menu-auto-1").performClick()
     composeTestRule.onNodeWithTag("automation-card-toggle").performClick()
     assertEquals("auto-1:pause", toggled)
-    composeTestRule.onNodeWithTag("automation-search").performTextInput("Morning")
-    composeTestRule.onNodeWithTag("automation-refresh").assertDoesNotExist()
-    composeTestRule.onNodeWithText("Every day at 09:00").assertExists()
+    composeTestRule.onNodeWithTag("automation-search").performTextInput("Daily summary")
     composeTestRule.onNodeWithText("0 9 * * *", substring = true).assertDoesNotExist()
     composeTestRule.onNodeWithTag("automation-auto-1").assertExists()
     composeTestRule.onNodeWithTag("automation-auto-2").assertDoesNotExist()
   }
 
-  @Test fun emptySchedulesOfferExamplesSheetAndBottomDockActions() {
+  @Test fun emptyListShowsInlineStarterCardsAndFullWidthBottomSearch() {
     var draft = ""
     var searchOpen by mutableStateOf(false)
     composeTestRule.setContent {
       AutomationListContent(
-        AutomationUiState(listLoaded = true),
-        "gateway-1",
-        {},
-        {},
+        state = AutomationUiState(listLoaded = true),
+        gatewayId = "gateway-1",
+        onRefresh = {},
+        onOpen = {},
         searchOpen = searchOpen,
         onSearchOpenChange = { searchOpen = it },
         onSchedule = { draft = it },
       )
     }
     composeTestRule.onNodeWithTag("automation-empty-state").assertExists()
-    composeTestRule.onNodeWithTag("automation-ideas-toggle").performClick()
-    composeTestRule.onNodeWithTag("automation-examples-sheet").assertExists()
     composeTestRule.onNodeWithTag("automation-idea-morning").performClick()
     assertEquals(composeTestRule.activity.getString(ai.xopc.mobile.R.string.automation_idea_morning_prompt), draft)
     composeTestRule.onNodeWithTag("automation-open-search").performClick()
@@ -84,107 +134,95 @@ class AutomationScreensTest {
     composeTestRule.onNodeWithTag("automation-empty-state").assertDoesNotExist()
   }
 
-  @Test fun automationEditRequiresChangeAndShowsManagedScheduleRestriction() {
-    val managed = enabled.copy(canEditSchedule = true, canEditDetails = false)
-    var cron by mutableStateOf(managed.schedule)
-    var saved = 0
+  @Test fun timelineRunEntryRendersMarkdownAndHandlesActiveAndFailedActions() {
+    var openedSheet = 0
+    var openedDiagnostics = 0
+    var repaired = 0
+    var cancelled = 0
+    var rerunCount = 0
     composeTestRule.setContent {
-      AutomationEditContent(managed, managed.name, {}, managed.instruction, {}, cron,
-        { cron = it }, false, true) { saved++ }
+      Column {
+        AutomationRunTimelineEntry(
+          run = run.copy(summary = "## Result\n\n**Done**"),
+          automationName = "Morning brief",
+          readOnly = false,
+          actionBusy = false,
+          onOpenSheet = { openedSheet++ },
+          onOpenDiagnostics = { openedDiagnostics++ },
+          onCopyText = {},
+          onRepairWithAda = { repaired++ },
+          onCancelRun = { cancelled++ },
+          onRerun = { rerunCount++ },
+        )
+        AutomationRunTimelineEntry(
+          run = run.copy(id = "run-active", status = "running"),
+          automationName = "Morning brief",
+          readOnly = false,
+          actionBusy = false,
+          onOpenSheet = {},
+          onOpenDiagnostics = {},
+          onCopyText = {},
+          onRepairWithAda = null,
+          onCancelRun = { cancelled++ },
+          onRerun = {},
+        )
+        AutomationRunTimelineEntry(
+          run = run.copy(id = "run-failed", status = "failed", error = "Token expired"),
+          automationName = "Morning brief",
+          readOnly = false,
+          actionBusy = false,
+          onOpenSheet = {},
+          onOpenDiagnostics = { openedDiagnostics++ },
+          onCopyText = {},
+          onRepairWithAda = { repaired++ },
+          onCancelRun = {},
+          onRerun = { rerunCount++ },
+        )
+      }
     }
-    composeTestRule.onNodeWithTag("automation-edit-error").assertExists()
-    composeTestRule.onNodeWithTag("automation-edit-save").assertIsNotEnabled()
-    composeTestRule.onNodeWithTag("automation-edit-cron").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("automation-edit-advanced").performClick()
-    composeTestRule.onNodeWithTag("automation-edit-cron").performTextInput(" 1")
-    composeTestRule.onNodeWithTag("automation-edit-save").performClick()
-    assertEquals(1, saved)
+    composeTestRule.onNodeWithTag("automation-run-summary-run-1").assertExists()
+    composeTestRule.onNodeWithTag("markdown-heading").assertTextEquals("Result")
+    composeTestRule.onNodeWithTag("automation-run-header-run-1").performClick()
+    assertEquals(1, openedSheet)
+    composeTestRule.onNodeWithTag("automation-cancel-run-run-active").performClick()
+    assertEquals(0, cancelled)
+    composeTestRule.onNodeWithTag("automation-cancel-confirm").performClick()
+    assertEquals(1, cancelled)
+    composeTestRule.onNodeWithTag("automation-run-repair-run-failed").performClick()
+    assertEquals(1, repaired)
+    composeTestRule.onNodeWithTag("automation-rerun-run-failed").performClick()
+    assertEquals(1, rerunCount)
+    composeTestRule.onNodeWithTag("automation-run-diagnostics-run-failed").performClick()
+    assertEquals(1, openedDiagnostics)
   }
 
-  @Test fun automationDeleteRequiresConfirmationAndPermission() {
-    val deletable = enabled.copy(canEditDetails = true, canEditSchedule = true, canDelete = true)
-    var edits = 0
+  @Test fun controlSheetSupportsRunToggleEditDiagnosticsAndDelete() {
+    val managed = enabled.copy(canEditSchedule = true, canEditDetails = false, canDelete = true)
+    val state = mutableStateOf(
+      AutomationUiState(
+        selectedId = managed.id,
+        detail = managed,
+        runs = listOf(run),
+        runEventsByRunId = mapOf("run-1" to listOf(AutomationRunEvent("ev-1", "Queued", 1000L))),
+        editError = true,
+      ),
+    )
+    val actions = mutableListOf<String>()
+    var savedCron = ""
     var deletions = 0
     composeTestRule.setContent {
-      AutomationDetailContent(AutomationUiState(selectedId = deletable.id, detail = deletable),
-        {}, {}, {}, { edits++ }, { deletions++ })
-    }
-    composeTestRule.onNodeWithTag("automation-edit").performClick()
-    assertEquals(1, edits)
-    composeTestRule.onNodeWithTag("automation-delete").performClick()
-    assertEquals(0, deletions)
-    composeTestRule.onNodeWithTag("automation-delete-confirm").performClick()
-    assertEquals(1, deletions)
-  }
-
-  @Test fun automationDetailShowsInstructionAndOpensRun() {
-    var openedRun = ""
-    composeTestRule.setContent {
-      AutomationDetailContent(AutomationUiState(selectedId = "auto-1", detail = enabled.copy(instruction = "**Summarize** my day"),
-        runs = listOf(run)), {}, { openedRun = it })
-    }
-    composeTestRule.onNodeWithText("Summarize my day", substring = true).assertExists()
-    composeTestRule.onNodeWithTag("automation-run-run-1").performClick()
-    assertEquals("run-1", openedRun)
-  }
-
-  @Test fun automationRunTimelineRoutesToConversationAndDefinition() {
-    var openedChat = ""
-    var openedAutomation = ""
-    composeTestRule.setContent {
-      AutomationRunContent(AutomationUiState(selectedRunId = "run-1", run = run,
-        events = listOf(AutomationRunEvent("event-1", "Queued", 1000L))),
-        {}, { openedChat = it }, { openedAutomation = it })
-    }
-    composeTestRule.onNodeWithText("Queued").assertExists()
-    composeTestRule.onNodeWithTag("automation-open-chat").performClick()
-    assertEquals("chat-1", openedChat)
-    composeTestRule.onNodeWithTag("automation-view-definition").performClick()
-    assertEquals("auto-1", openedAutomation)
-  }
-
-  @Test fun automationRunSummaryRendersMarkdownLikeHarmony() {
-    composeTestRule.setContent {
-      AutomationRunContent(AutomationUiState(selectedRunId = "run-1",
-        run = run.copy(summary = "## Result\n\n**Done**")), {}, {}, {})
-    }
-    composeTestRule.onNodeWithTag("automation-run-summary").assertExists()
-    composeTestRule.onNodeWithTag("markdown-heading").assertTextEquals("Result")
-    composeTestRule.onNodeWithText("Done").assertExists()
-  }
-
-  @Test fun activeAutomationRunRequiresConfirmationToCancel() {
-    val state = mutableStateOf(AutomationUiState(selectedRunId = "run-1",
-      run = run.copy(status = "running")))
-    val actions = mutableListOf<String>()
-    composeTestRule.setContent {
-      AutomationRunContent(state.value, {}, {}, {}, { actions += it })
-    }
-    composeTestRule.onNodeWithTag("automation-cancel-run").performClick()
-    assertEquals(emptyList<String>(), actions)
-    composeTestRule.onNodeWithTag("automation-cancel-confirm").performClick()
-    assertEquals(listOf("cancel"), actions)
-    state.value = state.value.copy(runActionBusy = true, runActionError = true)
-    composeTestRule.onNodeWithTag("automation-cancel-run").assertIsNotEnabled()
-    composeTestRule.onNodeWithTag("automation-run-action-error").assertExists()
-  }
-
-  @Test fun failedAutomationRunCanRerunWithoutCancelControl() {
-    var action = ""
-    composeTestRule.setContent {
-      AutomationRunContent(AutomationUiState(selectedRunId = "run-1", run = run.copy(status = "failed")),
-        {}, {}, {}, { action = it })
-    }
-    composeTestRule.onNodeWithTag("automation-cancel-run").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("automation-rerun").performClick()
-    assertEquals("rerun", action)
-  }
-
-  @Test fun automationRunRequiresConfirmationAndPauseReportsBusyError() {
-    val state = mutableStateOf(AutomationUiState(selectedId = "auto-1", detail = enabled))
-    val actions = mutableListOf<String>()
-    composeTestRule.setContent {
-      AutomationDetailContent(state.value, {}, {}, { actions += it })
+      AutomationControlSheet(
+        item = managed,
+        state = state.value,
+        agents = emptyList(),
+        initialFocusedRunId = "run-1",
+        onDismiss = {},
+        onAction = { actions += it },
+        onUpdate = { _, _, cron, _ -> savedCron = cron },
+        onDelete = { deletions++ },
+        onLoadRunEvents = {},
+        onRunAction = { _, _ -> },
+      )
     }
     composeTestRule.onNodeWithTag("automation-run-now").performClick()
     assertEquals(emptyList<String>(), actions)
@@ -192,9 +230,18 @@ class AutomationScreensTest {
     assertEquals(listOf("run"), actions)
     composeTestRule.onNodeWithTag("automation-toggle").performClick()
     assertEquals(listOf("run", "pause"), actions)
-    state.value = state.value.copy(actionBusy = true, actionError = true)
-    composeTestRule.onNodeWithTag("automation-run-now").assertIsNotEnabled()
-    composeTestRule.onNodeWithTag("automation-toggle").assertIsNotEnabled()
-    composeTestRule.onNodeWithTag("automation-action-error").assertExists()
+    composeTestRule.onNodeWithTag("automation-edit").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("automation-edit-error").assertExists()
+    composeTestRule.onNodeWithTag("automation-edit-save").assertIsNotEnabled()
+    composeTestRule.onNodeWithTag("automation-edit-cron").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("automation-edit-advanced").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("automation-edit-cron").performScrollTo().performTextInput(" 1")
+    composeTestRule.onNodeWithTag("automation-edit-save").performScrollTo().performClick()
+    assertEquals("0 9 * * * 1", savedCron)
+    composeTestRule.onNodeWithText("Queued").assertExists()
+    composeTestRule.onNodeWithTag("automation-delete").performScrollTo().performClick()
+    assertEquals(0, deletions)
+    composeTestRule.onNodeWithTag("automation-delete-confirm").performClick()
+    assertEquals(1, deletions)
   }
 }

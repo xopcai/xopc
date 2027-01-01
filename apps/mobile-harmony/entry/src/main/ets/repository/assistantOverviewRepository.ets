@@ -13,15 +13,20 @@ import {
   XopcProactiveFollowingSnapshot,
 } from '../model/assistantOverview';
 import { XopcPayload } from '../model/realtime';
-import { XopcAutomation } from '../model/workspace';
+import { XopcAutomation, XopcAutomationList, XopcAutomationResult, XopcProject, XopcProjectList } from '../model/workspace';
 import { gatewaySession } from '../service/gatewaySession';
 
 const WORK_PAGE_SIZE: number = 10;
 
 interface XopcAssistantClarificationSnapshot { clarification?: XopcClarification; }
 interface XopcAttentionPatchBody { revision: number; status: string; }
-interface XopcScheduleEnabledPatchBody { enabled: boolean; expectedRevision: number; }
+interface XopcScheduleRevisionBody { expectedRevision: number; }
 interface XopcFocusRuleEnabledPatchBody { enabled: boolean; expectedRevision: number; }
+
+function isSystemManagedAutomation(item: XopcAutomation): boolean {
+  return item.action?.kind === 'system'
+    || (item.management !== undefined && item.management.owner !== 'observation');
+}
 
 export interface XopcAssistantPendingItem {
   id: string;
@@ -77,25 +82,48 @@ export class XopcAssistantOverviewRepository {
   }
 
   async schedules(): Promise<XopcAutomation[]> {
-    const items = await this.read<XopcAutomation[]>('/api/assistant/schedules');
-    if (!Array.isArray(items)) throw new Error('INVALID_ASSISTANT_SCHEDULES');
-    return items.slice().sort((a: XopcAutomation, b: XopcAutomation): number => {
-      const next = (a.state?.nextRunAtMs ?? Number.MAX_SAFE_INTEGER) - (b.state?.nextRunAtMs ?? Number.MAX_SAFE_INTEGER);
-      return next || (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0);
-    });
+    const raw = await gatewaySession.request('/api/automations');
+    const parsed = JSON.parse(raw) as XopcAutomationList;
+    if (!Array.isArray(parsed.automations)) throw new Error('INVALID_ASSISTANT_SCHEDULES');
+    return parsed.automations
+      .filter((item: XopcAutomation): boolean => !isSystemManagedAutomation(item))
+      .slice()
+      .sort((a: XopcAutomation, b: XopcAutomation): number => {
+        const next = (a.state?.nextRunAtMs ?? Number.MAX_SAFE_INTEGER) - (b.state?.nextRunAtMs ?? Number.MAX_SAFE_INTEGER);
+        return next || (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0);
+      });
+  }
+
+  async projectNames(): Promise<Map<string, string>> {
+    const names = new Map<string, string>();
+    try {
+      const parsed = JSON.parse(await gatewaySession.request('/api/projects?limit=100')) as XopcProjectList;
+      if (Array.isArray(parsed.items)) {
+        parsed.items.forEach((project: XopcProject): void => {
+          if (project.id && project.name) names.set(project.id, project.name);
+        });
+      }
+    } catch (_) {
+      // Best-effort project name lookup for schedule badges.
+    }
+    return names;
   }
 
   async patchScheduleEnabled(id: string, enabled: boolean, expectedRevision: number): Promise<XopcAutomation> {
-    const body: XopcScheduleEnabledPatchBody = { enabled, expectedRevision };
-    return await this.mutate<XopcAutomation>(
-      '/api/assistant/schedules/' + encodeURIComponent(id),
-      'PATCH',
+    const body: XopcScheduleRevisionBody = { expectedRevision };
+    const action = enabled ? 'resume' : 'pause';
+    const raw = await gatewaySession.request(
+      '/api/automations/' + encodeURIComponent(id) + '/' + action,
+      'POST',
       JSON.stringify(body)
     );
+    const parsed = JSON.parse(raw) as XopcAutomationResult;
+    if (!parsed.automation) throw new Error('INVALID_AUTOMATION');
+    return parsed.automation;
   }
 
   async runScheduleNow(id: string): Promise<void> {
-    await gatewaySession.request('/api/assistant/schedules/' + encodeURIComponent(id) + '/run', 'POST', '{}');
+    await gatewaySession.request('/api/automations/' + encodeURIComponent(id) + '/run', 'POST', '{}');
   }
 
   async following(): Promise<XopcProactiveFollowingSnapshot> {

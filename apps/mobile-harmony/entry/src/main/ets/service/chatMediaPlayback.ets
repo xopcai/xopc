@@ -62,6 +62,7 @@ export class XopcChatMediaPlayback {
   private terminal?: (result: XopcChatMediaPlaybackResult) => void;
   private options?: XopcChatMediaPlaybackOptions;
   private guardedVideo?: XopcGuardedVideo;
+  private pendingSeek?: number;
 
   open(path: string, length: number, autoPlay: boolean = false, onDuration?: (seconds: number) => void,
     options?: XopcChatMediaPlaybackOptions): Promise<void> {
@@ -115,7 +116,9 @@ export class XopcChatMediaPlayback {
           if (options?.music) player.audioInterruptMode = audio.InterruptMode.INDEPENDENT_MODE;
           this.duration = player.duration > 0 ? player.duration / 1000 : 0;
           onDuration?.(this.duration);
-          if (options?.initialPosition) this.seek(options.initialPosition);
+          const initialSeek = this.pendingSeek !== undefined ? this.pendingSeek : options?.initialPosition;
+          this.pendingSeek = undefined;
+          if (initialSeek !== undefined && initialSeek > 0) this.seek(initialSeek);
           if (generation !== this.generation) return;
           if (autoPlay) {
             autoPlay = false;
@@ -227,10 +230,15 @@ export class XopcChatMediaPlayback {
   }
 
   seek(seconds: number): void {
-    const position = Math.max(0, Math.min(seconds, this.duration));
+    const safeSeconds = Math.max(0, seconds);
+    const position = this.duration > 0 ? Math.min(safeSeconds, this.duration) : safeSeconds;
     const video = this.guardedVideo;
     const player = this.player;
     if (video?.seek) { video.seek.position = position; return; }
+    if (this.state === 'loading' || this.state === 'initialized') {
+      this.pendingSeek = safeSeconds;
+      return;
+    }
     if (!['prepared', 'playing', 'paused', 'completed'].includes(this.state)) return;
     if (video && player && !video.rangeUnsupported && position < this.duration &&
       (position < video.rangeStart || (this.state !== 'prepared' &&
@@ -299,6 +307,7 @@ export class XopcChatMediaPlayback {
     this.generation++; this.state = 'idle'; this.position = 0; this.duration = 0; this.error = '';
     const player = this.player; const file = this.file; const localPath = this.localPath;
     this.options = undefined;
+    this.pendingSeek = undefined;
     this.guardedVideo?.seek?.onPrepared?.();
     this.guardedVideo = undefined;
     this.player = undefined; this.file = undefined; this.localPath = '';

@@ -103,10 +103,11 @@ private fun DeviceConnectionsContent(
   onCapabilityChanged: (String, Boolean, String) -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
+  val headerTopPadding = LocalFloatingHeaderTopPadding.current
   val selected = data?.devices?.find { it.id == selection }
   val current = data?.devices?.find { it.id == data.currentDeviceId }
   val computers = data?.devices.orEmpty().filter { it.kind == "desktop" }
-  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
+  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = headerTopPadding + 4.dp, bottom = 16.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp)) {
     if (failed || actionFailed) {
       Text(if (zh) "设备暂不可用，请检查连接或授权后重试。" else "Device unavailable. Check its connection and access.",

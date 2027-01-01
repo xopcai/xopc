@@ -300,20 +300,19 @@ struct ProjectDetailView: View {
         return VStack(alignment: .leading, spacing: 8) {
             blockHeader("自动化", count: automations.count, target: section == .overview ? .automations : nil)
             if shown.isEmpty {
-                emptyCard("暂无自动化")
+                emptyCard("暂无定时任务")
                 if section == .automations {
-                    AutomationExamples(scope: .project(projectID)) { setupPrompt = $0 }
+                    AutomationStarterSection(scope: .project(projectID), compact: true) { setupPrompt = $0 }
                 }
             } else {
                 ForEach(shown) { automation in
                     NavigationLink {
-                        AutomationDetailView(configuration: configuration, automationID: automation.id,
-                                             onOpenConversation: onOpenConversation)
+                        AutomationConversationView(configuration: configuration, automationID: automation.id, onChanged: { Task { await load() } })
                     } label: {
                         ProgressRow(
                             title: automation.name,
-                            subtitle: automation.description,
-                            state: AppLocalization.resolve(automation.enabled ? "已启用" : "已暂停"),
+                            subtitle: AutomationPreviewSanitizer.preview(for: automation),
+                            state: automationStatusLabel(automation, locale: locale),
                             date: automation.updatedAtMs.millisecondsDate,
                             symbol: "clock.arrow.trianglehead.counterclockwise.rotate.90",
                             workspaceStyle: true,

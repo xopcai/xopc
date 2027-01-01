@@ -30,6 +30,7 @@ const tools: XopcConnectionToolLabel[] = [
 @ComponentV2
 export struct XopcDeviceConnectionsView {
   @Param laneActive: boolean = true;
+  @Param topInset: number = 0;
   @Event onUseChat: (id: string) => void = (_id: string): void => {};
   @Event onShareFile: (attachment: XopcChatAttachment) => Promise<void> = async (_attachment: XopcChatAttachment): Promise<void> => {};
   @Event onLocalTool: (tool: string) => void = (_tool: string): void => {};
@@ -276,7 +277,7 @@ export struct XopcDeviceConnectionsView {
         } else if (this.catalog) {
           this.mainList()
         }
-      }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 12, bottom: 16 })
+      }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: this.topInset + 12, bottom: 16 })
     }.width('100%').height('100%').align(Alignment.TopStart)
   }
 }

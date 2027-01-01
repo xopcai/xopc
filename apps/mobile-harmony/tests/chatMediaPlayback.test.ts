@@ -197,4 +197,18 @@ describe('chat attachment audio lifecycle', () => {
     expect(native.seek).toHaveBeenCalledWith(164000, 2);
     expect(video.error).toBe('');
   });
+
+  it('queues seek while preparing and preserves seek target when native duration is not yet reported', async () => {
+    const native = playerFixture();
+    native.duration = 0;
+    mocks.create.mockResolvedValue(native);
+    const audio = new XopcChatMediaPlayback();
+    await audio.open('/cache/clip.wav', 123, true, undefined, { initialPosition: 10 });
+    native.emit('stateChange', 'initialized');
+    audio.seek(42);
+    expect(native.seek).not.toHaveBeenCalled();
+    native.emit('stateChange', 'prepared');
+    expect(native.seek).toHaveBeenCalledWith(42000);
+    expect(native.play).toHaveBeenCalledOnce();
+  });
 });

@@ -90,7 +90,6 @@ internal sealed interface MobileRoute {
   data class AutomationSetupChat(
     val projectId: String? = null,
     val prompt: String? = null,
-    val assistantSchedule: Boolean = false,
     val conversationId: String? = null,
     val returnConversationId: String? = null,
   ) : MobileRoute {
@@ -122,12 +121,14 @@ internal sealed interface MobileRoute {
     override val routeKey: String = "automations"
   }
 
-  data class AutomationDetail(val automationId: String, val startEditing: Boolean = false) : MobileRoute {
-    override val routeKey: String get() = "automationDetail:$automationId:$startEditing"
-  }
-
-  data class AutomationRun(val runId: String) : MobileRoute {
-    override val routeKey: String get() = "automationRun:$runId"
+  data class AutomationConversation(
+    val automationId: String? = null,
+    val runId: String? = null,
+    val openControlSheet: Boolean = false,
+    val returnConversationId: String? = null,
+  ) : MobileRoute {
+    override val routeKey: String
+      get() = "automationConversation:${automationId.orEmpty()}:${runId.orEmpty()}"
   }
 
   // Notes & Library domain
@@ -589,7 +590,7 @@ internal data class MobileNavSnapshot(
     is PushNavTarget.AutomationRun -> copy(
       selectedTab = MobileTab.Automations,
       stacks = stacks + (MobileTab.Automations to listOf(
-        MobileRoute.AutomationRun(target.runId),
+        MobileRoute.AutomationConversation(runId = target.runId),
       )),
       sidebarOpen = false,
     )

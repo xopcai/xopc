@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { xopcConfirmDialog } from '../common/dialogActions';
 import { xopcClickEffect } from '../common/motionTokens';
 import { xopcFormatCaptureTime } from '../common/noteRecordingAudio';
+import { formatRecordingTimestampRef } from '../common/notePresentation';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { userErrorMessage } from '../common/userError';
 import { XopcNoteRecording, XopcNoteRecordingSegment } from '../model/noteRecording';
@@ -21,9 +22,17 @@ export struct XopcNoteLiveRecordingBar {
   @Local colors: XopcThemeColors = appThemeColors;
   @Local capture: XopcNoteRecordingCapture = noteRecordingCapture;
   @Param noteId: string = '';
+  @Param showTimestampAction: boolean = false;
+  @Event onInsertTimestamp: (refText: string) => void = (_refText: string): void => {};
 
   private levelWidth(factor: number): number {
     return Math.max(4, Math.min(20, Math.round(4 + this.capture.level * 16 * factor)));
+  }
+
+  private emitTimestampRef(): void {
+    const isZh = appSettings.effectiveLanguage().startsWith('zh');
+    const refText = formatRecordingTimestampRef(Math.max(1, this.capture.clipIndex), this.capture.elapsedMs, isZh);
+    this.onInsertTimestamp(refText);
   }
 
   build() {
@@ -115,6 +124,19 @@ export struct XopcNoteLiveRecordingBar {
               .enabled(this.capture.phase === 'recording' || this.capture.phase === 'paused')
               .clickEffect(xopcClickEffect())
               .onClick((): void => { this.capture.togglePause(); })
+            if (this.showTimestampAction && (this.capture.phase === 'recording' || this.capture.phase === 'paused')) {
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 4 }) {
+                  SymbolGlyph($r('sys.symbol.clock')).fontSize(13).fontColor([this.colors.accent])
+                  Text($r('app.string.note_recording_mark_time')).fontSize(13).fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors.accent)
+                }.alignItems(VerticalAlign.Center)
+              }
+              .id('note-recording-insert-timestamp').height(36).padding({ left: 12, right: 12 })
+              .borderRadius(18).backgroundColor(this.colors.accentSoft)
+              .clickEffect(xopcClickEffect())
+              .onClick((): void => { this.emitTimestampRef(); })
+            }
             Blank().layoutWeight(1)
             Button($r('app.string.note_recording_finish'), { type: ButtonType.Normal })
               .id('note-recording-stop').height(36).padding({ left: 18, right: 18 })

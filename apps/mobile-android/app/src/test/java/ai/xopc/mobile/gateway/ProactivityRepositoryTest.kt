@@ -233,10 +233,6 @@ class ProactivityRepositoryTest {
     val focusBody = JSONObject(ProactivityRepository.buildFocusRulePatchBody(false, 7))
     assertFalse(focusBody.getBoolean("enabled"))
     assertEquals(7, focusBody.getInt("expectedRevision"))
-
-    val scheduleBody = JSONObject(ProactivityRepository.buildScheduleEnabledPatchBody(true, 1765500000123L))
-    assertTrue(scheduleBody.getBoolean("enabled"))
-    assertEquals(1765500000123L, scheduleBody.getLong("expectedRevision"))
   }
 
   @Test(expected = IllegalArgumentException::class)

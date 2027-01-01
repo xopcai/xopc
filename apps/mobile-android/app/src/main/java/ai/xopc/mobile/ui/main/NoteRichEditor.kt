@@ -10,16 +10,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,22 +43,36 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -87,6 +106,7 @@ internal class NoteRichEditorController {
   internal var undoHandler: (() -> Unit)? = null
   internal var redoHandler: (() -> Unit)? = null
   internal var insertHandler: ((String) -> Unit)? = null
+  internal var insertTextHandler: ((String) -> Unit)? = null
 
   fun undo() {
     undoHandler?.invoke()
@@ -100,6 +120,10 @@ internal class NoteRichEditorController {
     insertHandler?.invoke(command)
   }
 
+  fun insertTextAtCursor(text: String) {
+    insertTextHandler?.invoke(text)
+  }
+
   fun resetHistoryState() {
     canUndo = false
     canRedo = false
@@ -110,6 +134,7 @@ internal class NoteRichEditorController {
  * Native Compose WYSIWYG block+inline note editor with a 5-slot floating keyboard accessory capsule,
  * inline Aa formatting panel, contextual table bar, and cursor-accurate block/media insertion.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NoteRichEditor(
   markdown: String,
@@ -119,7 +144,9 @@ internal fun NoteRichEditor(
   attachments: List<NoteAttachment> = emptyList(),
   enabled: Boolean = true,
   initialFocusBlock: Int = 0,
+  initialFocusAtEnd: Boolean = false,
   controller: NoteRichEditorController = remember { NoteRichEditorController() },
+  onQuickPhoto: () -> Unit = {},
   onOpenInsert: () -> Unit = {},
   onDismissEditing: () -> Unit = {},
   onLoadAttachment: suspend (String, String) -> ByteArray = { _, _ -> byteArrayOf() },
@@ -137,10 +164,31 @@ internal fun NoteRichEditor(
   val strikePlaceholder = stringResource(R.string.notes_format_placeholder_strike)
   val highlightPlaceholder = stringResource(R.string.notes_format_placeholder_highlight)
 
-  var blocks by remember { mutableStateOf(parseNoteDocument(markdown)) }
+  fun NoteBlockKind.isNonTextTerminal(): Boolean =
+    this == NoteBlockKind.IMAGE || this == NoteBlockKind.TABLE ||
+      this == NoteBlockKind.DIVIDER || this == NoteBlockKind.ATTACHMENT ||
+      this == NoteBlockKind.CODE
+
+  var ephemeralTrailingBlockId by remember { mutableStateOf<String?>(null) }
+  var blocks by remember {
+    val parsed = parseNoteDocument(markdown)
+    val initial = if (initialFocusAtEnd && parsed.lastOrNull()?.kind?.isNonTextTerminal() == true) {
+      val trailing = createEmptyNoteBlock(NoteBlockKind.PARAGRAPH, "")
+      ephemeralTrailingBlockId = trailing.id
+      parsed + trailing
+    } else {
+      parsed
+    }
+    mutableStateOf(initial)
+  }
   var lastEmittedMarkdown by remember { mutableStateOf(markdown) }
   var activeBlockIndex by remember {
-    mutableIntStateOf(initialFocusBlock.coerceIn(0, (blocks.size - 1).coerceAtLeast(0)))
+    val startIdx = if (initialFocusAtEnd) {
+      (blocks.size - 1).coerceAtLeast(0)
+    } else {
+      initialFocusBlock.coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
+    }
+    mutableIntStateOf(startIdx)
   }
   var activeFieldValue by remember {
     val initialText = blocks.getOrNull(activeBlockIndex)?.text.orEmpty()
@@ -152,7 +200,31 @@ internal fun NoteRichEditor(
   var linkBarOpen by remember { mutableStateOf(false) }
   var linkLabelDraft by remember { mutableStateOf("") }
   var linkUrlDraft by remember { mutableStateOf("") }
-  var focusRequestVersion by remember { mutableIntStateOf(0) }
+  var focusRequestVersion by remember {
+    mutableIntStateOf(if (initialFocusAtEnd || initialFocusBlock > 0) 1 else 0)
+  }
+  var programmaticScrollActive by remember { mutableStateOf(false) }
+  var editorFocused by remember { mutableStateOf(false) }
+
+  LaunchedEffect(Unit) {
+    controller.activeBlockIndex = activeBlockIndex
+  }
+
+  LaunchedEffect(initialFocusAtEnd, initialFocusBlock) {
+    val headerOffset = if (headerContent != null) 1 else 0
+    val targetListIndex = (activeBlockIndex + headerOffset).coerceAtLeast(0)
+    if (initialFocusAtEnd || initialFocusBlock > 0) {
+      val alreadyVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == targetListIndex }
+      if (!alreadyVisible) {
+        programmaticScrollActive = true
+        try {
+          runCatching { listState.animateScrollToItem(targetListIndex) }
+        } finally {
+          programmaticScrollActive = false
+        }
+      }
+    }
+  }
 
   fun syncActiveFieldToBlock(targetIndex: Int, sourceBlocks: List<NoteDocBlock>, cursorAt: Int? = null) {
     val text = sourceBlocks.getOrNull(targetIndex)?.text.orEmpty()
@@ -163,6 +235,7 @@ internal fun NoteRichEditor(
   // Re-hydrate when markdown changes externally (e.g. AI edit applied, attachment inserted, snapshot restored).
   if (markdown != lastEmittedMarkdown) {
     val parsed = parseNoteDocument(markdown)
+    ephemeralTrailingBlockId = null
     blocks = parsed
     lastEmittedMarkdown = markdown
     val clamped = activeBlockIndex.coerceIn(0, (parsed.size - 1).coerceAtLeast(0))
@@ -192,7 +265,21 @@ internal fun NoteRichEditor(
     requestFocus: Boolean = false,
   ) {
     val ensured = nextBlocks.ifEmpty { listOf(createEmptyNoteBlock(NoteBlockKind.PARAGRAPH, "")) }
-    val nextMarkdown = serializeNoteDocument(ensured)
+    val ephemeralId = ephemeralTrailingBlockId
+    if (ephemeralId != null) {
+      val ephemeralBlock = ensured.firstOrNull { it.id == ephemeralId }
+      if (ephemeralBlock == null || ephemeralBlock.kind != NoteBlockKind.PARAGRAPH || ephemeralBlock.text.isNotEmpty()) {
+        ephemeralTrailingBlockId = null
+      }
+    }
+    val activeEphemeralId = ephemeralTrailingBlockId
+    val serializable = if (activeEphemeralId != null) {
+      ensured.filterNot { it.id == activeEphemeralId && it.kind == NoteBlockKind.PARAGRAPH && it.text.isEmpty() }
+        .ifEmpty { ensured }
+    } else {
+      ensured
+    }
+    val nextMarkdown = serializeNoteDocument(serializable)
     blocks = ensured
     val clamped = nextActiveIndex.coerceIn(0, ensured.lastIndex)
     activeBlockIndex = clamped
@@ -310,11 +397,75 @@ internal fun NoteRichEditor(
       return
     }
 
+    // Markdown line-start shortcuts (# , ## , ### , - , * , 1. , [] , [ ] , [x] , > , ---)
+    val shortcut = applyMarkdownLineShortcut(current, value.text, value.selection.start)
+    if (shortcut != null) {
+      val next = blocks.toMutableList()
+      next[index] = shortcut.block
+      val targetIndex = if (shortcut.appendTrailingParagraph) {
+        next.add(index + 1, createEmptyNoteBlock(NoteBlockKind.PARAGRAPH, ""))
+        index + 1
+      } else {
+        index
+      }
+      commitBlocks(
+        next,
+        recordUndo = true,
+        nextActiveIndex = targetIndex,
+        nextCursor = shortcut.cursorOffset,
+        requestFocus = true,
+      )
+      return
+    }
+
     activeFieldValue = value
     val next = blocks.mapIndexed { idx, item ->
       if (idx == index) item.copy(text = value.text) else item
     }
     commitBlocks(next, recordUndo = true, nextActiveIndex = index)
+  }
+
+  fun handleBackspaceAtStart(index: Int): Boolean {
+    val result = demoteOrMergeBlock(blocks, index) ?: return false
+    commitBlocks(
+      result.blocks,
+      recordUndo = true,
+      nextActiveIndex = result.activeIndex,
+      nextCursor = result.cursorOffset,
+      requestFocus = true,
+    )
+    return true
+  }
+
+  fun insertPlainTextAtCursor(token: String) {
+    if (token.isEmpty()) return
+    val current = activeBlock()
+    if (current == null || current.kind.isNonTextTerminal()) {
+      val next = blocks + createEmptyNoteBlock(NoteBlockKind.PARAGRAPH, token)
+      commitBlocks(
+        next,
+        recordUndo = true,
+        nextActiveIndex = next.lastIndex,
+        nextCursor = token.length,
+        requestFocus = true,
+      )
+      return
+    }
+    val start = activeFieldValue.selection.min.coerceIn(0, current.text.length)
+    val end = activeFieldValue.selection.max.coerceIn(start, current.text.length)
+    val spacer = if (start > 0 && !current.text[start - 1].isWhitespace()) " " else ""
+    val inserted = "$spacer$token "
+    val nextText = current.text.substring(0, start) + inserted + current.text.substring(end)
+    val next = blocks.mapIndexed { idx, item ->
+      if (idx == activeBlockIndex) item.copy(text = nextText) else item
+    }
+    commitBlocks(
+      next,
+      recordUndo = true,
+      nextActiveIndex = activeBlockIndex,
+      nextCursor = start + inserted.length,
+      requestFocus = true,
+    )
   }
 
   fun setActiveBlockStyle(kind: NoteBlockKind, level: Int = 0) {
@@ -482,6 +633,7 @@ internal fun NoteRichEditor(
 
   controller.undoHandler = ::performUndo
   controller.redoHandler = ::performRedo
+  controller.insertTextHandler = ::insertPlainTextAtCursor
   controller.insertHandler = { command ->
     when (command) {
       "table" -> insertStructuredBlock(NoteBlockKind.TABLE)
@@ -502,6 +654,53 @@ internal fun NoteRichEditor(
       it != NoteBlockKind.ATTACHMENT && it != NoteBlockKind.DIVIDER
   }
 
+  val density = LocalDensity.current
+  val imeInsets = WindowInsets.ime
+  val latestImeVisible by rememberUpdatedState(WindowInsets.isImeVisible)
+  val imeOccupying by remember(density, imeInsets) {
+    derivedStateOf { shouldTreatImeAsOccupying(latestImeVisible, imeInsets.getBottom(density)) }
+  }
+  val isDragged by listState.interactionSource.collectIsDraggedAsState()
+  val dismissThresholdPx = with(density) { 12.dp.toPx() }
+  val scrollDismissGuard = remember(dismissThresholdPx) {
+    ChatScrollKeyboardDismissGuard(dismissThresholdPx)
+  }
+  val latestProgrammaticScroll by rememberUpdatedState(programmaticScrollActive)
+  val latestDismissableActive by rememberUpdatedState(imeOccupying || editorFocused || formatPanelOpen)
+  val latestDismissEditingChrome by rememberUpdatedState {
+    formatPanelOpen = false
+    keyboard?.hide()
+    focusManager.clearFocus(force = false)
+    Unit
+  }
+
+  LaunchedEffect(listState, scrollDismissGuard) {
+    snapshotFlow { listState.isScrollInProgress || isDragged }.collect { activeScroll ->
+      if (!activeScroll) scrollDismissGuard.resetGesture()
+    }
+  }
+  LaunchedEffect(focusRequestVersion, scrollDismissGuard) {
+    scrollDismissGuard.resetGesture()
+  }
+
+  val scrollDismissConnection = remember(scrollDismissGuard) {
+    object : NestedScrollConnection {
+      override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (source == NestedScrollSource.UserInput && !latestProgrammaticScroll && available.y != 0f) {
+          if (scrollDismissGuard.onVerticalUserDrag(available.y, latestDismissableActive)) {
+            latestDismissEditingChrome()
+          }
+        }
+        return Offset.Zero
+      }
+
+      override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        scrollDismissGuard.resetGesture()
+        return Velocity.Zero
+      }
+    }
+  }
+
   Column(
     modifier = modifier
       .fillMaxWidth()
@@ -513,6 +712,7 @@ internal fun NoteRichEditor(
       modifier = Modifier
         .fillMaxWidth()
         .weight(1f)
+        .nestedScroll(scrollDismissConnection)
         .then(if (!activeIsTextBlock) Modifier.testTag("notes-draft-body") else Modifier),
       contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
       verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -539,7 +739,9 @@ internal fun NoteRichEditor(
             formatPanelOpen = false
             selectBlock(index, requestFocus = true)
           },
+          onFieldFocusChanged = { focused -> editorFocused = focused },
           onFieldValueChange = { updateBlockTextField(index, it) },
+          onBackspaceAtStart = { handleBackspaceAtStart(index) },
           onToggleTodo = { toggleTodoChecked(index) },
           onCycleCallout = { cycleCalloutKind(index) },
           onRemoveBlock = { removeBlock(index) },
@@ -557,17 +759,23 @@ internal fun NoteRichEditor(
         }
       }
 
-      // Generous tap canvas below the last block to append / focus a fresh paragraph.
+      // Generous tap canvas below the last block to append / focus a fresh paragraph without dirtying markdown.
       item(key = "editor-bottom-tap-canvas") {
         Box(
           modifier = Modifier
             .fillMaxWidth()
-            .height(120.dp)
+            .height(140.dp)
             .clickable(enabled = enabled) {
               val last = blocks.lastOrNull()
               if (last == null || last.kind != NoteBlockKind.PARAGRAPH || last.text.isNotBlank()) {
-                val next = blocks + createEmptyNoteBlock(NoteBlockKind.PARAGRAPH, "")
-                commitBlocks(next, recordUndo = false, nextActiveIndex = next.lastIndex, nextCursor = 0, requestFocus = true)
+                val trailing = createEmptyNoteBlock(NoteBlockKind.PARAGRAPH, "")
+                ephemeralTrailingBlockId = trailing.id
+                val next = blocks + trailing
+                blocks = next
+                activeBlockIndex = next.lastIndex
+                controller.activeBlockIndex = next.lastIndex
+                syncActiveFieldToBlock(next.lastIndex, next, 0)
+                focusRequestVersion++
               } else {
                 selectBlock(blocks.lastIndex, cursorAt = last.text.length, requestFocus = true)
               }
@@ -624,7 +832,12 @@ internal fun NoteRichEditor(
           }
         },
         onToggleTodo = { setActiveBlockStyle(NoteBlockKind.TODO, 0) },
-        onInsertTable = { insertStructuredBlock(NoteBlockKind.TABLE) },
+        onQuickPhoto = {
+          formatPanelOpen = false
+          keyboard?.hide()
+          focusManager.clearFocus(force = false)
+          onQuickPhoto()
+        },
         onOpenInsert = {
           formatPanelOpen = false
           keyboard?.hide()
@@ -683,7 +896,9 @@ private fun NoteRichEditorBlockRow(
   attachments: List<NoteAttachment>,
   semanticColors: NoteSemanticColors,
   onSelect: () -> Unit,
+  onFieldFocusChanged: (Boolean) -> Unit,
   onFieldValueChange: (TextFieldValue) -> Unit,
+  onBackspaceAtStart: () -> Boolean,
   onToggleTodo: () -> Unit,
   onCycleCallout: () -> Unit,
   onRemoveBlock: () -> Unit,
@@ -767,7 +982,9 @@ private fun NoteRichEditorBlockRow(
             focusRequestVersion = focusRequestVersion,
             semanticColors = semanticColors,
             onSelect = onSelect,
+            onFieldFocusChanged = onFieldFocusChanged,
             onFieldValueChange = onFieldValueChange,
+            onBackspaceAtStart = onBackspaceAtStart,
           )
         }
       }
@@ -798,7 +1015,7 @@ private fun NoteRichEditorBlockRow(
                 placeholder = "—",
                 isHeader = true,
                 enabled = enabled,
-                onFocus = onSelect,
+                onFocus = { onSelect(); onFieldFocusChanged(true) },
                 onValueChange = { onUpdateTableHeader(colIndex, it) },
               )
             }
@@ -811,7 +1028,7 @@ private fun NoteRichEditorBlockRow(
                   placeholder = "",
                   isHeader = false,
                   enabled = enabled,
-                  onFocus = onSelect,
+                  onFocus = { onSelect(); onFieldFocusChanged(true) },
                   onValueChange = { onUpdateTableCell(rowIndex, colIndex, it) },
                 )
               }
@@ -860,7 +1077,9 @@ private fun NoteRichEditorBlockRow(
               focusRequestVersion = focusRequestVersion,
               semanticColors = semanticColors,
               onSelect = onSelect,
+              onFieldFocusChanged = onFieldFocusChanged,
               onFieldValueChange = onFieldValueChange,
+              onBackspaceAtStart = onBackspaceAtStart,
             )
           }
         }
@@ -894,7 +1113,9 @@ private fun NoteRichEditorBlockRow(
               focusRequestVersion = focusRequestVersion,
               semanticColors = semanticColors,
               onSelect = onSelect,
+              onFieldFocusChanged = onFieldFocusChanged,
               onFieldValueChange = onFieldValueChange,
+              onBackspaceAtStart = onBackspaceAtStart,
             )
           }
         }
@@ -936,7 +1157,9 @@ private fun NoteRichEditorBlockRow(
             focusRequestVersion = focusRequestVersion,
             semanticColors = semanticColors,
             onSelect = onSelect,
+            onFieldFocusChanged = onFieldFocusChanged,
             onFieldValueChange = onFieldValueChange,
+            onBackspaceAtStart = onBackspaceAtStart,
           )
         }
       }
@@ -966,7 +1189,9 @@ private fun NoteRichEditorBlockRow(
             focusRequestVersion = focusRequestVersion,
             semanticColors = semanticColors,
             onSelect = onSelect,
+            onFieldFocusChanged = onFieldFocusChanged,
             onFieldValueChange = onFieldValueChange,
+            onBackspaceAtStart = onBackspaceAtStart,
           )
         }
       }
@@ -983,7 +1208,9 @@ private fun NoteRichEditorBlockRow(
           focusRequestVersion = focusRequestVersion,
           semanticColors = semanticColors,
           onSelect = onSelect,
+          onFieldFocusChanged = onFieldFocusChanged,
           onFieldValueChange = onFieldValueChange,
+          onBackspaceAtStart = onBackspaceAtStart,
         )
       }
     }
@@ -1000,18 +1227,22 @@ private fun NoteEditableTextBlock(
   focusRequestVersion: Int,
   semanticColors: NoteSemanticColors,
   onSelect: () -> Unit,
+  onFieldFocusChanged: (Boolean) -> Unit,
   onFieldValueChange: (TextFieldValue) -> Unit,
+  onBackspaceAtStart: () -> Boolean,
 ) {
   val textStyle = noteBlockTextStyle(block)
+  val keyboard = LocalSoftwareKeyboardController.current
   val placeholder = if (index == 0 && block.kind == NoteBlockKind.PARAGRAPH) {
     stringResource(R.string.notes_body)
   } else ""
 
   if (isActive && enabled) {
     val requester = remember(block.id) { FocusRequester() }
-    LaunchedEffect(focusRequestVersion) {
+    LaunchedEffect(block.id, focusRequestVersion) {
       if (focusRequestVersion > 0) {
         runCatching { requester.requestFocus() }
+        keyboard?.show()
       }
     }
     BasicTextField(
@@ -1024,6 +1255,17 @@ private fun NoteEditableTextBlock(
         .fillMaxWidth()
         .padding(vertical = 6.dp)
         .focusRequester(requester)
+        .onFocusChanged { onFieldFocusChanged(it.isFocused) }
+        .onPreviewKeyEvent { keyEvent ->
+          if (keyEvent.type == KeyEventType.KeyDown &&
+            keyEvent.key == Key.Backspace &&
+            activeFieldValue.selection.collapsed &&
+            activeFieldValue.selection.start == 0) {
+            onBackspaceAtStart()
+          } else {
+            false
+          }
+        }
         .testTag("notes-draft-body"),
       decorationBox = { inner ->
         Box(Modifier.fillMaxWidth()) {
@@ -1396,7 +1638,7 @@ private fun NoteFloatingAccessoryCapsule(
   formatPanelOpen: Boolean,
   onToggleFormatPanel: () -> Unit,
   onToggleTodo: () -> Unit,
-  onInsertTable: () -> Unit,
+  onQuickPhoto: () -> Unit,
   onOpenInsert: () -> Unit,
   onDismiss: () -> Unit,
   onTableAction: (String) -> Unit,
@@ -1468,17 +1710,17 @@ private fun NoteFloatingAccessoryCapsule(
           )
         }
 
-        // Slot 3: Insert Table
+        // Slot 3: Direct Photo Insert
         NoteCapsuleSlotButton(
           active = false,
-          modifier = Modifier.weight(1f).testTag("note-tool-table"),
-          onClick = onInsertTable,
+          modifier = Modifier.weight(1f).testTag("note-tool-photo"),
+          onClick = onQuickPhoto,
         ) {
           ActionIcon(
-            R.drawable.action_task_list,
+            R.drawable.action_photo,
             size = 19.dp,
             color = MaterialTheme.colorScheme.onSurface,
-            contentDescription = stringResource(R.string.notes_insert_table),
+            contentDescription = stringResource(R.string.assistant_action_photos),
           )
         }
 

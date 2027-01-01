@@ -240,6 +240,7 @@ export struct XopcFilesView {
             }.height(36).width('100%').justifyContent(FlexAlign.Center)
           }
         }.layoutWeight(1).width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X })
+          .contentStartOffset(this.model.error && (this.model.items.length > 0 || this.model.spaces.length > 0) ? 0 : XOPC_PAGE_HEADER_HEIGHT_VP)
           .contentEndOffset(XOPC_BOTTOM_SEARCH_CLEARANCE_VP).scrollBar(BarState.Off)
       }.layoutWeight(1).width('100%').pullToRefresh(!this.model.busy)
         .onRefreshing((): void => { void this.model.load(this.search); })
@@ -280,7 +281,6 @@ export struct XopcFilesView {
             Column() { XopcBrandLoading() }.width('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
           } else {
             Column() { this.fileList() }.width('100%').layoutWeight(1)
-              .padding({ top: this.model.error && (this.model.items.length > 0 || this.model.spaces.length > 0) ? 0 : XOPC_PAGE_HEADER_HEIGHT_VP })
           }
           if (this.model.selected) { this.fileDetail(this.model.selected) }
         }.height('100%').width('100%')

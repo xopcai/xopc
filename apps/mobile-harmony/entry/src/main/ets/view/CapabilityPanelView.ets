@@ -4,6 +4,7 @@ import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { xopcConfirmDialog } from '../common/dialogActions';
+import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { markdownLink } from '../common/markdown';
 import { gatewaySession } from '../service/gatewaySession';
@@ -595,30 +596,65 @@ export struct XopcCapabilityPanelView {
 
   @Builder
   actionButton(action: CapabilityAction, primary: boolean) {
-    Button({ type: ButtonType.Capsule }) {
-      Row({ space: 8 }) {
-        if (this.isActionSubmitting(action, primary)) {
-          LoadingProgress()
-            .width(16)
-            .height(16)
-            .color(primary ? this.colors.onAccent : this.isDestructiveAction(action) ? this.colors.danger : this.colors.chat.action)
-        }
-        Text(action.label)
-          .fontSize(primary ? 16 : 15)
-          .fontWeight(primary ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(primary
-            ? this.colors.onAccent
-            : action.id === 'pair-cancel'
-              ? this.colors.secondary
-              : this.isDestructiveAction(action)
-                ? this.colors.danger
-                : this.colors.chat.action)
-      }.justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
-    }.id('capability-panel-' + action.id).width('100%').height(primary ? 48 : 44)
-      .backgroundColor(primary ? (this.isDestructiveAction(action) ? this.colors.danger : this.colors.accent) : Color.Transparent)
-      .opacity(this.busy && !this.isActionSubmitting(action, primary) ? 0.45 : (this.isActionSubmitting(action, primary) ? 0.88 : 1))
-      .enabled(!this.busy)
-      .onClick((): void => { void this.perform(action); })
+    if (primary) {
+      Button({ type: ButtonType.Capsule }) {
+        Row({ space: 8 }) {
+          if (this.isActionSubmitting(action, true)) {
+            LoadingProgress()
+              .width(16)
+              .height(16)
+              .color(this.colors.onAccent)
+          }
+          Text(action.label)
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.onAccent)
+        }.justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
+      }.id('capability-panel-' + action.id).width('100%').height(48)
+        .backgroundColor(this.isDestructiveAction(action) ? this.colors.danger : this.colors.accent)
+        .opacity(this.busy && !this.isActionSubmitting(action, true) ? 0.45 : (this.isActionSubmitting(action, true) ? 0.88 : 1))
+        .enabled(!this.busy)
+        .onClick((): void => { void this.perform(action); })
+    } else if (action.id === 'pair-cancel') {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 8 }) {
+          if (this.isActionSubmitting(action, false)) {
+            LoadingProgress().width(16).height(16).color(this.colors.secondary)
+          }
+          Text(action.label)
+            .fontSize(15)
+            .fontWeight(FontWeight.Normal)
+            .fontColor(this.colors.secondary)
+        }.justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
+      }.id('capability-panel-' + action.id).width('100%').height(44)
+        .backgroundColor(Color.Transparent)
+        .opacity(this.busy && !this.isActionSubmitting(action, false) ? 0.45 : 1)
+        .enabled(!this.busy)
+        .onClick((): void => { void this.perform(action); })
+    } else {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 8 }) {
+          if (this.isActionSubmitting(action, false)) {
+            LoadingProgress()
+              .width(16)
+              .height(16)
+              .color(this.isDestructiveAction(action) ? this.colors.danger : this.colors.chat.action)
+          }
+          Text(action.label)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.isDestructiveAction(action) ? this.colors.danger : this.colors.chat.action)
+            .textAlign(TextAlign.Center)
+        }.justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center).padding({ left: 16, right: 16 })
+      }.id('capability-panel-' + action.id).width('100%').height(44).padding(0)
+        .backgroundColor(this.isDestructiveAction(action) ? this.colors.dangerSoft : this.colors.accentSoft)
+        .borderRadius(this.colors.corner(12))
+        .clipShape(this.colors.cornerClip(12))
+        .opacity(this.busy && !this.isActionSubmitting(action, false) ? 0.45 : (this.isActionSubmitting(action, false) ? 0.88 : 1))
+        .enabled(!this.busy)
+        .clickEffect(xopcClickEffect())
+        .onClick((): void => { void this.perform(action); })
+    }
   }
 
   @Builder
@@ -806,15 +842,17 @@ export struct XopcCapabilityPanelView {
   }
 
   @Builder
-  private mcpDisclosure(isAdvanced: boolean) {
-    Button() {
+  private panelDisclosure(isAdvanced: boolean) {
+    Button({ type: ButtonType.Normal }) {
       Row({ space: 8 }) {
-        Text(this.disclosureLabel(isAdvanced)).layoutWeight(1).fontSize(14).fontColor(this.colors.foreground)
+        Text(this.disclosureLabel(isAdvanced)).layoutWeight(1).textAlign(TextAlign.Start)
+          .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
         SymbolGlyph((isAdvanced ? this.advanced : this.detailsOpen) ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
           .fontSize(14).fontColor([this.colors.secondary]).accessibilityLevel('no')
       }.width('100%').padding({ left: 14, right: 14 })
     }.id(isAdvanced ? 'capability-panel-more' : 'capability-panel-review-details')
       .width('100%').height(44).padding(0).backgroundColor(Color.Transparent).enabled(!this.busy)
+      .clickEffect(xopcClickEffect())
       .accessibilityText(this.disclosureLabel(isAdvanced)).accessibilitySelected(isAdvanced ? this.advanced : this.detailsOpen)
       .onClick((): void => {
         this.getUIContext().getFocusController().clearFocus();
@@ -825,21 +863,15 @@ export struct XopcCapabilityPanelView {
   @Builder
   private panelDetails() {
     if (this.panel?.details) {
-      Column({ space: 6 }) {
-        if (this.itemId === 'mcp:setup') {
-          this.mcpDisclosure(false)
-        } else {
-          Button(this.detailsOpen ? this.t('收起详情', 'Hide details') : this.disclosureLabel(false))
-            .id('capability-panel-review-details').height(44).backgroundColor(Color.Transparent)
-            .fontColor(this.colors.chat.action).onClick((): void => { this.detailsOpen = !this.detailsOpen; })
-        }
+      Column({ space: 0 }) {
+        this.panelDisclosure(false)
         if (this.detailsOpen) {
           Text(this.panel?.details).fontSize(13).fontColor(this.colors.secondary).width('100%')
-            .padding({ left: this.itemId === 'mcp:setup' ? 14 : 0, right: this.itemId === 'mcp:setup' ? 14 : 0 })
+            .padding({ left: 14, right: 14, top: 2, bottom: 14 })
         }
-      }.width('100%').padding({ left: this.itemId === 'mcp:setup' ? 0 : 12, right: this.itemId === 'mcp:setup' ? 0 : 12,
-        bottom: this.detailsOpen ? 12 : 0 })
-        .alignItems(HorizontalAlign.Start).backgroundColor(this.colors.panel).borderRadius(this.colors.corner(14))
+      }.width('100%').alignItems(HorizontalAlign.Start)
+        .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(14))
+        .clipShape(this.colors.cornerClip(14))
     }
   }
 
@@ -908,25 +940,19 @@ export struct XopcCapabilityPanelView {
             ForEach(this.panel?.results ?? [], (entry: CapabilitySearchResult) => { this.resultRow(entry) },
               (entry: CapabilitySearchResult): string => entry.id)
             if (this.fields(true).length || this.actions(true).length) {
-              Column({ space: 10 }) {
-                if (this.itemId === 'mcp:setup') {
-                  this.mcpDisclosure(true)
-                } else {
-                  Button(this.advanced ? this.t('收起选项', 'Fewer options') : this.disclosureLabel(true))
-                    .id('capability-panel-more').height(44).backgroundColor(Color.Transparent).fontColor(this.colors.chat.action)
-                    .accessibilitySelected(this.advanced).onClick((): void => { this.advanced = !this.advanced; })
-                }
+              Column({ space: 0 }) {
+                this.panelDisclosure(true)
                 if (this.advanced) {
                   Column({ space: 10 }) {
                     ForEach(this.fields(true), (field: CapabilityField) => { this.field(field) },
                       (field: CapabilityField): string => field.id)
                     ForEach(this.actions(true), (action: CapabilityAction) => { this.actionButton(action, false) },
                       (action: CapabilityAction): string => action.id)
-                  }.width('100%').alignItems(HorizontalAlign.Start).padding(this.itemId === 'mcp:setup' ? { left: 14, right: 14, bottom: 14 } : 0)
+                  }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 14, right: 14, top: 2, bottom: 14 })
                 }
-              }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: this.itemId === 'mcp:setup' ? 0 : 12,
-                right: this.itemId === 'mcp:setup' ? 0 : 12 })
+              }.width('100%').alignItems(HorizontalAlign.Start)
                 .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(14))
+                .clipShape(this.colors.cornerClip(14))
             }
           }
             .width('100%')

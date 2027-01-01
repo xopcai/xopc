@@ -27,7 +27,7 @@ describe('workspace list loading layout', () => {
   });
 
   it('uses list loading placeholders instead of a text refresh control', () => {
-    const workspaceList = workspace.slice(workspace.indexOf('  list() {'), workspace.indexOf('  automationDetail('));
+    const workspaceList = workspace.slice(workspace.indexOf('  list() {'), workspace.indexOf('  private taskHasDeliverables('));
     expect(workspaceList).not.toContain("Button($r('app.string.refresh'))");
     expect(workspaceList).toContain('ListItem() { XopcListSkeleton() }');
   });

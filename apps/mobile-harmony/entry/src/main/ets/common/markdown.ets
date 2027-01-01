@@ -1,5 +1,6 @@
 import { mathDisplayBlock } from './mathMarkdown';
 import { internalMessageLink } from './messageLink';
+import { parseRecordingTimestampRef } from './notePresentation';
 
 export interface XopcMarkdownCell { id: string; text: string; align: string; }
 export interface XopcMarkdownTableRow { id: string; cells: XopcMarkdownCell[]; header: boolean; }
@@ -138,7 +139,7 @@ export function markdownBlocks(source: string): XopcMarkdownBlock[] {
 
 export function markdownSpans(source: string): XopcMarkdownSpan[] {
   const result: XopcMarkdownSpan[] = [];
-  const pattern = /(`+)[^\n]*?\1(?!`)|==(?:\{(amber|mint|blue|purple|coral)\})?([^\n=]+?)==|(?:!|(\*\*|__))?\[(?:\\.|[^\]\\])*\]\((?:\\.|[^()\\]|\([^()]*\))*\)\4|<https?:\/\/[^\s<>]+>|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|\\[\\`*{}_\[\]()#+\-.!|>~]/g;
+  const pattern = /(`+)[^\n]*?\1(?!`)|==(?:\{(amber|mint|blue|purple|coral)\})?([^\n=]+?)==|\[(?:录音\s*\d+|Clip\s+\d+)\s*[·•・]\s*(?:\d+:)?\d{1,2}:\d{2}\](?!\()|(?:!|(\*\*|__))?\[(?:\\.|[^\]\\])*\]\((?:\\.|[^()\\]|\([^()]*\))*\)\4|<https?:\/\/[^\s<>]+>|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|\\[\\`*{}_\[\]()#+\-.!|>~]/gi;
   let cursor = 0; let match = pattern.exec(source);
   const push = (kind: string, text: string, href: string = '', highlightTone: string = ''): void => {
     const span: XopcMarkdownSpan = { id: result.length.toString(), kind, text, href };
@@ -157,6 +158,13 @@ export function markdownSpans(source: string): XopcMarkdownSpan[] {
       const ticks = token.match(/^`+/)?.[0] ?? '`';
       if (token.endsWith(ticks) && token.length > ticks.length * 2) push('code', token.slice(ticks.length, -ticks.length));
       else push('text', token);
+    } else if (token.startsWith('[') && !token.includes('](')) {
+      const ref = parseRecordingTimestampRef(token);
+      if (ref) {
+        push('recording_timestamp', token, 'xopc-recording-ts://' + ref.clipIndex.toString() + '/' + ref.seconds.toString());
+      } else {
+        push('text', token);
+      }
     } else if (token.startsWith('[') || token.startsWith('![') || token.startsWith('<')) {
       const split = token.indexOf('](');
       const rawTarget = (token.startsWith('<') ? token.slice(1, -1) : token.slice(split + 2, -1).replace(/\\([()])/g, '$1')).replace(/\s+"[^"]*"$/, '').trim();

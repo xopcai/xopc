@@ -18,6 +18,8 @@ final class NoteRecordingPlaybackController {
     private var player: AVAudioPlayer?
     private var progressTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
+    private var loadGeneration = 0
+    private var pendingSeekSeconds: TimeInterval?
     private var cachedAudioURLs: [String: URL] = [:]
 
     var formattedRate: String {
@@ -55,8 +57,11 @@ final class NoteRecordingPlaybackController {
     }
 
     func seekAndPlay(configuration: GatewayConfiguration, noteID: String, recording: NoteRecording, seconds: TimeInterval) {
+        let clampedInput = max(0, seconds)
         if activeRecordingID == recording.id, let player {
-            let clamped = max(0, min(seconds, player.duration))
+            let effectiveDuration = player.duration > 0 ? player.duration : recording.durationSeconds
+            let clamped = effectiveDuration > 0 ? min(clampedInput, effectiveDuration) : clampedInput
+            pendingSeekSeconds = nil
             player.currentTime = clamped
             currentTime = clamped
             if !player.isPlaying {
@@ -64,15 +69,28 @@ final class NoteRecordingPlaybackController {
             }
             return
         }
-        loadAndPlay(configuration: configuration, noteID: noteID, recording: recording, seekTo: seconds)
+        if activeRecordingID == recording.id, isLoading {
+            // Update the pending target without restarting the in-flight audio download.
+            let clamped = duration > 0 ? min(clampedInput, duration) : clampedInput
+            pendingSeekSeconds = clamped
+            currentTime = clamped
+            return
+        }
+        loadAndPlay(configuration: configuration, noteID: noteID, recording: recording, seekTo: clampedInput)
     }
 
     func seek(to fraction: Double) {
-        guard let player, player.duration > 0 else { return }
         let clampedFraction = max(0, min(1, fraction))
-        let target = clampedFraction * player.duration
-        player.currentTime = target
-        currentTime = target
+        if let player, player.duration > 0 {
+            let target = clampedFraction * player.duration
+            pendingSeekSeconds = nil
+            player.currentTime = target
+            currentTime = target
+        } else if isLoading, duration > 0 {
+            let target = clampedFraction * duration
+            pendingSeekSeconds = target
+            currentTime = target
+        }
     }
 
     func invalidateCache(recordingID: String) {
@@ -85,11 +103,13 @@ final class NoteRecordingPlaybackController {
     }
 
     func stop() {
+        loadGeneration += 1
         loadTask?.cancel()
         progressTask?.cancel()
         player?.stop()
         player = nil
         activeRecordingID = nil
+        pendingSeekSeconds = nil
         isPlaying = false
         isLoading = false
         currentTime = 0
@@ -103,6 +123,8 @@ final class NoteRecordingPlaybackController {
         recording: NoteRecording,
         seekTo: TimeInterval?
     ) {
+        loadGeneration += 1
+        let generation = loadGeneration
         loadTask?.cancel()
         progressTask?.cancel()
         player?.stop()
@@ -110,50 +132,82 @@ final class NoteRecordingPlaybackController {
 
         activeRecordingID = recording.id
         duration = recording.durationSeconds
-        currentTime = seekTo ?? 0
+        pendingSeekSeconds = seekTo.map { max(0, $0) }
+        currentTime = pendingSeekSeconds ?? 0
         errorMessage = nil
         isLoading = true
 
         loadTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.isLoading = false }
+            defer {
+                if self.loadGeneration == generation {
+                    self.isLoading = false
+                }
+            }
             do {
-                let fileURL: URL
-                if let cached = cachedAudioURLs[recording.id],
-                   FileManager.default.fileExists(atPath: cached.path)
-                {
-                    fileURL = cached
-                } else {
-                    let destination = Self.cacheFileURL(for: recording)
-                    try await GatewayClient(configuration: configuration).downloadNoteRecordingAudio(
-                        noteID: noteID,
-                        recordingID: recording.id,
-                        to: destination
-                    )
-                    try Task.checkCancellation()
-                    cachedAudioURLs[recording.id] = destination
-                    fileURL = destination
-                }
-                let session = AVAudioSession.sharedInstance()
-                try? session.setCategory(.playback, mode: .default)
-                try? session.setActive(true)
-                let nextPlayer = try AVAudioPlayer(contentsOf: fileURL)
-                nextPlayer.enableRate = true
-                nextPlayer.rate = playbackRate
-                nextPlayer.prepareToPlay()
+                let fileURL = try await resolveAudioFileURL(
+                    configuration: configuration,
+                    noteID: noteID,
+                    recording: recording,
+                    generation: generation
+                )
+                guard !Task.isCancelled, self.loadGeneration == generation else { return }
+                let (nextPlayer, effectiveDuration) = try preparePlayer(from: fileURL, recording: recording)
+                guard !Task.isCancelled, self.loadGeneration == generation else { return }
                 player = nextPlayer
-                duration = nextPlayer.duration > 0 ? nextPlayer.duration : recording.durationSeconds
-                if let seekTo {
-                    let clamped = max(0, min(seekTo, nextPlayer.duration))
-                    nextPlayer.currentTime = clamped
-                    currentTime = clamped
-                }
+                duration = effectiveDuration
                 start(nextPlayer)
             } catch is CancellationError {
             } catch {
+                guard self.loadGeneration == generation else { return }
                 errorMessage = error.localizedDescription
             }
         }
+    }
+
+    private func resolveAudioFileURL(
+        configuration: GatewayConfiguration,
+        noteID: String,
+        recording: NoteRecording,
+        generation: Int
+    ) async throws -> URL {
+        if let cached = cachedAudioURLs[recording.id],
+           FileManager.default.fileExists(atPath: cached.path)
+        {
+            return cached
+        }
+        let destination = Self.cacheFileURL(for: recording)
+        try await GatewayClient(configuration: configuration).downloadNoteRecordingAudio(
+            noteID: noteID,
+            recordingID: recording.id,
+            to: destination
+        )
+        try Task.checkCancellation()
+        guard loadGeneration == generation else { throw CancellationError() }
+        cachedAudioURLs[recording.id] = destination
+        return destination
+    }
+
+    private func preparePlayer(from fileURL: URL, recording: NoteRecording) throws -> (AVAudioPlayer, TimeInterval) {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default)
+        try? session.setActive(true)
+        let nextPlayer = try AVAudioPlayer(contentsOf: fileURL)
+        nextPlayer.enableRate = true
+        nextPlayer.rate = playbackRate
+        let effectiveDuration = nextPlayer.duration > 0 ? nextPlayer.duration : recording.durationSeconds
+        let targetSeek = pendingSeekSeconds
+        pendingSeekSeconds = nil
+        if let targetSeek {
+            let clamped = effectiveDuration > 0 ? max(0, min(targetSeek, effectiveDuration)) : max(0, targetSeek)
+            nextPlayer.currentTime = clamped
+            nextPlayer.prepareToPlay()
+            nextPlayer.currentTime = clamped
+            currentTime = clamped
+        } else {
+            nextPlayer.prepareToPlay()
+        }
+        return (nextPlayer, effectiveDuration)
     }
 
     private func start(_ player: AVAudioPlayer) {

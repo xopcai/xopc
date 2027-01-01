@@ -22,15 +22,6 @@ extension NoteDetailView {
             .mobileTransparentToolbarItem()
         }
 
-        if isEditing {
-            ToolbarItem(placement: .principal) {
-                Color.clear
-                    .frame(width: 1, height: 1)
-                    .accessibilityHidden(true)
-            }
-            .mobileTransparentToolbarItem()
-        }
-
         ToolbarItem(placement: .topBarTrailing) {
             HStack(spacing: 6) {
                 if syncState != .clean {
@@ -50,16 +41,6 @@ extension NoteDetailView {
                     .disabled(!canRedo)
                     .opacity(canRedo ? 1 : MobileDesignTokens.disabledOpacity)
                     .accessibilityIdentifier("note-toolbar-redo")
-
-                    MobileHeaderIconButton("录制语音片段", systemImage: recordingCapture.isActive ? "mic.fill" : "mic", size: 36) {
-                        if recordingCapture.isActive {
-                            Task { await finishActiveRecordingClip() }
-                        } else {
-                            Task { await startNewRecordingClip() }
-                        }
-                    }
-                    .disabled(recordingCapture.isStarting || recordingCapture.isFinishing)
-                    .accessibilityIdentifier("note-toolbar-record")
 
                     MobileHeaderIconButton("AI 编辑", systemImage: "sparkles", size: 36) {
                         aiEditOpen = true
@@ -95,7 +76,7 @@ extension NoteDetailView {
                     .disabled(recordingCapture.isStarting || recordingCapture.isFinishing)
                     .accessibilityIdentifier("note-detail-record-clip")
 
-                    if !readingParts.isEmpty {
+                    if !readingParts.isEmpty, NotePresentation.shouldShowHeaderSearch(markdown: markdown) {
                         MobileHeaderIconButton("在笔记中查找", systemImage: "magnifyingglass", size: 36) {
                             readingTarget = nil
                             readingToolsOpen = true
@@ -109,6 +90,10 @@ extension NoteDetailView {
                         .accessibilityIdentifier("note-detail-chat")
 
                         Menu {
+                            Button("查找与目录", systemImage: "magnifyingglass") {
+                                readingTarget = nil
+                                readingToolsOpen = true
+                            }
                             Button("分享笔记", systemImage: "square.and.arrow.up") {
                                 Task { await publishNoteShare(note) }
                             }
@@ -148,7 +133,7 @@ extension NoteDetailView {
         .accessibilityIdentifier("note-sync-status")
     }
 
-    private var syncStatusText: String {
+    private var syncStatusText: LocalizedStringKey {
         switch syncState {
         case .clean: ""
         case .dirty: "待同步"
@@ -185,34 +170,103 @@ extension NoteDetailView {
             .mobileTextStyle(.caption)
             .foregroundStyle(mobileTheme.secondary)
 
-            if let tags = note.tags, !tags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(tags, id: \.self) { tag in
-                            Text("#\(tag)")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(mobileTheme.action)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(mobileTheme.active, in: .capsule)
-                        }
-                    }
-                }
-            }
+            noteTagsRow(note)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func noteTagsRow(_ note: NoteDetail) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(note.tags ?? [], id: \.self) { tag in
+                    Button {
+                        tagsSheetOpen = true
+                    } label: {
+                        Text("#\(tag)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(mobileTheme.action)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(mobileTheme.active, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    tagsSheetOpen = true
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "plus")
+                            .font(.caption2.weight(.semibold))
+                        Text("标签")
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(mobileTheme.secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(mobileTheme.panel, in: .capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("note-inline-add-tag")
+            }
+        }
+    }
+
     @ViewBuilder
     private func noteMetadata(_ note: NoteDetail) -> some View {
-        Text(note.updatedAt.millisecondsDate, format: .dateTime.year().month().day().hour().minute())
-        Text(note.status.noteStatusLabel)
+        Button {
+            MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                showsDetailedMetadata.toggle()
+            }
+        } label: {
+            Text(
+                showsDetailedMetadata
+                    ? NotePresentation.detailedMetadataText(
+                        createdAt: note.createdAt,
+                        markdown: markdown,
+                        locale: AppLocalization.selectedLocale
+                    )
+                    : NotePresentation.relativeTimestamp(
+                        from: note.updatedAt,
+                        locale: AppLocalization.selectedLocale
+                    )
+            )
+            .contentTransition(.numericText())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("note-metadata-timestamp")
+
+        Menu {
+            statusMenuOption("inbox", label: "收件箱", systemImage: "tray", note: note)
+            statusMenuOption("processed", label: "已处理", systemImage: "checkmark.circle", note: note)
+            statusMenuOption("archived", label: "已归档", systemImage: "archivebox", note: note)
+        } label: {
+            HStack(spacing: 4) {
+                Text(note.status.noteStatusLabel)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+            }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(mobileTheme.panel, in: .rect(cornerRadius: 6))
+        }
+        .accessibilityIdentifier("note-status-pill")
+
         if note.pinned == true {
             Label("已置顶", systemImage: "pin.fill")
                 .foregroundStyle(mobileTheme.action)
+        }
+    }
+
+    private func statusMenuOption(_ targetStatus: String, label: LocalizedStringKey, systemImage: String, note: NoteDetail) -> some View {
+        Button {
+            guard note.status != targetStatus else { return }
+            Task { await mutate(note, status: targetStatus) }
+        } label: {
+            if note.status == targetStatus {
+                Label(label, systemImage: "checkmark")
+            } else {
+                Label(label, systemImage: systemImage)
+            }
         }
     }
 

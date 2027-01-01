@@ -22,6 +22,7 @@ struct NoteDetailView: View {
     var startsEditing = false
     var startsRecording = false
     var dismissOnFinish = false
+    var suggestedTags: [String] = []
 
     @Environment(\.dismiss) var dismiss
     @Environment(\.mobileTheme) var mobileTheme
@@ -44,6 +45,8 @@ struct NoteDetailView: View {
 
     @State var activeBlockIndex = 0
     @State var initialFocusBlock: Int?
+    @State var focusAtEndOnEdit = false
+    @State var showsDetailedMetadata = false
     @State var externalEditorRevision = 0
     @State var undoTrigger = 0
     @State var redoTrigger = 0
@@ -73,6 +76,8 @@ struct NoteDetailView: View {
     @State var readingToolsOpen = false
     @State var readingTarget: UUID?
     @State var aiEditOpen = false
+    @State var aiCreatedNoteBanner: NoteDetail?
+    @State var openedAiNoteID: String?
     @State var tagsSheetOpen = false
     @State var sharedPublication: HostedNotePublicationRecord?
     @State var isSharingNote = false
@@ -93,6 +98,7 @@ struct NoteDetailView: View {
         startsEditing = false
         startsRecording = false
         dismissOnFinish = false
+        suggestedTags = []
         _resolvedNoteID = State(initialValue: noteID)
     }
 
@@ -104,7 +110,8 @@ struct NoteDetailView: View {
         showsCloseButton: Bool = false,
         startsEditing: Bool = false,
         startsRecording: Bool = false,
-        dismissOnFinish: Bool = false
+        dismissOnFinish: Bool = false,
+        suggestedTags: [String] = []
     ) {
         self.configuration = configuration
         initialNoteID = noteID
@@ -114,6 +121,7 @@ struct NoteDetailView: View {
         self.startsEditing = startsEditing
         self.startsRecording = startsRecording
         self.dismissOnFinish = dismissOnFinish
+        self.suggestedTags = suggestedTags
         _resolvedNoteID = State(initialValue: noteID)
         _isEditing = State(initialValue: startsEditing || (noteID == nil && !startsRecording))
         _isLoading = State(initialValue: noteID != nil)
@@ -125,6 +133,22 @@ struct NoteDetailView: View {
 
     var recovery: NoteEditorRecoveryStore {
         NoteEditorRecoveryStore(configuration: configuration, noteID: activeNoteID, projectID: projectID)
+    }
+
+    var resolvedSuggestedTags: [String] {
+        var seen = Set<String>()
+        var collected: [String] = []
+        let cachedNotes: [NoteSummary] = MobileListCache.shared.read(
+            .notes,
+            scope: ComposerDraftStore.accountScope(configuration)
+        ) ?? []
+        let sources = suggestedTags + cachedNotes.flatMap { $0.tags ?? [] } + (note?.tags ?? [])
+        for raw in sources {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            collected.append(trimmed)
+        }
+        return collected
     }
 
     var body: some View {
@@ -172,10 +196,11 @@ struct NoteDetailView: View {
             }
         }
         .background(mobileTheme.canvas.ignoresSafeArea())
-        .navigationTitle(isEditing && activeNoteID == nil ? LocalizedStringResource("新建笔记") : LocalizedStringResource("笔记"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .mobileTransparentHeaderScrollEdge()
+        .mobilePageTitle(Text(isEditing && activeNoteID == nil ? LocalizedStringResource("新建笔记") : LocalizedStringResource("笔记"))) {
+            if !isEditing {
+                MobileHeaderTitlePill(title: Text("笔记"))
+            }
+        }
         .toolbar { toolbarContent }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
             recordingCapture.handleAudioInterruption(notification)
@@ -270,23 +295,57 @@ struct NoteDetailView: View {
                 noteID: activeNoteID,
                 markdown: markdown,
                 onEnsureNoteSaved: { await ensureNoteExistsForAction() },
-                onApply: { updatedMarkdown in
-                    markdown = updatedMarkdown
-                    externalEditorRevision += 1
-                    aiEditOpen = false
-                    Task { await flushAutoSave() }
+                onApply: { operations, mode in
+                    try await applyAiProposal(operations: operations, mode: mode)
                 }
             )
             .mobileSheetPreset(.medium)
         }
         .sheet(isPresented: $tagsSheetOpen) {
-            NoteTagsSheet(initialTags: note?.tags ?? []) { updatedTags in
+            NoteTagsSheet(
+                initialTags: note?.tags ?? [],
+                suggestedTags: resolvedSuggestedTags
+            ) { updatedTags in
                 tagsSheetOpen = false
                 if let note {
                     Task { await mutate(note, tags: updatedTags) }
                 }
             }
             .mobileSheetPreset(.compact)
+        }
+        .navigationDestination(item: $openedAiNoteID) { createdID in
+            NoteDetailView(
+                configuration: configuration,
+                noteID: createdID,
+                onOpenConversation: onOpenConversation,
+                suggestedTags: resolvedSuggestedTags
+            )
+        }
+        .overlay(alignment: .bottom) {
+            if let created = aiCreatedNoteBanner {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(mobileTheme.success)
+                    Text("已存为新笔记")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(mobileTheme.foreground)
+                    Spacer(minLength: 4)
+                    Button("打开") {
+                        aiCreatedNoteBanner = nil
+                        openedAiNoteID = created.id
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(mobileTheme.action)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("note-ai-created-open")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(mobileTheme.panel, in: .capsule)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 16)
+                .accessibilityIdentifier("note-ai-created-banner")
+            }
         }
         .sheet(item: $sharedPublication) { publication in
             NoteHostedShareResultSheet(publication: publication)

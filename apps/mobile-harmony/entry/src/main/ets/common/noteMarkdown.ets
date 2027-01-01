@@ -20,6 +20,10 @@ export {
   applyHighlightToText,
   isNoteAttachmentUri,
   noteAttachmentIdFromUri,
+  applyMarkdownLineShortcut,
+  demoteOrMergeBlock,
+  XopcMarkdownLineShortcutResult,
+  XopcDemoteOrMergeResult,
 } from './noteDocument';
 
 /** Editor span generated from canonical Markdown. */
@@ -190,6 +194,45 @@ function replaceSection(markdown: string, sectionId: string, replacement: string
   }
   if (start < 0) return markdown;
   return lines.slice(0, start + 1).concat(replacement.trim().split('\n'), lines.slice(end)).join('\n');
+}
+
+/** Extracts only the newly generated AI content for Append mode so original note text is never duplicated. */
+export function extractAiAppendContent(
+  baseMarkdown: string,
+  generatedMarkdown: string,
+  operations: XopcNotePatchOperation[],
+): string {
+  const baseTrimmed = baseMarkdown.trim();
+  const pieces: string[] = [];
+  for (let i = 0; i < operations.length; i++) {
+    const operation = operations[i];
+    if (operation.type === 'appendSection' || operation.type === 'prependSection') {
+      const text = sectionMarkdown(operation.heading, operation.markdown).trim();
+      if (text) pieces.push(text);
+    } else if (operation.type === 'insertAt' || operation.type === 'replaceRange' || operation.type === 'replaceSection') {
+      const text = operation.markdown.trim();
+      if (text) pieces.push(text);
+    }
+  }
+  const candidate = pieces.length > 0 ? pieces.join('\n\n') : generatedMarkdown.trim();
+  if (!candidate) return '';
+  if (baseTrimmed) {
+    if (candidate === baseTrimmed) return '';
+    if (candidate.startsWith(baseTrimmed)) {
+      const tail = candidate.slice(baseTrimmed.length).trim();
+      if (tail) return tail;
+    }
+  }
+  return candidate;
+}
+
+/** Appends extracted AI content below the original note, omitting leading `---` on empty notes. */
+export function combineAiAppendMarkdown(baseMarkdown: string, appendContent: string): string {
+  const base = baseMarkdown.replace(/\s+$/, '');
+  const addition = appendContent.trim();
+  if (!base) return addition;
+  if (!addition) return base;
+  return base + '\n\n---\n\n' + addition;
 }
 
 /** Derives a concise title when the user leaves the title field empty. */

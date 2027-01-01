@@ -80,9 +80,10 @@ struct ChatMessageLinkDestination: View {
                                })
         } else {
             NavigationStack {
-                if case .route("tasks", _) = link {
+                switch link {
+                case .route("tasks", _), .route("automations", _), .route("automation-run", _):
                     content
-                } else {
+                default:
                     content.toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { router.destination = nil } } }
                 }
             }
@@ -102,10 +103,16 @@ struct ChatMessageLinkDestination: View {
             case "tasks": TaskConversationView(configuration: appState.gatewayConfiguration, taskID: id, returnLabel: "返回会话")
             case "projects": ProjectDetailView(configuration: appState.gatewayConfiguration, projectID: id,
                                                onOpenConversation: openConversation)
-            case "automation-run": AutomationRunDetailView(configuration: appState.gatewayConfiguration, runID: id,
-                                                           initialRun: nil, onOpenConversation: openConversation)
-            case "automations": AutomationDetailView(configuration: appState.gatewayConfiguration, automationID: id,
-                                                     onOpenConversation: openConversation)
+            case "automation-run": AutomationConversationView(
+                    configuration: appState.gatewayConfiguration,
+                    runID: id,
+                    onDismiss: { router.destination = nil }
+                )
+            case "automations": AutomationConversationView(
+                    configuration: appState.gatewayConfiguration,
+                    automationID: id,
+                    onDismiss: { router.destination = nil }
+                )
             default: ChatLinkedFileView(link: link, configuration: appState.gatewayConfiguration, conversationID: appState.activeConversation?.id)
             }
         case .mcpSetup: EmptyView()

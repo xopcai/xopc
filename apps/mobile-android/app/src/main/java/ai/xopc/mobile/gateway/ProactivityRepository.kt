@@ -111,17 +111,6 @@ class ProactivityRepository(private val gateway: GatewaySession) {
     gateway.request("/api/proactivity/focus-rules/${encodeSegment(id)}", "DELETE")
   }
 
-  fun setAssistantScheduleEnabled(id: String, enabled: Boolean, expectedRevision: Long) {
-    requireValidId(id)
-    val body = buildScheduleEnabledPatchBody(enabled, expectedRevision)
-    gateway.request("/api/assistant/schedules/${encodeSegment(id)}", "PATCH", body)
-  }
-
-  fun runAssistantScheduleNow(id: String) {
-    requireValidId(id)
-    gateway.request("/api/assistant/schedules/${encodeSegment(id)}/run", "POST", "{}")
-  }
-
   companion object {
     private val idPattern = Regex("[A-Za-z0-9_.:-]{1,128}")
     private val allowedAttentionStatuses = setOf("active", "paused", "completed")
@@ -144,14 +133,6 @@ class ProactivityRepository(private val gateway: GatewaySession) {
 
     fun buildFocusRulePatchBody(enabled: Boolean, expectedRevision: Int): String {
       require(expectedRevision > 0) { "INVALID_FOCUS_RULE_REVISION" }
-      return JSONObject()
-        .put("enabled", enabled)
-        .put("expectedRevision", expectedRevision)
-        .toString()
-    }
-
-    fun buildScheduleEnabledPatchBody(enabled: Boolean, expectedRevision: Long): String {
-      require(expectedRevision > 0L) { "INVALID_SCHEDULE_REVISION" }
       return JSONObject()
         .put("enabled", enabled)
         .put("expectedRevision", expectedRevision)

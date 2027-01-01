@@ -1361,15 +1361,19 @@ struct CapabilitySettingsPanel<Icon: View>: View {
                                     VStack(spacing: 10) {
                                         ForEach(extraFields) { field in input(field) }
                                         ForEach(extraActions) { action in actionButton(action, prominent: false) }
-                                    }.padding(.top, 8)
+                                    }
+                                    .padding(.top, 10)
+                                    .tint(theme.action)
                                 } label: {
                                     Text(verbatim: panel?.advancedLabel ?? t("更多选项", "More options"))
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(theme.foreground)
                                 }
-                                .padding(12).background(theme.panel, in: .rect(cornerRadius: theme.corner(14)))
+                                .tint(theme.secondary)
+                                .padding(14).background(theme.panel, in: .rect(cornerRadius: theme.corner(14)))
+                                .accessibilityIdentifier("capability-panel-more")
                                 .onChange(of: advanced) {
-                                    if itemID == "mcp:setup" {
-                                        dismissPanelKeyboard()
-                                    }
+                                    dismissPanelKeyboard()
                                 }
                             }
                         }
@@ -1687,12 +1691,19 @@ struct CapabilitySettingsPanel<Icon: View>: View {
             DisclosureGroup(isExpanded: $detailsOpen) {
                 Text(verbatim: details).font(.footnote).foregroundStyle(theme.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                    .tint(theme.action)
             } label: {
                 Text(verbatim: panel?.detailsLabel ?? t("查看详情", "View details"))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(theme.foreground)
             }
+            .tint(theme.secondary)
             .padding(14)
             .background(theme.panel, in: .rect(cornerRadius: theme.corner(14)))
             .accessibilityIdentifier("capability-panel-review-details")
+            .onChange(of: detailsOpen) {
+                dismissPanelKeyboard()
+            }
         }
     }
 
@@ -1834,9 +1845,11 @@ struct CapabilitySettingsPanel<Icon: View>: View {
     @ViewBuilder private func actionButton(_ action: CapabilityPanelPayload.Action, prominent: Bool) -> some View {
         let submittingAction = isActionSubmitting(action, prominent: prominent)
         let destructive = action.isDestructive
+        let isCancel = !prominent && action.id == "pair-cancel"
         let labelColor = prominent
             ? theme.onAction
-            : (action.id == "pair-cancel" ? theme.secondary : (destructive ? theme.danger : theme.action))
+            : (isCancel ? theme.secondary : (destructive ? theme.danger : theme.action))
+        let radius = theme.corner(MobileDesignTokens.radiusSm)
         let button = Button { perform(action) } label: {
             HStack(spacing: 8) {
                 if submittingAction {
@@ -1845,9 +1858,13 @@ struct CapabilitySettingsPanel<Icon: View>: View {
                         .tint(labelColor)
                 }
                 Text(verbatim: action.label)
+                    .font(prominent ? .headline : .subheadline.weight(.medium))
+                    .multilineTextAlignment(.center)
             }
             .foregroundStyle(labelColor)
-            .frame(maxWidth: .infinity, minHeight: prominent ? 40 : 36)
+            .padding(.horizontal, prominent ? 0 : 16)
+            .frame(maxWidth: .infinity, minHeight: prominent ? 40 : MobileDesignTokens.buttonHeightMd)
+            .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }.accessibilityIdentifier("capability-panel-\(action.id)")
         if prominent {
             button
@@ -1856,11 +1873,18 @@ struct CapabilitySettingsPanel<Icon: View>: View {
                 .tint(destructive ? theme.danger : theme.action)
                 .allowsHitTesting(!busy)
                 .opacity(submittingAction ? 0.86 : (busy ? 0.45 : 1))
-        } else {
+        } else if isCancel {
             button
                 .buttonStyle(.plain)
                 .foregroundStyle(labelColor)
-                .frame(minHeight: 44)
+                .frame(minHeight: MobileDesignTokens.buttonHeightMd)
+                .disabled(busy && !submittingAction)
+                .allowsHitTesting(!busy)
+        } else {
+            let fill = destructive ? theme.dangerSoft : theme.accentSoft
+            button
+                .buttonStyle(MobilePressStyle(radius: radius, restingBackground: fill))
+                .opacity(submittingAction ? 0.86 : (busy ? MobileDesignTokens.disabledOpacity : 1))
                 .disabled(busy && !submittingAction)
                 .allowsHitTesting(!busy)
         }

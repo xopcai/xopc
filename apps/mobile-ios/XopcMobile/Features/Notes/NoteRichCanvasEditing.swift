@@ -5,6 +5,7 @@ extension NoteRichCanvasView {
     // MARK: - Document State & Mutations
 
     func hydrate(from source: String, resetHistory: Bool) {
+        let hadBlockFocus: Bool = if case .block = focusedField { true } else { false }
         lastSerialized = source
         blocks = NoteMarkdownCodec.parseNoteDocument(source)
         if activeBlockIndex >= blocks.count {
@@ -14,6 +15,8 @@ extension NoteRichCanvasView {
             undoStack = []
             redoStack = []
             onHistoryChange(false, false)
+        } else if hadBlockFocus, blocks.indices.contains(activeBlockIndex), blocks[activeBlockIndex].isTextEditable {
+            pendingBlockFocus = blocks[activeBlockIndex].id
         }
         onActiveBlockChange(activeBlockIndex)
     }
@@ -53,17 +56,17 @@ extension NoteRichCanvasView {
         markdown = next
     }
 
-    func focusBlock(at index: Int) {
+    func focusBlock(at index: Int, deferred: Bool = false) {
         guard blocks.indices.contains(index) else { return }
         activeBlockIndex = index
         let block = blocks[index]
         if block.kind == .table {
             focusedField = .tableCell(block.id, 0, 0)
         } else if block.kind != .divider, block.kind != .image, block.kind != .attachment {
-            if block.kind == .code || block.text.isEmpty || focusedField == .block(block.id) {
+            if !deferred, block.kind == .code || block.text.isEmpty || focusedField == .block(block.id) {
                 focusedField = .block(block.id)
             } else {
-                // Mount the text field before asking SwiftUI to transfer focus from the title.
+                // Mount the text field before asking SwiftUI to transfer focus.
                 pendingBlockFocus = block.id
             }
         } else {
@@ -71,16 +74,26 @@ extension NoteRichCanvasView {
         }
     }
 
+    /// Focuses the last block when entering editing from reading-mode trailing blank tap;
+    /// appends a clean local paragraph (without dirtying `markdown`) if the last block is non-text.
+    func focusOrAppendAtEndOnAppear() {
+        if let last = blocks.last, last.isTextEditable {
+            focusBlock(at: blocks.count - 1, deferred: true)
+            return
+        }
+        let newBlock = NoteDocBlock.empty(kind: .paragraph)
+        blocks.append(newBlock)
+        focusBlock(at: blocks.count - 1, deferred: true)
+    }
+
     func focusOrAppendTrailingParagraph() {
         if let last = blocks.last, last.kind == .paragraph {
             focusBlock(at: blocks.count - 1)
             return
         }
-        var next = blocks
         let newBlock = NoteDocBlock.empty(kind: .paragraph)
-        next.append(newBlock)
-        commit(next, recordUndo: true)
-        focusBlock(at: next.count - 1)
+        blocks.append(newBlock)
+        focusBlock(at: blocks.count - 1, deferred: true)
     }
 
     func bindingForBlockText(index: Int) -> Binding<String> {
@@ -94,11 +107,35 @@ extension NoteRichCanvasView {
                     handleEnterSplit(at: index, newText: newValue)
                     return
                 }
+                // Apply Markdown line-start shortcuts (e.g. "# ", "- ", "1. ", "[] ", "> ", "--- ")
+                if currentKind == .paragraph,
+                   let shortcut = NoteBlockEditing.applyLineStartShortcut(to: blocks[index], newText: newValue)
+                {
+                    var next = blocks
+                    next[index] = shortcut.block
+                    if let trailing = shortcut.trailingParagraph {
+                        next.insert(trailing, at: index + 1)
+                        commit(next, recordUndo: true)
+                        focusBlock(at: index + 1, deferred: true)
+                    } else {
+                        commit(next, recordUndo: true)
+                        focusBlock(at: index, deferred: true)
+                    }
+                    return
+                }
                 var next = blocks
                 next[index].text = newValue
                 commit(next, recordUndo: true)
             }
         )
+    }
+
+    func handleEmptyBlockBackspace(at index: Int) -> Bool {
+        let outcome = NoteBlockEditing.handleBackspaceOnEmptyBlock(blocks: blocks, at: index)
+        guard outcome.changed else { return false }
+        commit(outcome.blocks, recordUndo: true)
+        focusBlock(at: outcome.focusIndex, deferred: true)
+        return true
     }
 
     func bindingForRawMultilineText(index: Int) -> Binding<String> {
@@ -122,13 +159,27 @@ extension NoteRichCanvasView {
         var next = blocks
         let current = next[index]
 
+        // Pressing Enter after typing "---" creates a divider + focused trailing paragraph
+        if let dividerOutcome = NoteBlockEditing.applyDividerOnEnter(to: current, before: before, after: after) {
+            next[index] = dividerOutcome.block
+            if let trailing = dividerOutcome.trailingParagraph {
+                next.insert(trailing, at: index + 1)
+                commit(next, recordUndo: true)
+                focusBlock(at: index + 1, deferred: true)
+            } else {
+                commit(next, recordUndo: true)
+                focusBlock(at: index, deferred: true)
+            }
+            return
+        }
+
         // Pressing Enter on an empty list item exits the list back to paragraph
         if current.kind.isListLike, before.trimmingCharacters(in: .whitespaces).isEmpty, after.isEmpty {
             next[index].kind = .paragraph
             next[index].level = 0
             next[index].text = ""
             commit(next, recordUndo: true)
-            focusBlock(at: index)
+            focusBlock(at: index, deferred: true)
             return
         }
 
@@ -145,7 +196,7 @@ extension NoteRichCanvasView {
         }
         next.insert(nextBlock, at: index + 1)
         commit(next, recordUndo: true)
-        focusBlock(at: index + 1)
+        focusBlock(at: index + 1, deferred: true)
     }
 
     func applyBlockStyle(kind: NoteBlockKind, level: Int) {
@@ -165,7 +216,7 @@ extension NoteRichCanvasView {
             }
         }
         commit(next, recordUndo: true)
-        focusBlock(at: activeBlockIndex)
+        focusBlock(at: activeBlockIndex, deferred: true)
     }
 
     func toggleTodoOnActiveBlock() {
@@ -187,7 +238,7 @@ extension NoteRichCanvasView {
             next[activeBlockIndex].checked = false
         }
         commit(next, recordUndo: true)
-        focusBlock(at: activeBlockIndex)
+        focusBlock(at: activeBlockIndex, deferred: true)
     }
 
     func applyInlineWrap(prefix: String, suffix: String, placeholder: String) {

@@ -127,7 +127,8 @@ struct UIArchitectureGuardTests {
             "Features/Assistant/ChatImageGalleryView.swift",
             "Features/Notes/NoteEditorView.swift",
             "Features/Progress/AutomationEditorView.swift",
-            "Features/Progress/AutomationRunDetailView.swift",
+            "Features/Progress/AutomationConversationView.swift",
+            "Features/Progress/AutomationControlSheet.swift",
             "Features/Progress/ProjectManageView.swift",
             "Features/Progress/TaskEditorView.swift",
             "Features/Progress/TaskStatusView.swift"
@@ -332,6 +333,8 @@ extension UIArchitectureGuardTests {
         )
         #expect(theme.contains("struct MobileHeaderTitlePill"), "MobileTheme must define capsule MobileHeaderTitlePill")
         #expect(theme.contains("struct MobileHeaderIconButton"), "MobileTheme must define circular capsule MobileHeaderIconButton")
+        #expect(theme.contains(".frame(minHeight: 44)"), "MobileTheme header capsules must align to 44pt height")
+        #expect(theme.contains("var size: CGFloat = 44"), "MobileTheme circular header icons must default to 44pt")
         #expect(theme.contains(".toolbarBackground(.hidden, for: .navigationBar)"), "mobilePageTitle must keep navigation bar transparent")
         #expect(theme.contains("scrollEdgeEffectHidden(true, for: .top)"), "mobilePageTitle must hide top scroll edge effect on iOS 26+")
 
@@ -339,7 +342,7 @@ extension UIArchitectureGuardTests {
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Core/Views/SegmentedTabs.swift"),
             encoding: .utf8
         )
-        #expect(segmented.contains(".background(theme.panel, in: Capsule())"), "MobilePageTitleMenu must render inside a capsule pill")
+        #expect(segmented.contains(".frame(minHeight: 44).background(theme.panel, in: Capsule())"), "MobilePageTitleMenu must render inside a 44pt capsule pill")
 
         let assistantSources = try [
             "Features/Assistant/AssistantView.swift",
@@ -355,8 +358,43 @@ extension UIArchitectureGuardTests {
             "Features/Progress/TaskDetailView.swift",
             "Features/Progress/TaskDetailView+Actions.swift"
         ].map { try String(contentsOf: Self.iosSourceRoot.appendingPathComponent($0), encoding: .utf8) }.joined(separator: "\n")
-        #expect(taskDetail.contains("mobileTheme.canvas.ignoresSafeArea(edges: .top)"), "TaskDetailView chat header must use an opaque canvas bar")
+        #expect(!taskDetail.contains("mobileTheme.canvas.ignoresSafeArea(edges: .top)"), "TaskDetailView chat header must stay transparent and floating")
+        #expect(taskDetail.contains("ChatHeaderBarLayout("), "TaskDetailView chat header must use ChatHeaderBarLayout")
+        #expect(taskDetail.contains("task-chat-title-pill"), "TaskDetailView chat header must render its title inside a floating capsule")
+        #expect(taskDetail.contains("extraTopClearance: 60"), "TaskDetailView must pass top clearance for the floating header")
         #expect(taskDetail.contains("ChatComposerContextDock("), "TaskDetailView must dock task details above the composer")
+    }
+
+    @Test func secondaryPagesAdoptUnifiedCapsuleHeaders() throws {
+        let automations = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Progress/AutomationsView.swift"),
+            encoding: .utf8
+        )
+        #expect(!automations.contains(".mobilePlainPageTitle("), "AutomationsView must use capsule mobilePageTitle instead of plain text")
+
+        let spaceHeader = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Spaces/SpaceContainerHeader.swift"),
+            encoding: .utf8
+        )
+        #expect(spaceHeader.contains("ChatHeaderBarLayout(") && spaceHeader.contains("in: Capsule()"), "SpaceContainerHeader must use centered capsule chrome")
+
+        let vault = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Settings/BrowserVaultSettingsView.swift"),
+            encoding: .utf8
+        )
+        #expect(vault.contains(".mobilePageTitle("), "BrowserVaultSettingsView must adopt mobilePageTitle")
+
+        let noteDetail = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Notes/NoteDetailView.swift"),
+            encoding: .utf8
+        )
+        #expect(noteDetail.contains(".mobilePageTitle("), "NoteDetailView must adopt mobilePageTitle")
+
+        let cloudSignIn = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Settings/CloudSignInScreen.swift"),
+            encoding: .utf8
+        )
+        #expect(cloudSignIn.contains("MobileHeaderTitlePill(") && cloudSignIn.contains("ChatHeaderBarLayout("), "CloudSignInScreen must use floating capsule header chrome")
     }
 
     @Test func collectionHeadersUsePageTitleFilters() throws {
@@ -395,6 +433,7 @@ extension UIArchitectureGuardTests {
             "Features/Capabilities/CapabilitiesView.swift",
             "Features/Profile/SpaceLibraryView.swift",
             "Features/Profile/ProfileView.swift",
+            "Features/Progress/AutomationsView.swift",
             "App/AppRootView.swift"
         ] {
             let text = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent(rel), encoding: .utf8)
@@ -438,7 +477,6 @@ extension UIArchitectureGuardTests {
         let dockActionPages = [
             "Features/Conversations/ConversationsView.swift",
             "Features/Notes/NotesView.swift",
-            "Features/Progress/AutomationsView.swift",
             "Features/Progress/ProjectsView.swift",
             "Features/Progress/ProgressView.swift",
             "Features/Spaces/SpacesHubView.swift",

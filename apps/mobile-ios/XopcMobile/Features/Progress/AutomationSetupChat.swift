@@ -3,271 +3,120 @@ import SwiftUI
 enum AutomationChatScope: Equatable {
     case workspace
     case project(String)
-    case assistant
-
-    var examples: [String] {
-        switch self {
-        case .workspace:
-            ["每个工作日早上 9 点，汇总今天需要关注的事项。", "每周五下午 5 点，给我一份本周进展周报。",
-             "每周一上午 10 点，检查最近失败的自动化并给出处理建议。"]
-        case .project:
-            ["每周五下午 5 点，汇总这个项目的进展和风险。", "每个工作日早上 9 点，提醒我这个项目中快到期的任务。",
-             "每周一上午 10 点，整理这个项目最近新增的资料。"]
-        case .assistant:
-            ["每天早上 8 点，提醒我查看待处理事项。", "每个工作日晚上 6 点，帮我回顾今天的任务。",
-             "每周日晚上 8 点，帮我准备下周计划。"]
-        }
-    }
 }
 
-struct AutomationExampleTemplate: Identifiable, Hashable, Sendable {
+struct AutomationStarterItem: Identifiable, Hashable, Sendable {
     let id: String
-    let category: String
-    let title: String
-    let cadence: String
-    let summary: String
-    let prompt: String
+    let titleKey: String
+    let promptKey: String
     let systemImage: String
 
-    static let catalog: [AutomationExampleTemplate] = [
-        AutomationExampleTemplate(
-            id: "morning",
-            category: "briefing",
-            title: "晨间简报",
-            cadence: "每天",
-            summary: "梳理当天到期、逾期的任务和项目进展，列出今天的重点。",
-            prompt: "每天早上帮我梳理当天到期、逾期的任务和项目进展，列出今天的重点。请先问我几点执行。",
-            systemImage: "sun.max"
-        ),
-        AutomationExampleTemplate(
-            id: "weekly",
-            category: "briefing",
-            title: "每周工作回顾",
-            cadence: "每周五",
-            summary: "总结本周成果，整理未解决事项并规划下周重点。",
-            prompt: "每周五帮我回顾本周完成的任务和项目进展，整理未解决的问题，建议下周的重点。请先问我几点执行。",
-            systemImage: "doc.text"
-        ),
-        AutomationExampleTemplate(
-            id: "project",
-            category: "project",
-            title: "项目进展跟进",
-            cadence: "定期",
-            summary: "找出延期、阻塞和需要你决策的关键事项。",
-            prompt: "定期帮我检查项目进度，整理延期、阻塞和需要我决策的事项。请先问我关注哪个项目、多久检查一次，以及几点执行。",
-            systemImage: "folder"
-        ),
-        AutomationExampleTemplate(
-            id: "reminder",
-            category: "reminder",
-            title: "重要事项提醒",
-            cadence: "单次 / 重复",
-            summary: "给容易忘记的事加个一次性或重复提醒。",
-            prompt: "我想安排一个重要事项提醒。请先问我需要提醒什么、什么时候提醒，以及是否重复。",
-            systemImage: "bell"
-        ),
-        AutomationExampleTemplate(
-            id: "health",
-            category: "project",
-            title: "自动化异常巡检",
-            cadence: "每周一",
-            summary: "检查最近失败或超时的自动化任务，汇总原因并给出处理建议。",
-            prompt: "每周一上午 10 点，检查最近失败或超时的自动化任务，汇总原因并给出处理建议。请先问我是否需要调整时间。",
-            systemImage: "checkmark.shield"
-        ),
-        AutomationExampleTemplate(
-            id: "evening",
-            category: "briefing",
-            title: "晚间复盘与明日清单",
-            cadence: "工作日",
-            summary: "盘点今日已完成任务，顺延未完成项并整理明日待办清单。",
-            prompt: "每个工作日晚上帮我回顾今天的任务完成情况，把未完成的整理到明天清单里。请先问我几点执行。",
-            systemImage: "moon.stars"
-        )
-    ]
+    static func items(for scope: AutomationChatScope) -> [Self] {
+        switch scope {
+        case .workspace:
+            [
+                Self(
+                    id: "morning-briefing",
+                    titleKey: "晨间任务与日程简报",
+                    promptKey: "每天早上 8:30 梳理今天到期和逾期的任务，列出 3 件最需要推进的重点。",
+                    systemImage: "sun.max"
+                ),
+                Self(
+                    id: "weekly-project-review",
+                    titleKey: "每周项目复盘周报",
+                    promptKey: "每周五下午 5 点，总结本周项目进展、未解决风险和下周建议。",
+                    systemImage: "doc.text"
+                ),
+                Self(
+                    id: "weekend-reading",
+                    titleKey: "寻找周末深度读物",
+                    promptKey: "每周六上午 10 点，结合我最近的笔记推荐 3 篇值得深读的文章。",
+                    systemImage: "book"
+                )
+            ]
+        case .project:
+            [
+                Self(
+                    id: "project-weekly",
+                    titleKey: "每周项目进展与风险汇总",
+                    promptKey: "每周五下午 5 点，汇总这个项目的进展和风险。",
+                    systemImage: "doc.text"
+                ),
+                Self(
+                    id: "project-due-tasks",
+                    titleKey: "工作日临期任务提醒",
+                    promptKey: "每个工作日早上 9 点，提醒我这个项目中快到期的任务。",
+                    systemImage: "bell"
+                ),
+                Self(
+                    id: "project-new-materials",
+                    titleKey: "每周整理项目新增资料",
+                    promptKey: "每周一上午 10 点，整理这个项目最近新增的资料。",
+                    systemImage: "folder"
+                )
+            ]
+        }
+    }
 }
 
-struct AutomationExamplesDrawerSheet: View {
+struct AutomationStarterSection: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.locale) private var locale
-    @Environment(\.dismiss) private var dismiss
-    let onSelectPrompt: (String) -> Void
-    let onCreateCustom: () -> Void
-
-    @State private var selectedCategory = "all"
-
-    private let categories: [(id: String, title: String)] = [
-        ("all", "全部"),
-        ("briefing", "效率简报"),
-        ("project", "项目跟进"),
-        ("reminder", "周期提醒")
-    ]
-
-    private var visibleTemplates: [AutomationExampleTemplate] {
-        AutomationExampleTemplate.catalog.filter {
-            selectedCategory == "all" || $0.category == selectedCategory
-        }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("从示例开始")
-                        .font(.headline)
-                        .foregroundStyle(mobileTheme.foreground)
-                    Text("点选模板，直接进入 Ada 对话配置时间与细节")
-                        .font(.footnote)
-                        .foregroundStyle(mobileTheme.secondary)
-                }
-                Spacer(minLength: 8)
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(mobileTheme.secondary)
-                        .frame(width: 32, height: 32)
-                        .background(mobileTheme.input, in: .circle)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("关闭"))
-                .accessibilityIdentifier("automation-examples-close")
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 18)
-            .padding(.bottom, 12)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(categories, id: \.id) { category in
-                        let active = selectedCategory == category.id
-                        Button {
-                            selectedCategory = category.id
-                        } label: {
-                            Text(LocalizedStringKey(category.title))
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(active ? mobileTheme.action : mobileTheme.secondary)
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 7)
-                                .background(
-                                    active ? mobileTheme.action.opacity(0.12) : mobileTheme.input,
-                                    in: .capsule
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(active ? .isSelected : [])
-                        .accessibilityIdentifier("automation-examples-cat-\(category.id)")
-                    }
-                }
-                .padding(.horizontal, 20)
-            }
-            .padding(.bottom, 10)
-
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    ForEach(visibleTemplates) { item in
-                        Button {
-                            let localizedPrompt = AppLocalization.string(item.prompt, locale: locale)
-                            onSelectPrompt(localizedPrompt)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: item.systemImage)
-                                    .font(.body.weight(.medium))
-                                    .foregroundStyle(mobileTheme.action)
-                                    .frame(width: 40, height: 40)
-                                    .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(12)))
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        Text(LocalizedStringKey(item.title))
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(mobileTheme.foreground)
-                                            .lineLimit(1)
-                                        Text(LocalizedStringKey(item.cadence))
-                                            .font(.caption2.weight(.medium))
-                                            .foregroundStyle(mobileTheme.secondary)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 2)
-                                            .background(mobileTheme.input, in: .capsule)
-                                            .lineLimit(1)
-                                            .fixedSize(horizontal: true, vertical: false)
-                                    }
-                                    Text(LocalizedStringKey(item.summary))
-                                        .font(.footnote)
-                                        .foregroundStyle(mobileTheme.secondary)
-                                        .multilineTextAlignment(.leading)
-                                        .lineLimit(2)
-                                }
-                                Spacer(minLength: 4)
-                                Image(systemName: "arrow.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(mobileTheme.action)
-                                    .frame(width: 28, height: 28)
-                                    .background(mobileTheme.action.opacity(0.12), in: .circle)
-                            }
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(mobileTheme.grouped, in: .rect(cornerRadius: mobileTheme.corner(16)))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("automation-idea-\(item.id)")
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 4)
-            }
-            .accessibilityIdentifier("automation-ideas")
-
-            Divider()
-                .overlay(mobileTheme.border.opacity(0.6))
-
-            HStack {
-                Text("没找到合适的场景？")
-                    .font(.footnote)
-                    .foregroundStyle(mobileTheme.secondary)
-                Spacer()
-                Button {
-                    onCreateCustom()
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("直接和 Ada 描述需求")
-                            .font(.footnote.weight(.semibold))
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .foregroundStyle(mobileTheme.action)
-                    .padding(.vertical, 6)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("automation-examples-custom")
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-        }
-        .background(mobileTheme.panel.ignoresSafeArea())
-        .accessibilityIdentifier("automation-examples-sheet")
-    }
-}
-
-struct AutomationExamples: View {
     let scope: AutomationChatScope
-    let choose: (String) -> Void
-    @Environment(\.locale) private var locale
+    var compact = false
+    var disabled = false
+    let onSelectPrompt: (String) -> Void
+
+    private var starters: [AutomationStarterItem] {
+        AutomationStarterItem.items(for: scope)
+    }
 
     var body: some View {
-        ForEach(scope.examples, id: \.self) { prompt in
-            Button {
-                choose(AppLocalization.string(prompt, locale: locale))
-            } label: {
-                Label(LocalizedStringKey(prompt), systemImage: "clock")
-                    .multilineTextAlignment(.leading)
+        VStack(alignment: .leading, spacing: compact ? 8 : 10) {
+            Text("从这里开始")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(mobileTheme.secondary)
+                .padding(.horizontal, 2)
+
+            ForEach(starters) { item in
+                Button {
+                    onSelectPrompt(AppLocalization.string(item.promptKey, locale: locale))
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: item.systemImage)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(mobileTheme.action)
+                            .frame(width: 22, height: 22)
+                            .accessibilityHidden(true)
+
+                        Text(LocalizedStringKey(item.titleKey))
+                            .font(compact ? .footnote.weight(.medium) : .subheadline.weight(.medium))
+                            .foregroundStyle(mobileTheme.foreground)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Image(systemName: "plus")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(mobileTheme.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, compact ? 13 : 15)
+                    .padding(.vertical, compact ? 11 : 13)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: mobileTheme.corner(16), style: .continuous)
+                            .stroke(mobileTheme.border, style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
+                    )
+                    .contentShape(.rect(cornerRadius: mobileTheme.corner(16)))
+                }
+                .buttonStyle(MobilePressStyle(radius: mobileTheme.corner(16)))
+                .disabled(disabled)
+                .accessibilityIdentifier("automation-starter-\(item.id)")
             }
-            .accessibilityIdentifier("schedule-example")
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("automation-starter-section")
     }
 }
 
@@ -276,7 +125,6 @@ struct AutomationSetupPresentation: ViewModifier {
     let scope: AutomationChatScope
     @Binding var prompt: String?
     let onClosed: () -> Void
-    @Environment(\.locale) private var locale
     @State private var conversation: ConversationSelection?
     @State private var error: String?
 
@@ -286,7 +134,7 @@ struct AutomationSetupPresentation: ViewModifier {
                 guard let prompt else { return }
                 do {
                     let selection = try await GatewayClient(configuration: configuration)
-                        .openAutomationSetup(scope, locale: locale.identifier)
+                        .openAutomationSetup(scope)
                     try Task.checkCancellation()
                     let key = ComposerDraftStore.scope(configuration, conversationID: selection.id)
                     let store = ComposerDraftStore()
@@ -300,6 +148,7 @@ struct AutomationSetupPresentation: ViewModifier {
                     conversation = selection
                     self.prompt = nil
                 } catch is CancellationError {
+                    self.prompt = nil
                 } catch {
                     if !Task.isCancelled {
                         self.prompt = nil
@@ -375,22 +224,12 @@ struct ScopedAssistantChat: View {
 }
 
 extension GatewayClient {
-    func openAutomationSetup(_ scope: AutomationChatScope, locale: String) async throws -> ConversationSelection {
-        struct Scope: Encodable { var projectId: String?; var assistantLocale: String? }
-        struct Response: Decodable { let conversationId: String }
-        let body = switch scope {
-        case .workspace: Scope()
-        case let .project(id): Scope(projectId: id)
-        case .assistant: Scope(assistantLocale: locale.hasPrefix("zh") ? "zh" : "en")
+    func openAutomationSetup(_ scope: AutomationChatScope) async throws -> ConversationSelection {
+        switch scope {
+        case .workspace:
+            try await openAutomationConversation()
+        case let .project(id):
+            try await openAutomationConversation(projectId: id)
         }
-        let response: Response
-        do {
-            response = try await request(path: "/api/automations/configuration-conversations", method: "POST",
-                                         body: encoder.encode(body))
-        } catch GatewayClientError.http(statusCode: 400, message: _) where scope == .assistant {
-            throw GatewayClientError.server(AppLocalization.string("请先更新 Gateway，再创建个人定时任务。", locale: Locale(identifier: locale)))
-        }
-        guard UUID(uuidString: response.conversationId) != nil else { throw GatewayClientError.invalidResponse }
-        return .existing(id: response.conversationId, title: "", agentId: "main")
     }
 }

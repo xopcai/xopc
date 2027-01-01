@@ -160,127 +160,151 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
     taskIsCompleted -> statusColors.success
     else -> MaterialTheme.colorScheme.onSurfaceVariant
   }
+  val pillColor = floatingPillSurfaceColor(MaterialTheme.colorScheme)
   Box(modifier.fillMaxSize()) {
-    Surface(
-      color = MaterialTheme.colorScheme.background,
-      modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+    Column(
+      Modifier
+        .align(Alignment.TopCenter)
+        .fillMaxWidth()
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
     ) {
-      Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
-        Row(
-          Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .padding(horizontal = 12.dp, vertical = 4.dp).testTag("task-chat-header"),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          IconButton(onClick = onClose, modifier = Modifier.size(44.dp).testTag("task-chat-close")) {
+      ChatHeaderBar(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 12.dp, vertical = 8.dp)
+          .testTag("task-chat-header"),
+        leading = {
+          XopcHeaderIconButton(onClick = onClose, modifier = Modifier.testTag("task-chat-close")) {
             Icon(painterResource(R.drawable.action_close), stringResource(when (returnTab) {
               HomeTab.Assistant -> R.string.task_chat_return_conversation
               HomeTab.Tasks, HomeTab.Projects, HomeTab.Automations, HomeTab.Notes, HomeTab.Library -> R.string.task_chat_return_task
               else -> R.string.task_chat_return_history
             }))
           }
-          Column(
-            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+        },
+        center = {
+          Surface(
+            onClick = onOpenDetails,
+            shape = CircleShape,
+            color = pillColor,
+            modifier = Modifier
+              .heightIn(min = 44.dp)
+              .testTag("task-chat-title-pill"),
           ) {
-            Text(
-              text = task?.title ?: title.ifBlank { stringResource(R.string.progress_task_detail) },
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            if (!statusLabel.isNullOrBlank() || !resolvedProjectName.isNullOrBlank()) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.testTag("task-chat-header-subtitle"),
-              ) {
-                if (!statusLabel.isNullOrBlank()) {
-                  if (taskNeedsAttention || taskIsActive) {
-                    Box(
-                      modifier = Modifier.size(6.dp).background(statusColor, CircleShape),
+            Column(
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+            ) {
+              Text(
+                text = task?.title ?: title.ifBlank { stringResource(R.string.progress_task_detail) },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              if (!statusLabel.isNullOrBlank() || !resolvedProjectName.isNullOrBlank()) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(5.dp),
+                  modifier = Modifier.testTag("task-chat-header-subtitle"),
+                ) {
+                  if (!statusLabel.isNullOrBlank()) {
+                    if (taskNeedsAttention || taskIsActive) {
+                      Box(
+                        modifier = Modifier.size(6.dp).background(statusColor, CircleShape),
+                      )
+                    }
+                    Text(
+                      text = statusLabel,
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                      color = statusColor,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
                     )
                   }
-                  Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                    color = statusColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-                if (!resolvedProjectName.isNullOrBlank()) {
-                  if (!statusLabel.isNullOrBlank()) {
+                  if (!resolvedProjectName.isNullOrBlank()) {
+                    if (!statusLabel.isNullOrBlank()) {
+                      Text(
+                        text = "·",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
                     Text(
-                      text = "·",
+                      text = resolvedProjectName,
                       style = MaterialTheme.typography.labelSmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
                     )
                   }
-                  Text(
-                    text = resolvedProjectName,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
                 }
               }
             }
           }
-          readAloudAction()
-          IconButton(
-            onClick = onOpenDetails,
-            modifier = Modifier.size(40.dp)
-              .semantics { contentDescription = detailsLabel }
-              .testTag("task-chat-info"),
+        },
+        trailing = {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            Icon(
-              painterResource(R.drawable.ic_info_circle),
-              contentDescription = null,
-              modifier = Modifier.size(20.dp),
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          Box {
-            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(40.dp)
-              .semantics { contentDescription = moreLabel }.testTag("task-chat-menu")) {
-              Icon(painterResource(R.drawable.action_more_horizontal), contentDescription = null, modifier = Modifier.size(22.dp))
+            readAloudAction()
+            XopcHeaderIconButton(
+              onClick = onOpenDetails,
+              modifier = Modifier
+                .semantics { contentDescription = detailsLabel }
+                .testTag("task-chat-info"),
+            ) {
+              Icon(
+                painterResource(R.drawable.ic_info_circle),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurface,
+              )
             }
-            XopcDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-              DropdownMenuItem(text = { Text(stringResource(R.string.chat_assistant_search)) }, onClick = { menuOpen = false; onSearch() })
-              DropdownMenuItem(text = { Text(stringResource(R.string.assistant_options)) }, onClick = { menuOpen = false; onOptions() })
-              if (task != null) {
-                if ("complete" in task.allowedCommands) {
-                  DropdownMenuItem(
-                    text = { Text(stringResource(R.string.progress_command_close)) },
-                    enabled = !busy,
-                    onClick = { menuOpen = false; confirmAction = "complete" },
-                  )
-                }
-                if ("reopen" in task.allowedCommands) {
-                  DropdownMenuItem(
-                    text = { Text(stringResource(R.string.task_reopen)) },
-                    enabled = !busy,
-                    onClick = { menuOpen = false; onCommand("reopen") },
-                  )
-                }
-                if ("cancel" in task.allowedCommands) {
-                  DropdownMenuItem(
-                    text = { Text(stringResource(R.string.progress_cancel_task), color = MaterialTheme.colorScheme.error) },
-                    enabled = !busy,
-                    onClick = { menuOpen = false; confirmAction = "cancel_task" },
-                  )
+            Box {
+              XopcHeaderIconButton(
+                onClick = { menuOpen = true },
+                modifier = Modifier
+                  .semantics { contentDescription = moreLabel }
+                  .testTag("task-chat-menu"),
+              ) {
+                Icon(painterResource(R.drawable.action_more_horizontal), contentDescription = null, modifier = Modifier.size(22.dp))
+              }
+              XopcDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.chat_assistant_search)) }, onClick = { menuOpen = false; onSearch() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.assistant_options)) }, onClick = { menuOpen = false; onOptions() })
+                if (task != null) {
+                  if ("complete" in task.allowedCommands) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.progress_command_close)) },
+                      enabled = !busy,
+                      onClick = { menuOpen = false; confirmAction = "complete" },
+                    )
+                  }
+                  if ("reopen" in task.allowedCommands) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.task_reopen)) },
+                      enabled = !busy,
+                      onClick = { menuOpen = false; onCommand("reopen") },
+                    )
+                  }
+                  if ("cancel" in task.allowedCommands) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.progress_cancel_task), color = MaterialTheme.colorScheme.error) },
+                      enabled = !busy,
+                      onClick = { menuOpen = false; confirmAction = "cancel_task" },
+                    )
+                  }
                 }
               }
             }
           }
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-      }
+        },
+      )
     }
   }
   if (detailsOpen && !editOpen) XopcBottomSheet(

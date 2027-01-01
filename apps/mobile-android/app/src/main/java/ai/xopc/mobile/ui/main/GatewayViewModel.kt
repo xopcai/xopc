@@ -199,6 +199,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal var projectsJob: Job? = null
   internal var projectDetailJob: Job? = null
   internal var automationJob: Job? = null
+  internal var automationListJob: Job? = null
   internal var notesJob: Job? = null
   internal var sharesJob: Job? = null
   internal var sharesRevision = 0
@@ -217,9 +218,11 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal var noteAutoSaveJob: Job? = null
   internal var noteCloseAfterSave = false
   internal val noteDraftLock = Mutex()
+  internal val noteTimestampLock = Mutex()
   internal var notesRevision = 0
   internal var noteDetailRevision = 0
   internal var automationRevision = 0
+  internal var automationListRevision = 0
   internal var progressRevision = 0
   internal var progressDetailRevision = 0
   internal var progressCommandRevision = 0
@@ -1185,7 +1188,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
       contextJob, contextPanelJob, connectionWaitJob, clarificationJob, secretRequestJob, secretRequestPollJob,
       browserInteractionJob, browserInteractionPollJob, referenceJob, suggestionJob,
       progressJob, progressMoreJob, progressDetailJob, progressCommandJob, progressEditJob,
-      projectsJob, projectDetailJob, automationJob, notesJob, sharesJob, noteDetailJob, noteHistoryJob,
+      projectsJob, projectDetailJob, automationJob, automationListJob, notesJob, sharesJob, noteDetailJob, noteHistoryJob,
       noteSnapshotJob, noteRestoreJob, assistantJob, deleteJob)
     clarificationAttempt = null
     secretRequestRevision++
@@ -1209,7 +1212,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
     listRevision++; historyRevision++; contextRevision++; contextPanelRevision++
     connectionWaitRevision++; referenceRevision++
     progressRevision++; progressDetailRevision++
-    projectsRevision++; projectDetailRevision++; automationRevision++
+    projectsRevision++; projectDetailRevision++; automationRevision++; automationListRevision++
     notesRevision++; noteDetailRevision++
     sharesRevision++
     listSearch = ""

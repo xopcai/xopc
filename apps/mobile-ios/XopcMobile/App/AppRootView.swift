@@ -64,6 +64,7 @@ struct AppRootView: View {
     @State private var notesSearchOpen = false
     @State private var notesDetailOpen = false
     @State private var automationsSearchOpen = false
+    @State private var automationsRefreshToken = 0
     @State private var librarySearchOpen = false
     @State private var tabSearchDismissToken = 0
     @State private var mountedTabs: Set<MobileTab> = []
@@ -1639,7 +1640,9 @@ struct AppRootView: View {
             onOpenConversation: appState.openConversation,
             onOpenSidebar: { setSidebar(true) },
             onOpenDetail: { id in appState.push(.automationDetail(id), in: .automations) },
+            onOpenDetailSettings: { id in appState.push(.automationSettings(id), in: .automations) },
             retapToken: appState.retapRevision(for: .automations),
+            refreshToken: automationsRefreshToken,
             tabBarClearance: automationsHasTabBar ? rootTabBarClearance : 0,
             searchDismissToken: tabSearchDismissToken,
             onSearchOpenChange: { automationsSearchOpen = $0 }
@@ -1776,7 +1779,11 @@ struct AppRootView: View {
                 onNavigate: { appState.push($0, in: tab) }
             ))
         case .automations:
-            return AnyView(AutomationsView(configuration: configuration, onOpenConversation: appState.openConversation))
+            return AnyView(AutomationsView(
+                configuration: configuration,
+                onOpenConversation: appState.openConversation,
+                refreshToken: automationsRefreshToken
+            ))
         case .notes:
             return AnyView(NotesView(configuration: configuration, onOpenConversation: appState.openConversation))
         case .library:
@@ -1858,14 +1865,28 @@ struct AppRootView: View {
                 onProjectDeleted: { appState.pop(in: tab) }
             ))
         case let .automationDetail(automationID):
-            return AnyView(AutomationDetailView(configuration: configuration, automationID: automationID, onOpenConversation: appState.openConversation))
+            return AnyView(AutomationConversationView(
+                configuration: configuration,
+                automationID: automationID,
+                onChanged: { automationsRefreshToken += 1 }
+            ))
+        case let .automationSettings(automationID):
+            return AnyView(AutomationConversationView(
+                configuration: configuration,
+                automationID: automationID,
+                openControlSheet: true,
+                onChanged: { automationsRefreshToken += 1 }
+            ))
         case let .noteDetail(noteID):
             return AnyView(NoteDetailView(configuration: configuration, noteID: noteID, onOpenConversation: appState.openConversation))
         case .files:
             return AnyView(FilesView(configuration: configuration))
         case let .libraryAutomationRun(runID):
-            return AnyView(AutomationRunDetailView(configuration: configuration, runID: runID,
-                                                   initialRun: nil, onOpenConversation: appState.openConversation))
+            return AnyView(AutomationConversationView(
+                configuration: configuration,
+                runID: runID,
+                onChanged: { automationsRefreshToken += 1 }
+            ))
         case .aboutYou:
             return AnyView(UserUnderstandingView(configuration: configuration, initialSection: 0))
         case .userGoals:

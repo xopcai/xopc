@@ -642,3 +642,171 @@ internal fun noteAttachmentNoteIdFromUri(href: String): String {
   if (slash < 0) return ""
   return runCatching { URLDecoder.decode(tail.substring(0, slash), "UTF-8") }.getOrDefault(tail.substring(0, slash))
 }
+
+internal data class MarkdownLineShortcutResult(
+  val block: NoteDocBlock,
+  val cursorOffset: Int = 0,
+  val appendTrailingParagraph: Boolean = false,
+)
+
+internal data class BlockDemoteOrMergeResult(
+  val blocks: List<NoteDocBlock>,
+  val activeIndex: Int,
+  val cursorOffset: Int,
+)
+
+private val SHORTCUT_NUMBERED_REGEX = Regex("""^(\d+)\.\s(.*)$""")
+
+/**
+ * Converts Markdown line-start prefixes (`# `, `## `, `### `, `- `, `* `, `1. `, `[] `, `[ ] `, `[x] `, `> `, `---`)
+ * typed at the start of a paragraph into the corresponding visual block.
+ */
+internal fun applyMarkdownLineShortcut(
+  block: NoteDocBlock,
+  nextText: String,
+  selectionOffset: Int = 0,
+): MarkdownLineShortcutResult? {
+  if (block.kind != NoteBlockKind.PARAGRAPH || nextText.contains('\n')) return null
+  fun adjustedCursor(prefixLength: Int, body: String): Int =
+    (selectionOffset - prefixLength).coerceIn(0, body.length)
+  return when {
+    nextText == "---" || nextText == "--- " -> MarkdownLineShortcutResult(
+      block = block.copy(kind = NoteBlockKind.DIVIDER, level = 0, text = ""),
+      cursorOffset = 0,
+      appendTrailingParagraph = true,
+    )
+    nextText.startsWith("### ") -> {
+      val body = nextText.removePrefix("### ")
+      MarkdownLineShortcutResult(
+        block = block.copy(kind = NoteBlockKind.HEADING, level = 3, text = body),
+        cursorOffset = adjustedCursor(4, body),
+      )
+    }
+    nextText.startsWith("## ") -> {
+      val body = nextText.removePrefix("## ")
+      MarkdownLineShortcutResult(
+        block = block.copy(kind = NoteBlockKind.HEADING, level = 2, text = body),
+        cursorOffset = adjustedCursor(3, body),
+      )
+    }
+    nextText.startsWith("# ") -> {
+      val body = nextText.removePrefix("# ")
+      MarkdownLineShortcutResult(
+        block = block.copy(kind = NoteBlockKind.HEADING, level = 1, text = body),
+        cursorOffset = adjustedCursor(2, body),
+      )
+    }
+    nextText.startsWith("- [x] ") || nextText.startsWith("- [X] ") -> {
+      val body = nextText.substring(6)
+      MarkdownLineShortcutResult(
+        block = block.copy(kind = NoteBlockKind.TODO, level = 0, checked = true, text = body),
+        cursorOffset = adjustedCursor(6, body),
+      )
+    }
+    nextText.startsWith("[x] ") || nextText.startsWith("[X] ") -> {
+      val body = nextText.substring(4)
+      MarkdownLineShortcutResult(
+        block = block.copy(kind = NoteBlockKind.TODO, level = 0, checked = true, text = body),
+        cursorOffset = adjustedCursor(4, body),
+      )
+    }
+    nextText.startsWith("- [ ] ") -> {
+      val body = nextText.substring(6)
+      MarkdownLineShortcutResult(
+        block = block.copy(kind = NoteBlockKind.TODO, level = 0, checked = false, text = body),
+        cursorOffset = adjustedCursor(6, body),
+      )
+    }
+    nextText.startsWith("- [] ") -> {
+      val body = nextText.substring(5)
+      MarkdownLineShortcutResult(
+        block = block.copy(kind = NoteBlockKind.TODO, level = 0, checked = false, text = body),
+        cursorOffset = adjustedCursor(5, body),
+      )
+    }
+    nextText.startsWith("[ ] ") -> {
+      val body = nextText.substring(4)
+      MarkdownLineShortcutResult(
+        block = block.copy(kind = NoteBlockKind.TODO, level = 0, checked = false, text = body),
+        cursorOffset = adjustedCursor(4, body),
+      )
+    }
+    nextText.startsWith("[] ") -> {
+      val body = nextText.substring(3)
+      MarkdownLineShortcutResult(
+        block = block.copy(kind = NoteBlockKind.TODO, level = 0, checked = false, text = body),
+        cursorOffset = adjustedCursor(3, body),
+      )
+    }
+    nextText.startsWith("- ") || nextText.startsWith("* ") -> {
+      val body = nextText.substring(2)
+      MarkdownLineShortcutResult(
+        block = block.copy(kind = NoteBlockKind.BULLET, level = 0, text = body),
+        cursorOffset = adjustedCursor(2, body),
+      )
+    }
+    nextText.startsWith("> ") -> {
+      val body = nextText.substring(2)
+      MarkdownLineShortcutResult(
+        block = block.copy(kind = NoteBlockKind.QUOTE, level = 0, text = body),
+        cursorOffset = adjustedCursor(2, body),
+      )
+    }
+    else -> {
+      val numbered = SHORTCUT_NUMBERED_REGEX.matchEntire(nextText) ?: return null
+      val order = numbered.groupValues[1].toIntOrNull()?.coerceAtLeast(1) ?: 1
+      val body = numbered.groupValues[2]
+      val prefixLen = nextText.length - body.length
+      MarkdownLineShortcutResult(
+        block = block.copy(kind = NoteBlockKind.NUMBERED, level = 0, order = order, text = body),
+        cursorOffset = adjustedCursor(prefixLen, body),
+      )
+    }
+  }
+}
+
+/**
+ * Handles smart backspace at the start of a block:
+ * - Demotes styled blocks (`HEADING`/`BULLET`/`NUMBERED`/`TODO`/`QUOTE`/`CALLOUT`) to `PARAGRAPH`.
+ * - Removes an empty `PARAGRAPH` when `index > 0` and focuses the end of the previous block.
+ */
+internal fun demoteOrMergeBlock(
+  blocks: List<NoteDocBlock>,
+  index: Int,
+): BlockDemoteOrMergeResult? {
+  if (index !in blocks.indices) return null
+  val current = blocks[index]
+  return when (current.kind) {
+    NoteBlockKind.HEADING,
+    NoteBlockKind.BULLET,
+    NoteBlockKind.NUMBERED,
+    NoteBlockKind.TODO,
+    NoteBlockKind.QUOTE,
+    NoteBlockKind.CALLOUT -> {
+      val updated = blocks.mapIndexed { idx, item ->
+        if (idx == index) item.copy(
+          kind = NoteBlockKind.PARAGRAPH,
+          level = 0,
+          order = 1,
+          checked = false,
+          calloutKind = "",
+        ) else item
+      }
+      BlockDemoteOrMergeResult(blocks = updated, activeIndex = index, cursorOffset = 0)
+    }
+    NoteBlockKind.PARAGRAPH -> {
+      if (current.text.isEmpty() && index > 0) {
+        val updated = blocks.filterIndexed { idx, _ -> idx != index }
+        val prevIndex = index - 1
+        BlockDemoteOrMergeResult(
+          blocks = updated,
+          activeIndex = prevIndex,
+          cursorOffset = updated[prevIndex].text.length,
+        )
+      } else {
+        null
+      }
+    }
+    else -> null
+  }
+}

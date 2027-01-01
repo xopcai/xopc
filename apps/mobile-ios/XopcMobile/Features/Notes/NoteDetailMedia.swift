@@ -315,4 +315,92 @@ extension NoteDetailView {
             self.error = error.localizedDescription
         }
     }
+
+    // MARK: - AI Apply & Recording Timestamp Anchors
+
+    @MainActor
+    func applyAiProposal(operations: [NotePatchOperation], mode: NoteAiApplyMode) async throws {
+        let merged = NoteMarkdownCodec.mergeAiProposal(
+            original: markdown,
+            operations: operations,
+            mode: mode
+        )
+        switch mode {
+        case .replace, .append:
+            markdown = merged
+            externalEditorRevision += 1
+            aiEditOpen = false
+            autoSaveTask?.cancel()
+            Task { await flushAutoSave() }
+        case .saveAsNew:
+            let newTitle = NoteMarkdownCodec.deriveAiNewNoteTitle(
+                currentTitle: title,
+                noteTitle: note?.title,
+                updatedMarkdown: merged
+            )
+            let created = try await GatewayClient(configuration: configuration).createNote(
+                title: newTitle,
+                markdown: merged,
+                projectID: projectID
+            )
+            aiEditOpen = false
+            MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                aiCreatedNoteBanner = created
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(6))
+                if aiCreatedNoteBanner?.id == created.id {
+                    MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) {
+                        aiCreatedNoteBanner = nil
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func insertRecordingTimestamp() {
+        let clipIndex = recordingCapture.activeRecording?.clipIndex ?? (recordings.last?.clipIndex ?? 0) + 1
+        let elapsedMs = Int64((recordingCapture.duration * 1000).rounded())
+        let isZh = NotePresentation.isChineseLocale(AppLocalization.selectedLocale)
+        let ref = NotePresentation.formatRecordingTimestampRef(
+            clipIndex: clipIndex,
+            elapsedMs: elapsedMs,
+            isChinese: isZh
+        )
+
+        if isEditing {
+            var blocks = NoteMarkdownCodec.parseNoteDocument(markdown)
+            if blocks.indices.contains(activeBlockIndex), blocks[activeBlockIndex].isTextEditable {
+                let existing = blocks[activeBlockIndex].text
+                let separator = existing.isEmpty || existing.hasSuffix(" ") || existing.hasSuffix("\n") ? "" : " "
+                blocks[activeBlockIndex].text = "\(existing)\(separator)\(ref) "
+            } else {
+                let insertAt = min(activeBlockIndex + 1, blocks.count)
+                blocks.insert(NoteDocBlock(kind: .paragraph, text: "\(ref) "), at: insertAt)
+                activeBlockIndex = insertAt
+            }
+            markdown = NoteMarkdownCodec.serializeNoteDocument(blocks)
+        } else {
+            let trimmed = markdown.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+            markdown = trimmed.isEmpty ? ref : "\(trimmed)\n\n\(ref)"
+        }
+        externalEditorRevision += 1
+    }
+
+    @MainActor
+    func seekToRecordingClip(clipIndex: Int, seconds: TimeInterval) {
+        guard let noteID = activeNoteID else { return }
+        let matched = recordings.first(where: { $0.clipIndex == clipIndex && $0.isReady })
+            ?? recordings.first(where: { $0.clipIndex == clipIndex })
+        guard let clip = matched else { return }
+        selectedRecordingID = clip.id
+        guard clip.isReady else { return }
+        recordingPlayback.seekAndPlay(
+            configuration: configuration,
+            noteID: noteID,
+            recording: clip,
+            seconds: seconds
+        )
+    }
 }

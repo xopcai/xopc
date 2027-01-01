@@ -13,7 +13,11 @@ struct NoteRichCanvasView: View {
     let configuration: GatewayConfiguration
     let noteID: String?
     let attachments: [NoteAttachment]
+    var updatedAt: Int64?
+    var status: String?
+    var pinned: Bool = false
     var initialFocusBlock: Int?
+    var focusAtEndOnAppear: Bool = false
     var externalRevision: Int = 0
     var undoTrigger: Int = 0
     var redoTrigger: Int = 0
@@ -38,6 +42,7 @@ struct NoteRichCanvasView: View {
     @State var undoStack: [String] = []
     @State var redoStack: [String] = []
     @State var formatSheetOpen = false
+    @State var insertSheetOpen = false
     @State var linkAlertOpen = false
     @State var linkLabelDraft = ""
     @State var linkURLDraft = ""
@@ -66,6 +71,28 @@ struct NoteRichCanvasView: View {
                                 }
                             }
 
+                        if updatedAt != nil || status != nil {
+                            HStack(spacing: 8) {
+                                if let updatedAt {
+                                    Text(NotePresentation.relativeTimestamp(from: updatedAt, locale: AppLocalization.selectedLocale))
+                                }
+                                if let status {
+                                    Text(status.noteStatusLabel)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(mobileTheme.panel, in: .rect(cornerRadius: 6))
+                                }
+                                if pinned {
+                                    Label("已置顶", systemImage: "pin.fill")
+                                        .foregroundStyle(mobileTheme.action.opacity(0.8))
+                                }
+                            }
+                            .mobileTextStyle(.caption)
+                            .foregroundStyle(mobileTheme.secondary.opacity(0.78))
+                            .padding(.bottom, 4)
+                            .accessibilityIdentifier("note-canvas-metadata")
+                        }
+
                         ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
                             blockRow(block: block, index: index)
                                 .id(block.id)
@@ -80,7 +107,7 @@ struct NoteRichCanvasView: View {
                             }
                     }
                     .padding(.horizontal, 20)
-                    .padding(.top, 6)
+                    .padding(.top, 10)
                     .padding(.bottom, 24)
                     .frame(maxWidth: 740, alignment: .leading)
                     .frame(maxWidth: .infinity)
@@ -95,6 +122,12 @@ struct NoteRichCanvasView: View {
                     }
                     if case let .block(id) = focus, let index = blocks.firstIndex(where: { $0.id == id }) {
                         activeBlockIndex = index
+                    }
+                }
+                .onChange(of: pendingBlockFocus) { _, blockID in
+                    guard let blockID else { return }
+                    MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                        proxy.scrollTo(blockID, anchor: .center)
                     }
                 }
                 .onChange(of: activeBlockIndex) { _, newIndex in
@@ -129,6 +162,27 @@ struct NoteRichCanvasView: View {
             .presentationDetents([.height(300)])
             .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $insertSheetOpen) {
+            NoteInsertSheet(
+                supportsScan: NoteDocumentScannerView.isSupported,
+                onSelectPhoto: { dismissInsertSheetThen { onRequestPhoto() } },
+                onSelectScan: { dismissInsertSheetThen { onRequestScan() } },
+                onSelectVoiceClip: { dismissInsertSheetThen { onRequestVoiceClip() } },
+                onSelectFile: { dismissInsertSheetThen { onRequestFile() } },
+                onSelectBlock: { kind in
+                    insertSheetOpen = false
+                    insertStructuredBlock(kind)
+                },
+                onSelectLink: {
+                    dismissInsertSheetThen {
+                        linkLabelDraft = ""
+                        linkURLDraft = ""
+                        linkAlertOpen = true
+                    }
+                }
+            )
+            .mobileSheetPreset(.compact)
+        }
         .alert("插入链接", isPresented: $linkAlertOpen) {
             TextField("显示文字", text: $linkLabelDraft)
             TextField("https://example.com", text: $linkURLDraft)
@@ -141,12 +195,14 @@ struct NoteRichCanvasView: View {
         }
         .onAppear {
             hydrate(from: markdown, resetHistory: true)
-            if let initialFocusBlock, blocks.indices.contains(initialFocusBlock) {
-                focusBlock(at: initialFocusBlock)
+            if focusAtEndOnAppear {
+                focusOrAppendAtEndOnAppear()
+            } else if let initialFocusBlock, blocks.indices.contains(initialFocusBlock) {
+                focusBlock(at: initialFocusBlock, deferred: true)
             } else if title.isEmpty, markdown.isEmpty {
                 focusedField = .title
             } else if !blocks.isEmpty {
-                focusBlock(at: min(max(0, initialFocusBlock ?? 0), blocks.count - 1))
+                focusBlock(at: min(max(0, initialFocusBlock ?? 0), blocks.count - 1), deferred: true)
             }
         }
         .onChange(of: externalRevision) { _, _ in

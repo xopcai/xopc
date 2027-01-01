@@ -1,0 +1,271 @@
+package ai.xopc.mobile.ui.main
+
+import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.AutomationRepository
+import ai.xopc.mobile.gateway.AutomationRunSummary
+import ai.xopc.mobile.gateway.AutomationSummary
+import ai.xopc.mobile.gateway.ConversationMessage
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AutomationPreviewAndTimelineTest {
+  private fun sampleAutomation(
+    id: String = "auto-1",
+    enabled: Boolean = true,
+    triggerKind: String = "schedule",
+    schedule: String = "0 9 * * *",
+    intervalMs: Long? = null,
+    onceAtMs: Long? = null,
+    lastRunStatus: String? = null,
+  ) = AutomationSummary(
+    id = id,
+    name = "Morning brief",
+    description = "",
+    enabled = enabled,
+    triggerKind = triggerKind,
+    schedule = schedule,
+    instruction = "Summarize my day",
+    projectId = null,
+    nextRunAtMs = null,
+    lastRunAtMs = null,
+    lastRunStatus = lastRunStatus,
+    lastError = null,
+    updatedAtMs = 123L,
+    intervalMs = intervalMs,
+    onceAtMs = onceAtMs,
+  )
+
+  @Test
+  fun sanitizePreviewPrefersCleanedDescriptionAndStripsXmlAndMarkdown() {
+    assertEquals(
+      "Daily summary for AI news",
+      sanitizeAutomationPreview("  Daily summary for AI news  ", "Fallback instruction"),
+    )
+
+    val withPairedXml = """
+      <page_automation_context>
+      {"pageId":"page-1","controller":"auto-update"}
+      </page_automation_context>
+      ## Morning Briefing
+      - **Collect** top updates from `AI Agent` feeds
+      ```json
+      {"limit": 10}
+      ```
+    """.trimIndent()
+    val cleaned = sanitizeAutomationPreview("", withPairedXml)
+    assertFalse("Raw XML context tag must never leak", cleaned.contains("page_automation_context"))
+    assertFalse("Raw JSON inside context block must be stripped", cleaned.contains("page-1"))
+    assertFalse("Markdown fences must be stripped", cleaned.contains("```"))
+    assertFalse("Heading markers must be stripped", cleaned.contains("##"))
+    assertTrue("Cleaned human text must remain", cleaned.contains("Morning Briefing Collect top updates from AI Agent feeds"))
+
+    val withUnclosedLeadingTag = "<page_automation_context>  Refresh dashboard metrics every hour"
+    assertEquals(
+      "Refresh dashboard metrics every hour",
+      sanitizeAutomationPreview("", withUnclosedLeadingTag),
+    )
+
+    // Falls back to instruction if description contains only internal context XML.
+    assertEquals(
+      "Summarize project blockers",
+      sanitizeAutomationPreview(
+        "<automation_context>internal metadata</automation_context>",
+        "Summarize project blockers",
+      ),
+    )
+  }
+
+  @Test
+  fun frequencyCategoryClassifiesAllScheduleShapes() {
+    assertEquals(R.string.automation_freq_daily, automationFrequencyCategoryRes(sampleAutomation(schedule = "30 8 * * *")))
+    assertEquals(R.string.automation_freq_weekdays, automationFrequencyCategoryRes(sampleAutomation(schedule = "0 9 * * 1-5")))
+    assertEquals(R.string.automation_freq_weekly, automationFrequencyCategoryRes(sampleAutomation(schedule = "0 9 * * 1")))
+    assertEquals(R.string.automation_freq_monthly, automationFrequencyCategoryRes(sampleAutomation(schedule = "0 10 15 * *")))
+    assertEquals(R.string.automation_freq_once, automationFrequencyCategoryRes(sampleAutomation(onceAtMs = 1_700_000_000_000L)))
+    assertEquals(R.string.automation_freq_custom, automationFrequencyCategoryRes(sampleAutomation(intervalMs = 3_600_000L)))
+    assertEquals(R.string.automation_freq_custom, automationFrequencyCategoryRes(sampleAutomation(schedule = "*/15 * * * *")))
+    assertEquals(R.string.automation_freq_custom, automationFrequencyCategoryRes(sampleAutomation(triggerKind = "manual", schedule = "")))
+  }
+
+  @Test
+  fun filterMatchesActiveAttentionAndPausedConsistently() {
+    val active = sampleAutomation(id = "a", enabled = true, lastRunStatus = "succeeded")
+    val attention = sampleAutomation(id = "b", enabled = true, lastRunStatus = "failed")
+    val paused = sampleAutomation(id = "c", enabled = false, lastRunStatus = "succeeded")
+
+    assertTrue(automationMatchesFilter(active, "enabled"))
+    assertFalse(automationMatchesFilter(attention, "enabled"))
+    assertTrue(automationMatchesFilter(attention, "attention"))
+    assertFalse(automationMatchesFilter(active, "attention"))
+    assertTrue(automationMatchesFilter(paused, "paused"))
+    assertTrue(automationMatchesFilter(paused, "all"))
+  }
+
+  @Test
+  fun interleavesRunsAndChatMessagesChronologically() {
+    val run1 = AutomationRunSummary("r1", "auto-1", "Task", "succeeded", "First", null, null, 1000L, 1000L, 5000L)
+    val run2 = AutomationRunSummary("r2", "auto-1", "Task", "failed", null, "Boom", null, 3000L, 3000L, 2000L)
+    val msg1 = ConversationMessage(id = "m1", role = "user", text = "Change to 8am", timestampMs = 2000L)
+    val msg2 = ConversationMessage(id = "m2", role = "assistant", text = "Updated!", timestampMs = 4000L)
+
+    val timeline = interleaveAutomationTimeline(listOf(run2, run1), listOf(msg1, msg2))
+    assertEquals(
+      listOf("automation-run-r1", "m1", "automation-run-r2", "m2"),
+      timeline.map { it.key },
+    )
+  }
+
+  @Test
+  fun interleaveHandlesEqualTimestampsNewestFirstRunsAndNullTimestampsDeterministically() {
+    // Backend returns runs newest-first: r2 (newer) before r1 (older), sharing the same startedAtMs.
+    val r2 = AutomationRunSummary("r2", "auto-1", "Task", "succeeded", "Second", null, null, 1000L, 1000L, 1000L)
+    val r1 = AutomationRunSummary("r1", "auto-1", "Task", "succeeded", "First", null, null, 1000L, 1000L, 1000L)
+    val m1 = ConversationMessage(id = "m1", role = "user", text = "Before", timestampMs = 1000L)
+    val mMidNoTs = ConversationMessage(id = "m2", role = "assistant", text = "Mid no ts", timestampMs = null)
+    val m3 = ConversationMessage(id = "m3", role = "user", text = "Later", timestampMs = 5000L)
+    val mLive = ConversationMessage(id = "m4", role = "assistant", text = "Streaming...", timestampMs = null)
+
+    val timeline = interleaveAutomationTimeline(listOf(r2, r1), listOf(m1, mMidNoTs, m3, mLive))
+    assertEquals(
+      listOf("automation-run-r1", "automation-run-r2", "m1", "m2", "m3", "m4"),
+      timeline.map { it.key },
+    )
+    assertEquals(listOf("r1", "r2"), sortAutomationRunsChronologically(listOf(r2, r1)).map { it.id })
+  }
+
+  @Test
+  fun runStatusHelpersHandleAllActiveAndRetryableStates() {
+    assertTrue(isAutomationRunActive("queued"))
+    assertTrue(isAutomationRunActive("running"))
+    assertTrue(isAutomationRunActive("cancelling"))
+    assertFalse(isAutomationRunActive("succeeded"))
+
+    assertTrue(isAutomationRunRetryable("failed"))
+    assertTrue(isAutomationRunRetryable("timeout"))
+    assertTrue(isAutomationRunRetryable("timed_out"))
+    assertTrue(isAutomationRunRetryable("cancelled"))
+    assertFalse(isAutomationRunRetryable("succeeded"))
+  }
+
+  @Test
+  fun openConfigurationBodyEmitsOnlyValidNonBlankKeys() {
+    val empty = AutomationRepository.buildOpenConfigurationBody(projectId = null, automationId = "  ", runId = "")
+    assertEquals(0, empty.length())
+
+    val scoped = AutomationRepository.buildOpenConfigurationBody(
+      projectId = " proj-1 ",
+      automationId = "auto-1",
+      runId = "run-9",
+    )
+    assertEquals(3, scoped.length())
+    assertEquals("proj-1", scoped.getString("projectId"))
+    assertEquals("auto-1", scoped.getString("automationId"))
+    assertEquals("run-9", scoped.getString("runId"))
+
+    val onlyRun = AutomationRepository.buildOpenConfigurationBody(runId = "run-7")
+    assertEquals(1, onlyRun.length())
+    assertEquals("run-7", onlyRun.getString("runId"))
+    assertFalse(onlyRun.has("automationId"))
+    assertFalse(onlyRun.has("projectId"))
+
+    assertThrows(IllegalArgumentException::class.java) {
+      AutomationRepository.buildOpenConfigurationBody(automationId = "bad id/with spaces")
+    }
+  }
+
+  @Test
+  fun updateBodyPreservesTzAgentModelAndDelivery() {
+    val raw = """{"automations":[{"id":"auto-1","name":"Morning brief","enabled":true,
+      "trigger":{"kind":"schedule","schedule":{"kind":"cron","expr":"0 9 * * *","tz":"Asia/Shanghai"}},
+      "action":{"kind":"agent","agentId":"analyst","model":"anthropic/claude-sonnet-4","instruction":"Old"},
+      "delivery":{"notificationPolicy":"all","destinations":[{"kind":"push"}]},
+      "state":{"nextRunAtMs":1000},"updatedAtMs":123}]}"""
+    val item = AutomationRepository.parseList(raw).single()
+    assertFalse(item.isSystemManaged)
+    assertTrue(item.canEditDetails)
+    assertTrue(item.canEditSchedule)
+
+    val patch = AutomationRepository.buildUpdateBody(item, "Morning brief v2", "New instruction", "30 8 * * 1-5")
+    assertEquals(123L, patch.getLong("expectedRevision"))
+    assertEquals("Morning brief v2", patch.getString("name"))
+    assertEquals("30 8 * * 1-5", patch.getJSONObject("trigger").getJSONObject("schedule").getString("expr"))
+    assertEquals("Asia/Shanghai", patch.getJSONObject("trigger").getJSONObject("schedule").getString("tz"))
+    assertEquals("analyst", patch.getJSONObject("action").getString("agentId"))
+    assertEquals("anthropic/claude-sonnet-4", patch.getJSONObject("action").getString("model"))
+    assertEquals("New instruction", patch.getJSONObject("action").getString("instruction"))
+    assertFalse(patch.has("delivery"))
+
+    // Managed schedule-only automation omits name/action and preserves tz.
+    val managedScheduleOnly = item.copy(canEditDetails = false, canEditSchedule = true)
+    val schedulePatch = AutomationRepository.buildUpdateBody(managedScheduleOnly, item.name, item.instruction, "15 7 * * *")
+    assertFalse(schedulePatch.has("name"))
+    assertFalse(schedulePatch.has("action"))
+    assertEquals("15 7 * * *", schedulePatch.getJSONObject("trigger").getJSONObject("schedule").getString("expr"))
+    assertEquals("Asia/Shanghai", schedulePatch.getJSONObject("trigger").getJSONObject("schedule").getString("tz"))
+    assertThrows(IllegalArgumentException::class.java) {
+      AutomationRepository.buildUpdateBody(managedScheduleOnly, "Renamed", item.instruction, "15 7 * * *")
+    }
+  }
+
+  @Test
+  fun formatsShortRunDuration() {
+    assertNull(formatRunDurationShort(null))
+    assertEquals("1s", formatRunDurationShort(400L))
+    assertEquals("41s", formatRunDurationShort(41_200L))
+    assertEquals("2m5s", formatRunDurationShort(125_000L))
+  }
+
+  @Test
+  fun automationStringResourcesHaveFullEnZhParityAndNoDeadKeys() {
+    val srcDir = listOf(File("src"), File("app/src")).first { it.isDirectory }
+    val enFile = srcDir.resolve("main/res/values/strings.xml")
+    val zhFile = srcDir.resolve("main/res/values-zh-rCN/strings.xml")
+
+    fun parseResourceMap(file: File, tagName: String): Map<String, String> {
+      val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
+      val nodes = doc.getElementsByTagName(tagName)
+      return buildMap {
+        for (i in 0 until nodes.length) {
+          val el = nodes.item(i)
+          val name = el.attributes?.getNamedItem("name")?.nodeValue ?: continue
+          if (name.contains("automation")) put(name, el.textContent.orEmpty())
+        }
+      }
+    }
+
+    val enStrings = parseResourceMap(enFile, "string")
+    val zhStrings = parseResourceMap(zhFile, "string")
+    assertEquals("English and Chinese automation string keys must match 100%", enStrings.keys, zhStrings.keys)
+
+    val enPlurals = parseResourceMap(enFile, "plurals")
+    val zhPlurals = parseResourceMap(zhFile, "plurals")
+    assertEquals("English and Chinese automation plurals keys must match 100%", enPlurals.keys, zhPlurals.keys)
+
+    val fmtPattern = Regex("""%[0-9$]*[sd]""")
+    for ((key, enVal) in enStrings) {
+      val enFmt = fmtPattern.findAll(enVal).map { it.value }.toList()
+      val zhFmt = fmtPattern.findAll(zhStrings.getValue(key)).map { it.value }.toList()
+      assertEquals("Format specifiers mismatch for $key", enFmt, zhFmt)
+    }
+
+    val allSources = srcDir.walkTopDown()
+      .filter { it.isFile && (it.extension == "kt" || it.extension == "xml") && it.name != "strings.xml" }
+      .joinToString("\n") { it.readText() }
+
+    val deadStrings = enStrings.keys.filter { key ->
+      !allSources.contains("R.string.$key") && !allSources.contains("@string/$key")
+    }
+    assertEquals("Dead automation strings must be removed", emptyList<String>(), deadStrings)
+
+    val deadPlurals = enPlurals.keys.filter { key ->
+      !allSources.contains("R.plurals.$key") && !allSources.contains("@plurals/$key")
+    }
+    assertEquals("Dead automation plurals must be removed", emptyList<String>(), deadPlurals)
+  }
+}

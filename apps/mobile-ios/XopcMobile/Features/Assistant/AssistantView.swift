@@ -42,6 +42,18 @@ struct AssistantView<Dock: View>: View {
     var sessionActionsRequest = 0
     var messageSearchRequest = 0
     var automationSetup = false
+    var automationRuns: [AutomationRunRecord] = []
+    var automationName: String?
+    var focusedAutomationRunID: String?
+    var onTapAutomationHeader: (() -> Void)?
+    var onOpenRunDiagnostics: ((AutomationRunRecord) -> Void)?
+    var onCancelAutomationRun: ((AutomationRunRecord) -> Void)?
+    var onRerunAutomationRun: ((AutomationRunRecord) -> Void)?
+    var onFixAutomationRun: ((AutomationRunRecord) -> Void)?
+    var composerHidden = false
+    var extraTopClearance: CGFloat = 0
+    var externalSendRequest: ExternalChatSendRequest?
+    var onConsumeExternalSend: ((UUID) -> Void)?
     var externalReadAloudOwner: UUID?
     var externalIntake: ExternalIntakeBatch?
     var onExternalIntakeFinished: (UUID, String?) -> Void = { _, _ in }
@@ -58,6 +70,7 @@ struct AssistantView<Dock: View>: View {
 
     @FocusState var composerFocused: Bool
     @State var externalCaretRequest: ComposerCaretRequest?
+    @State var consumedExternalSendID: UUID?
     @State var state = AssistantState()
     @State var outbox = ChatOutbox.shared
     @State var draft = ""
@@ -448,10 +461,12 @@ struct AssistantView<Dock: View>: View {
                 } else {
                     ProgressView("正在连接助手…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else if state.isLoading, state.agents.isEmpty {
+            } else if conversation == nil, !automationRuns.isEmpty {
+                messageTimeline(cards: cards)
+            } else if state.isLoading, state.agents.isEmpty, automationRuns.isEmpty {
                 ProgressView("正在连接助手…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let errorMessage = state.errorMessage, state.agents.isEmpty {
+            } else if let errorMessage = state.errorMessage, state.agents.isEmpty, automationRuns.isEmpty {
                 VStack(spacing: 16) {
                     Image(systemName: "network.slash")
                         .font(.system(size: 48))
@@ -479,7 +494,7 @@ struct AssistantView<Dock: View>: View {
             } else if isAwaitingConversationHistory, cards.isEmpty || !isLoadedCurrentConversation {
                 ProgressView("正在读取消息…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if state.messages.isEmpty, cards.isEmpty, state.answeredSecretRequests.isEmpty, !state.hasBrowserInteractions, !showsStagedProgress {
+            } else if state.messages.isEmpty, automationRuns.isEmpty, cards.isEmpty, state.answeredSecretRequests.isEmpty, !state.hasBrowserInteractions, !showsStagedProgress {
                 GeometryReader { viewport in
                     ScrollView {
                         LazyVStack(spacing: 16) {
@@ -495,8 +510,16 @@ struct AssistantView<Dock: View>: View {
                             assistantConnectionCard
                             handoffIncomingBanner
                             if automationSetup {
-                                ContentUnavailableView("用对话创建定时任务", systemImage: "clock",
-                                                       description: Text("告诉助理何时运行、要做什么。发送前可以编辑。"))
+                                if let name = automationName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                                    ContentUnavailableView(
+                                        name,
+                                        systemImage: "clock",
+                                        description: Text("随时与 Ada 对话调整计划、修改规则，或点击右上角运行。")
+                                    )
+                                } else {
+                                    ContentUnavailableView("用对话创建定时任务", systemImage: "clock",
+                                                           description: Text("告诉助理何时运行、要做什么。发送前可以编辑。"))
+                                }
                             } else {
                                 welcome
                             }

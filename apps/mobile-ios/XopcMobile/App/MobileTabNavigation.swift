@@ -44,7 +44,7 @@ enum HomeDestination: Hashable, Sendable {
     case settingsSection(MobileSettingsSection)
     case assistantOverview(allowsConversationSharing: Bool)
     case taskDetail(String), taskChat(String)
-    case projectDetail(String), automationDetail(String), noteDetail(String)
+    case projectDetail(String), automationDetail(String), automationSettings(String), noteDetail(String)
     case spacesHub, spaceDetail(String)
     case libraryTask(String), libraryAutomationRun(String), notificationTask(String)
 

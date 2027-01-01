@@ -10,11 +10,6 @@ private struct FocusRuleEnabledPatchBody: Encodable {
     let expectedRevision: Int
 }
 
-private struct AssistantScheduleEnabledPatchBody: Encodable {
-    let enabled: Bool
-    let expectedRevision: Int64
-}
-
 extension GatewayClient {
     private func encodedPathSegment(_ segment: String) -> String {
         segment.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? segment
@@ -108,33 +103,6 @@ extension GatewayClient {
         let envelope: GatewayEnvelope<IgnoredResponse> = try await request(
             path: "/api/proactivity/focus-rules/\(encoded)",
             method: "DELETE"
-        )
-        guard envelope.isSuccessful else {
-            throw GatewayClientError.server(envelope.error?.message ?? AppLocalization.resolve("assistant_overview_error_action"))
-        }
-    }
-
-    @discardableResult
-    func updateAssistantScheduleEnabled(id: String, enabled: Bool, expectedRevision: Int64) async throws -> AutomationRecord {
-        let encoded = encodedPathSegment(id)
-        let body = try encoder.encode(AssistantScheduleEnabledPatchBody(enabled: enabled, expectedRevision: expectedRevision))
-        let envelope: GatewayEnvelope<AutomationRecord> = try await request(
-            path: "/api/assistant/schedules/\(encoded)",
-            method: "PATCH",
-            body: body
-        )
-        guard envelope.isSuccessful, let payload = envelope.payload else {
-            throw GatewayClientError.server(envelope.error?.message ?? AppLocalization.resolve("assistant_overview_error_action"))
-        }
-        return payload
-    }
-
-    func runAssistantScheduleNow(id: String) async throws {
-        let encoded = encodedPathSegment(id)
-        let envelope: GatewayEnvelope<IgnoredResponse> = try await request(
-            path: "/api/assistant/schedules/\(encoded)/run",
-            method: "POST",
-            body: Data("{}".utf8)
         )
         guard envelope.isSuccessful else {
             throw GatewayClientError.server(envelope.error?.message ?? AppLocalization.resolve("assistant_overview_error_action"))

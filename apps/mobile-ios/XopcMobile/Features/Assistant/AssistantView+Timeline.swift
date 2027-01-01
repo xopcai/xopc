@@ -119,6 +119,10 @@ extension AssistantView {
                 restoreTimeline(scroller)
                 scheduleBottomScroll(scroller)
             }
+            .onChange(of: automationRuns) {
+                restoreTimeline(scroller)
+                scheduleBottomScroll(scroller)
+            }
             .onChange(of: chatHeaderClearance) { scheduleBottomScroll(scroller) }
             .onChange(of: followingBottom) {
                 if followingBottom {
@@ -426,18 +430,18 @@ extension AssistantView {
         }
         let visibleMessages = VisibleTimeline(state.messages)
         let anchoredInteractions = browserInteractionsByMessage(in: state.messages)
-        ForEach(visibleMessages) { row in
-            let index = row.offset
-            let message = visibleMessages.message(at: index)
-            let label = ChatTimestamp.separatorLabel(at: index, now: timestampReferenceDate, locale: locale) {
-                visibleMessages.message(at: $0).timestampMs
-            }
-            let separator = label.map { (label: $0, topPadding: CGFloat(index == 0 ? 0 : 4)) }
-            timelineMessageRow(
-                message,
-                media: cards[message.id] ?? [],
-                interactions: anchoredInteractions,
-                separator: separator,
+        if automationRuns.isEmpty {
+            standardTimelineRows(
+                visibleMessages: visibleMessages,
+                cards: cards,
+                anchoredInteractions: anchoredInteractions,
+                layout: layout
+            )
+        } else {
+            mergedAutomationTimelineRows(
+                visibleMessages: visibleMessages,
+                cards: cards,
+                anchoredInteractions: anchoredInteractions,
                 layout: layout
             )
         }
@@ -457,6 +461,80 @@ extension AssistantView {
             nextTurnSuggestionRow(suggestion, maximumWidth: maximumMessageWidth)
         }
         timelineBottomMarker(scroller: scroller, viewportHeight: viewportHeight)
+    }
+
+    private func standardTimelineRows(
+        visibleMessages: VisibleTimeline,
+        cards: [String: [GeneratedMediaCard]],
+        anchoredInteractions: AnchoredBrowserInteractions,
+        layout: TimelineLayout
+    ) -> some View {
+        ForEach(visibleMessages) { row in
+            let index = row.offset
+            let message = visibleMessages.message(at: index)
+            let label = ChatTimestamp.separatorLabel(at: index, now: timestampReferenceDate, locale: locale) {
+                visibleMessages.message(at: $0).timestampMs
+            }
+            let separator = label.map { (label: $0, topPadding: CGFloat(index == 0 ? 0 : 4)) }
+            timelineMessageRow(
+                message,
+                media: cards[message.id] ?? [],
+                interactions: anchoredInteractions,
+                separator: separator,
+                layout: layout
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func mergedAutomationTimelineRows(
+        visibleMessages: VisibleTimeline,
+        cards: [String: [GeneratedMediaCard]],
+        anchoredInteractions: AnchoredBrowserInteractions,
+        layout: TimelineLayout
+    ) -> some View {
+        let entries = AutomationTimelineEntry.merge(visibleMessages: visibleMessages, runs: automationRuns)
+        ForEach(Array(entries.enumerated()), id: \.element.id) { offset, entry in
+            switch entry {
+            case let .message(_, message, _):
+                let label = ChatTimestamp.separatorLabel(at: offset, now: timestampReferenceDate, locale: locale) { idx in
+                    switch entries[idx] {
+                    case let .message(_, item, _): item.timestampMs
+                    case let .run(_, runTimestamp): runTimestamp
+                    }
+                }
+                let separator = label.map { (label: $0, topPadding: CGFloat(offset == 0 ? 0 : 4)) }
+                timelineMessageRow(
+                    message,
+                    media: cards[message.id] ?? [],
+                    interactions: anchoredInteractions,
+                    separator: separator,
+                    layout: layout
+                )
+            case let .run(run, timestampMs):
+                VStack(spacing: 0) {
+                    ChatTimeSeparatorView(
+                        label: ChatTimestamp.formatSeparator(timestampMs, now: timestampReferenceDate, locale: locale),
+                        messageID: "automation-run-\(run.id)",
+                        topPadding: offset == 0 ? 0 : 8
+                    )
+                    AutomationRunTimelineEntryView(
+                        run: run,
+                        automationName: automationName,
+                        configuration: configuration,
+                        fallbackConversationID: conversation?.id,
+                        composerHidden: composerHidden,
+                        isHighlighted: focusedAutomationRunID == run.id,
+                        onTapHeader: onTapAutomationHeader,
+                        onOpenDiagnostics: onOpenRunDiagnostics,
+                        onCancelRun: onCancelAutomationRun,
+                        onRerun: onRerunAutomationRun,
+                        onFixWithAda: onFixAutomationRun
+                    )
+                }
+                .id("automation-run-row-\(run.id)")
+            }
+        }
     }
 
     private struct AnchoredBrowserInteractions {
@@ -852,17 +930,45 @@ extension AssistantView {
         }
     }
 
+    private func scrollToFocusedAutomationRun(_ anchor: (id: String, alignment: CGFloat), scroller: ScrollViewProxy) {
+        followingBottom = false
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            scroller.scrollTo(anchor.id, anchor: .center)
+        }
+        scheduleInitialTimelineReveal(scroller, savedAnchor: anchor)
+    }
+
     func restoreTimeline(_ scroller: ScrollViewProxy) {
         resetTimelineIfNeeded()
+        let focusedRunAnchor: (id: String, alignment: CGFloat)? = focusedAutomationRunID.flatMap { runID in
+            automationRuns.contains(where: { $0.id == runID }) ? (id: "automation-run-row-\(runID)", alignment: 0.5) : nil
+        }
+        if conversation == nil, !automationRuns.isEmpty {
+            guard !positionedTimeline, readingHistory.timelineHeight > 0 else { return }
+            positionedTimeline = true
+            if let focusedRunAnchor {
+                scrollToFocusedAutomationRun(focusedRunAnchor, scroller: scroller)
+            } else {
+                performImmediateBottomScroll(scroller)
+                scheduleInitialTimelineReveal(scroller, savedAnchor: nil)
+            }
+            return
+        }
         guard !positionedTimeline, !state.isLoadingHistory, let id = conversation?.id,
               isLoadedCurrentConversation else { return }
-        if state.messages.isEmpty {
+        if state.messages.isEmpty, automationRuns.isEmpty {
             positionedTimeline = true
             timelineRevealed = true
             return
         }
         guard readingHistory.timelineHeight > 0 else { return }
         positionedTimeline = true
+        if let focusedRunAnchor {
+            scrollToFocusedAutomationRun(focusedRunAnchor, scroller: scroller)
+            return
+        }
         let draftScope = "\(ComposerDraftStore.accountScope(configuration))|\(id)|"
         if let scope = timelineReadingScope, let saved = readingHistory.anchor(for: scope) ?? readingHistory.anchor(for: draftScope),
            state.messages.contains(where: { $0.scrollID == saved.id })

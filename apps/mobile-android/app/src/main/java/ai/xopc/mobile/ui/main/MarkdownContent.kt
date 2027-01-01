@@ -372,6 +372,7 @@ internal fun MarkdownContent(
   onInlineAskInSideChat: ((String) -> Unit)? = null,
   onInlineReply: (() -> Unit)? = null,
   onInlineMoreActions: (() -> Unit)? = null,
+  onRecordingTimestampClick: ((RecordingTimestampRef) -> Unit)? = null,
 ) {
   CompositionLocalProvider(
     LocalMarkdownSelection provides (selectable && onBlockTap == null),
@@ -384,6 +385,7 @@ internal fun MarkdownContent(
     LocalMarkdownImageRenderer provides renderImage,
     LocalMarkdownImageGroupRenderer provides renderImageGroup,
     LocalMarkdownTaskToggle provides onToggleTask,
+    LocalMarkdownRecordingTimestampClick provides onRecordingTimestampClick,
   ) {
     MarkdownDocument(
       markdown = markdown,
@@ -407,6 +409,7 @@ private data class MarkdownInlineSelectionCallbacks(
 )
 
 private val LocalMarkdownSelectionCallbacks = compositionLocalOf { MarkdownInlineSelectionCallbacks() }
+private val LocalMarkdownRecordingTimestampClick = compositionLocalOf<((RecordingTimestampRef) -> Unit)?> { null }
 
 internal class ScrollFriendlySelectionViewConfiguration(
   private val delegate: ViewConfiguration,
@@ -1044,19 +1047,20 @@ private fun MarkdownBlockQuoteOrCallout(
           modifier = Modifier.weight(1f),
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-          val firstInline = remember(firstParagraph, linkColor, codeBackground, semanticColors, onOpenLink, remainderOnFirstLine) {
+          val onTimestampClick = LocalMarkdownRecordingTimestampClick.current
+          val firstInline = remember(firstParagraph, linkColor, codeBackground, semanticColors, onOpenLink, remainderOnFirstLine, onTimestampClick) {
             buildAnnotatedString {
               var skipLeadingBreak = remainderOnFirstLine.isEmpty()
               firstParagraph.children().forEachIndexed { idx, child ->
                 if (idx == 0) {
                   if (remainderOnFirstLine.isNotEmpty()) {
-                    appendTextWithHighlights(remainderOnFirstLine, semanticColors)
+                    appendTextWithHighlights(remainderOnFirstLine, semanticColors, linkColor, onTimestampClick)
                   }
                 } else if (skipLeadingBreak && (child is SoftLineBreak || child is HardLineBreak)) {
                   skipLeadingBreak = false
                 } else {
                   skipLeadingBreak = false
-                  appendInline(child, linkColor, codeBackground, semanticColors, onOpenLink)
+                  appendInline(child, linkColor, codeBackground, semanticColors, onOpenLink, onTimestampClick = onTimestampClick)
                 }
               }
             }
@@ -1159,7 +1163,8 @@ private fun MarkdownParagraph(
         groupIdx = nextIdx
       } else {
         val codeBackground = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
-        val text = buildAnnotatedString { group.forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink) } }
+        val onTimestampClick = LocalMarkdownRecordingTimestampClick.current
+        val text = buildAnnotatedString { group.forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, onTimestampClick = onTimestampClick) } }
         if (text.text.isNotBlank()) MarkdownSelection {
           StreamingMarkdownText(text, LocalStreamingMarkdown.current, Modifier.fillMaxWidth(),
             MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp), null)
@@ -1192,22 +1197,23 @@ private fun MarkdownInlineText(
   }
   val codeBackground = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
   val markerColor = MaterialTheme.colorScheme.onSurfaceVariant
-  val content = remember(node, linkColor, codeBackground, markerColor, semanticColors, onOpenLink, prefix, taskMarker, nativeMathMode, readingText) {
+  val onTimestampClick = LocalMarkdownRecordingTimestampClick.current
+  val content = remember(node, linkColor, codeBackground, markerColor, semanticColors, onOpenLink, prefix, taskMarker, nativeMathMode, readingText, onTimestampClick) {
     buildAnnotatedString {
       if (prefix.isNotEmpty()) {
         withStyle(SpanStyle(color = markerColor)) { append(prefix) }
       }
       if (nativeMathMode == NativeMathMode.RAW_TEXT) {
-        appendTextWithSimpleMath(readingText, semanticColors)
+        appendTextWithSimpleMath(readingText, semanticColors, linkColor, onTimestampClick)
       } else {
         val renderSimpleMath = nativeMathMode == NativeMathMode.INLINE_NODES || nativeMathMode == NativeMathMode.WEBVIEW
         node.children().forEachIndexed { index, child ->
           if (index == 0 && taskMarker != null && child is MarkdownTextNode) {
             val cleaned = child.literal.removePrefix(taskMarker)
-            if (renderSimpleMath) appendTextWithSimpleMath(cleaned, semanticColors)
-            else appendTextWithHighlights(cleaned, semanticColors)
+            if (renderSimpleMath) appendTextWithSimpleMath(cleaned, semanticColors, linkColor, onTimestampClick)
+            else appendTextWithHighlights(cleaned, semanticColors, linkColor, onTimestampClick)
           } else {
-            appendInline(child, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath = renderSimpleMath)
+            appendInline(child, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath = renderSimpleMath, onTimestampClick = onTimestampClick)
           }
         }
       }
@@ -1676,32 +1682,77 @@ internal fun markdownCodePreview(source: String, lines: Int = 40): String {
   return source
 }
 
+private fun AnnotatedString.Builder.appendPlainWithRecordingRefs(
+  text: String,
+  linkColor: Color,
+  onTimestampClick: ((RecordingTimestampRef) -> Unit)?,
+) {
+  if (onTimestampClick == null || !text.contains('[')) {
+    append(text)
+    return
+  }
+  val refs = findRecordingTimestampRefs(text)
+  if (refs.isEmpty()) {
+    append(text)
+    return
+  }
+  var cursor = 0
+  for ((range, ref) in refs) {
+    if (range.first > cursor) {
+      append(text.substring(cursor, range.first))
+    }
+    withLink(
+      LinkAnnotation.Clickable(
+        tag = "recording-timestamp-${ref.clipIndex}-${ref.seconds}",
+        styles = TextLinkStyles(
+          style = SpanStyle(
+            color = linkColor,
+            background = linkColor.copy(alpha = 0.12f),
+            fontWeight = FontWeight.Medium,
+            fontFamily = FontFamily.Monospace,
+          ),
+        ),
+      ) {
+        onTimestampClick(ref)
+      },
+    ) {
+      append(ref.raw)
+    }
+    cursor = range.last + 1
+  }
+  if (cursor < text.length) {
+    append(text.substring(cursor))
+  }
+}
+
 private fun AnnotatedString.Builder.appendTextWithHighlights(
   text: String,
   semanticColors: NoteSemanticColors?,
+  linkColor: Color = Color.Unspecified,
+  onTimestampClick: ((RecordingTimestampRef) -> Unit)? = null,
 ) {
   if (!text.contains("==")) {
-    append(text)
+    appendPlainWithRecordingRefs(text, linkColor, onTimestampClick)
     return
   }
   var cursor = 0
   for (match in NOTE_HIGHLIGHT_REGEX.findAll(text)) {
     if (match.range.first > cursor) {
-      append(text.substring(cursor, match.range.first))
+      appendPlainWithRecordingRefs(text.substring(cursor, match.range.first), linkColor, onTimestampClick)
     }
     val tone = normalizeHighlightTone(match.groups[1]?.value)
     val inner = match.groups[2]?.value.orEmpty()
     if (semanticColors != null) {
       withStyle(SpanStyle(color = semanticColors.highlightFg(tone.key), background = semanticColors.highlightBg(tone.key))) {
-        append(inner)
+        appendPlainWithRecordingRefs(inner, linkColor, onTimestampClick)
       }
     } else {
-      append(inner)
+      appendPlainWithRecordingRefs(inner, linkColor, onTimestampClick)
     }
     cursor = match.range.last + 1
   }
   if (cursor < text.length) {
-    append(text.substring(cursor))
+    appendPlainWithRecordingRefs(text.substring(cursor), linkColor, onTimestampClick)
   }
 }
 
@@ -1731,16 +1782,18 @@ private fun classifyNativeInlineMath(node: Node, readingText: String): NativeMat
 private fun AnnotatedString.Builder.appendTextWithSimpleMath(
   text: String,
   semanticColors: NoteSemanticColors?,
+  linkColor: Color = Color.Unspecified,
+  onTimestampClick: ((RecordingTimestampRef) -> Unit)? = null,
 ) {
   val segments = MathMarkdownSyntax.findInlineMathSegments(text)
   if (segments.isEmpty()) {
-    appendTextWithHighlights(text, semanticColors)
+    appendTextWithHighlights(text, semanticColors, linkColor, onTimestampClick)
     return
   }
   var cursor = 0
   for (segment in segments) {
     if (segment.start > cursor) {
-      appendTextWithHighlights(text.substring(cursor, segment.start), semanticColors)
+      appendTextWithHighlights(text.substring(cursor, segment.start), semanticColors, linkColor, onTimestampClick)
     }
     if (!SimpleNativeMath.appendFormula(this, segment.body)) {
       append(text.substring(segment.start, segment.end))
@@ -1748,7 +1801,7 @@ private fun AnnotatedString.Builder.appendTextWithSimpleMath(
     cursor = segment.end
   }
   if (cursor < text.length) {
-    appendTextWithHighlights(text.substring(cursor), semanticColors)
+    appendTextWithHighlights(text.substring(cursor), semanticColors, linkColor, onTimestampClick)
   }
 }
 
@@ -1759,33 +1812,35 @@ private fun AnnotatedString.Builder.appendInline(
   semanticColors: NoteSemanticColors?,
   onOpenLink: ((String) -> Unit)?,
   renderSimpleMath: Boolean = false,
+  onTimestampClick: ((RecordingTimestampRef) -> Unit)? = null,
 ) {
   when (node) {
-    is MarkdownTextNode -> if (renderSimpleMath) appendTextWithSimpleMath(node.literal, semanticColors)
-      else appendTextWithHighlights(node.literal, semanticColors)
+    is MarkdownTextNode -> if (renderSimpleMath) appendTextWithSimpleMath(node.literal, semanticColors, linkColor, onTimestampClick)
+      else appendTextWithHighlights(node.literal, semanticColors, linkColor, onTimestampClick)
     is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.88.em,
       background = codeBackground)) { append(node.literal) }
     is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-      node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
+      node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath, onTimestampClick) }
     }
     is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-      node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
+      node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath, onTimestampClick) }
     }
     is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
-      node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
+      node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath, onTimestampClick) }
     }
     is Link -> if (onOpenLink != null && safeMarkdownLink(node.destination)) {
       withLink(LinkAnnotation.Url(node.destination,
         TextLinkStyles(style = SpanStyle(color = linkColor,
           textDecoration = TextDecoration.Underline))) { onOpenLink(node.destination) }) {
-        node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
+        // Suppress recording timestamp clickables inside markdown links to avoid nested LinkAnnotations.
+        node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath, onTimestampClick = null) }
       }
-    } else node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
-    is Image -> node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
+    } else node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath, onTimestampClick = null) }
+    is Image -> node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath, onTimestampClick) }
     is SoftLineBreak -> append(' ')
     is HardLineBreak -> append('\n')
     is HtmlInline -> append(node.literal)
-    else -> node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath) }
+    else -> node.children().forEach { appendInline(it, linkColor, codeBackground, semanticColors, onOpenLink, renderSimpleMath, onTimestampClick) }
   }
 }
 

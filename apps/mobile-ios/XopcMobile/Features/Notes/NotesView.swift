@@ -16,6 +16,7 @@ struct NotesView: View {
     @State private var search = ""
     @State private var searchOpen = false
     @State private var status = ""
+    @State private var selectedTag: String?
     @State private var isLoading = true
     @State private var isLoadingMore = false
     @State private var nextOffset: Int?
@@ -28,7 +29,14 @@ struct NotesView: View {
 
 extension NotesView {
     var body: some View {
-        let matchingNotes = loadedQuery == currentQuery ? notes : []
+        let baseNotes = loadedQuery == currentQuery ? notes : []
+        let matchingNotes: [NoteSummary] = if let selectedTag {
+            baseNotes.filter { note in
+                note.tags?.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == selectedTag }) == true
+            }
+        } else {
+            baseNotes
+        }
         let activeFilter = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(spacing: 0) {
             if !searchOpen, !activeFilter.isEmpty {
@@ -39,6 +47,9 @@ extension NotesView {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, MobileDesignTokens.pagePaddingX).padding(.bottom, 8)
+            }
+            if !availableTags.isEmpty {
+                NotesTagFilterStrip(tags: availableTags, selectedTag: $selectedTag)
             }
             ScrollViewReader { scroller in
                 List {
@@ -172,6 +183,7 @@ extension NotesView {
         .onChange(of: ComposerDraftStore.accountScope(configuration)) { _, _ in
             search = ""
             searchOpen = false
+            selectedTag = nil
         }
         .onChange(of: pushedDestination) { _, destination in onDetailPresentedChange?(destination != nil) }
         .onDisappear {
@@ -208,7 +220,8 @@ extension NotesView {
                     noteID: nil,
                     onOpenConversation: onOpenConversation,
                     showsCloseButton: false,
-                    startsEditing: true
+                    startsEditing: true,
+                    suggestedTags: availableTags
                 )
             case .createRecording:
                 NoteDetailView(
@@ -217,14 +230,16 @@ extension NotesView {
                     onOpenConversation: onOpenConversation,
                     showsCloseButton: false,
                     startsEditing: false,
-                    startsRecording: true
+                    startsRecording: true,
+                    suggestedTags: availableTags
                 )
             case let .detail(id):
                 NoteDetailView(
                     configuration: configuration,
                     noteID: id,
                     onOpenConversation: onOpenConversation,
-                    showsCloseButton: false
+                    showsCloseButton: false,
+                    suggestedTags: availableTags
                 )
             }
         }
@@ -286,8 +301,25 @@ private extension NotesView {
         statusOptions.first(where: { $0.id == status })?.title ?? "全部"
     }
 
+    var availableTags: [String] {
+        var counts: [String: Int] = [:]
+        for note in notes {
+            for raw in note.tags ?? [] {
+                let tag = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !tag.isEmpty {
+                    counts[tag, default: 0] += 1
+                }
+            }
+        }
+        return counts.keys.sorted { lhs, rhs in
+            let lCount = counts[lhs, default: 0]
+            let rCount = counts[rhs, default: 0]
+            return lCount != rCount ? lCount > rCount : lhs.localizedStandardCompare(rhs) == .orderedAscending
+        }
+    }
+
     var emptyTitle: LocalizedStringResource {
-        currentQuery.query.isEmpty ? "暂无笔记" : "没有匹配的笔记"
+        (currentQuery.query.isEmpty && selectedTag == nil) ? "暂无笔记" : "没有匹配的笔记"
     }
 
     var errorBinding: Binding<Bool> {
@@ -326,6 +358,7 @@ private extension NotesView {
         do {
             try await GatewayClient(configuration: configuration).deleteNoteByID(note.id)
             notes.removeAll { $0.id == note.id }
+            clearSelectedTagIfMissing()
             await load()
         } catch {
             self.error = error.localizedDescription
@@ -358,6 +391,7 @@ private extension NotesView {
         {
             loadedQuery = request
             notes = cached
+            clearSelectedTagIfMissing()
             nextOffset = nil
         }
         isLoading = true
@@ -372,6 +406,7 @@ private extension NotesView {
             guard revision == notesLoadRevision, currentQuery == request, !Task.isCancelled else { return }
             loadedQuery = request
             notes = page.items
+            clearSelectedTagIfMissing()
             nextOffset = page.hasMore && !page.items.isEmpty ? page.items.count : nil
             if unfiltered {
                 MobileListCache.shared.write(page.items, to: .notes, scope: scope, requestedAt: requestedAt)
@@ -383,9 +418,16 @@ private extension NotesView {
             if loadedQuery != request {
                 loadedQuery = request
                 notes = []
+                clearSelectedTagIfMissing()
                 nextOffset = nil
             }
             self.error = error.localizedDescription
+        }
+    }
+
+    private func clearSelectedTagIfMissing() {
+        if let activeTag = selectedTag, !availableTags.contains(activeTag) {
+            selectedTag = nil
         }
     }
 
@@ -434,32 +476,6 @@ private enum NotesDestination: Hashable, Identifiable {
         case .createRecording: "create-recording"
         case let .detail(id): "detail-\(id)"
         }
-    }
-}
-
-private struct NotesCaptureActions: View {
-    let onRecord: () -> Void
-    let onCreate: () -> Void
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Button(action: onRecord) {
-                Label("录音", systemImage: "mic")
-                    .lineLimit(1)
-                    .padding(.horizontal, 12)
-                    .frame(height: MobileDockLayout.controlHeight - 8)
-                    .contentShape(.capsule)
-            }
-            .accessibilityIdentifier("notes-create-voice")
-            DockCreateButton(title: "新建笔记", systemImage: "square.and.pencil", action: onCreate)
-                .accessibilityIdentifier("notes-create-text")
-        }
-        .buttonStyle(.plain)
-        .font(.subheadline.weight(.semibold))
-        .padding(4)
-        .frame(height: MobileDockLayout.controlHeight)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("notes-capture-actions")
     }
 }
 

@@ -181,4 +181,49 @@ struct NoteRecordingsTests {
         #expect(voiceNoteTime(3600) == "01:00:00")
         #expect(voiceNoteTime(2 * 3600 + 15 * 60 + 9) == "02:15:09")
     }
+
+    @Test func playbackControllerPreservesSeekOffsetWhileLoadingAndResetsOnStop() throws {
+        let controller = NoteRecordingPlaybackController()
+        let baseURL = try #require(URL(string: "http://127.0.0.1:18791"))
+        let config = GatewayConfiguration(baseURL: baseURL, token: "")
+        let clip = NoteRecording(
+            id: "rec-seek-1",
+            noteId: "note-1",
+            clipIndex: 1,
+            status: "ready",
+            audioAttachmentId: "att-1",
+            audioUrl: "/api/notes/note-1/recordings/rec-seek-1/audio",
+            mimeType: "audio/wav",
+            durationMs: 120_000,
+            transcriptText: "",
+            language: "zh",
+            source: "mobile",
+            recordedAt: 1,
+            finishedAt: 2,
+            createdAt: 1,
+            updatedAt: 2,
+            segments: []
+        )
+
+        controller.seekAndPlay(configuration: config, noteID: "note-1", recording: clip, seconds: 42)
+        #expect(controller.activeRecordingID == "rec-seek-1")
+        #expect(controller.isLoading)
+        #expect(controller.currentTime == 42)
+
+        // Updating seek target while download is still in flight updates target cleanly
+        controller.seekAndPlay(configuration: config, noteID: "note-1", recording: clip, seconds: 84)
+        #expect(controller.activeRecordingID == "rec-seek-1")
+        #expect(controller.isLoading)
+        #expect(controller.currentTime == 84)
+
+        // Scrubber fraction seek while loading also updates currentTime
+        controller.seek(to: 0.5)
+        #expect(controller.currentTime == 60)
+
+        controller.stop()
+        #expect(controller.activeRecordingID == nil)
+        #expect(!controller.isLoading)
+        #expect(!controller.isPlaying)
+        #expect(controller.currentTime == 0)
+    }
 }

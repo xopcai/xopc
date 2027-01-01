@@ -1309,14 +1309,14 @@ export struct XopcSpacesHubView {
         }
         .width('100%')
         .layoutWeight(1)
-        .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: 6 })
+        .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X })
+        .contentStartOffset(XOPC_PAGE_HEADER_HEIGHT_VP + 6)
         .contentEndOffset(this.draggedSpace ? 140 : 78 + this.bottomActionBarInset())
         .scrollBar(BarState.Off)
         .enableScrollInteraction(this.draggedSpace === null)
       }
       .width('100%')
       .height('100%')
-      .padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
       .backgroundColor(this.colors.surface)
 
       XopcPageHeader({

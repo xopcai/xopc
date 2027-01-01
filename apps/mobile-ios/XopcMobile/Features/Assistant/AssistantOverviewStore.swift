@@ -135,10 +135,6 @@ extension GatewayClient {
         return page
     }
 
-    func assistantOverviewSchedules() async throws -> [AutomationRecord] {
-        try await assistantOverviewPayload(path: "/api/assistant/schedules")
-    }
-
     func assistantPendingItems() async throws -> [AssistantPendingItem] {
         let page: AssistantPendingPage = try await assistantOverviewPayload(
             path: "/api/proactive/inbox", query: [URLQueryItem(name: "limit", value: "100")]
@@ -169,6 +165,7 @@ final class AssistantOverviewStore {
     var following: ProactiveFollowingSnapshot?
     var promotions: [ProactiveAutonomyPromotion] = []
     var schedules: [AutomationRecord]?
+    var projectNames: [String: String] = [:]
     var focusRules: [ProactiveFocusRule] = []
     var followingLoaded = false
     var followingLoading = false
@@ -294,13 +291,22 @@ final class AssistantOverviewStore {
         guard !scheduleLoading else { return }
         scheduleLoading = true
         defer { scheduleLoading = false }
+        let client = GatewayClient(configuration: configuration)
         do {
-            let items = try await GatewayClient(configuration: configuration).assistantOverviewSchedules()
+            let items = try await client.fetchAutomations().filter { !$0.isSystemManaged }
             try Task.checkCancellation()
             schedules = items.sorted {
                 let left = $0.state?.nextRunAtMs ?? .max
                 let right = $1.state?.nextRunAtMs ?? .max
                 return left == right ? $0.updatedAtMs > $1.updatedAtMs : left < right
+            }
+            if items.contains(where: { !($0.projectId ?? "").isEmpty }),
+               let page = try? await client.fetchProjects()
+            {
+                projectNames = Dictionary(
+                    page.items.map { ($0.id, $0.name) },
+                    uniquingKeysWith: { _, latest in latest }
+                )
             }
             scheduleError = false
         } catch is CancellationError {} catch {
@@ -373,18 +379,14 @@ final class AssistantOverviewStore {
 
     func toggleSchedule(_ schedule: AutomationRecord, configuration: GatewayConfiguration) async {
         await performMutation(key: "schedule:\(schedule.id)") {
-            try await GatewayClient(configuration: configuration).updateAssistantScheduleEnabled(
-                id: schedule.id,
-                enabled: !schedule.enabled,
-                expectedRevision: schedule.updatedAtMs
-            )
+            _ = try await GatewayClient(configuration: configuration).setAutomation(schedule, enabled: !schedule.enabled)
             await self.loadSchedules(configuration: configuration)
         }
     }
 
     func runScheduleNow(_ schedule: AutomationRecord, configuration: GatewayConfiguration, locale: Locale) async {
         await performMutation(key: "schedule:\(schedule.id)") {
-            try await GatewayClient(configuration: configuration).runAssistantScheduleNow(id: schedule.id)
+            _ = try await GatewayClient(configuration: configuration).runAutomation(id: schedule.id)
             self.actionNotice = AppLocalization.resolve("assistant_overview_schedule_run_triggered", locale: locale)
             await self.loadSchedules(configuration: configuration)
         }

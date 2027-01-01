@@ -327,6 +327,7 @@ struct AssistantScheduleCard: View {
     @Environment(\.locale) private var locale
     let configuration: GatewayConfiguration
     let schedule: AutomationRecord
+    var projectName: String?
     let busy: Bool
     let onToggle: () -> Void
     let onRunNow: () -> Void
@@ -345,7 +346,7 @@ struct AssistantScheduleCard: View {
 
     private var headerLink: some View {
         NavigationLink {
-            AutomationDetailView(configuration: configuration, automationID: schedule.id, onOpenConversation: onOpenConversation)
+            AutomationConversationView(configuration: configuration, automationID: schedule.id)
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "clock")
@@ -353,10 +354,21 @@ struct AssistantScheduleCard: View {
                     .foregroundStyle(mobileTheme.secondary)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(schedule.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(mobileTheme.foreground)
-                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text(schedule.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(mobileTheme.foreground)
+                            .lineLimit(2)
+                        if let projectName, !projectName.isEmpty {
+                            Text(projectName)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(mobileTheme.secondary)
+                                .lineLimit(1)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(mobileTheme.active, in: Capsule())
+                        }
+                    }
                     if schedule.enabled, let nextRun = AssistantOverviewTimeFormatting.shortTimestamp(schedule.state?.nextRunAtMs) {
                         Text(String(format: AppLocalization.string("assistant_overview_next_run", locale: locale), nextRun))
                             .font(.caption)
@@ -380,22 +392,26 @@ struct AssistantScheduleCard: View {
 
     private var actionRow: some View {
         HStack(spacing: 8) {
-            AssistantOverviewInlineChip(
-                title: schedule.enabled ? "暂停" : "assistant_overview_action_resume",
-                systemImage: schedule.enabled ? "pause" : "play",
-                tone: .neutral,
-                disabled: busy,
-                action: onToggle
-            )
-            .accessibilityIdentifier("assistant-schedule-toggle-\(schedule.id)")
-            AssistantOverviewInlineChip(
-                title: "assistant_overview_action_run_now",
-                systemImage: "play.circle",
-                tone: .neutral,
-                disabled: busy,
-                action: onRunNow
-            )
-            .accessibilityIdentifier("assistant-schedule-run-\(schedule.id)")
+            if schedule.canToggleFromMobile {
+                AssistantOverviewInlineChip(
+                    title: schedule.enabled ? "暂停" : "assistant_overview_action_resume",
+                    systemImage: schedule.enabled ? "pause" : "play",
+                    tone: .neutral,
+                    disabled: busy,
+                    action: onToggle
+                )
+                .accessibilityIdentifier("assistant-schedule-toggle-\(schedule.id)")
+            }
+            if schedule.canRunFromMobile {
+                AssistantOverviewInlineChip(
+                    title: "assistant_overview_action_run_now",
+                    systemImage: "play.circle",
+                    tone: .neutral,
+                    disabled: busy,
+                    action: onRunNow
+                )
+                .accessibilityIdentifier("assistant-schedule-run-\(schedule.id)")
+            }
             Spacer(minLength: 4)
             AssistantOverviewInlineChip(
                 title: "assistant_overview_adjust_in_chat",

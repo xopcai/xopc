@@ -193,8 +193,14 @@ extension NoteMarkdownCodec {
                     segment.foregroundColor = tone.foregroundColor(dark: dark)
                 }
                 if !run.href.isEmpty {
+                    let isClipLink = run.href.lowercased().hasPrefix("\(NotePresentation.recordingClipURLScheme)://")
                     segment.foregroundColor = accentColor
-                    segment.underlineStyle = .single
+                    if isClipLink {
+                        segment.backgroundColor = codeBackground
+                        segment.font = .callout.weight(.medium)
+                    } else {
+                        segment.underlineStyle = .single
+                    }
                     if let url = URL(string: run.href) {
                         segment.link = url
                     }

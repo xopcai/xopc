@@ -512,13 +512,20 @@ struct AutomationRecord: Decodable, Identifiable, Hashable, Sendable {
     let trigger: AutomationTrigger
     let action: AutomationAction
     let conversationMode: String?
+    let projectId: String?
+    let delivery: AutomationDelivery?
     let state: AutomationState?
     let management: AutomationManagement?
     let createdAtMs: Int64
     let updatedAtMs: Int64
 }
 
+struct AutomationDelivery: Decodable, Hashable, Sendable {
+    let notificationPolicy: String?
+}
+
 struct AutomationManagement: Decodable, Hashable, Sendable {
+    let owner: String?
     let editable: [String]?
     let runnable: Bool?
     let deletable: Bool?
@@ -560,17 +567,24 @@ struct AutomationState: Decodable, Hashable, Sendable {
     let lastRunAtMs: Int64?
     let lastRunStatus: String?
     let consecutiveFailures: Int?
+    let runningRunId: String?
+    let lastError: String?
 }
 
 struct AutomationDetailEnvelope: Decodable, Sendable {
     let automation: AutomationRecord
 }
 
+struct AutomationConfigurationEnvelope: Decodable, Sendable {
+    let automation: AutomationRecord?
+    let deleted: Bool
+}
+
 struct AutomationRunsEnvelope: Decodable, Sendable {
     let runs: [AutomationRunRecord]
 }
 
-struct AutomationRunRecord: Decodable, Identifiable, Sendable {
+struct AutomationRunRecord: Decodable, Identifiable, Equatable, Sendable {
     let id: String
     let automationId: String
     let automationName: String
@@ -582,13 +596,16 @@ struct AutomationRunRecord: Decodable, Identifiable, Sendable {
     let startedAtMs: Int64?
     let endedAtMs: Int64?
     let durationMs: Int64?
+    let manual: Bool?
+    let currentPhase: String?
+    let attemptNumber: Int?
 
     var isActive: Bool {
         ["queued", "running", "cancelling"].contains(status)
     }
 
     var canRerun: Bool {
-        ["failed", "timeout", "cancelled"].contains(status)
+        ["failed", "timeout", "timed_out", "cancelled"].contains(status)
     }
 }
 

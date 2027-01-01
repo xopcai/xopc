@@ -20,6 +20,7 @@ struct MarkdownPartView: View {
     let onToggleTask: ((Int, Bool) -> Void)?
     let onBlockTap: ((Int) -> Void)?
     let onOpenAttachment: ((NoteAttachment) -> Void)?
+    var onSeekRecordingClip: ((Int, TimeInterval) -> Void)?
 
     @Environment(\.locale) private var locale
     @State private var expanded = false
@@ -49,15 +50,7 @@ struct MarkdownPartView: View {
     private var blockBody: some View {
         switch entry.block {
         case let .paragraph(text):
-            if let attachment = resolvedInlineAttachment(from: text) {
-                inlineAttachmentCapsule(attachment)
-            } else {
-                inline(text)
-                    .mobileTextStyle(.body)
-                    .lineSpacing(4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .modifier(OptionalBlockTapModifier(index: entry.blockIndex, onBlockTap: onBlockTap))
-            }
+            paragraphBlockBody(text)
         case let .heading(level, text):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if collapsibleHeadings, level <= 3 {
@@ -260,6 +253,69 @@ struct MarkdownPartView: View {
 }
 
 private extension MarkdownPartView {
+    @ViewBuilder
+    func paragraphBlockBody(_ text: String) -> some View {
+        if let attachment = resolvedInlineAttachment(from: text) {
+            inlineAttachmentCapsule(attachment)
+        } else if let onSeekRecordingClip,
+                  let standaloneClip = NotePresentation.parseRecordingTimestampRef(text)
+        {
+            recordingTimestampButton(
+                label: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                clipIndex: standaloneClip.clipIndex,
+                seconds: standaloneClip.seconds,
+                onSeek: onSeekRecordingClip
+            )
+        } else {
+            let inlineRefs = onSeekRecordingClip != nil ? NotePresentation.extractRecordingTimestampRefs(in: text) : []
+            VStack(alignment: .leading, spacing: 6) {
+                inline(text)
+                    .mobileTextStyle(.body)
+                    .lineSpacing(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .modifier(OptionalBlockTapModifier(index: entry.blockIndex, onBlockTap: onBlockTap))
+                if let onSeekRecordingClip, !inlineRefs.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(inlineRefs.enumerated()), id: \.offset) { _, ref in
+                                recordingTimestampButton(
+                                    label: ref.token,
+                                    clipIndex: ref.clipIndex,
+                                    seconds: ref.seconds,
+                                    onSeek: onSeekRecordingClip
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func recordingTimestampButton(
+        label: String,
+        clipIndex: Int,
+        seconds: TimeInterval,
+        onSeek: @escaping (Int, TimeInterval) -> Void
+    ) -> some View {
+        Button {
+            onSeek(clipIndex, seconds)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "waveform")
+                    .font(.caption2.weight(.semibold))
+                Text(verbatim: label)
+                    .font(.caption.weight(.medium).monospacedDigit())
+            }
+            .foregroundStyle(mobileTheme.action)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(mobileTheme.active, in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("note-timestamp-anchor-\(clipIndex)-\(Int(seconds.rounded()))")
+    }
+
     func codeBlockView(_ text: String) -> some View {
         let radius = mobileTheme.corner(MobileDesignTokens.radiusSm)
         let preview = codePreview(text)
@@ -490,9 +546,12 @@ private extension MarkdownPartView {
     func inline(_ text: String, fontSize: Double = 16, animated: Bool = true) -> some View {
         if MathMarkdownSyntax.mayContainMath(text) {
             MathMarkdownView(markdown: text, streaming: animated && streaming, fontSize: fontSize, enabled: mathEnabled)
-        } else if text.contains("==") {
+        } else if text.contains("==") || NotePresentation.containsRecordingTimestampRef(text) {
+            let prepared = NotePresentation.containsRecordingTimestampRef(text)
+                ? NotePresentation.linkifyRecordingTimestampRefs(in: text)
+                : text
             Text(NoteMarkdownCodec.renderInlineAttributedString(
-                text,
+                prepared,
                 dark: colorScheme == .dark,
                 accentColor: mobileTheme.action,
                 codeBackground: mobileTheme.grouped

@@ -345,7 +345,7 @@ class MobileTabNavigationTest {
 
     val autoRun = MobileNavSnapshot().openPushTarget(PushNavTarget.AutomationRun("run-7"))
     assertEquals(MobileTab.Automations, autoRun.selectedTab)
-    assertEquals(listOf(MobileRoute.AutomationRun("run-7")), autoRun.activeStack)
+    assertEquals(listOf(MobileRoute.AutomationConversation(runId = "run-7")), autoRun.activeStack)
 
     val note = MobileNavSnapshot().openPushTarget(PushNavTarget.NoteDetail("note-5"))
     assertEquals(MobileTab.Notes, note.selectedTab)

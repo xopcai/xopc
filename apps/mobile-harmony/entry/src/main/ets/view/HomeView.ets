@@ -88,7 +88,8 @@ import { gatewaySession } from '../service/gatewaySession';
 import { XopcFilesView } from './FilesView';
 import { XopcSettingsView } from './SettingsView';
 import { XopcModelSettingsView } from './ModelSettingsView';
-import { XopcAutomationRunView } from './AutomationRunView';
+import { XopcAutomationsTabView } from './AutomationsTabView';
+import { XopcAutomationThreadView } from './AutomationThreadView';
 import { XopcShareCenterView } from './ShareCenterView';
 import { XopcAboutYouView } from './AboutYouView';
 import { XopcShareIntakeDialog } from './ShareIntakeDialog';
@@ -127,6 +128,7 @@ import {
   XOPC_BOTTOM_SEARCH_CLEARANCE_VP,
   XOPC_DOCK_FADE_HEIGHT_VP,
   XOPC_DOCK_SEARCH_HEIGHT_VP,
+  XOPC_PAGE_HEADER_HEIGHT_VP,
   xopcDockGradient,
   XopcDockSearchBar,
   XopcErrorState,
@@ -291,6 +293,7 @@ export struct XopcHomeView {
   @Local conversationsScrollRevision: number = 0;
   @Local notesScrollRevision: number = 0;
   @Local automationsScrollRevision: number = 0;
+  @Local automationsRefreshRevision: number = 0;
   @Local libraryScrollRevision: number = 0;
 
   // Isolated Ada (L0) state vs ordinary session-chat (L1) & project-chat (L1) state
@@ -1248,8 +1251,7 @@ export struct XopcHomeView {
     const depth = stack.size();
     this.automationOpening = true;
     try {
-      const id = await this.workspaceRepository.openAutomationConfiguration(route.projectId ?? '',
-        route.assistantSchedule ? appSettings.effectiveLanguage() : '');
+      const id = await this.workspaceRepository.openAutomationConfiguration(route.projectId ?? '');
       if (this.disposed || revision !== this.navigationRevision || tab !== this.selectedTab
         || destination !== this.detailRoute || depth !== stack.size()) return;
       const target: XopcMobileRoute = { page: 'automation-configuration-chat', itemId: id, prompt: route.prompt };
@@ -1258,8 +1260,7 @@ export struct XopcHomeView {
     } catch (error) {
       if (!this.disposed && revision === this.navigationRevision && tab === this.selectedTab
         && destination === this.detailRoute && depth === stack.size()) {
-        xopcToast(this.getUIContext(), route.assistantSchedule && error instanceof XopcHttpError && error.status === 400
-          ? $r('app.string.automation_setup_assistant_update_gateway') : userErrorMessage((error as Error).message, 'save'));
+        xopcToast(this.getUIContext(), userErrorMessage((error as Error).message, 'save'));
       }
     } finally { this.automationOpening = false; }
   }
@@ -2048,12 +2049,32 @@ export struct XopcHomeView {
       XopcWorkspaceView({ section: 'tasks', heading: $r('app.string.tasks'), initialId: (param as XopcMobileRoute).itemId,
         initialTaskAction: page === 'task-edit' ? 'edit' : 'status', onExit: (): void => { this.popActiveStack(); },
         onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); } })
-    } else if (page === 'tasks' || page === 'projects' || page === 'automations' || page === 'project-settings'
+    } else if (page === 'automations') {
+      if ((param as XopcMobileRoute).itemId) {
+        XopcAutomationThreadView({
+          automationId: (param as XopcMobileRoute).itemId,
+          openControlSheetOnAppear: (param as XopcMobileRoute).openControlSheet === true,
+          activePage: isActiveMobileDestination(this.selectedTab, this.tabTopEntries, (param as XopcMobileRoute).stackEntryId)
+            && this.layout.foreground,
+          onChanged: (): void => { this.automationsRefreshRevision++; },
+          onExit: (): void => { this.popActiveStack(); },
+          onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); },
+        })
+      } else {
+        XopcAutomationsTabView({
+          rootTab: false,
+          activePage: isActiveMobileDestination(this.selectedTab, this.tabTopEntries, (param as XopcMobileRoute).stackEntryId)
+            && this.layout.foreground,
+          refreshRevision: this.automationsRefreshRevision,
+          projectId: (param as XopcMobileRoute).projectId ?? '',
+          onExit: (): void => { this.popActiveStack(); },
+          onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); },
+        })
+      }
+    } else if (page === 'tasks' || page === 'projects' || page === 'project-settings'
       || page === 'task-create' || page === 'project-create') {
-      XopcWorkspaceView({ section: page === 'tasks' || page === 'task-create' ? 'tasks'
-        : page === 'projects' || page === 'project-settings' || page === 'project-create' ? 'projects' : 'automations',
-        heading: page === 'tasks' || page === 'task-create' ? $r('app.string.tasks')
-          : page === 'projects' || page === 'project-settings' || page === 'project-create' ? $r('app.string.projects') : $r('app.string.automations'),
+      XopcWorkspaceView({ section: page === 'tasks' || page === 'task-create' ? 'tasks' : 'projects',
+        heading: page === 'tasks' || page === 'task-create' ? $r('app.string.tasks') : $r('app.string.projects'),
         initialId: (param as XopcMobileRoute).itemId, onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); },
         createOnAppear: page === 'task-create' || page === 'project-create',
         projectId: (param as XopcMobileRoute).projectId ?? '',
@@ -2066,8 +2087,14 @@ export struct XopcHomeView {
       XopcFilesView({ uploadOnAppear: page === 'file-upload', initialId: page === 'files' ? (param as XopcMobileRoute).itemId : '',
         conversationId: page === 'session-files' ? (param as XopcMobileRoute).itemId : '', onExit: (): void => { this.popActiveStack(); } })
     } else if (page === 'automation-run') {
-      XopcAutomationRunView({ runId: (param as XopcMobileRoute).itemId, onExit: (): void => { this.popActiveStack(); },
-        onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); } })
+      XopcAutomationThreadView({
+        initialRunId: (param as XopcMobileRoute).itemId,
+        activePage: isActiveMobileDestination(this.selectedTab, this.tabTopEntries, (param as XopcMobileRoute).stackEntryId)
+          && this.layout.foreground,
+        onChanged: (): void => { this.automationsRefreshRevision++; },
+        onExit: (): void => { this.popActiveStack(); },
+        onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); },
+      })
     } else if (page === 'sharing') {
       XopcShareCenterView({ onExit: (): void => { this.popActiveStack(); } })
     } else if (page === 'model-settings') {
@@ -2090,7 +2117,7 @@ export struct XopcHomeView {
             onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); } })
         }
         else { Text($r('app.string.unsupported_route')).fontColor(this.colors.secondary).padding(20) }
-      }.hideTitleBar(page === 'settings').title($r('app.string.back')).backgroundColor(this.colors.surface)
+      }.hideTitleBar(true).backgroundColor(this.colors.surface)
     }
   }
 
@@ -2219,14 +2246,16 @@ export struct XopcHomeView {
         }.width('100%').height(LayoutPolicy.matchParent)
           .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.rootChatSafeAreaEdges)
       } else {
-        Column() {
-          XopcPageHeader({ heading: $r('app.string.sessions'), backVisible: false, drawerVisible: true,
+        Stack({ alignContent: Alignment.Top }) {
+          Column() {
+            if (this.ordinaryRootError) {
+              XopcErrorState({ error: this.ordinaryRootError, onAction: (): void => { void this.ensureOrdinaryRoot(); } })
+            } else {
+              XopcBrandLoading({ reduceMotion: this.layout.reduceMotion })
+            }
+          }.width('100%').height('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
+          XopcPageHeader({ heading: $r('app.string.sessions'), showStaticTitle: true, backVisible: false, drawerVisible: true,
             drawerId: 'chat-header-sidebar', onOpenDrawer: (): void => { this.openSidebar(); } })
-          if (this.ordinaryRootError) {
-            XopcErrorState({ error: this.ordinaryRootError, onAction: (): void => { void this.ensureOrdinaryRoot(); } })
-          } else {
-            XopcBrandLoading({ reduceMotion: this.layout.reduceMotion })
-          }
         }.width('100%').height('100%')
       }
     }.hideTitleBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
@@ -2413,31 +2442,7 @@ export struct XopcHomeView {
   @Builder
   moreContent(pushed: boolean) {
     Stack({ alignContent: Alignment.Bottom }) {
-      Column() {
-        XopcPageHeader({ heading: this.moreEditing ? $r('app.string.more_reorder') : $r('app.string.more'), showStaticTitle: true,
-          backVisible: this.moreEditing || pushed, drawerVisible: !this.moreEditing && !pushed,
-          backId: this.moreEditing ? 'more-reorder-cancel' : 'more-back', onBack: (): void => {
-            if (this.isRootTabClickSuppressed()) return;
-            if (this.moreEditing) this.finishMoreEditing(false);
-            else if (pushed && (this.pushedMoreSearchOpen || this.pushedMoreQuery.trim().length > 0)) this.closePushedMoreSearch();
-            else this.popActiveStack();
-          },
-          drawerId: 'more-sidebar', onOpenDrawer: (): void => {
-            if (!this.isRootTabClickSuppressed()) this.openSidebar();
-          },
-          actionLabel: this.moreEditing ? $r('app.string.more_reorder_done') : $r('app.string.settings'),
-          actionIcon: this.moreEditing ? $r('sys.symbol.checkmark') : $r('sys.symbol.gearshape'),
-          actionId: this.moreEditing ? 'more-reorder-done' : 'more-settings', onAction: (): void => {
-            if (this.isRootTabClickSuppressed()) return;
-            if (this.moreEditing) this.finishMoreEditing(true);
-            else {
-              if (pushed && this.pushedMoreSearchOpen) {
-                this.pushedMoreSearchOpen = false;
-                this.getUIContext().getFocusController().clearFocus();
-              }
-              this.openSidebarRoute({ page: 'settings', itemId: '' });
-            }
-          } })
+      Stack({ alignContent: Alignment.Top }) {
         Scroll() {
           Column({ space: 12 }) {
             if (this.moreRows('workspace', pushed).length > 0) Column({ space: 12 }) {
@@ -2471,8 +2476,32 @@ export struct XopcHomeView {
                 .padding({ top: 12, left: 12, right: 12 })
             }
           }.width('100%').constraintSize({ maxWidth: 592 })
-            .padding({ left: 16, right: 16, top: 12, bottom: pushed ? XOPC_BOTTOM_SEARCH_CLEARANCE_VP + 16 : this.tabContentBottomInset + 16 })
-        }.id('more-list').width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
+            .padding({ left: 16, right: 16, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: pushed ? XOPC_BOTTOM_SEARCH_CLEARANCE_VP + 16 : this.tabContentBottomInset + 16 })
+        }.id('more-list').width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
+        XopcPageHeader({ heading: this.moreEditing ? $r('app.string.more_reorder') : $r('app.string.more'), showStaticTitle: true,
+          backVisible: this.moreEditing || pushed, drawerVisible: !this.moreEditing && !pushed,
+          backId: this.moreEditing ? 'more-reorder-cancel' : 'more-back', onBack: (): void => {
+            if (this.isRootTabClickSuppressed()) return;
+            if (this.moreEditing) this.finishMoreEditing(false);
+            else if (pushed && (this.pushedMoreSearchOpen || this.pushedMoreQuery.trim().length > 0)) this.closePushedMoreSearch();
+            else this.popActiveStack();
+          },
+          drawerId: 'more-sidebar', onOpenDrawer: (): void => {
+            if (!this.isRootTabClickSuppressed()) this.openSidebar();
+          },
+          actionLabel: this.moreEditing ? $r('app.string.more_reorder_done') : $r('app.string.settings'),
+          actionIcon: this.moreEditing ? $r('sys.symbol.checkmark') : $r('sys.symbol.gearshape'),
+          actionId: this.moreEditing ? 'more-reorder-done' : 'more-settings', onAction: (): void => {
+            if (this.isRootTabClickSuppressed()) return;
+            if (this.moreEditing) this.finishMoreEditing(true);
+            else {
+              if (pushed && this.pushedMoreSearchOpen) {
+                this.pushedMoreSearchOpen = false;
+                this.getUIContext().getFocusController().clearFocus();
+              }
+              this.openSidebarRoute({ page: 'settings', itemId: '' });
+            }
+          } })
       }.width('100%').height('100%')
       if (pushed && !this.moreEditing) {
         XopcPageBottomSearchBar({
@@ -2645,13 +2674,12 @@ export struct XopcHomeView {
   @Builder
   automationsTabStack() {
     Navigation(this.automationsStack) {
-      XopcWorkspaceView({
-        section: 'automations',
-        heading: $r('app.string.automations'),
+      XopcAutomationsTabView({
         rootTab: true,
         activePage: this.selectedTab === 'automations' && this.automationsDepth === 0 && this.layout.foreground,
         bottomChromeInset: this.automationsTabBottomInset,
         scrollTopRevision: this.automationsScrollRevision,
+        refreshRevision: this.automationsRefreshRevision,
         searchDismissToken: this.tabSearchDismissToken,
         onOpenSidebar: (): void => { this.openSidebar(); },
         onSearchOpenChange: (open: boolean): void => { this.automationsSearchOpen = open; },

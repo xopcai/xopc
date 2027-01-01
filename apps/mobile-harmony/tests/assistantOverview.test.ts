@@ -117,12 +117,17 @@ it('uses the Assistant work feed and counts a shared clarification only once', a
   expect(model.moreWork).toBe(false);
 });
 
-it('uses only the scoped Assistant schedules and deliveries feeds', async () => {
+it('uses unified automations (filtering system tasks) and deliveries feeds', async () => {
   const model = new XopcAssistantOverviewViewModel();
-  request.mockResolvedValueOnce(JSON.stringify({ payload: [{ id: 'later', state: { nextRunAtMs: 2 } },
-    { id: 'sooner', state: { nextRunAtMs: 1 } }] }));
+  request.mockResolvedValueOnce(JSON.stringify({
+    automations: [
+      { id: 'later', action: { kind: 'agent' }, state: { nextRunAtMs: 2 } },
+      { id: 'sooner', action: { kind: 'agent' }, state: { nextRunAtMs: 1 } },
+      { id: 'system-proactivity', action: { kind: 'system' }, management: { owner: 'proactivity', editable: [], runnable: false, deletable: false }, state: {} },
+    ],
+  }));
   await model.loadSchedules();
-  expect(request).toHaveBeenLastCalledWith('/api/assistant/schedules');
+  expect(request).toHaveBeenLastCalledWith('/api/automations');
   expect(model.schedules.map(item => item.id)).toEqual(['sooner', 'later']);
   request.mockResolvedValueOnce(JSON.stringify({ payload: { items: [{ id: 'one' }], nextOffset: 15 } }));
   request.mockResolvedValueOnce(JSON.stringify({ payload: { items: [{ id: 'one' }, { id: 'two' }], nextOffset: null } }));
@@ -269,7 +274,7 @@ it('loads and mutates following, autonomy promotions, schedules, and focus rules
     },
   }));
   request.mockResolvedValueOnce(JSON.stringify({
-    payload: [{ id: 'sched-1', name: 'Morning brief', enabled: true, updatedAtMs: 55, trigger: { kind: 'schedule' }, action: { kind: 'agent' } }],
+    automations: [{ id: 'sched-1', name: 'Morning brief', enabled: true, updatedAtMs: 55, trigger: { kind: 'schedule' }, action: { kind: 'agent' } }],
   }));
   request.mockResolvedValueOnce(JSON.stringify({
     payload: {
@@ -323,18 +328,18 @@ it('loads and mutates following, autonomy promotions, schedules, and focus rules
 
   // Toggle schedule enabled and run now.
   request.mockResolvedValueOnce(JSON.stringify({
-    payload: { id: 'sched-1', name: 'Morning brief', enabled: false, updatedAtMs: 56, trigger: { kind: 'schedule' }, action: { kind: 'agent' } },
+    automation: { id: 'sched-1', name: 'Morning brief', enabled: false, updatedAtMs: 56, trigger: { kind: 'schedule' }, action: { kind: 'agent' } },
   }));
   expect(await model.toggleScheduleEnabled(model.schedules[0])).toBe(true);
-  expect(request).toHaveBeenCalledWith('/api/assistant/schedules/sched-1', 'PATCH', JSON.stringify({ enabled: false, expectedRevision: 55 }));
+  expect(request).toHaveBeenCalledWith('/api/automations/sched-1/pause', 'POST', JSON.stringify({ expectedRevision: 55 }));
   expect(model.schedules[0].enabled).toBe(false);
 
   request.mockResolvedValueOnce(JSON.stringify({ ok: true }));
   request.mockResolvedValueOnce(JSON.stringify({
-    payload: [{ id: 'sched-1', name: 'Morning brief', enabled: false, updatedAtMs: 56, trigger: { kind: 'schedule' }, action: { kind: 'agent' } }],
+    automations: [{ id: 'sched-1', name: 'Morning brief', enabled: false, updatedAtMs: 56, trigger: { kind: 'schedule' }, action: { kind: 'agent' } }],
   }));
   expect(await model.runScheduleNow(model.schedules[0])).toBe(true);
-  expect(request).toHaveBeenCalledWith('/api/assistant/schedules/sched-1/run', 'POST', '{}');
+  expect(request).toHaveBeenCalledWith('/api/automations/sched-1/run', 'POST', '{}');
 
   // Toggle focus rule enabled and delete focus rule.
   request.mockResolvedValueOnce(JSON.stringify({
@@ -355,7 +360,7 @@ it('consolidates following failures when no content loaded and retries failed fe
 
   request.mockRejectedValueOnce(new Error('Following failed'));
   request.mockRejectedValueOnce(new Error('Promotions failed'));
-  request.mockResolvedValueOnce(JSON.stringify({ payload: [] }));
+  request.mockResolvedValueOnce(JSON.stringify({ automations: [] }));
   request.mockRejectedValueOnce(new Error('Focus rules failed'));
 
   await Promise.all([model.loadFollowing(), model.loadPromotions(), model.loadSchedules(), model.loadFocusRules()]);

@@ -315,7 +315,7 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
         Box(
           Modifier
             .fillMaxSize()
-            .padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = headerTopPadding)
+            .padding(horizontal = XopcDesignTokens.PagePaddingX)
             .testTag("capability-catalog-${category.key}"),
         ) {
           androidx.compose.runtime.key(deviceScope) {
@@ -332,7 +332,7 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
       } else if (skills) {
         androidx.compose.runtime.key(deviceScope) {
           SkillLibrary(
-            modifier = Modifier.fillMaxSize().padding(top = headerTopPadding),
+            modifier = Modifier.fillMaxSize(),
             catalog = catalog, loading = loading, failed = failed, market = market, revision = refreshMarket,
             onRefresh = { load(refresh = true) }, onPanel = onPanel,
             onSelect = { next, keep ->
@@ -677,18 +677,24 @@ private fun SkillLibrary(
         (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) >= (layout.totalItemsCount - 3).coerceAtLeast(0)
     }.collect { nearEnd -> if (nearEnd) currentLoadMore() }
   }
+  val headerTopPadding = LocalFloatingHeaderTopPadding.current
+  val hasSearchChip = !expanded && query.isNotBlank()
+  val allLabel = stringResource(R.string.connect_apps_tab_all)
+  val categories = result?.categories.orEmpty()
+  val hasCategoryRow = market && (categories.isNotEmpty() || filter.isNotEmpty())
+  val hasTopPinnedControls = hasSearchChip || hasCategoryRow
   Box(modifier) {
     Column(Modifier.fillMaxSize()) {
-      if (!expanded && query.isNotBlank()) ActiveSearchChip(
+      if (hasSearchChip) ActiveSearchChip(
         query = query,
         onEdit = onExpand,
         onClear = onClose,
-        modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = headerTopPadding + 4.dp, bottom = 4.dp),
       )
-      val allLabel = stringResource(R.string.connect_apps_tab_all)
-      val categories = result?.categories.orEmpty()
-      if (market && (categories.isNotEmpty() || filter.isNotEmpty())) LazyRow(contentPadding = PaddingValues(horizontal = 18.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      if (hasCategoryRow) LazyRow(
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = if (hasSearchChip) 0.dp else headerTopPadding + 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         items(listOf("" to allLabel) + categories) { (id, label) ->
           FilterChip(selected = filter == id, onClick = { filter = id }, label = { Text(label) })
         }
@@ -696,7 +702,7 @@ private fun SkillLibrary(
       XopcPullToRefreshBox(isRefreshing = !market && loading && catalog != null,
         onRefresh = { if (market) retry++ else onRefresh() }, modifier = Modifier.weight(1f)) {
         LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("capability-catalog-skills"),
-          contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = if (undo != null) 144.dp else 84.dp),
+          contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = if (hasTopPinnedControls) 6.dp else headerTopPadding + 6.dp, bottom = if (undo != null) 144.dp else 84.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp)) {
           if (busy) item { CapabilityListSkeleton() }
           if (!busy && (broken || market && result?.incomplete == true)) item {
@@ -1226,23 +1232,19 @@ internal fun CapabilitySettingsPanel(name: String, summary: String, origin: Stri
           }
           CapabilitySetupOptions(authUrl, panel?.value("deviceVerificationCode"), qrValue, expiresAt, busy,
             showQr, onToggleQr = { showQr = !showQr })
-          if (!isMcpSetup) CapabilityPanelDetails(panel, detailsOpen) { detailsOpen = !detailsOpen }
+          if (!isMcpSetup) CapabilityPanelDetails(panel, detailsOpen, busy) {
+            focus.clearFocus()
+            keyboard?.hide()
+            detailsOpen = !detailsOpen
+          }
           for (field in allFields.filter { !it.optBoolean("advanced") }) {
             CapabilityInput(field, values, busy, { id, text -> updateField(field, id, text) },
               onSearch = { keyboard?.hide(); scope.launch { load("search") } })
           }
-          if (isMcpSetup) {
-            panel?.value("details")?.let { details ->
-              CapabilityDisclosure(
-                label = panel?.value("detailsLabel") ?: capabilityLabel("查看详情", "View details"),
-                expanded = detailsOpen,
-                testTag = "capability-panel-review-details",
-                enabled = !busy,
-                onToggle = { detailsOpen = !detailsOpen },
-              ) {
-                Text(details, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-              }
-            }
+          if (isMcpSetup) CapabilityPanelDetails(panel, detailsOpen, busy) {
+            focus.clearFocus()
+            keyboard?.hide()
+            detailsOpen = !detailsOpen
           }
           for (action in mainActions.filter { it != primary && it != cancel }) {
             CapabilityActionButton(
@@ -1281,7 +1283,17 @@ internal fun CapabilitySettingsPanel(name: String, summary: String, origin: Stri
           }
           if (hasAdvanced) {
             val label = panel?.value("advancedLabel") ?: capabilityLabel("更多选项", "More options")
-            val options: @Composable () -> Unit = {
+            CapabilityDisclosure(
+              label = label,
+              expanded = advanced,
+              testTag = "capability-panel-more",
+              enabled = !busy,
+              onToggle = {
+                focus.clearFocus()
+                keyboard?.hide()
+                advanced = !advanced
+              },
+            ) {
               for (field in allFields.filter { it.optBoolean("advanced") }) {
                 CapabilityInput(field, values, busy, { id, text -> updateField(field, id, text) })
               }
@@ -1293,14 +1305,6 @@ internal fun CapabilitySettingsPanel(name: String, summary: String, origin: Stri
                   loading = submitting && activeActionId == action.getString("id"),
                 ) { perform(action) }
               }
-            }
-            if (isMcpSetup) {
-              CapabilityDisclosure(label, advanced, "capability-panel-more", !busy, { advanced = !advanced }, options)
-            } else {
-              TextButton(onClick = { advanced = !advanced }, modifier = Modifier.testTag("capability-panel-more")) {
-                Text(if (advanced) capabilityLabel("收起选项", "Fewer options") else label)
-              }
-              if (advanced) options()
             }
           }
         }
@@ -1381,11 +1385,17 @@ private fun CapabilityDisclosure(
     Row(
       Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag(testTag)
         .clickable(enabled = enabled, role = Role.Button, onClick = onToggle)
-        .padding(horizontal = 14.dp),
+        .padding(horizontal = 14.dp, vertical = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+      Text(
+        label,
+        Modifier.weight(1f),
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.Medium,
+        color = colors.onSurface,
+      )
       ActionIcon(
         if (expanded) R.drawable.action_chevron_down else R.drawable.action_chevron_right,
         color = colors.onSurfaceVariant,
@@ -1394,7 +1404,7 @@ private fun CapabilityDisclosure(
       )
     }
     if (expanded) {
-      Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+      Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         content()
       }
@@ -1403,12 +1413,17 @@ private fun CapabilityDisclosure(
 }
 
 @Composable
-private fun CapabilityPanelDetails(panel: JSONObject?, open: Boolean, onToggle: () -> Unit) {
+private fun CapabilityPanelDetails(panel: JSONObject?, open: Boolean, busy: Boolean, onToggle: () -> Unit) {
   val details = panel?.value("details") ?: return
-  TextButton(onClick = onToggle, modifier = Modifier.testTag("capability-panel-review-details")) {
-    Text(if (open) capabilityLabel("收起详情", "Hide details") else panel.value("detailsLabel") ?: capabilityLabel("查看详情", "View details"))
+  CapabilityDisclosure(
+    label = panel.value("detailsLabel") ?: capabilityLabel("查看详情", "View details"),
+    expanded = open,
+    testTag = "capability-panel-review-details",
+    enabled = !busy,
+    onToggle = onToggle,
+  ) {
+    Text(details, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
   }
-  if (open) Text(details, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -1593,22 +1608,51 @@ private fun CapabilityActionButton(
       }
       Text(action.getString("label"))
     }
-  } else {
+  } else if (action.value("id") == "pair-cancel") {
     TextButton(onClick = onClick, modifier = modifier, enabled = !busy) {
       if (loading) {
         CircularProgressIndicator(
           modifier = Modifier.size(15.dp),
           strokeWidth = 2.dp,
-          color = if (destructive) colors.error else colors.primary,
+          color = colors.onSurfaceVariant,
         )
         Spacer(Modifier.size(8.dp))
       }
-      Text(action.getString("label"),
-        color = when {
-          action.value("id") == "pair-cancel" -> colors.onSurfaceVariant
-          destructive -> colors.error
-          else -> Color.Unspecified
-        })
+      Text(action.getString("label"), color = colors.onSurfaceVariant)
+    }
+  } else {
+    val statusColors = ai.xopc.mobile.theme.LocalStatusColors.current
+    val container = if (destructive) statusColors.dangerSoft else colors.primaryContainer
+    val content = if (destructive) colors.error else colors.primary
+    val buttonColors = if (loading) {
+      ButtonDefaults.filledTonalButtonColors(
+        containerColor = container,
+        contentColor = content,
+        disabledContainerColor = container.copy(alpha = 0.84f),
+        disabledContentColor = content,
+      )
+    } else {
+      ButtonDefaults.filledTonalButtonColors(
+        containerColor = container,
+        contentColor = content,
+      )
+    }
+    FilledTonalButton(
+      onClick = onClick,
+      modifier = modifier,
+      enabled = !busy,
+      shape = themedCorners(XopcDesignTokens.RadiusSm),
+      colors = buttonColors,
+    ) {
+      if (loading) {
+        CircularProgressIndicator(
+          modifier = Modifier.size(15.dp),
+          strokeWidth = 2.dp,
+          color = content,
+        )
+        Spacer(Modifier.size(8.dp))
+      }
+      Text(action.getString("label"), fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
     }
   }
 }

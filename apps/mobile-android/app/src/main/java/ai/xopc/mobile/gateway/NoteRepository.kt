@@ -6,11 +6,12 @@ import org.json.JSONArray
 
 data class NoteSummary(val id: String, val title: String, val snippet: String, val status: String,
   val kind: String, val updatedAt: Long, val pinned: Boolean, val tags: List<String>,
-  val projectNames: List<String> = emptyList())
+  val projectNames: List<String> = emptyList(), val recordingDurationMs: Long? = null)
 data class NotePage(val items: List<NoteSummary>, val total: Int, val hasMore: Boolean)
 data class NoteDetail(val id: String, val title: String, val markdown: String, val status: String,
   val kind: String, val updatedAt: Long, val pinned: Boolean, val tags: List<String>,
-  val remoteVersion: Long?, val attachments: List<NoteAttachment> = emptyList())
+  val remoteVersion: Long?, val attachments: List<NoteAttachment> = emptyList(),
+  val createdAt: Long = updatedAt)
 data class NoteAttachment(val id: String, val type: String, val fileName: String,
   val mimeType: String, val size: Long, val durationSeconds: Int?)
 data class NoteSyncResult(val note: NoteDetail, val conflict: Boolean)
@@ -260,8 +261,9 @@ class NoteRepository(private val gateway: GatewaySession) {
       val rows = row.optJSONArray("attachments") ?: JSONArray()
       require(rows.length() <= 100) { "INVALID_NOTE_ATTACHMENTS" }
       val attachments = (0 until rows.length()).map { parseAttachment(rows.getJSONObject(it)) }
+      val createdAt = row.optLong("createdAt", summary.updatedAt).takeIf { it > 0L } ?: summary.updatedAt
       return NoteDetail(id, summary.title, markdown, summary.status, summary.kind,
-        summary.updatedAt, summary.pinned, summary.tags, revision, attachments)
+        summary.updatedAt, summary.pinned, summary.tags, revision, attachments, createdAt)
     }
 
     private fun parseAttachment(row: JSONObject): NoteAttachment {
@@ -343,8 +345,11 @@ class NoteRepository(private val gateway: GatewaySession) {
           projects.optJSONObject(index)?.optString("name")?.take(512)?.takeIf(String::isNotBlank)
         }
       }.orEmpty()
+      val recordingDurationMs = row.optLong("recordingDurationMs", 0L).takeIf { it > 0L }
+        ?: row.optLong("audioDurationMs", 0L).takeIf { it > 0L }
+        ?: row.optLong("durationMs", 0L).takeIf { it > 0L }
       return NoteSummary(id, row.optString("title").take(1000), row.optString("snippet").take(2000),
-        status, kind, updatedAt, row.optBoolean("pinned"), tags, projectNames)
+        status, kind, updatedAt, row.optBoolean("pinned"), tags, projectNames, recordingDurationMs)
     }
   }
 }

@@ -32,11 +32,43 @@ export class XopcNoteRecordingPlayback {
     return this.isActive(recordingId) && this.player.state === 'playing';
   }
 
+  private isPlayerReusable(): boolean {
+    const state = this.player.state;
+    return state === 'prepared' || state === 'playing' || state === 'paused' || state === 'completed';
+  }
+
+  private isPlayerPreparing(): boolean {
+    const state = this.player.state;
+    return state === 'loading' || state === 'initialized';
+  }
+
   async togglePlay(context: common.Context, recording: XopcNoteRecording): Promise<void> {
-    if (this.recordingId === recording.id && this.path && !this.loading) {
+    if (this.recordingId === recording.id && this.path && !this.loading && this.isPlayerReusable()) {
       await this.player.toggle();
       return;
     }
+    await this.loadAndOpen(context, recording);
+  }
+
+  /** Seeks to the requested second offset in a recording clip and starts playback. */
+  async seekAndPlay(context: common.Context, recording: XopcNoteRecording, seconds: number): Promise<void> {
+    const targetSeconds = Math.max(0, seconds);
+    if (this.recordingId === recording.id && this.path && !this.loading) {
+      if (this.isPlayerReusable()) {
+        this.player.seek(targetSeconds);
+        if (this.player.state !== 'playing') await this.player.play();
+        return;
+      }
+      if (this.isPlayerPreparing()) {
+        this.player.seek(targetSeconds);
+        return;
+      }
+    }
+    await this.loadAndOpen(context, recording, targetSeconds);
+  }
+
+  private async loadAndOpen(context: common.Context, recording: XopcNoteRecording,
+    initialPositionSeconds?: number): Promise<void> {
     await this.stop();
     const generation = this.generation;
     this.noteId = recording.noteId;
@@ -70,7 +102,11 @@ export class XopcNoteRecordingPlayback {
         return;
       }
       this.path = path;
-      await this.player.open(path, bytes.byteLength, true);
+      if (initialPositionSeconds !== undefined && initialPositionSeconds > 0) {
+        await this.player.open(path, bytes.byteLength, true, undefined, { initialPosition: initialPositionSeconds });
+      } else {
+        await this.player.open(path, bytes.byteLength, true);
+      }
       if (this.durationMs === 0 && this.player.duration > 0) {
         this.durationMs = Math.round(this.player.duration * 1000);
       }

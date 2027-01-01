@@ -558,3 +558,151 @@ export function noteAttachmentIdFromUri(href: string): string {
   if (slash < 0) return '';
   return decodeURIComponent(tail.slice(slash + 1));
 }
+
+export interface XopcMarkdownLineShortcutResult {
+  blocks: XopcNoteDocBlock[];
+  focusOffset: number;
+}
+
+export interface XopcDemoteOrMergeResult {
+  blocks: XopcNoteDocBlock[];
+  focusIndex: number;
+  caretOffset: number;
+  changed: boolean;
+}
+
+/**
+ * Converts a paragraph block when the user types a Markdown line-start shortcut
+ * (`# `, `## `, `### `, `- `, `* `, `1. `, `[] `, `[ ] `, `[x] `, `> `, `---`).
+ */
+export function applyMarkdownLineShortcut(
+  block: XopcNoteDocBlock,
+  nextText: string,
+): XopcMarkdownLineShortcutResult | undefined {
+  if (block.kind !== 'paragraph') return undefined;
+
+  if (/^---\s*$/.test(nextText)) {
+    const divider = cloneNoteBlock(block);
+    divider.kind = 'divider';
+    divider.level = 0;
+    divider.order = 1;
+    divider.checked = false;
+    divider.calloutKind = '';
+    divider.text = '';
+    return {
+      blocks: [divider, createEmptyNoteBlock('paragraph', '')],
+      focusOffset: 1,
+    };
+  }
+
+  const headingMatch = /^(#{1,3})\s(.*)$/.exec(nextText);
+  if (headingMatch) {
+    const converted = cloneNoteBlock(block);
+    converted.kind = 'heading';
+    converted.level = headingMatch[1].length;
+    converted.text = headingMatch[2];
+    return { blocks: [converted], focusOffset: 0 };
+  }
+
+  const todoMatch = /^(?:[-+*]\s+)?\[([ xX]?)\]\s(.*)$/.exec(nextText);
+  if (todoMatch) {
+    const converted = cloneNoteBlock(block);
+    converted.kind = 'todo';
+    converted.level = 0;
+    converted.checked = todoMatch[1].toLowerCase() === 'x';
+    converted.text = todoMatch[2];
+    return { blocks: [converted], focusOffset: 0 };
+  }
+
+  const bulletMatch = /^[-*]\s(.*)$/.exec(nextText);
+  if (bulletMatch) {
+    const converted = cloneNoteBlock(block);
+    converted.kind = 'bullet';
+    converted.level = 0;
+    converted.text = bulletMatch[1];
+    return { blocks: [converted], focusOffset: 0 };
+  }
+
+  const numberedMatch = /^(\d+)\.\s(.*)$/.exec(nextText);
+  if (numberedMatch) {
+    const converted = cloneNoteBlock(block);
+    converted.kind = 'numbered';
+    converted.level = 0;
+    converted.order = Math.max(1, Number.parseInt(numberedMatch[1], 10) || 1);
+    converted.text = numberedMatch[2];
+    return { blocks: [converted], focusOffset: 0 };
+  }
+
+  const quoteMatch = /^>\s(.*)$/.exec(nextText);
+  if (quoteMatch) {
+    const converted = cloneNoteBlock(block);
+    converted.kind = 'quote';
+    converted.level = 0;
+    converted.text = quoteMatch[1];
+    return { blocks: [converted], focusOffset: 0 };
+  }
+
+  return undefined;
+}
+
+function isTextEditableBlockKind(kind: XopcNoteBlockKind): boolean {
+  return kind === 'paragraph' || kind === 'heading' || kind === 'bullet'
+    || kind === 'numbered' || kind === 'todo' || kind === 'quote' || kind === 'callout';
+}
+
+/**
+ * Smart Backspace at block start: demotes styled blocks (`heading`, `bullet`, `numbered`, `todo`, `quote`, `callout`)
+ * to a plain `paragraph`; if already a `paragraph` and `index > 0`, removes an empty paragraph or merges text
+ * into the previous text block.
+ */
+export function demoteOrMergeBlock(blocks: XopcNoteDocBlock[], index: number): XopcDemoteOrMergeResult {
+  if (index < 0 || index >= blocks.length) {
+    return {
+      blocks,
+      focusIndex: Math.max(0, Math.min(index, Math.max(0, blocks.length - 1))),
+      caretOffset: 0,
+      changed: false,
+    };
+  }
+  const target = blocks[index];
+  if (target.kind === 'heading' || target.kind === 'bullet' || target.kind === 'numbered'
+    || target.kind === 'todo' || target.kind === 'quote' || target.kind === 'callout') {
+    const next = blocks.map((item: XopcNoteDocBlock, idx: number): XopcNoteDocBlock => {
+      if (idx !== index) return item;
+      const copy = cloneNoteBlock(item);
+      copy.kind = 'paragraph';
+      copy.level = 0;
+      copy.order = 1;
+      copy.checked = false;
+      copy.calloutKind = '';
+      return copy;
+    });
+    return { blocks: next, focusIndex: index, caretOffset: 0, changed: true };
+  }
+
+  if (target.kind === 'paragraph' && index > 0) {
+    const previous = blocks[index - 1];
+    if (target.text.length === 0) {
+      const next = blocks.filter((_item: XopcNoteDocBlock, idx: number): boolean => idx !== index);
+      const caretOffset = isTextEditableBlockKind(previous.kind) || previous.kind === 'code' ? previous.text.length : 0;
+      return { blocks: next, focusIndex: index - 1, caretOffset, changed: true };
+    }
+    if (isTextEditableBlockKind(previous.kind)) {
+      const joinOffset = previous.text.length;
+      const next: XopcNoteDocBlock[] = [];
+      for (let i = 0; i < blocks.length; i++) {
+        if (i === index) continue;
+        if (i === index - 1) {
+          const merged = cloneNoteBlock(blocks[i]);
+          merged.text = merged.text + target.text;
+          next.push(merged);
+        } else {
+          next.push(blocks[i]);
+        }
+      }
+      return { blocks: next, focusIndex: index - 1, caretOffset: joinOffset, changed: true };
+    }
+  }
+
+  return { blocks, focusIndex: index, caretOffset: 0, changed: false };
+}

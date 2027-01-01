@@ -1280,7 +1280,7 @@ struct MemoryDocumentDetailView: View {
                 .padding(.bottom, 14)
             }
         }
-        .navigationTitle(doc?.frontmatter.title ?? initialTitle)
+        .mobilePageTitle(Text(verbatim: doc?.frontmatter.title ?? initialTitle))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -1298,6 +1298,7 @@ struct MemoryDocumentDetailView: View {
                     MobileHeaderIconLabel(systemImage: "ellipsis.circle")
                 }
             }
+            .mobileTransparentToolbarItem()
         }
         .confirmationDialog("删除记忆本「\(doc?.frontmatter.title ?? initialTitle)」？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除", role: .destructive) {

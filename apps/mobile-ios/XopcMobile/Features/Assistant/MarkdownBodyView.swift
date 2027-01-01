@@ -14,6 +14,7 @@ struct MarkdownBodyView: View {
     var onToggleTask: ((Int, Bool) -> Void)?
     var onBlockTap: ((Int) -> Void)?
     var onOpenAttachment: ((NoteAttachment) -> Void)?
+    var onSeekRecordingClip: ((Int, TimeInterval) -> Void)?
     var inlineSelection: InlineMarkdownSelectionConfig?
 
     private static let syncParseLimitUTF16 = 16384
@@ -105,6 +106,10 @@ struct MarkdownBodyView: View {
     }
 
     private func handleMarkdownURLResult(_ url: URL) -> Bool {
+        if let clipRef = NotePresentation.parseRecordingClipURL(url) {
+            onSeekRecordingClip?(clipRef.clipIndex, clipRef.seconds)
+            return true
+        }
         if ChatMessageLink.resolve(url.absoluteString) != nil {
             parentOpenURL(url)
             return true
@@ -268,7 +273,8 @@ private extension MarkdownBodyView {
                     onToggleCollapse: {},
                     onToggleTask: onToggleTask,
                     onBlockTap: nil,
-                    onOpenAttachment: onOpenAttachment
+                    onOpenAttachment: onOpenAttachment,
+                    onSeekRecordingClip: onSeekRecordingClip
                 )
                 .background(highlightedPart == entry.id ? Color.accentColor.opacity(0.12) : Color.clear,
                             in: .rect(cornerRadius: 6))
@@ -306,7 +312,8 @@ private extension MarkdownBodyView {
                     },
                     onToggleTask: onToggleTask,
                     onBlockTap: onBlockTap,
-                    onOpenAttachment: onOpenAttachment
+                    onOpenAttachment: onOpenAttachment,
+                    onSeekRecordingClip: onSeekRecordingClip
                 )
                 .background(highlightedPart == entry.id ? Color.accentColor.opacity(0.12) : Color.clear,
                             in: .rect(cornerRadius: 6))

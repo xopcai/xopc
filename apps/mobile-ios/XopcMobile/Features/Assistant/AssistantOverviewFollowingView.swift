@@ -8,6 +8,7 @@ struct AssistantOverviewFollowingView: View {
     let following: ProactiveFollowingSnapshot?
     let promotions: [ProactiveAutonomyPromotion]
     let schedules: [AutomationRecord]?
+    var projectNames: [String: String] = [:]
     let focusRules: [ProactiveFocusRule]
     let isInitialLoading: Bool
     let followingError: Bool
@@ -198,6 +199,7 @@ struct AssistantOverviewFollowingView: View {
                     AssistantScheduleCard(
                         configuration: configuration,
                         schedule: schedule,
+                        projectName: schedule.projectId.flatMap { projectNames[$0] },
                         busy: busyItemIDs.contains("schedule:\(schedule.id)"),
                         onToggle: { onToggleSchedule(schedule) },
                         onRunNow: { onRunScheduleNow(schedule) },

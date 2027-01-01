@@ -665,7 +665,8 @@ final class ParityAcceptanceUITests: XCTestCase {
         let automation = app.buttons["automation-\(ProcessInfo.processInfo.environment["XOPC_E2E_AUTOMATION_ID"] ?? "system-memory-temporal-sweep")"]
         XCTAssertTrue(automation.waitForExistence(timeout: 10))
         automation.tap()
-        XCTAssertTrue(app.staticTexts["最近运行"].waitForExistence(timeout: 10))
+        let settings = app.buttons["automation-conversation-settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
         try app.performAccessibilityAudit(for: [
             .elementDetection,
             .hitRegion,
@@ -674,10 +675,8 @@ final class ParityAcceptanceUITests: XCTestCase {
             .trait
         ], logAccessibilityIssue)
 
-        let run = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "automation-run-")).firstMatch
-        XCTAssertTrue(run.waitForExistence(timeout: 10))
-        run.tap()
-        XCTAssertTrue(app.staticTexts["时间线"].waitForExistence(timeout: 10))
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["最近运行与诊断"].waitForExistence(timeout: 10))
         try app.performAccessibilityAudit(for: [
             .elementDetection,
             .hitRegion,
@@ -754,9 +753,9 @@ final class ParityAcceptanceUITests: XCTestCase {
         navigateBack()
 
         app.openHomeDestination("automations")
-        XCTAssertTrue(app.buttons["新建自动化"].waitForExistence(timeout: 8))
-        app.buttons["新建自动化"].tap()
-        XCTAssertTrue(app.navigationBars["用对话创建自动化"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["automation-create-in-chat"].waitForExistence(timeout: 8))
+        app.buttons["automation-create-in-chat"].tap()
+        XCTAssertTrue(app.navigationBars["用对话创建定时任务"].waitForExistence(timeout: 8))
         try performCoreAccessibilityAudit()
         capture("creation-editors-accessibility-audit")
     }
@@ -810,38 +809,43 @@ final class ParityAcceptanceUITests: XCTestCase {
 
     func testExistingAutomationRunShowsTimeline() {
         app.openHomeDestination("automations")
+        let filterButton = app.buttons["automation-filter-button"]
+        XCTAssertTrue(filterButton.waitForExistence(timeout: 10))
+        filterButton.tap()
         app.buttons["automation-filter-enabled"].tap()
         let automation = app.buttons["automation-\(ProcessInfo.processInfo.environment["XOPC_E2E_AUTOMATION_ID"] ?? "system-memory-temporal-sweep")"]
         XCTAssertTrue(automation.waitForExistence(timeout: 10))
         automation.tap()
-        let run = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "automation-run-")).firstMatch
-        XCTAssertTrue(run.waitForExistence(timeout: 10))
-        run.tap()
-        XCTAssertTrue(app.staticTexts["记忆维护已完成"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["时间线"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["记忆维护已完成"].waitForExistence(timeout: 10))
+        let diag = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "automation-run-diag-")).firstMatch
+        XCTAssertTrue(diag.waitForExistence(timeout: 10))
+        diag.tap()
+        XCTAssertTrue(app.staticTexts["最近运行与诊断"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["自动化运行已开始"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.navigationBars["运行详情"].exists)
         capture("automation-run-timeline")
-        app.navigationBars.buttons["BackButton"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["最近运行"].waitForExistence(timeout: 5))
+        app.buttons["automation-control-close"].tap()
+        XCTAssertTrue(app.buttons["automation-conversation-settings"].waitForExistence(timeout: 5))
     }
 
     func testAutomationListSearchAndFilters() {
         app.openHomeDestination("automations")
-        let all = app.buttons["automation-filter-all"]
-        XCTAssertTrue(all.waitForExistence(timeout: 10))
+        let filterButton = app.buttons["automation-filter-button"]
+        XCTAssertTrue(filterButton.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["automation-create-in-chat"].exists)
         app.buttons["automation-open-search"].tap()
         let search = app.textFields["automation-search"]
         XCTAssertTrue(search.exists)
         search.tap()
         search.typeText("xopc-ios-no-matching-automation")
-        XCTAssertTrue(app.staticTexts["没有匹配的自动化"].waitForExistence(timeout: 5))
-        app.buttons["清除搜索"].tap()
-        XCTAssertFalse(app.staticTexts["没有匹配的自动化"].exists)
+        XCTAssertTrue(app.staticTexts["没有匹配的定时任务"].waitForExistence(timeout: 5))
+        app.buttons["automation-search-clear"].tap()
+        XCTAssertFalse(app.staticTexts["没有匹配的定时任务"].exists)
+        filterButton.tap()
+        XCTAssertTrue(app.buttons["automation-filter-paused"].waitForExistence(timeout: 5))
         app.buttons["automation-filter-paused"].tap()
-        XCTAssertTrue(app.buttons["automation-filter-enabled"].exists)
-        all.tap()
+        filterButton.tap()
+        XCTAssertTrue(app.buttons["automation-filter-enabled"].waitForExistence(timeout: 5))
+        app.buttons["automation-filter-all"].tap()
         capture("22-automations-search-filters")
     }
 
@@ -889,13 +893,17 @@ final class ParityAcceptanceUITests: XCTestCase {
         let automation = app.buttons["automation-\(id)"]
         XCTAssertTrue(automation.waitForExistence(timeout: 10))
         automation.tap()
-        app.buttons["立即运行"].tap()
+        app.buttons["automation-conversation-run"].tap()
         XCTAssertTrue(app.buttons["重新运行"].waitForExistence(timeout: 25))
         XCTAssertTrue(app.staticTexts["自动化目标不存在或已被移除。"].exists)
         XCTAssertFalse(app.staticTexts["not_found"].exists)
         capture("23-isolated-automation-failed-run")
         app.buttons["重新运行"].tap()
-        XCTAssertTrue(app.navigationBars["运行详情"].waitForExistence(timeout: 15))
+        let diagButtons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "automation-run-diag-"))
+        let rerunComplete = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            diagButtons.count >= 2
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [rerunComplete], timeout: 15), .completed)
         let runs = try await isolatedAutomationRuns(id: id, url: url, token: token)
         XCTAssertEqual(runs.count, 2)
         capture("23-isolated-automation-rerun")
@@ -928,14 +936,13 @@ final class ParityAcceptanceUITests: XCTestCase {
         let automation = app.buttons["automation-\(automationID)"]
         XCTAssertTrue(automation.waitForExistence(timeout: 10))
         automation.tap()
-        let queuedRun = app.buttons["automation-run-\(runID)"]
-        XCTAssertTrue(queuedRun.waitForExistence(timeout: 10))
-        queuedRun.tap()
-        XCTAssertTrue(app.buttons["取消运行"].waitForExistence(timeout: 10))
-        app.buttons["取消运行"].tap()
+        let cancelRun = app.buttons["automation-run-cancel-\(runID)"]
+        XCTAssertTrue(cancelRun.waitForExistence(timeout: 10))
+        cancelRun.tap()
         XCTAssertTrue(app.buttons["确认取消运行"].waitForExistence(timeout: 5))
         app.buttons["确认取消运行"].tap()
-        XCTAssertTrue(app.buttons["重新运行"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["automation-run-rerun-\(runID)"].waitForExistence(timeout: 10))
+        app.buttons["automation-run-diag-\(runID)"].tap()
         XCTAssertTrue(app.staticTexts["已确认取消运行"].waitForExistence(timeout: 5))
         capture("24-isolated-automation-cancelled")
     }
@@ -968,12 +975,8 @@ final class ParityAcceptanceUITests: XCTestCase {
         let automation = app.buttons["automation-\(automationID)"]
         XCTAssertTrue(automation.waitForExistence(timeout: 10))
         automation.tap()
-        let completedRun = app.buttons["automation-run-\(runID)"]
+        let completedRun = app.descendants(matching: .any)["automation-run-\(runID)"].firstMatch
         XCTAssertTrue(completedRun.waitForExistence(timeout: 10))
-        completedRun.tap()
-        let openConversation = app.buttons["打开会话"]
-        XCTAssertTrue(openConversation.waitForExistence(timeout: 10))
-        openConversation.tap()
         XCTAssertTrue(app.textFields["assistant-chat-composer"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts[marker].waitForExistence(timeout: 10))
         capture("25-isolated-automation-associated-conversation")
@@ -1092,10 +1095,10 @@ final class ParityAcceptanceUITests: XCTestCase {
         navigateBack()
 
         app.openHomeDestination("automations")
-        let newAutomation = app.buttons["New Automation"]
+        let newAutomation = app.buttons["automation-create-in-chat"]
         XCTAssertTrue(newAutomation.waitForExistence(timeout: 8))
         newAutomation.tap()
-        XCTAssertTrue(app.navigationBars["Create an automation in chat"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Create a scheduled task in chat"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["assistant-chat-composer"].firstMatch.exists)
         XCTAssertFalse(app.textFields["Cron Expression"].exists)
         capture("english-automation-chat")
@@ -1187,14 +1190,14 @@ final class ParityAcceptanceUITests: XCTestCase {
 
         app.openHomeDestination("automations")
         capture("22-automations-list")
-        XCTAssertTrue(app.buttons["automation-filter-all"].exists)
+        XCTAssertTrue(app.buttons["automation-filter-button"].exists)
         checkAutomationCreation()
         let automationID = ProcessInfo.processInfo.environment["XOPC_E2E_AUTOMATION_ID"] ?? "system-memory-temporal-sweep"
         let automationRow = app.buttons["automation-\(automationID)"]
         if automationRow.waitForExistence(timeout: 8) {
             automationRow.tap()
             capture("23-automation-detail")
-            XCTAssertTrue(app.staticTexts["最近运行"].waitForExistence(timeout: 8))
+            XCTAssertTrue(app.buttons["automation-conversation-settings"].waitForExistence(timeout: 8))
         }
     }
 
@@ -1226,7 +1229,7 @@ final class ParityAcceptanceUITests: XCTestCase {
         for (section, action, formTitle) in [
             ("tasks", "新建项目任务", "新建项目任务"),
             ("notes", "新建项目笔记", "新建笔记"),
-            ("automations", "新建项目自动化", "用对话创建自动化")
+            ("automations", "新建项目自动化", "用对话创建定时任务")
         ] {
             app.selectPageOption("project-tab-\(section)", from: "project-tabs")
             let create = app.buttons[action]
@@ -1716,8 +1719,8 @@ final class ParityAcceptanceUITests: XCTestCase {
     }
 
     private func checkAutomationCreation() {
-        app.buttons["新建自动化"].tap()
-        XCTAssertTrue(app.navigationBars["用对话创建自动化"].waitForExistence(timeout: 5))
+        app.buttons["automation-create-in-chat"].tap()
+        XCTAssertTrue(app.navigationBars["用对话创建定时任务"].waitForExistence(timeout: 5))
         app.buttons["automation-setup-close"].tap()
     }
 
@@ -2408,12 +2411,17 @@ final class MobileLayoutParityUITests: XCTestCase {
 
     func testAutomationAndLibraryFiltersRestoreIndependently() {
         openSecondaryPage("automations")
-        XCTAssertTrue(app.buttons["automation-filter-all"].waitForExistence(timeout: 6))
+        let filterButton = app.buttons["automation-filter-button"]
+        XCTAssertTrue(filterButton.waitForExistence(timeout: 6))
+        filterButton.tap()
+        XCTAssertTrue(app.buttons["automation-filter-paused"].waitForExistence(timeout: 5))
         app.buttons["automation-filter-paused"].tap()
 
         openSecondaryPage("library")
         app.selectPageOption("library-scope-favorites", from: "space-scope-menu")
         openSecondaryPage("automations")
+        XCTAssertTrue(filterButton.waitForExistence(timeout: 6))
+        filterButton.tap()
         let paused = app.buttons["automation-filter-paused"]
         XCTAssertTrue(paused.waitForExistence(timeout: 6))
         XCTAssertTrue(paused.isSelected)
@@ -3997,17 +4005,17 @@ final class MobileLayoutParityUITests: XCTestCase {
         tab("automations")
         let automation = app.descendants(matching: .any)["automation-fixture-automation"].firstMatch
         XCTAssertTrue(automation.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.navigationBars["自动化"].buttons["刷新"].exists)
+        XCTAssertFalse(app.navigationBars["定时任务"].buttons["刷新"].exists)
         automation.tap()
-        XCTAssertTrue(app.staticTexts["整理最近纪要"].waitForExistence(timeout: 5))
         let run = app.descendants(matching: .any)["automation-run-fixture-automation-run"].firstMatch
+        XCTAssertTrue(run.waitForExistence(timeout: 8))
+        let diag = app.buttons["automation-run-diag-fixture-automation-run"]
+        XCTAssertTrue(diag.waitForExistence(timeout: 5))
+        diag.tap()
+        XCTAssertTrue(app.staticTexts["最近运行与诊断"].waitForExistence(timeout: 5))
+        app.buttons["automation-control-close"].tap()
         XCTAssertTrue(run.waitForExistence(timeout: 5))
-        run.tap()
-        let detail = app.navigationBars["运行详情"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
-        detail.buttons.firstMatch.tap()
-        XCTAssertTrue(run.waitForExistence(timeout: 5))
-        app.navigationBars["自动化"].buttons.firstMatch.tap()
+        app.buttons["automation-conversation-back"].tap()
         XCTAssertTrue(automation.waitForExistence(timeout: 5))
     }
 
@@ -4559,15 +4567,20 @@ final class MobileLayoutParityUITests: XCTestCase {
 
     func testAutomationFilterAndMenusStayOnTheirPages() {
         openSecondaryPage("automations")
+        let filterButton = app.buttons["automation-filter-button"]
+        XCTAssertTrue(filterButton.waitForExistence(timeout: 5))
+        filterButton.tap()
         XCTAssertTrue(app.buttons["automation-filter-all"].waitForExistence(timeout: 5))
         app.buttons["automation-filter-all"].tap()
         let card = app.descendants(matching: .any)["automation-fixture-automation"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["每周一 09:00"].exists || card.label.contains("每周一 09:00"))
+        XCTAssertTrue(app.staticTexts["每周一 · 09:00"].exists || card.label.contains("09:00"))
         XCTAssertFalse(app.staticTexts["0 9 * * 1"].exists)
+        filterButton.tap()
         XCTAssertTrue(app.buttons["automation-filter-all"].isSelected)
         app.buttons["automation-filter-paused"].tap()
         XCTAssertTrue(card.waitForNonExistence(timeout: 5))
+        filterButton.tap()
         app.buttons["automation-filter-all"].tap()
 
         let more = app.buttons["automation-card-menu-fixture-automation"]
@@ -4575,13 +4588,12 @@ final class MobileLayoutParityUITests: XCTestCase {
         more.tap()
         XCTAssertTrue(app.buttons["automation-menu-toggle"].exists)
         app.buttons["automation-menu-edit"].tap()
+        let editRules = app.buttons["automation-control-edit"]
+        XCTAssertTrue(editRules.waitForExistence(timeout: 8))
+        editRules.tap()
         XCTAssertTrue(app.navigationBars["编辑自动化"].waitForExistence(timeout: 5))
         app.buttons["取消"].tap()
-        card.tap()
-        let detailMenu = app.buttons["automation-detail-menu"]
-        XCTAssertTrue(detailMenu.waitForExistence(timeout: 5))
-        detailMenu.tap()
-        XCTAssertTrue(app.buttons["automation-menu-delete"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["automation-control-delete"].waitForExistence(timeout: 5))
     }
 }
 

@@ -63,48 +63,32 @@ extension NoteRichCanvasView {
             .accessibilityLabel("待办清单")
             .accessibilityIdentifier("note-accessory-todo")
 
-            // Slot 3: ⊞ Table insert
+            // Slot 3: Direct photo insert (replaces Table in primary capsule)
             Button {
-                insertStructuredBlock(.table)
+                onRequestPhoto()
             } label: {
-                Image(systemName: "tablecells")
+                Image(systemName: "photo")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(mobileTheme.foreground)
                     .frame(maxWidth: .infinity, minHeight: 40)
                     .contentShape(.capsule)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("插入表格")
-            .accessibilityIdentifier("note-accessory-table")
+            .accessibilityLabel("插入照片")
+            .accessibilityIdentifier("note-accessory-photo")
 
-            // Slot 4: ＋ Insert Menu (Photos, Scan, Voice Clip, File, Table, Callout, Code, Link, Divider)
-            Menu {
-                Section("媒体与附件") {
-                    Button("照片", systemImage: "photo") { onRequestPhoto() }
-                    if NoteDocumentScannerView.isSupported {
-                        Button("扫描文档 / 拍照", systemImage: "doc.viewfinder") { onRequestScan() }
-                    }
-                    Button("语音片段", systemImage: "mic") { onRequestVoiceClip() }
-                    Button("本地文件", systemImage: "paperclip") { onRequestFile() }
-                }
-                Section("内容块") {
-                    Button("表格 (2×2)", systemImage: "tablecells") { insertStructuredBlock(.table) }
-                    Button("提示卡片", systemImage: "info.circle") { insertStructuredBlock(.callout) }
-                    Button("代码块", systemImage: "chevron.left.forwardslash.chevron.right") { insertStructuredBlock(.code) }
-                    Button("链接", systemImage: "link") {
-                        linkLabelDraft = ""
-                        linkURLDraft = ""
-                        linkAlertOpen = true
-                    }
-                    Button("分割线", systemImage: "minus") { insertStructuredBlock(.divider) }
-                }
+            // Slot 4: ＋ Visual Insert Sheet (Media & Attachments + Structured Blocks including Table)
+            Button {
+                insertSheetOpen = true
             } label: {
                 Image(systemName: "plus")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(mobileTheme.foreground)
+                    .foregroundStyle(insertSheetOpen ? mobileTheme.action : mobileTheme.foreground)
                     .frame(maxWidth: .infinity, minHeight: 40)
+                    .background(insertSheetOpen ? mobileTheme.accentSoft : .clear, in: .capsule)
                     .contentShape(.capsule)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("插入内容")
             .accessibilityIdentifier("note-accessory-insert")
 
@@ -173,7 +157,7 @@ extension NoteRichCanvasView {
         .accessibilityIdentifier("note-table-context-capsule")
     }
 
-    private func tableActionButton(_ title: String, destructive: Bool = false, action: @escaping () -> Void) -> some View {
+    private func tableActionButton(_ title: LocalizedStringKey, destructive: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.caption.weight(.semibold))
@@ -181,6 +165,99 @@ extension NoteRichCanvasView {
                 .padding(.horizontal, 10)
                 .frame(minHeight: 36)
                 .background(destructive ? mobileTheme.dangerSoft : mobileTheme.panel, in: .capsule)
+        }
+        .buttonStyle(.plain)
+    }
+
+    func dismissInsertSheetThen(_ action: @escaping @MainActor () -> Void) {
+        insertSheetOpen = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(160))
+            action()
+        }
+    }
+}
+
+/// Visual 2-section insert sheet opened from the `+` slot of the floating accessory capsule.
+struct NoteInsertSheet: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.dismiss) private var dismiss
+
+    let supportsScan: Bool
+    let onSelectPhoto: () -> Void
+    let onSelectScan: () -> Void
+    let onSelectVoiceClip: () -> Void
+    let onSelectFile: () -> Void
+    let onSelectBlock: (NoteBlockKind) -> Void
+    let onSelectLink: () -> Void
+
+    private let gridColumns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MobileSheetHeader(title: AppLocalization.string("插入内容", locale: AppLocalization.selectedLocale)) {
+                dismiss()
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    sectionHeader("媒体与附件")
+                    LazyVGrid(columns: gridColumns, spacing: 10) {
+                        insertTile("照片", systemImage: "photo", action: onSelectPhoto)
+                        if supportsScan {
+                            insertTile("扫描文档", systemImage: "doc.viewfinder", action: onSelectScan)
+                        }
+                        insertTile("语音片段", systemImage: "mic", action: onSelectVoiceClip)
+                        insertTile("本地文件", systemImage: "paperclip", action: onSelectFile)
+                    }
+
+                    sectionHeader("内容块")
+                    LazyVGrid(columns: gridColumns, spacing: 10) {
+                        insertTile("表格", systemImage: "tablecells") { onSelectBlock(.table) }
+                        insertTile("提示卡片", systemImage: "info.circle") { onSelectBlock(.callout) }
+                        insertTile("代码块", systemImage: "chevron.left.forwardslash.chevron.right") { onSelectBlock(.code) }
+                        insertTile("链接", systemImage: "link", action: onSelectLink)
+                        insertTile("分割线", systemImage: "minus") { onSelectBlock(.divider) }
+                    }
+                }
+                .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
+                .padding(.top, 4)
+                .padding(.bottom, 20)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(mobileTheme.panel)
+        .accessibilityIdentifier("note-insert-sheet")
+    }
+
+    private func sectionHeader(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(mobileTheme.secondary)
+    }
+
+    private func insertTile(_ title: LocalizedStringKey, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(mobileTheme.action)
+                    .frame(width: 40, height: 40)
+                    .background(mobileTheme.active, in: .rect(cornerRadius: mobileTheme.corner(10)))
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(mobileTheme.grouped, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusSm)))
         }
         .buttonStyle(.plain)
     }

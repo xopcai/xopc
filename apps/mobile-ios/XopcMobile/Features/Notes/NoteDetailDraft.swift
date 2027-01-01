@@ -7,6 +7,7 @@ extension NoteDetailView {
     // MARK: - Mode Switching & Direct Manipulation
 
     func enterEditing(blockIndex: Int?) {
+        focusAtEndOnEdit = false
         initialFocusBlock = blockIndex
         externalEditorRevision += 1
         MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
@@ -14,7 +15,18 @@ extension NoteDetailView {
         }
     }
 
+    func enterEditingAtEnd() {
+        initialFocusBlock = nil
+        focusAtEndOnEdit = true
+        externalEditorRevision += 1
+        MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+            isEditing = true
+        }
+    }
+
     func finishEditing() {
+        focusAtEndOnEdit = false
+        initialFocusBlock = nil
         autoSaveTask?.cancel()
         persistLocalDraft()
         Task {
@@ -91,7 +103,8 @@ extension NoteDetailView {
 
     @MainActor
     func flushAutoSave() async {
-        guard hasLoadedOnce, conflictingNote == nil else { return }
+        guard hasLoadedOnce, conflictingNote == nil, syncState != .saving else { return }
+        autoSaveTask?.cancel()
         let hasContent = !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if note == nil, !hasContent {
@@ -231,6 +244,10 @@ extension NoteDetailView {
 
     @MainActor
     func initializeView() async {
+        focusAtEndOnEdit = false
+        initialFocusBlock = nil
+        showsDetailedMetadata = false
+        aiCreatedNoteBanner = nil
         if initialNoteID == nil {
             if startsRecording {
                 hasLoadedOnce = true

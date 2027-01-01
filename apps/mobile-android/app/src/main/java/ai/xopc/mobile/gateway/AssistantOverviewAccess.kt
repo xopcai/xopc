@@ -84,12 +84,22 @@ class AssistantOverviewAccess internal constructor(private val gateway: GatewayS
     return AssistantDeliveryPage(items, nextOffset)
   }
 
-  internal fun schedules(): List<AutomationSummary> = automations.assistantSchedules()
+  internal fun schedules(): List<AutomationSummary> = automations.userAutomations()
 
-  internal fun setScheduleEnabled(id: String, enabled: Boolean, expectedRevision: Long) =
-    proactivity.setAssistantScheduleEnabled(id, enabled, expectedRevision)
+  internal fun projectNames(): Map<String, String> = runCatching {
+    val root = JSONObject(gateway.request("/api/projects?limit=100"))
+    val rows = root.optJSONArray("items") ?: root.optJSONArray("projects") ?: return@runCatching emptyMap()
+    rows.objects().mapNotNull { row ->
+      val id = row.text("id") ?: return@mapNotNull null
+      val name = row.text("name") ?: return@mapNotNull null
+      id to name
+    }.toMap()
+  }.getOrDefault(emptyMap())
 
-  internal fun runScheduleNow(id: String) = proactivity.runAssistantScheduleNow(id)
+  internal fun setScheduleEnabled(item: AutomationSummary, enabled: Boolean) =
+    automations.setEnabled(item, enabled)
+
+  internal fun runScheduleNow(item: AutomationSummary) = automations.runNow(item)
 
   internal fun following(): ProactiveFollowingSnapshot = proactivity.following()
 

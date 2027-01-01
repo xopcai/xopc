@@ -366,7 +366,7 @@ extension AssistantView {
                 {
                     GeneratedMusicDock(playback: music)
                 }
-                if conversation != nil {
+                if conversation != nil, !composerHidden {
                     if let conversation, !conversation.isDraft, isActive {
                         ConversationMcpAction(configuration: configuration, conversationID: conversation.id, activeRun: state.isRunActive)
                     }
@@ -464,6 +464,9 @@ extension AssistantView {
     }
 
     var chatHeaderClearance: CGFloat {
+        if !showsFloatingHeader, extraTopClearance > 0 {
+            return chatTopInset + extraTopClearance
+        }
         let measuredHeight = isAssistantConversation ? assistantHeaderHeight : ordinaryHeaderHeight
         let headerHeight = showsFloatingHeader && measuredHeight > 0
             ? measuredHeight + (isAssistantConversation ? 14 : 16) : (isAssistantConversation ? 114 : 66)
@@ -569,6 +572,7 @@ extension AssistantView {
                 }
                 restoreComposerDraft()
                 applyPendingDraftHandoffIfNeeded()
+                applyExternalSendRequestIfNeeded()
                 isActionPanelExpanded = false
                 starterDeck.resetPresentationState()
             }
@@ -580,6 +584,7 @@ extension AssistantView {
             .onChange(of: configuration) {
                 attachmentError = nil
                 restoreComposerDraft()
+                applyExternalSendRequestIfNeeded()
             }
             .onDisappear(perform: chatDidDisappear))
     }
@@ -604,6 +609,7 @@ extension AssistantView {
             }
             .onChange(of: externalIntake?.id) { handleExternalIntake() }
             .onChange(of: pendingDraftHandoff?.id, initial: true) { applyPendingDraftHandoffIfNeeded() }
+            .onChange(of: externalSendRequest?.id, initial: true) { applyExternalSendRequestIfNeeded() }
             .onChange(of: sidebarOpen) {
                 if sidebarOpen {
                     isActionPanelExpanded = false
@@ -645,6 +651,21 @@ extension AssistantView {
                 }
             }
         }
+    }
+
+    func applyExternalSendRequestIfNeeded() {
+        guard isActive, let conversation, !composerHidden, let request = externalSendRequest,
+              consumedExternalSendID != request.id else { return }
+        let expectedScope = ComposerDraftStore.scope(configuration, conversationID: conversation.id)
+        guard composerDraftScope == expectedScope else { return }
+        consumedExternalSendID = request.id
+        let trimmed = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        onConsumeExternalSend?(request.id)
+        guard !trimmed.isEmpty else { return }
+        composerFocused = false
+        voiceMode = false
+        isActionPanelExpanded = false
+        send(overrideText: trimmed)
     }
 
     func chatDidDisappear() {

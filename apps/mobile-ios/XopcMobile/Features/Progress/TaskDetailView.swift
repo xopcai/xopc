@@ -119,8 +119,7 @@ struct TaskConversationView: View {
     }
 
     private var conversationBody: some View {
-        VStack(spacing: 0) {
-            taskHeader
+        ZStack(alignment: .top) {
             if let conversation {
                 AssistantView(
                     configuration: configuration, isActive: true, realtimeVoiceCall: voiceCall,
@@ -130,6 +129,7 @@ struct TaskConversationView: View {
                     onOpenSettings: { optionsRevision += 1 },
                     onInputFocusChanged: { taskComposerFocused = $0 },
                     showsFloatingHeader: false, sessionActionsRequest: optionsRevision, messageSearchRequest: searchRevision,
+                    extraTopClearance: 60,
                     externalReadAloudOwner: readAloudOwner
                 ) { composer in
                     taskComposerDock(composer)
@@ -140,6 +140,7 @@ struct TaskConversationView: View {
                 } description: { Text(error) } actions: {
                     Button("重试") { Task { await load() } }
                 }
+                .padding(.top, 60)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(spacing: 20) {
@@ -147,9 +148,12 @@ struct TaskConversationView: View {
                         RoundedRectangle(cornerRadius: 8).fill(.quaternary).frame(height: 64)
                     }
                     Spacer()
-                }.padding(.horizontal, 20).padding(.top, 24).redacted(reason: .placeholder)
+                }.padding(.horizontal, 20).padding(.top, 84).redacted(reason: .placeholder)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+        .overlay(alignment: .top) {
+            taskHeader
         }
         .background(mobileTheme.canvas.ignoresSafeArea())
         .environment(\.openURL, OpenURLAction { url in
@@ -171,15 +175,8 @@ struct TaskConversationView: View {
         }
         .navigationTitle(Text("任务对话"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
-            }
-            .mobileTransparentToolbarItem()
-        }
-        .mobileTransparentHeaderScrollEdge()
-        .toolbar(returnLabel == nil ? .visible : .hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .navigationBar)
+        .mobileInteractivePopEnabled()
         .task(id: taskID) { await load() }
         .task(id: conversation?.id) {
             while !Task.isCancelled {
@@ -221,17 +218,20 @@ extension TaskConversationView {
     private var taskHeader: some View {
         let trimmedProject = projectName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let projectLabel = (trimmedProject?.isEmpty == false) ? trimmedProject : nil
-        return VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                if let returnLabel {
-                    Button { dismiss() } label: {
-                        Image(systemName: "chevron.backward").font(.title3).frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(MobilePressStyle(radius: 22, restingBackground: .clear))
-                    .accessibilityLabel(Text(returnLabel)).accessibilityIdentifier("task-chat-close")
-                }
-                VStack(alignment: .leading, spacing: 2) {
+        return ChatHeaderBarLayout(spacing: 8) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.backward")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(MobilePressStyle(radius: 22, restingBackground: mobileTheme.panel))
+            .accessibilityLabel(Text(returnLabel ?? "返回"))
+            .accessibilityIdentifier("task-chat-close")
+
+            Button { showingDetails = true } label: {
+                VStack(alignment: .center, spacing: 2) {
                     Text(detail?.task.title ?? AppLocalization.resolve("任务对话"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(mobileTheme.foreground)
@@ -263,16 +263,25 @@ extension TaskConversationView {
                         }
                     }
                 }
-                .padding(.horizontal, 6)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
+                .frame(minHeight: 44)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(MobilePressStyle(radius: 22, restingBackground: mobileTheme.panel))
+            .accessibilityIdentifier("task-chat-title-pill")
 
+            HStack(spacing: 6) {
                 ChatContinuousReadButton(readAloud: ChatReadAloud.shared, owner: readAloudOwner)
 
                 Button { showingDetails = true } label: {
-                    Image(systemName: "info.circle").font(.title3).frame(width: 44, height: 44)
+                    Image(systemName: "info.circle")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .frame(width: 44, height: 44)
                         .contentShape(Circle())
                 }
-                .buttonStyle(MobilePressStyle(radius: 22, restingBackground: .clear))
+                .buttonStyle(MobilePressStyle(radius: 22, restingBackground: mobileTheme.panel))
                 .accessibilityLabel("任务详情")
                 .accessibilityIdentifier("task-chat-details-tip")
 
@@ -304,22 +313,15 @@ extension TaskConversationView {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
-                        .contentShape(Circle())
+                    MobileHeaderIconLabel(systemImage: "ellipsis.circle", size: 44)
                 }
                 .accessibilityLabel("更多").accessibilityIdentifier("task-chat-menu")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(mobileTheme.foreground)
-            .padding(.horizontal, 12)
-            .padding(.top, 4)
-            .padding(.bottom, 8)
-            Rectangle()
-                .fill(mobileTheme.border)
-                .frame(height: 0.5)
-                .accessibilityHidden(true)
         }
-        .background(mobileTheme.canvas.ignoresSafeArea(edges: .top))
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
     }
 
     @MainActor func runCommand(_ task: TaskRecord, command: String, agentID: String? = nil,

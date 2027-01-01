@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => {
     save: vi.fn(),
     remove: vi.fn(),
     create: vi.fn(),
+    sync: vi.fn(),
+    applyAiEdit: vi.fn(),
   };
 });
 vi.mock('@kit.PerformanceAnalysisKit', () => ({ hilog: { warn: vi.fn() } }));
@@ -25,6 +27,8 @@ vi.mock('../entry/src/main/ets/repository/noteRepository.ets', () => ({ XopcNote
   updateMetadata = mocks.updateMetadata;
   remove = mocks.removeRemote;
   create = mocks.create;
+  sync = mocks.sync;
+  applyAiEdit = mocks.applyAiEdit;
 } }));
 vi.mock('../entry/src/main/ets/service/noteDraftStore.ets', () => ({ XopcNoteDraftStore: class {
   initialize = mocks.initialize;
@@ -242,5 +246,196 @@ describe('native notes list', () => {
     expect(vm.selected?.markdown).toBe('- [x] Buy milk\n- [x] Send report');
     expect(vm.draft?.markdown).toBe('- [x] Buy milk\n- [x] Send report');
     expect(mocks.save).toHaveBeenCalled();
+  });
+
+  it('switches status cleanly via setStatus and skips no-op updates', async () => {
+    mocks.detail.mockResolvedValueOnce({
+      id: 'n-status',
+      title: 'Note',
+      kind: 'thought',
+      status: 'inbox',
+      markdown: 'Body',
+      createdAt: 10,
+      updatedAt: 20,
+      capturedVia: { channel: 'harmony' },
+      remoteVersion: 1,
+    });
+    mocks.updateMetadata.mockResolvedValueOnce({
+      id: 'n-status',
+      title: 'Note',
+      kind: 'thought',
+      status: 'processed',
+      markdown: 'Body',
+      createdAt: 10,
+      updatedAt: 30,
+      capturedVia: { channel: 'harmony' },
+      remoteVersion: 2,
+    });
+    const vm = new XopcNoteViewModel();
+    await vm.start({} as never, 'n-status');
+
+    await vm.setStatus('inbox');
+    expect(mocks.updateMetadata).not.toHaveBeenCalled();
+
+    await vm.setStatus('processed');
+    expect(mocks.updateMetadata).toHaveBeenCalledWith(expect.objectContaining({ id: 'n-status' }), { status: 'processed' });
+    expect(vm.selected?.status).toBe('processed');
+  });
+
+  it('supports append and new_note modes in applyAiPreview', async () => {
+    const baseNote = {
+      id: 'n-ai',
+      title: 'Sprint Plan',
+      kind: 'thought' as const,
+      status: 'inbox' as const,
+      markdown: 'Original draft',
+      createdAt: 10,
+      updatedAt: 20,
+      capturedVia: { channel: 'harmony' },
+      remoteVersion: 1,
+    };
+    mocks.detail.mockResolvedValueOnce(baseNote);
+    mocks.sync.mockResolvedValue({ conflict: false, note: { ...baseNote, markdown: 'Original draft\n\n---\n\nAI Summary', remoteVersion: 2 } });
+    mocks.applyAiEdit.mockReturnValue('AI Summary');
+
+    const vm = new XopcNoteViewModel();
+    await vm.start({} as never, 'n-ai');
+
+    vm.aiPreview = { message: 'Done', patch: { id: 'p1', summary: 'Summarized', operations: [] } };
+    expect(await vm.applyAiPreview('append')).toBe(true);
+    expect(vm.draft?.markdown).toBe('Original draft\n\n---\n\nAI Summary');
+    expect(vm.aiPreview).toBeUndefined();
+
+    // Now test new_note mode
+    const createdNote = {
+      id: 'n-ai-copy',
+      title: 'Sprint Plan (AI)',
+      kind: 'thought' as const,
+      status: 'inbox' as const,
+      markdown: 'AI Generated Note',
+      createdAt: 50,
+      updatedAt: 50,
+      capturedVia: { channel: 'harmony' },
+      remoteVersion: 1,
+    };
+    mocks.applyAiEdit.mockReturnValue('AI Generated Note');
+    mocks.create.mockResolvedValueOnce(createdNote);
+    vm.aiPreview = { message: 'Done', patch: { id: 'p2', summary: 'Fresh note', operations: [] } };
+
+    expect(await vm.applyAiPreview('new_note')).toBe(true);
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Sprint Plan (AI)',
+      markdown: 'AI Generated Note',
+    }));
+    expect(vm.selected?.id).toBe('n-ai-copy');
+    expect(vm.editing).toBe(false);
+  });
+
+  it('collects frequency-ordered suggestedTags and inserts recording timestamps', async () => {
+    mocks.cachedList.mockReturnValue({
+      items: [
+        { id: 'c1', title: 'A', kind: 'thought', status: 'inbox', createdAt: 1, updatedAt: 1, tags: ['work', 'ideas'] },
+        { id: 'c2', title: 'B', kind: 'thought', status: 'inbox', createdAt: 2, updatedAt: 2, tags: ['work', 'design'] },
+      ],
+    });
+    mocks.detail.mockResolvedValueOnce({
+      id: 'n-ts',
+      title: 'Meeting',
+      kind: 'voice',
+      status: 'inbox',
+      markdown: 'Notes:',
+      createdAt: 10,
+      updatedAt: 20,
+      capturedVia: { channel: 'harmony' },
+      remoteVersion: 1,
+    });
+    const vm = new XopcNoteViewModel();
+    await vm.start({} as never, 'n-ts');
+
+    expect(vm.suggestedTags(['design'])).toEqual(['work', 'ideas']);
+
+    vm.insertRecordingTimestamp('[录音1 · 01:24]');
+    expect(vm.draft?.markdown).toBe('Notes:\n\n[录音1 · 01:24]');
+    expect(vm.selected?.markdown).toBe('Notes:\n\n[录音1 · 01:24]');
+  });
+
+  it('prevents AI append duplication with appendSection ops, preserves preview on new_note failure, and resets editor UI state on note switch', async () => {
+    const baseNote = {
+      id: 'n-ai-ops',
+      title: 'Weekly Review',
+      kind: 'thought' as const,
+      status: 'inbox' as const,
+      markdown: 'Original notes',
+      createdAt: 10,
+      updatedAt: 20,
+      capturedVia: { channel: 'harmony' },
+      remoteVersion: 1,
+    };
+    mocks.detail.mockResolvedValueOnce(baseNote);
+    mocks.applyAiEdit.mockReturnValue('Original notes\n\n## Highlights\n\n- Shipped');
+    mocks.sync.mockResolvedValueOnce({
+      conflict: false,
+      note: { ...baseNote, markdown: 'Original notes\n\n---\n\n## Highlights\n\n- Shipped', remoteVersion: 2 },
+    });
+
+    const vm = new XopcNoteViewModel();
+    await vm.start({} as never, 'n-ai-ops');
+    vm.initialFocusBlock = -2;
+    vm.selectedText = 'Original';
+    vm.canUndo = true;
+    vm.aiPreview = {
+      message: 'Done',
+      patch: {
+        id: 'p-ops',
+        summary: 'Added highlights',
+        operations: [{ type: 'appendSection', heading: 'Highlights', markdown: '- Shipped' }],
+      },
+    };
+
+    expect(await vm.applyAiPreview('append')).toBe(true);
+    expect(vm.draft?.markdown).toBe('Original notes\n\n---\n\n## Highlights\n\n- Shipped');
+
+    // new_note error preserves aiPreview so the user can retry
+    mocks.create.mockRejectedValueOnce(new Error('NETWORK_DOWN'));
+    vm.aiPreview = { message: 'Done', patch: { id: 'p-err', summary: 'Retryable', operations: [] } };
+    expect(await vm.applyAiPreview('new_note')).toBe(false);
+    expect(vm.aiPreview?.patch.id).toBe('p-err');
+    expect(vm.error).toBe('NETWORK_DOWN');
+
+    // Opening another note resets initialFocusBlock, selectedText, canUndo/canRedo
+    mocks.detail.mockResolvedValueOnce({ ...baseNote, id: 'n-other', title: 'Other' });
+    await vm.open('n-other');
+    expect(vm.initialFocusBlock).toBe(-1);
+    expect(vm.selectedText).toBe('');
+    expect(vm.canUndo).toBe(false);
+    expect(vm.canRedo).toBe(false);
+  });
+
+  it('normalizes tags in updateTags and preserves local drafts on quickAction pin/unarchive', async () => {
+    const note = {
+      id: 'n-meta',
+      title: 'Archived Note',
+      kind: 'thought' as const,
+      status: 'archived' as const,
+      markdown: 'Body',
+      createdAt: 10,
+      updatedAt: 20,
+      capturedVia: { channel: 'harmony' },
+      remoteVersion: 1,
+    };
+    mocks.detail.mockResolvedValue(note);
+    mocks.updateMetadata.mockResolvedValue({ ...note, status: 'inbox', tags: ['Work', 'design'], remoteVersion: 2 });
+
+    const vm = new XopcNoteViewModel();
+    await vm.start({} as never, 'n-meta');
+
+    await vm.updateTags([' #Work ', 'work', '###design', '']);
+    expect(mocks.updateMetadata).toHaveBeenCalledWith(expect.objectContaining({ id: 'n-meta' }), { tags: ['Work', 'design'] });
+
+    mocks.remove.mockClear();
+    await vm.quickAction('n-meta', 'unarchive');
+    expect(mocks.updateMetadata).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'n-meta' }), { status: 'inbox' });
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect(vm.selected?.status).toBe('inbox');
   });
 });

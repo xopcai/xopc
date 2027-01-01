@@ -88,6 +88,100 @@ struct ProductStateTests {
         #expect(AutomationRunErrorCopy.display("Backend diagnostic", locale: Locale(identifier: "zh-Hans")) == "Backend diagnostic")
     }
 
+    @Test func automationPreviewSanitizerStripsInternalContextAndMarkdownChrome() throws {
+        let withXmlBlock = """
+        <page_automation_context>{"pageId":"p-1","mode":"auto"}</page_automation_context>
+
+        # 每日新闻简报
+        自动搜集过去 24 小时 AI Agent 重要更新。
+        """
+        #expect(AutomationPreviewSanitizer.sanitize(withXmlBlock) == "每日新闻简报 自动搜集过去 24 小时 AI Agent 重要更新。")
+
+        let withUnclosedTag = "<page_automation_context>   ```markdown\n## Weekly Review\nCheck PRs\n```"
+        #expect(AutomationPreviewSanitizer.sanitize(withUnclosedTag) == "Weekly Review Check PRs")
+        #expect(!AutomationPreviewSanitizer.sanitize(withUnclosedTag).contains("_context"))
+
+        let payload = Data("""
+        {"automation":{
+          "id":"auto-1","name":"Daily News","description":"<page_automation_context>hidden</page_automation_context>",
+          "enabled":true,"trigger":{"kind":"schedule","schedule":{"kind":"cron","expr":"0 9 * * 1"}},
+          "action":{"kind":"agent","instruction":"## 汇总本周进展\\n整理 PR 与风险。"},
+          "projectId":"proj-1","delivery":{"notificationPolicy":"attention"},
+          "state":{"nextRunAtMs":1700000000000,"runningRunId":"run-live","lastError":"timeout"},
+          "createdAtMs":1000,"updatedAtMs":2000
+        }}
+        """.utf8)
+        let decoded = try JSONDecoder().decode(AutomationDetailEnvelope.self, from: payload).automation
+        #expect(decoded.projectId == "proj-1")
+        #expect(decoded.delivery?.notificationPolicy == "attention")
+        #expect(decoded.state?.runningRunId == "run-live")
+        #expect(decoded.state?.lastError == "timeout")
+        #expect(AutomationPreviewSanitizer.preview(for: decoded) == "汇总本周进展 整理 PR 与风险。")
+    }
+
+    @Test func automationFrequencyCategoryAndFooterScheduleFormatConciseLabels() throws {
+        func makeAutomation(scheduleJSON: String, enabled: Bool = true, nextRunAtMs: Int64? = nil) throws -> AutomationRecord {
+            let nextField = nextRunAtMs.map { "\"nextRunAtMs\":\($0)" } ?? ""
+            let payload = Data("""
+            {"automation":{
+              "id":"a-1","name":"Task","enabled":\(enabled),
+              "trigger":{"kind":"schedule","schedule":\(scheduleJSON)},
+              "action":{"kind":"agent","instruction":"Do work"},
+              "state":{\(nextField)},
+              "createdAtMs":1000,"updatedAtMs":2000
+            }}
+            """.utf8)
+            return try JSONDecoder().decode(AutomationDetailEnvelope.self, from: payload).automation
+        }
+
+        let zhLocale = Locale(identifier: "zh-Hans")
+        let enLocale = Locale(identifier: "en")
+
+        let daily = try makeAutomation(scheduleJSON: #"{"kind":"cron","expr":"30 8 * * *"}"#)
+        #expect(automationFrequencyCategory(daily, locale: zhLocale) == "每天")
+        #expect(automationFrequencyCategory(daily, locale: enLocale) == "Daily")
+        #expect(automationFooterSchedule(daily, locale: zhLocale) == "每天 · 08:30")
+
+        let weekly = try makeAutomation(scheduleJSON: #"{"kind":"cron","expr":"0 9 * * 1"}"#)
+        #expect(automationFrequencyCategory(weekly, locale: zhLocale) == "每星期")
+        #expect(automationFrequencyCategory(weekly, locale: enLocale) == "Weekly")
+        #expect(automationFooterSchedule(weekly, locale: zhLocale).contains("09:00"))
+
+        let weekdays = try makeAutomation(scheduleJSON: #"{"kind":"cron","expr":"0 9 * * 1-5"}"#)
+        #expect(automationFrequencyCategory(weekdays, locale: zhLocale) == "工作日")
+        #expect(automationFrequencyCategory(weekdays, locale: enLocale) == "Weekdays")
+
+        let monthly = try makeAutomation(scheduleJSON: #"{"kind":"cron","expr":"0 10 15 * *"}"#)
+        #expect(automationFrequencyCategory(monthly, locale: zhLocale) == "每月")
+        #expect(automationFrequencyCategory(monthly, locale: enLocale) == "Monthly")
+
+        let once = try makeAutomation(scheduleJSON: #"{"kind":"once","at":"2027-01-02T09:00:00Z"}"#)
+        #expect(automationFrequencyCategory(once, locale: zhLocale) == "仅一次")
+        #expect(automationFrequencyCategory(once, locale: enLocale) == "Once")
+
+        let hourly = try makeAutomation(scheduleJSON: #"{"kind":"every","everyMs":3600000}"#, nextRunAtMs: 1_704_092_580_000)
+        #expect(automationFrequencyCategory(hourly, locale: zhLocale) == "自定义")
+        #expect(automationFooterSchedule(hourly, locale: zhLocale).hasPrefix("每 60 分钟 · "))
+    }
+
+    @Test func automationRunDecodesOptionalExecutionFieldsAndConfigurationEnvelope() throws {
+        let runPayload = Data("""
+        {"run":{"id":"run-9","automationId":"auto-1","automationName":"Daily","status":"running",
+          "createdAtMs":1000,"manual":true,"currentPhase":"executing","attemptNumber":2}}
+        """.utf8)
+        let run = try JSONDecoder().decode(AutomationRunDetailEnvelope.self, from: runPayload).run
+        #expect(run.manual == true)
+        #expect(run.currentPhase == "executing")
+        #expect(run.attemptNumber == 2)
+
+        let configPayload = Data("""
+        {"automation":null,"deleted":true}
+        """.utf8)
+        let config = try JSONDecoder().decode(AutomationConfigurationEnvelope.self, from: configPayload)
+        #expect(config.automation == nil)
+        #expect(config.deleted)
+    }
+
     @Test func renamingGatewayKeepsItsIdentityAndAddress() throws {
         let suite = "xopc-gateway-rename-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -146,6 +240,115 @@ struct ProductStateTests {
         #expect(updated.id == original.id)
         #expect(store.load().baseURL == updated.baseURL)
         #expect(store.load().token == "second")
+    }
+}
+
+extension ProductStateTests {
+    @Test func automationConversationScopeOmitsNilAndBlankFields() throws {
+        let emptyData = try JSONEncoder().encode(AutomationConversationScopePayload())
+        #expect(String(bytes: emptyData, encoding: .utf8) == "{}")
+
+        let blankData = try JSONEncoder().encode(
+            AutomationConversationScopePayload(automationId: "  ", runId: "", projectId: nil)
+        )
+        #expect(String(bytes: blankData, encoding: .utf8) == "{}")
+
+        let withTaskData = try JSONEncoder().encode(
+            AutomationConversationScopePayload(automationId: "auto-1", runId: nil, projectId: nil)
+        )
+        let withTaskObj = try #require(JSONSerialization.jsonObject(with: withTaskData) as? [String: Any])
+        #expect(Set(withTaskObj.keys) == ["automationId"])
+        #expect(withTaskObj["automationId"] as? String == "auto-1")
+
+        let withRunData = try JSONEncoder().encode(
+            AutomationConversationScopePayload(automationId: "auto-1", runId: "run-9", projectId: nil)
+        )
+        let withRunObj = try #require(JSONSerialization.jsonObject(with: withRunData) as? [String: Any])
+        #expect(Set(withRunObj.keys) == ["automationId", "runId"])
+        #expect(withRunObj["runId"] as? String == "run-9")
+    }
+
+    @Test func automationSupportsConfigurationChatMatchesBackendPolicy() throws {
+        func decodeAutomation(_ json: String) throws -> AutomationRecord {
+            try JSONDecoder().decode(AutomationDetailEnvelope.self, from: Data(json.utf8)).automation
+        }
+
+        let userTask = try decodeAutomation("""
+        {"automation":{"id":"u-1","name":"User","enabled":true,
+          "trigger":{"kind":"schedule","schedule":{"kind":"cron","expr":"0 9 * * *"}},
+          "action":{"kind":"agent","instruction":"Summarize"},
+          "createdAtMs":1000,"updatedAtMs":2000}}
+        """)
+        #expect(userTask.supportsConfigurationChat)
+        #expect(!userTask.isSystemManaged)
+
+        let observationTask = try decodeAutomation("""
+        {"automation":{"id":"o-1","name":"Observe","enabled":true,
+          "trigger":{"kind":"schedule","schedule":{"kind":"every","everyMs":3600000}},
+          "action":{"kind":"agent","instruction":"Check"},
+          "management":{"owner":"observation","editable":["enabled"],"runnable":true,"deletable":true},
+          "createdAtMs":1000,"updatedAtMs":2000}}
+        """)
+        #expect(!observationTask.supportsConfigurationChat)
+        #expect(!observationTask.isSystemManaged)
+
+        let systemTask = try decodeAutomation("""
+        {"automation":{"id":"s-1","name":"Sweep","enabled":true,
+          "trigger":{"kind":"schedule","schedule":{"kind":"cron","expr":"0 3 * * *"}},
+          "action":{"kind":"system"},
+          "management":{"owner":"system","editable":["enabled"],"runnable":true,"deletable":false},
+          "createdAtMs":1000,"updatedAtMs":2000}}
+        """)
+        #expect(!systemTask.supportsConfigurationChat)
+        #expect(systemTask.isSystemManaged)
+    }
+
+    @Test func automationTimelineEntryMergesChronologicallyWithStableTieBreaking() throws {
+        func makeMessage(id: String, role: String = "user", text: String = "hi", timestampMs: Int64?) -> TimelineMessage {
+            TimelineMessage(id: id, role: role, text: text, isPending: false, timestampMs: timestampMs)
+        }
+
+        func makeRun(id: String, createdAtMs: Int64, startedAtMs: Int64? = nil) throws -> AutomationRunRecord {
+            let started = startedAtMs.map { ",\"startedAtMs\":\($0)" } ?? ""
+            let payload = Data("""
+            {"run":{"id":"\(id)","automationId":"auto-1","automationName":"Daily","status":"succeeded",
+              "createdAtMs":\(createdAtMs)\(started)}}
+            """.utf8)
+            return try JSONDecoder().decode(AutomationRunDetailEnvelope.self, from: payload).run
+        }
+
+        // Backend returns runs newest-first.
+        let runNewest = try makeRun(id: "run-3", createdAtMs: 5000, startedAtMs: 5000)
+        let runTieLater = try makeRun(id: "run-2b", createdAtMs: 3005, startedAtMs: 3000)
+        let runTieEarlier = try makeRun(id: "run-2a", createdAtMs: 3000, startedAtMs: 3000)
+        let runOldest = try makeRun(id: "run-1", createdAtMs: 1000, startedAtMs: 1000)
+
+        let messages = VisibleTimeline([
+            makeMessage(id: "m1", text: "created", timestampMs: 500),
+            makeMessage(id: "m2", text: "mid-untimestamped", timestampMs: nil),
+            makeMessage(id: "m3", text: "same-ts-as-run-2", timestampMs: 3000),
+            makeMessage(id: "m4", text: "after-run-2", timestampMs: 4000),
+            makeMessage(id: "m5", text: "optimistic-send", timestampMs: nil),
+            makeMessage(id: "m6", role: "assistant", text: "streaming-reply", timestampMs: nil)
+        ])
+
+        let merged = AutomationTimelineEntry.merge(
+            visibleMessages: messages,
+            runs: [runNewest, runTieLater, runTieEarlier, runOldest]
+        )
+
+        #expect(merged.map(\.id) == [
+            "msg-m1",
+            "msg-m2",
+            "run-run-1",
+            "run-run-2a",
+            "run-run-2b",
+            "msg-m3",
+            "msg-m4",
+            "run-run-3",
+            "msg-m5",
+            "msg-m6"
+        ])
     }
 }
 

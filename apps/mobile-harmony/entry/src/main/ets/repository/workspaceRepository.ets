@@ -5,9 +5,11 @@ import {
   XopcSection, XopcWorkspaceItem, XopcWorkspacePage, XopcTaskList, XopcProjectList,
   XopcAutomationList, XopcProjectResult, XopcAutomationResult,
   XopcProjectWrite, XopcTaskCommandBody, XopcTaskResumeBody, XopcTaskCancelBody, XopcTaskWaitResolveBody,
-  XopcAutomationRuns, XopcAutomationRun, XopcAutomationRunResult, XopcMobileTaskDetailResult
+  XopcAutomationRuns, XopcAutomationRun, XopcAutomationRunResult, XopcAutomationRunEvent, XopcAutomationRunEvents, XopcMobileTaskDetailResult
 } from '../model/workspace';
-import { taskItem, taskDetailItem, projectItem, automationItem, newTask, scheduledAutomationPatch } from '../common/workspaceProtocol';
+import {
+  taskItem, taskDetailItem, projectItem, automationItem, automationMatchesSearch, newTask, scheduledAutomationPatch
+} from '../common/workspaceProtocol';
 import { taskActiveRootRun, taskCommand, taskPatch, taskRetryRunId } from '../common/taskManagement';
 
 interface XopcCreatedWorkspaceId { id: string; }
@@ -15,7 +17,11 @@ interface XopcWorkspaceCreated {
   task?: XopcCreatedWorkspaceId; project?: XopcCreatedWorkspaceId;
 }
 interface XopcAutomationConfiguration { conversationId: string; }
-interface XopcAutomationConfigurationScope { projectId?: string; assistantLocale?: string; }
+interface XopcAutomationConfigurationScope {
+  projectId?: string;
+  automationId?: string;
+  runId?: string;
+}
 interface XopcWorkspaceTaskRetryBody { expectedRunId: string; idempotencyKey: string; }
 interface XopcWorkspaceTaskRetryResult { status: string; }
 
@@ -53,7 +59,7 @@ export class XopcWorkspaceRepository {
     } else if (section === 'automations') {
       const result = JSON.parse(await gatewaySession.request('/api/automations')) as XopcAutomationList;
       if (!Array.isArray(result.automations)) throw new Error('INVALID_AUTOMATION_LIST');
-      items = result.automations.map(automationItem).filter((item): boolean => item.title.toLowerCase().includes(search.toLowerCase()));
+      items = result.automations.map(automationItem).filter((item): boolean => automationMatchesSearch(item, search));
     }
     const page: XopcWorkspacePage = { items, hasMore };
     if (scope && scope === activeListScope()) workspaceLists.write(scope, section, page, requestedAt);
@@ -81,10 +87,18 @@ export class XopcWorkspaceRepository {
       encodeURIComponent(id) + '/decision', 'POST', JSON.stringify(body));
   }
 
-  async openAutomationConfiguration(projectId: string = '', assistantLocale: string = ''): Promise<string> {
+  async openAutomationConfiguration(
+    projectId: string = '',
+    automationId: string = '',
+    runId: string = '',
+  ): Promise<string> {
     const scope: XopcAutomationConfigurationScope = {};
-    if (projectId) scope.projectId = projectId;
-    if (assistantLocale) scope.assistantLocale = assistantLocale.startsWith('zh') ? 'zh' : 'en';
+    const trimmedProjectId = projectId.trim();
+    const trimmedAutomationId = automationId.trim();
+    const trimmedRunId = runId.trim();
+    if (trimmedProjectId) scope.projectId = trimmedProjectId;
+    if (trimmedAutomationId) scope.automationId = trimmedAutomationId;
+    if (trimmedRunId) scope.runId = trimmedRunId;
     const result = JSON.parse(await gatewaySession.request('/api/automations/configuration-conversations', 'POST',
       JSON.stringify(scope))) as XopcAutomationConfiguration;
     if (typeof result.conversationId !== 'string' || !result.conversationId.trim()) throw new Error('INVALID_AUTOMATION_CONFIGURATION');
@@ -95,6 +109,7 @@ export class XopcWorkspaceRepository {
     const create = !item.id;
     const path = '/api/' + section + (create ? '' : '/' + encodeURIComponent(item.id));
     let body: string;
+    let requestIdempotencyKey: string = create && section !== 'tasks' ? idempotencyKey : '';
     if (section === 'tasks') {
       const captured = newTask(item.title, item.body, idempotencyKey, item.projectId);
       captured.priority = item.priority || 'normal'; captured.dueAt = item.dueAt;
@@ -107,9 +122,9 @@ export class XopcWorkspaceRepository {
     } else if (section === 'automations') {
       if (create || !item.editable || !item.automation) throw new Error('AUTOMATION_NOT_MOBILE_EDITABLE');
       body = JSON.stringify(scheduledAutomationPatch(item.title, item.body, item.cron ?? '', item.automation, item.automationTimeZone));
+      requestIdempotencyKey = item.automation.updatedAtMs !== undefined ? idempotencyKey : '';
     } else throw new Error('INVALID_WORKSPACE_SECTION');
-    const response = await gatewaySession.request(path, create ? 'POST' : 'PATCH', body,
-      create && section !== 'tasks' ? idempotencyKey : '');
+    const response = await gatewaySession.request(path, create ? 'POST' : 'PATCH', body, requestIdempotencyKey);
     if (!create) return item.id;
     const raw = JSON.parse(response) as XopcWorkspaceCreated;
     const id = raw.task?.id || raw.project?.id;
@@ -198,5 +213,27 @@ export class XopcWorkspaceRepository {
     const result = JSON.parse(await gatewaySession.request('/api/automation-runs?limit=30&automationId=' + encodeURIComponent(id))) as XopcAutomationRuns;
     if (!Array.isArray(result.runs)) throw new Error('INVALID_RUNS');
     return result.runs;
+  }
+
+  async runDetail(runId: string): Promise<XopcAutomationRun> {
+    const result = JSON.parse(await gatewaySession.request('/api/automation-runs/' + encodeURIComponent(runId))) as XopcAutomationRunResult;
+    if (!result.run?.id) throw new Error('INVALID_AUTOMATION_RUN');
+    return result.run;
+  }
+
+  async runEvents(runId: string): Promise<XopcAutomationRunEvent[]> {
+    const result = JSON.parse(await gatewaySession.request('/api/automation-runs/' + encodeURIComponent(runId) + '/events')) as XopcAutomationRunEvents;
+    if (!Array.isArray(result.events)) throw new Error('INVALID_RUN_EVENTS');
+    return result.events;
+  }
+
+  async cancelRun(runId: string): Promise<void> {
+    await gatewaySession.request('/api/automation-runs/' + encodeURIComponent(runId) + '/cancel', 'POST', '{}');
+  }
+
+  async rerun(runId: string): Promise<XopcAutomationRun> {
+    const result = JSON.parse(await gatewaySession.request('/api/automation-runs/' + encodeURIComponent(runId) + '/rerun', 'POST', '{}')) as XopcAutomationRunResult;
+    if (!result.run?.id) throw new Error('INVALID_AUTOMATION_RUN');
+    return result.run;
   }
 }

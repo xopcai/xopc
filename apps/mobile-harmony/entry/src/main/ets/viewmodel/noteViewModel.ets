@@ -1,6 +1,18 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { deriveNoteTitle, insertAttachmentMarkdownAtBlock, toggleMarkdownTaskAtIndex } from '../common/noteMarkdown';
+import {
+  cloneNoteBlock,
+  combineAiAppendMarkdown,
+  createEmptyNoteBlock,
+  deriveNoteTitle,
+  extractAiAppendContent,
+  insertAttachmentMarkdownAtBlock,
+  parseNoteDocument,
+  serializeNoteDocument,
+  toggleMarkdownTaskAtIndex,
+  XopcNoteDocBlock,
+} from '../common/noteMarkdown';
+import { normalizeNoteTags } from '../common/notePresentation';
 import { reconcileNoteSave, XopcNoteSaveReconciliation } from '../common/noteSync';
 import {
   XopcNote, XopcNoteAiEditResult, XopcNoteDraft, XopcNoteHistoryEntry, XopcNoteIndexEntry, XopcNoteMetadataPatch,
@@ -14,6 +26,8 @@ import { XopcChatAttachment } from '../model/chat';
 
 const LOCAL_NOTE_PREFIX = 'local:';
 const AUTOSAVE_DELAY_MS = 650;
+
+export type XopcNoteAiApplyMode = 'replace' | 'append' | 'new_note';
 
 /** State machine for the native notes list, editor, conflict handling, history and AI preview. */
 @ObservedV2
@@ -140,6 +154,7 @@ export class XopcNoteViewModel {
     if (this.loading) return;
     this.openingId = id;
     this.selected = undefined; this.draft = undefined; this.editing = false;
+    this.resetEditorUiState();
     if (id.startsWith(LOCAL_NOTE_PREFIX)) {
       const local = await this.drafts.load(id);
       if (!local) { this.error = 'NOTE_DRAFT_NOT_FOUND'; this.openingId = ''; return; }
@@ -204,6 +219,8 @@ export class XopcNoteViewModel {
     const now = Date.now();
     const noteId = LOCAL_NOTE_PREFIX + this.crypto.uuid();
     this.selected = undefined;
+    this.resetEditorUiState();
+    this.history = []; this.snapshot = undefined; this.aiPreview = undefined;
     this.draft = {
       noteId, projectId, title: '', markdown: '', baseRevision: 0, localVersion: 1, updatedAt: now,
       syncState: 'dirty', mutationId: this.crypto.uuid()
@@ -318,10 +335,14 @@ export class XopcNoteViewModel {
         await this.drafts.remove(draft.noteId);
         this.draft = undefined;
         this.editing = false;
+        this.resetEditorUiState();
       } catch (error) { this.error = (error as Error).message; }
       return;
     }
-    if (await this.saveNow()) this.editing = false;
+    if (await this.saveNow()) {
+      this.editing = false;
+      this.resetEditorUiState();
+    }
   }
 
   async openConversation(): Promise<string> {
@@ -359,11 +380,107 @@ export class XopcNoteViewModel {
     await this.updateMetadata({ pinned: !note.pinned });
   }
 
+  async setStatus(status: XopcNoteStatus): Promise<void> {
+    const note = this.selected;
+    if (!note || this.saving || note.status === status) return;
+    await this.updateMetadata({ status });
+  }
+
   async archive(): Promise<void> { await this.updateMetadata({ status: 'archived' }); }
 
   async updateTags(tags: string[]): Promise<void> {
-    const normalized = tags.map((tag: string): string => tag.trim()).filter((tag: string): boolean => Boolean(tag));
-    await this.updateMetadata({ tags: Array.from(new Set<string>(normalized)) });
+    await this.updateMetadata({ tags: normalizeNoteTags(tags) });
+  }
+
+  /** Gathers existing tags from loaded and cached notes, ordered by frequency, excluding already-selected tags. */
+  suggestedTags(exclude: string[] = []): string[] {
+    const excluded = new Set<string>(exclude.map((tag: string): string => tag.trim().toLowerCase()).filter((tag: string): boolean => Boolean(tag)));
+    const counts = new Map<string, number>();
+    const canonical = new Map<string, string>();
+    const seenNoteIds = new Set<string>();
+    const collect = (entries: XopcNoteIndexEntry[]): void => {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (seenNoteIds.has(entry.id)) continue;
+        seenNoteIds.add(entry.id);
+        const tags = entry.tags ?? [];
+        for (let t = 0; t < tags.length; t++) {
+          const trimmed = tags[t].trim();
+          if (!trimmed) continue;
+          const key = trimmed.toLowerCase();
+          if (excluded.has(key)) continue;
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+          if (!canonical.has(key)) canonical.set(key, trimmed);
+        }
+      }
+    };
+    collect(this.items);
+    const cached = this.repository.cachedList();
+    if (cached?.items?.length) collect(cached.items);
+    return Array.from(counts.keys())
+      .sort((a: string, b: string): number => {
+        const diff = (counts.get(b) ?? 0) - (counts.get(a) ?? 0);
+        return diff !== 0 ? diff : a.localeCompare(b);
+      })
+      .slice(0, 16)
+      .map((key: string): string => canonical.get(key) ?? key);
+  }
+
+  /** Inserts a voice recording timestamp reference into the active draft (at cursor block when editing, or appended in reading mode). */
+  insertRecordingTimestamp(refText: string): void {
+    const token = refText.trim();
+    if (!token) return;
+    const baseMarkdown = this.draft ? this.draft.markdown : (this.selected?.markdown ?? '');
+    let nextMarkdown = '';
+    if (this.editing && this.activeCursorBlockIndex >= 0) {
+      const blocks = parseNoteDocument(baseMarkdown);
+      const targetIndex = Math.min(this.activeCursorBlockIndex, Math.max(0, blocks.length - 1));
+      const target = blocks[targetIndex];
+      const textEditable = target && (target.kind === 'paragraph' || target.kind === 'heading'
+        || target.kind === 'bullet' || target.kind === 'numbered' || target.kind === 'todo'
+        || target.kind === 'quote' || target.kind === 'callout');
+      if (textEditable) {
+        const nextBlocks = blocks.map((item: XopcNoteDocBlock, idx: number): XopcNoteDocBlock => {
+          if (idx !== targetIndex) return item;
+          const copy = cloneNoteBlock(item);
+          const sep = copy.text.length > 0 && !copy.text.endsWith(' ') && !copy.text.endsWith('\n') ? ' ' : '';
+          copy.text = copy.text + sep + token + ' ';
+          return copy;
+        });
+        nextMarkdown = serializeNoteDocument(nextBlocks);
+      } else {
+        const nextBlocks = blocks.slice(0, targetIndex + 1)
+          .concat([createEmptyNoteBlock('paragraph', token + ' ')], blocks.slice(targetIndex + 1));
+        nextMarkdown = serializeNoteDocument(nextBlocks);
+      }
+    } else {
+      const trimmedBase = baseMarkdown.replace(/\s+$/, '');
+      nextMarkdown = trimmedBase ? trimmedBase + '\n\n' + token : token;
+    }
+
+    if (this.selected) {
+      this.selected = {
+        id: this.selected.id,
+        projectId: this.selected.projectId,
+        title: this.selected.title,
+        kind: this.selected.kind,
+        status: this.selected.status,
+        markdown: nextMarkdown,
+        attachments: this.selected.attachments,
+        createdAt: this.selected.createdAt,
+        updatedAt: Date.now(),
+        capturedVia: this.selected.capturedVia,
+        tags: this.selected.tags,
+        pinned: this.selected.pinned,
+        localVersion: this.selected.localVersion,
+        remoteVersion: this.selected.remoteVersion,
+        groupId: this.selected.groupId,
+        lastOpenedAt: this.selected.lastOpenedAt,
+        taskMeta: this.selected.taskMeta,
+      };
+    }
+    this.updateDraft(this.draft?.title ?? (this.selected?.title ?? ''), nextMarkdown);
+    if (this.editing) this.editorRevision++;
   }
 
   async attach(context: common.Context, source: 'file' | 'photo' | 'camera'): Promise<void> {
@@ -430,6 +547,38 @@ export class XopcNoteViewModel {
   }
 
   clearSelection(): void { this.selecting = false; this.selectedIds = []; }
+
+  async quickAction(id: string, action: 'pin' | 'unpin' | 'archive' | 'unarchive' | 'delete'): Promise<void> {
+    if (this.saving || !id || id.startsWith(LOCAL_NOTE_PREFIX)) return;
+    this.saving = true; this.error = '';
+    try {
+      const note = await this.repository.detail(id);
+      if (action === 'delete') {
+        await this.repository.remove(note, this.crypto.uuid());
+        await this.drafts.remove(id);
+        this.items = this.items.filter((item: XopcNoteIndexEntry): boolean => item.id !== id);
+        if (this.selected?.id === id) {
+          this.selected = undefined; this.draft = undefined; this.editing = false;
+          this.resetEditorUiState();
+        }
+      } else if (action === 'archive' || action === 'unarchive') {
+        const nextStatus: XopcNoteStatus = action === 'archive' ? 'archived' : 'inbox';
+        const updated = await this.repository.updateMetadata(note, { status: nextStatus });
+        if (this.selected?.id === id) this.selected = updated;
+        if (this.status && this.status !== nextStatus) {
+          this.items = this.items.filter((item: XopcNoteIndexEntry): boolean => item.id !== id);
+        } else {
+          this.replaceIndex(updated);
+        }
+      } else {
+        const updated = await this.repository.updateMetadata(note, { pinned: action === 'pin' });
+        if (this.selected?.id === id) this.selected = updated;
+        this.replaceIndex(updated);
+      }
+    } catch (error) { this.error = (error as Error).message; }
+    finally { this.saving = false; }
+    if (!this.error && action !== 'delete') void this.list(false, false, true);
+  }
 
   async batch(action: 'pin' | 'unpin' | 'archive' | 'delete'): Promise<void> {
     if (this.saving || !this.selectedIds.length) return;
@@ -503,9 +652,9 @@ export class XopcNoteViewModel {
     finally { this.loading = false; }
   }
 
-  async applyAiPreview(): Promise<void> {
+  async applyAiPreview(mode: XopcNoteAiApplyMode = 'replace'): Promise<boolean> {
     const preview = this.aiPreview; const draft = this.draft;
-    if (!preview || !draft) return;
+    if (!preview || !draft || this.saving) return false;
     let title = draft.title;
     let tags: string[] | undefined = undefined;
     let status: XopcNoteStatus | undefined = undefined;
@@ -515,11 +664,64 @@ export class XopcNoteViewModel {
       if (operation.tags !== undefined) tags = operation.tags;
       if (operation.status !== undefined) status = operation.status;
     });
-    this.updateDraft(title, this.repository.applyAiEdit(draft.markdown, preview));
+    const generatedMarkdown = this.repository.applyAiEdit(draft.markdown, preview);
+
+    if (mode === 'new_note') {
+      this.saving = true; this.error = '';
+      try {
+        const newTitle = title && title !== draft.title
+          ? title
+          : (draft.title.trim() ? draft.title.trim() + ' (AI)' : deriveNoteTitle('', generatedMarkdown));
+        const newDraft: XopcNoteDraft = {
+          noteId: LOCAL_NOTE_PREFIX + this.crypto.uuid(),
+          projectId: draft.projectId ?? this.projectId,
+          title: newTitle,
+          markdown: generatedMarkdown,
+          baseRevision: 0,
+          localVersion: 1,
+          updatedAt: Date.now(),
+          syncState: 'saving',
+          mutationId: this.crypto.uuid(),
+        };
+        const created = await this.repository.create(newDraft);
+        const cleanDraft = this.draftFromNote(created);
+        await this.drafts.save(cleanDraft);
+        this.selected = created;
+        this.draft = cleanDraft;
+        this.remoteConflict = undefined;
+        this.replaceIndex(created);
+        this.aiPreview = undefined;
+        this.showingAi = false;
+        this.history = [];
+        this.snapshot = undefined;
+        this.editing = false;
+        this.resetEditorUiState();
+        this.editorRevision++;
+        return true;
+      } catch (error) {
+        this.error = (error as Error).message;
+        return false;
+      } finally {
+        this.saving = false;
+      }
+    }
+
+    if (mode === 'append') {
+      const addition = extractAiAppendContent(draft.markdown, generatedMarkdown, preview.patch.operations);
+      const combined = combineAiAppendMarkdown(draft.markdown, addition);
+      this.updateDraft(draft.title, combined);
+      this.editorRevision++;
+      this.aiPreview = undefined; this.showingAi = false; this.editing = true;
+      await this.saveNow();
+      return true;
+    }
+
+    this.updateDraft(title, generatedMarkdown);
     this.editorRevision++;
     this.aiPreview = undefined; this.showingAi = false; this.editing = true;
     await this.saveNow();
     if (tags !== undefined || status !== undefined) await this.updateMetadata({ tags, status });
+    return true;
   }
 
   aiPreviewMarkdown(): string {
@@ -602,6 +804,16 @@ export class XopcNoteViewModel {
       }));
     return localEntries.concat(remoteItems.filter((item: XopcNoteIndexEntry): boolean =>
       !localEntries.some((local: XopcNoteIndexEntry): boolean => local.id === item.id)));
+  }
+
+  private resetEditorUiState(): void {
+    this.initialFocusBlock = -1;
+    this.activeCursorBlockIndex = -1;
+    this.selectedText = '';
+    this.canUndo = false;
+    this.canRedo = false;
+    this.showingHistory = false;
+    this.showingAi = false;
   }
 
   private isConflict(error: Error): boolean { return error.message.includes('409') || error.message.includes('CONFLICT'); }

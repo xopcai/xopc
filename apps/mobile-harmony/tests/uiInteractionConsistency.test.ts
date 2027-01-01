@@ -222,8 +222,44 @@ describe('HarmonyOS UI & interaction unification guard', () => {
     expect(chat).toContain(".id('chat-context-collar')");
 
     const taskHeader = readFileSync(join(etsRoot, 'view', 'TaskChatHeader.ets'), 'utf8');
-    expect(taskHeader).toContain('.backgroundColor(this.colors.chat.canvas)');
-    expect(taskHeader).toContain('.height(0.5).backgroundColor(this.colors.border)');
+    expect(taskHeader).toContain('.backgroundColor(Color.Transparent)');
+    expect(taskHeader).toContain('.hitTestBehavior(HitTestMode.None)');
+    expect(taskHeader).toContain(".id('task-chat-title-pill')");
+    expect(taskHeader).toContain('.borderRadius(22).backgroundColor(this.colors.panel)');
+    expect(taskHeader).not.toContain('.backgroundColor(this.colors.chat.canvas)');
+    expect(taskHeader).not.toContain('.height(0.5).backgroundColor(this.colors.border)');
+
+    const home = readFileSync(join(etsRoot, 'view', 'HomeView.ets'), 'utf8');
+    const moreSection = home.slice(home.indexOf('moreContent(pushed: boolean)'), home.indexOf('private moreShortcutForPage('));
+    expect(moreSection).toContain('Stack({ alignContent: Alignment.Top })');
+    expect(moreSection).toContain('top: XOPC_PAGE_HEADER_HEIGHT_VP + 8');
+
+    const workspace = readFileSync(join(etsRoot, 'view', 'WorkspaceView.ets'), 'utf8');
+    expect(workspace).not.toContain("}.height('100%').width('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })");
+    expect(workspace).toContain('.height(44).padding({ left: 16, right: 16 }).borderRadius(22).backgroundColor(this.colors.panel)');
+
+    const automationsTab = readFileSync(join(etsRoot, 'view', 'AutomationsTabView.ets'), 'utf8');
+    expect(automationsTab).toContain('.borderRadius(22)');
+    expect(automationsTab).not.toContain("}.width('100%').height('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })");
+
+    const spacesHub = readFileSync(join(etsRoot, 'view', 'SpacesHubView.ets'), 'utf8');
+    expect(spacesHub).toContain('.contentStartOffset(XOPC_PAGE_HEADER_HEIGHT_VP + 6)');
+    expect(spacesHub).not.toContain('.padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })');
+
+    const spaceContainer = readFileSync(join(etsRoot, 'view', 'SpaceContainerView.ets'), 'utf8');
+    expect(spaceContainer).toContain('.borderRadius(22)');
+    expect(spaceContainer).toContain('.backgroundColor(this.colors.panel)');
+
+    const capabilities = readFileSync(join(etsRoot, 'view', 'CapabilitiesView.ets'), 'utf8');
+    expect(capabilities).toContain('.contentStartOffset(XOPC_PAGE_HEADER_HEIGHT_VP + 4)');
+    expect(capabilities).not.toContain(".layoutWeight(1).width('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })");
+    expect(capabilities).not.toContain(".width('100%').layoutWeight(1).padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })");
+
+    const notesView = readFileSync(join(etsRoot, 'view', 'NotesView.ets'), 'utf8');
+    expect(notesView).not.toContain("}.width('100%').height('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })");
+
+    const filesView = readFileSync(join(etsRoot, 'view', 'FilesView.ets'), 'utf8');
+    expect(filesView).toContain('.contentStartOffset(');
   });
 
   it('computes xopcBottomDockInset accurately across rootTab and searchOpen states', () => {
@@ -253,7 +289,7 @@ describe('HarmonyOS UI & interaction unification guard', () => {
       );
     }
 
-    for (const view of ['SpaceLibraryView.ets', 'AboutYouView.ets', 'CapabilitiesView.ets', 'FilesView.ets', 'HomeView.ets']) {
+    for (const view of ['SpaceLibraryView.ets', 'AboutYouView.ets', 'CapabilitiesView.ets', 'FilesView.ets', 'HomeView.ets', 'AutomationsTabView.ets']) {
       const source = readFileSync(join(etsRoot, 'view', view), 'utf8');
       expect(source, `${view} must adopt XopcPageBottomSearchBar`).toContain('XopcPageBottomSearchBar(');
     }
@@ -273,7 +309,7 @@ describe('HarmonyOS UI & interaction unification guard', () => {
     expect(components, 'XopcBottomActionSearchBar must support clearId').toContain("@Param clearId: string = 'bottom-search-clear';");
     expect(components, 'XopcDockCreateButton must support custom icon').toContain("@Param icon: Resource = $r('sys.symbol.plus');");
 
-    for (const view of ['WorkspaceView.ets', 'NotesTabView.ets', 'SessionsView.ets', 'SpaceLibraryView.ets', 'SpacesHubView.ets']) {
+    for (const view of ['WorkspaceView.ets', 'NotesTabView.ets', 'SessionsView.ets', 'SpaceLibraryView.ets', 'SpacesHubView.ets', 'AutomationsTabView.ets']) {
       const source = readFileSync(join(etsRoot, 'view', view), 'utf8');
       expect(source, `${view} must compute bottom dock inset via xopcBottomDockInset`).toContain('xopcBottomDockInset(');
       expect(source, `${view} must not double-count systemBottomInsetPx inside safe-area-bounded bottom bars`).not.toContain('systemBottomInsetPx');

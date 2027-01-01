@@ -1047,15 +1047,14 @@ class GatewaySessionTest {
         assertEquals(true, automations.setEnabled(pausedAutomation, true).enabled)
         assertEquals(listOf("/api/automations/auto-1/run", "/api/automations/auto-1/pause",
           "/api/automations/auto-1/resume"), fake.automationActionPaths)
-        assertEquals("configuration-chat", automations.openConfiguration(null, null))
-        assertEquals("configuration-chat", automations.openConfiguration("project-1", null))
-        assertEquals("configuration-chat", automations.openConfiguration(null, "zh-CN"))
-        assertEquals(listOf(emptyMap(), mapOf("projectId" to "project-1"), mapOf("assistantLocale" to "zh")),
+        assertEquals("configuration-chat", automations.openConfiguration(null))
+        assertEquals("configuration-chat", automations.openConfiguration("project-1"))
+        assertEquals(listOf(emptyMap(), mapOf("projectId" to "project-1")),
           fake.automationConfigurationScopes)
         val overview = AssistantOverviewAccess(restored, automations)
         assertEquals("Assistant reading", overview.work(0).current.single().title)
         assertEquals("Assistant report", overview.deliveries(0, "assistant-chat").items.single().title)
-        assertEquals("assistant-automation", overview.schedules().single().id)
+        assertEquals("auto-1", overview.schedules().single().id)
         val project = progress.writeProject(ProjectMutation.Save(null, "Parity project", "Project brief",
           "abcdabcd-bbbb-cccc-dddd-eeeeeeeeeeee"))
         assertEquals("parity-project", project.id)
@@ -1531,17 +1530,17 @@ class GatewaySessionTest {
           automationReadPaths += path
           """{"automations":[{"id":"auto-1","name":"Morning brief","enabled":true,
             "trigger":{"kind":"schedule","schedule":{"kind":"cron","expr":"0 9 * * *"}},
-            "action":{"kind":"agent","instruction":"Summarize my day"},"state":{},"updatedAtMs":123}]}"""
+            "action":{"kind":"agent","instruction":"Summarize my day"},"state":{},"updatedAtMs":123},
+            {"id":"system-proactivity","name":"Personal AI attention checks","enabled":true,
+            "trigger":{"kind":"schedule","schedule":{"kind":"interval","everyMs":60000}},
+            "action":{"kind":"system","capability":"proactivity.tick"},
+            "management":{"owner":"proactivity","editable":[],"runnable":false,"deletable":false},"state":{},"updatedAtMs":123}]}"""
         }
         path == "/api/assistant/activity?view=work&limit=10&offset=0" && method == "GET" ->
           """{"ok":true,"payload":{"current":[{"id":"task-1","title":"Assistant reading","status":"running",
              "presentation":{"status":"running"},"updatedAt":300}],"items":[],"total":0}}"""
         path == "/api/assistant/activity?view=deliverables&limit=15&offset=0" && method == "GET" ->
           """{"ok":true,"payload":{"items":[{"id":"deliverable","artifact":{"title":"Assistant report"}}],"nextOffset":null}}"""
-        path == "/api/assistant/schedules" && method == "GET" ->
-          """{"ok":true,"payload":[{"id":"assistant-automation","name":"Assistant automation","enabled":true,
-            "trigger":{"kind":"schedule","schedule":{"kind":"cron","expr":"0 9 * * *"}},
-            "action":{"kind":"assistant_task","instruction":"Summarize my day"},"state":{},"updatedAtMs":123}]}"""
         path == "/api/projects" && method == "POST" -> {
           assertEquals("Parity project", input.getString("name"))
           assertEquals("Project brief", input.getString("description"))

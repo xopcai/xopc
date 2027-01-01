@@ -163,7 +163,7 @@ class UiArchitectureGuardTest {
   fun unifiedSearchFieldAndHorizontalPagerAdoptedAcrossCoreScreens() {
     for (file in listOf(
       "NotesScreen.kt", "CapabilitiesScreen.kt", "SpaceLibraryScreen.kt",
-      "AboutYouScreen.kt", "MobileMoreScreen.kt",
+      "AboutYouScreen.kt", "MobileMoreScreen.kt", "AutomationScreens.kt",
     )) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt PageBottomSearchBar for bottom-docked search", text.contains("PageBottomSearchBar("))
@@ -178,7 +178,7 @@ class UiArchitectureGuardTest {
     assertTrue("AboutYouScreen must use XopcBottomSheet and XopcSheetHeader for entry/notebook/raw editors",
       aboutYou.contains("XopcBottomSheet(") && aboutYou.contains("XopcSheetHeader("))
     for (file in listOf(
-      "NotesScreen.kt", "ConversationsScreen.kt", "AutomationScreens.kt",
+      "NotesScreen.kt", "ConversationsScreen.kt",
       "ProgressScreen.kt", "SpacesScreens.kt", "CapabilitiesScreen.kt", "ConnectAppsSheet.kt",
     )) {
       val text = File(uiMainDir(), file).readText()
@@ -223,8 +223,16 @@ class UiArchitectureGuardTest {
     assertTrue("ProgressScreen tasks must switch filters via header PageTitleMenu without SegmentedTabs",
       progress.contains("progress-task-filter-menu") && !progress.contains("progress-tasks-pager"))
     val automations = File(uiMainDir(), "AutomationScreens.kt").readText()
-    assertTrue("AutomationScreens must switch filters via header filter menu without SegmentedTabs or HorizontalPager",
-      automations.contains("automation-filter-button") && !automations.contains("SegmentedTabs(") && !automations.contains("HorizontalPager("))
+    assertTrue("AutomationScreens must host filter and create in header pill without SegmentedTabs, HorizontalPager, or BottomActionSearchBar",
+      automations.contains("automation-filter-button") &&
+        automations.contains("automation-create") &&
+        !automations.contains("SegmentedTabs(") &&
+        !automations.contains("HorizontalPager(") &&
+        !automations.contains("BottomActionSearchBar(") &&
+        !automations.contains("DockCreateButton("))
+    val automationConv = File(uiMainDir(), "AutomationConversationScreen.kt").readText()
+    assertTrue("AutomationConversationScreen must use XopcBottomSheet and XopcSheetHeader",
+      automationConv.contains("XopcBottomSheet(") && automationConv.contains("XopcSheetHeader("))
     val schedule = File(uiMainDir(), "ChatScheduleSheet.kt").readText()
     assertTrue("ChatScheduleSheet must support horizontal swipe tab switching", schedule.contains("chat-schedule-pager"))
     assertTrue("ProgressScreen tasks must use bottom search open tag",
@@ -326,13 +334,33 @@ class UiArchitectureGuardTest {
       "ConversationsScreen.kt", "NotesScreen.kt", "ProgressScreen.kt", "SpaceLibraryScreen.kt",
       "SpacesScreens.kt", "CapabilitiesScreen.kt", "AboutYouScreen.kt", "SettingsScreen.kt",
       "ShareCenterScreen.kt", "GatewayProfilesScreen.kt", "ModelSettingsScreen.kt", "VoiceNoteScreen.kt",
+      "MobileMoreScreen.kt", "PairingScreen.kt",
     )) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must host its header in XopcFloatingHeaderScaffold", text.contains("XopcFloatingHeaderScaffold("))
     }
 
+    val automations = File(uiMainDir(), "AutomationScreens.kt").readText()
+    assertFalse("AutomationScreens must render a capsule title pill without plainTitle = true", automations.contains("plainTitle = true"))
+    val progress = File(uiMainDir(), "ProgressScreen.kt").readText()
+    assertFalse("ProgressScreen must render a capsule title pill for automations", progress.contains("plainTitle = page == \"automations\""))
+
+    val capabilities = File(uiMainDir(), "CapabilitiesScreen.kt").readText()
+    assertFalse("CapabilitiesScreen must not hard-clip SkillLibrary with outer top padding",
+      capabilities.contains("modifier = Modifier.fillMaxSize().padding(top = headerTopPadding)"))
+
+    val spaces = File(uiMainDir(), "SpacesScreens.kt").readText()
+    assertTrue("SpaceContainerScreen must use ChatHeaderBar capsule layout", spaces.contains("ChatHeaderBar("))
+
     val taskChat = File(uiMainDir(), "TaskChatChrome.kt").readText()
-    assertTrue("TaskChatChrome header must use an opaque background surface", taskChat.contains("color = MaterialTheme.colorScheme.background"))
+    assertTrue("TaskChatChrome header must use floating capsule pills",
+      taskChat.contains("ChatHeaderBar(") &&
+        taskChat.contains("floatingPillSurfaceColor(MaterialTheme.colorScheme)") &&
+        taskChat.contains("XopcHeaderIconButton(") &&
+        taskChat.contains("task-chat-title-pill"))
+    assertFalse("TaskChatChrome header must not use an opaque background surface or divider",
+      taskChat.contains("color = MaterialTheme.colorScheme.background") ||
+        taskChat.contains("HorizontalDivider(thickness = 0.5.dp"))
     val mainScreen = File(uiMainDir(), "MainScreen.kt").readText()
     assertTrue("MainScreen must dock chat context chips above the composer", mainScreen.contains("ChatComposerContextDock("))
     val chatHeaderChrome = File(uiMainDir(), "ChatHeaderChrome.kt").readText()

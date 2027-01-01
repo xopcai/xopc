@@ -129,24 +129,35 @@ extension NoteRichCanvasView {
         index: Int,
         isFocused: Bool,
         font: Font,
-        placeholder: String,
+        placeholder: LocalizedStringKey,
         strikethrough: Bool = false,
         dimmed: Bool = false
     ) -> some View {
         if isFocused || block.text.isEmpty {
-            TextField(placeholder, text: bindingForBlockText(index: index), axis: .vertical)
-                .font(font)
-                .foregroundStyle(dimmed ? mobileTheme.secondary : mobileTheme.foreground)
-                .strikethrough(strikethrough)
-                .focused($focusedField, equals: .block(block.id))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("note-block-editor-\(index)")
-                .task(id: pendingBlockFocus) {
-                    guard pendingBlockFocus == block.id else { return }
-                    await Task.yield()
-                    guard !Task.isCancelled, pendingBlockFocus == block.id else { return }
-                    focusedField = .block(block.id)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                TextField(placeholder, text: bindingForBlockText(index: index), axis: .vertical)
+                    .font(font)
+                    .foregroundStyle(dimmed ? mobileTheme.secondary : mobileTheme.foreground)
+                    .strikethrough(strikethrough)
+                    .focused($focusedField, equals: .block(block.id))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("note-block-editor-\(index)")
+                    .onKeyPress(.delete) {
+                        handleEmptyBlockBackspace(at: index) ? .handled : .ignored
+                    }
+                    .task(id: pendingBlockFocus) {
+                        guard pendingBlockFocus == block.id else { return }
+                        await Task.yield()
+                        guard !Task.isCancelled, pendingBlockFocus == block.id else { return }
+                        focusedField = .block(block.id)
+                        try? await Task.sleep(for: .milliseconds(60))
+                        guard !Task.isCancelled, pendingBlockFocus == block.id, focusedField != .block(block.id) else { return }
+                        focusedField = .block(block.id)
+                    }
+                if isFocused, block.text.isEmpty, block.isStyledDemotable {
+                    demoteBlockButton(index: index)
                 }
+            }
         } else {
             Text(NoteMarkdownCodec.renderInlineAttributedString(
                 block.text,
@@ -164,6 +175,21 @@ extension NoteRichCanvasView {
             }
             .accessibilityIdentifier("note-block-preview-\(index)")
         }
+    }
+
+    private func demoteBlockButton(index: Int) -> some View {
+        Button {
+            _ = handleEmptyBlockBackspace(at: index)
+        } label: {
+            Image(systemName: "arrow.uturn.backward")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(mobileTheme.tertiary)
+                .frame(width: 24, height: 24)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("恢复为正文")
+        .accessibilityIdentifier("note-block-demote-\(index)")
     }
 
     private func calloutBlockView(block: NoteDocBlock, index: Int, isFocused: Bool) -> some View {

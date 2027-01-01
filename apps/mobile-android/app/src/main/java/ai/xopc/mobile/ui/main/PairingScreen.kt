@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -29,6 +30,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -204,66 +206,79 @@ internal fun PairingScreen(
   val canHandleBack = step != PairingStep.Welcome || onBack != null
   BackHandler(enabled = canHandleBack && !busy, onBack = navigateBack)
 
-  Column(
+  val isWelcomeRoot = step == PairingStep.Welcome && onBack == null && !connection.pairing && !connection.restoring
+  val isTopLevelSelfHosted = step == PairingStep.SelfHosted && initialStep == PairingStep.SelfHosted && onBack == null && !connection.pairing && !connection.restoring
+  XopcFloatingHeaderScaffold(
     modifier = Modifier
       .fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
       .padding(insets),
-  ) {
-    // Top Header
-    val isWelcomeRoot = step == PairingStep.Welcome && onBack == null && !connection.pairing && !connection.restoring
-    val isTopLevelSelfHosted = step == PairingStep.SelfHosted && initialStep == PairingStep.SelfHosted && onBack == null && !connection.pairing && !connection.restoring
-    if (isWelcomeRoot || isTopLevelSelfHosted) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(52.dp)
-          .padding(start = 20.dp, end = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Image(
-          painterResource(R.drawable.brand_mark),
-          contentDescription = "xopc",
-          modifier = Modifier.size(28.dp),
-        )
-        Text(
-          "xopc",
-          style = MaterialTheme.typography.titleLarge,
-          fontWeight = FontWeight.SemiBold,
-          modifier = Modifier.padding(start = 9.dp),
-        )
-        Spacer(modifier = Modifier.weight(1f))
-        if (onSettings != null) {
-          IconButton(
-            onClick = onSettings,
-            enabled = !busy,
-            modifier = Modifier.size(44.dp).testTag("pairing-settings"),
+    header = {
+      if (isWelcomeRoot || isTopLevelSelfHosted) {
+        val scheme = MaterialTheme.colorScheme
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 8.dp)
+            .heightIn(min = XopcDesignTokens.ButtonHeightMd),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Surface(
+            shape = CircleShape,
+            color = floatingPillSurfaceColor(scheme),
+            modifier = Modifier.heightIn(min = XopcDesignTokens.ButtonHeightMd),
           ) {
-            Icon(
-              painterResource(R.drawable.action_settings),
-              contentDescription = stringResource(R.string.settings_title),
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Image(
+                painterResource(R.drawable.brand_mark),
+                contentDescription = "xopc",
+                modifier = Modifier.size(24.dp),
+              )
+              Text(
+                "xopc",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+              )
+            }
+          }
+          Spacer(modifier = Modifier.weight(1f))
+          if (onSettings != null) {
+            XopcHeaderIconButton(
+              onClick = onSettings,
+              enabled = !busy,
+              modifier = Modifier.testTag("pairing-settings"),
+            ) {
+              Icon(
+                painterResource(R.drawable.action_settings),
+                contentDescription = stringResource(R.string.settings_title),
+                tint = scheme.onSurface,
+              )
+            }
           }
         }
+      } else {
+        val headerTitle = when {
+          connection.pairing || connection.restoring -> ""
+          step == PairingStep.CloudSignIn -> "XOPC Cloud"
+          step == PairingStep.SelfHosted -> stringResource(R.string.connections_section_self_hosted)
+          step == PairingStep.PasteLink -> stringResource(R.string.pairing_manual_title)
+          step == PairingStep.Help -> stringResource(R.string.pairing_help_title)
+          else -> title
+        }
+        XopcPageHeader(
+          backTag = "pairing-back",
+          onBack = navigateBack,
+          backEnabled = !busy,
+          title = headerTitle,
+        )
       }
-    } else {
-      val headerTitle = when {
-        connection.pairing || connection.restoring -> ""
-        step == PairingStep.CloudSignIn -> "XOPC Cloud"
-        step == PairingStep.SelfHosted -> stringResource(R.string.connections_section_self_hosted)
-        step == PairingStep.PasteLink -> stringResource(R.string.pairing_manual_title)
-        step == PairingStep.Help -> stringResource(R.string.pairing_help_title)
-        else -> title
-      }
-      XopcPageHeader(
-        backTag = "pairing-back",
-        onBack = navigateBack,
-        backEnabled = !busy,
-        title = headerTitle,
-      )
-    }
-
+    },
+  ) {
     // Body
     when {
       connection.pairing || connection.restoring -> {
@@ -416,11 +431,12 @@ private fun WelcomeSplitContent(
   onStartCloud: () -> Unit,
   onStartSelfHosted: () -> Unit,
 ) {
+  val headerTopPadding = LocalFloatingHeaderTopPadding.current
   Column(
     modifier = Modifier
       .fillMaxSize()
       .verticalScroll(rememberScrollState())
-      .padding(horizontal = 20.dp, vertical = 16.dp),
+      .padding(start = 20.dp, end = 20.dp, top = headerTopPadding + 16.dp, bottom = 16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Text(
@@ -585,11 +601,12 @@ private fun CloudSignInContent(
   onVerifyOtp: () -> Unit,
 ) {
   val busy = busyAction != null
+  val headerTopPadding = LocalFloatingHeaderTopPadding.current
   Column(
     modifier = Modifier
       .fillMaxSize()
       .verticalScroll(rememberScrollState())
-      .padding(horizontal = 20.dp, vertical = 16.dp),
+      .padding(start = 20.dp, end = 20.dp, top = headerTopPadding + 16.dp, bottom = 16.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -826,13 +843,14 @@ private fun SelfHostedPairingContent(
   onOpenPasteLink: () -> Unit,
   onOpenHelp: () -> Unit,
 ) {
+  val headerTopPadding = LocalFloatingHeaderTopPadding.current
   Column(modifier = Modifier.fillMaxSize()) {
     Column(
       modifier = Modifier
         .weight(1f)
         .fillMaxWidth()
         .verticalScroll(rememberScrollState())
-        .padding(horizontal = 24.dp),
+        .padding(start = 24.dp, end = 24.dp, top = headerTopPadding),
     ) {
       Text(
         text = stringResource(R.string.pairing_title),
@@ -929,13 +947,14 @@ private fun PastePairingLinkContent(
   onInvitationChange: (String) -> Unit,
   onSubmit: () -> Unit,
 ) {
+  val headerTopPadding = LocalFloatingHeaderTopPadding.current
   Column(modifier = Modifier.fillMaxSize()) {
     Column(
       modifier = Modifier
         .weight(1f)
         .fillMaxWidth()
         .verticalScroll(rememberScrollState())
-        .padding(horizontal = 24.dp),
+        .padding(start = 24.dp, end = 24.dp, top = headerTopPadding),
     ) {
       Text(
         text = stringResource(R.string.pairing_manual_title),
@@ -996,13 +1015,14 @@ private fun PastePairingLinkContent(
 
 @Composable
 private fun PairingHelpContent(onReady: () -> Unit) {
+  val headerTopPadding = LocalFloatingHeaderTopPadding.current
   Column(modifier = Modifier.fillMaxSize()) {
     Column(
       modifier = Modifier
         .weight(1f)
         .fillMaxWidth()
         .verticalScroll(rememberScrollState())
-        .padding(horizontal = 24.dp),
+        .padding(start = 24.dp, end = 24.dp, top = headerTopPadding),
     ) {
       Text(
         text = stringResource(R.string.pairing_help_title),
@@ -1034,13 +1054,14 @@ private fun PairingInProgressContent(
   connection: ConnectionUiState,
   onCancelPairing: () -> Unit,
 ) {
+  val headerTopPadding = LocalFloatingHeaderTopPadding.current
   Column(modifier = Modifier.fillMaxSize()) {
     Column(
       modifier = Modifier
         .weight(1f)
         .fillMaxWidth()
         .verticalScroll(rememberScrollState())
-        .padding(horizontal = 24.dp),
+        .padding(start = 24.dp, end = 24.dp, top = headerTopPadding),
     ) {
       Text(
         text = stringResource(if (connection.confirmationCode != null) R.string.pairing_waiting else R.string.pairing_connecting),

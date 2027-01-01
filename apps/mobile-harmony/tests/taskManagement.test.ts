@@ -59,8 +59,7 @@ it('opens a configuration conversation with the correct scope instead of creatin
   const repository = new XopcWorkspaceRepository();
   expect(await repository.openAutomationConfiguration()).toBe('setup-chat');
   expect(await repository.openAutomationConfiguration('project')).toBe('setup-chat');
-  expect(await repository.openAutomationConfiguration('', 'zh-CN')).toBe('setup-chat');
-  expect(mocks.request.mock.calls).toEqual([{}, { projectId: 'project' }, { assistantLocale: 'zh' }].map(
+  expect(mocks.request.mock.calls).toEqual([{}, { projectId: 'project' }].map(
     body => ['/api/automations/configuration-conversations', 'POST', JSON.stringify(body)]));
 });
 

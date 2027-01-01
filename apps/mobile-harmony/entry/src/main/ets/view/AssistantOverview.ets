@@ -722,8 +722,16 @@ export struct XopcAssistantOverview {
             .backgroundColor(item.enabled ? this.colors.accentSoft : this.colors.grouped)
             .accessibilityLevel('no')
           Column({ space: 4 }) {
-            Text(item.name).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-              .lineHeight('22fp').width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Row({ space: 6 }) {
+              Text(item.name).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+                .lineHeight('22fp').layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+              if (this.model.projectName(item.projectId)) {
+                Text(this.model.projectName(item.projectId)).fontSize(11).fontWeight(FontWeight.Medium)
+                  .fontColor(this.colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(999)
+                  .backgroundColor(this.colors.grouped)
+              }
+            }.width('100%').alignItems(VerticalAlign.Center)
             Row({ space: 6 }) {
               Text(!item.enabled ? $r('app.string.paused')
                 : item.trigger.schedule?.kind === 'cron' ? $r('app.string.assistant_overview_repeats')
@@ -741,22 +749,26 @@ export struct XopcAssistantOverview {
       }.width('100%').padding(0).backgroundColor(Color.Transparent)
         .onClick((): void => { this.onNavigate({ page: 'automations', itemId: item.id }); }, SEGMENTED_PAGE_TAP_SLOP_VP)
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-        this.inlineAction({
-          label: item.enabled ? $r('app.string.pause') : $r('app.string.resume'),
-          symbol: item.enabled ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'),
-          tone: item.enabled ? 'neutral' : 'accent',
-          disabled: this.model.busyScheduleId === item.id,
-          testId: 'assistant-overview-schedule-toggle-' + item.id,
-          onPress: (): void => { void this.handleToggleSchedule(item); },
-        })
-        this.inlineAction({
-          label: $r('app.string.run_now'),
-          symbol: $r('sys.symbol.bolt'),
-          tone: 'neutral',
-          disabled: this.model.busyScheduleId === item.id,
-          testId: 'assistant-overview-schedule-run-' + item.id,
-          onPress: (): void => { void this.handleRunSchedule(item); },
-        })
+        if (!item.management || item.management.editable.includes('enabled')) {
+          this.inlineAction({
+            label: item.enabled ? $r('app.string.pause') : $r('app.string.resume'),
+            symbol: item.enabled ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'),
+            tone: item.enabled ? 'neutral' : 'accent',
+            disabled: this.model.busyScheduleId === item.id,
+            testId: 'assistant-overview-schedule-toggle-' + item.id,
+            onPress: (): void => { void this.handleToggleSchedule(item); },
+          })
+        }
+        if (!item.management || item.management.runnable) {
+          this.inlineAction({
+            label: $r('app.string.run_now'),
+            symbol: $r('sys.symbol.bolt'),
+            tone: 'neutral',
+            disabled: this.model.busyScheduleId === item.id,
+            testId: 'assistant-overview-schedule-run-' + item.id,
+            onPress: (): void => { void this.handleRunSchedule(item); },
+          })
+        }
         this.inlineAction({
           label: $r('app.string.assistant_overview_adjust_in_chat'),
           symbol: $r('sys.symbol.message'),

@@ -44,6 +44,7 @@ export class XopcAssistantOverviewViewModel {
   @Trace pendingLoaded: boolean = false;
   @Trace pendingError: string = '';
   @Trace schedules: XopcAutomation[] = [];
+  @Trace projectNames: Map<string, string> = new Map<string, string>();
   @Trace schedulesLoading: boolean = false;
   @Trace schedulesLoaded: boolean = false;
   @Trace scheduleError: string = '';
@@ -210,9 +211,20 @@ export class XopcAssistantOverviewViewModel {
     this.scheduleError = '';
     try {
       const items = await this.repository.schedules();
-      if (generation === this.generation) { this.schedules = items; this.schedulesLoaded = true; }
+      if (generation === this.generation) {
+        this.schedules = items;
+        this.schedulesLoaded = true;
+        if (items.some((item: XopcAutomation): boolean => Boolean(item.projectId))) {
+          const names = await this.repository.projectNames();
+          if (generation === this.generation) this.projectNames = names;
+        }
+      }
     } catch (error) { if (generation === this.generation) this.scheduleError = (error as Error).message; }
     finally { if (generation === this.generation) this.schedulesLoading = false; }
+  }
+
+  projectName(projectId?: string): string {
+    return projectId ? (this.projectNames.get(projectId) ?? '') : '';
   }
 
   async loadFollowing(): Promise<void> {

@@ -49,16 +49,22 @@ extension AssistantView {
             }
         }
         if !canSendOnChatConnection || !queuedHere.isEmpty {
-            guard voice == nil, overrideText == nil, queue(UUID().uuidString.lowercased(), attempted: false) else { return }
-            draft = ""
-            attachments = []
-            references = []
-            replyTo = nil
-            saveComposerDraft()
+            guard voice == nil, queue(UUID().uuidString.lowercased(), attempted: false) else { return }
+            if overrideText == nil {
+                clearComposerAfterQueue()
+            }
             return
         }
         let onInterrupted: ((String) -> Bool)? = voice == nil && overrideText == nil ? { queue($0, attempted: true) } : nil
         sendImmediately(input, to: conversation, scope: scope, voice: voice, onInterrupted: onInterrupted)
+    }
+
+    private func clearComposerAfterQueue() {
+        draft = ""
+        attachments = []
+        references = []
+        replyTo = nil
+        saveComposerDraft()
     }
 
     private func sendImmediately(

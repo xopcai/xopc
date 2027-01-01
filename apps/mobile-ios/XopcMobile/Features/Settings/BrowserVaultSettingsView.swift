@@ -111,8 +111,7 @@ struct BrowserVaultSettingsView: View {
                 contentList
             }
         }
-        .navigationTitle("保险箱")
-        .navigationBarTitleDisplayMode(.inline)
+        .mobilePageTitle(Text("保险箱"))
         .privacySensitive()
         .task {
             if !unlocked {

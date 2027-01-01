@@ -14,6 +14,8 @@ import ai.xopc.mobile.gateway.ManagedFileSpace
 import ai.xopc.mobile.gateway.GatewayHttpException
 import ai.xopc.mobile.gateway.NoteRecording
 import ai.xopc.mobile.gateway.NoteRecordingsGateway
+import ai.xopc.mobile.gateway.CameraCaptureStore
+import ai.xopc.mobile.gateway.CameraTakePictureContract
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -33,20 +35,27 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -61,6 +70,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -70,8 +80,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -111,7 +127,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   onSearch: (String, String) -> Unit, onLoadMore: () -> Unit, onOpen: (String) -> Unit,
@@ -126,6 +142,11 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   onShareNote: () -> Unit = {}, onDismissShare: () -> Unit = {},
   onAiPreview: suspend (String) -> NoteAiPreview = { throw IllegalStateException("AI_UNAVAILABLE") },
   onApplyAi: (NoteAiPreview) -> Unit = {},
+  onApplyAiAppend: (NoteAiPreview) -> Unit = {},
+  onSaveAiAsNew: suspend (NoteAiPreview) -> String = { throw IllegalStateException("AI_UNAVAILABLE") },
+  onAppendNoteTimestamp: (String, String) -> Unit = { _, _ -> },
+  onUpdateNoteItemMetadata: (String, NoteMetadataPatch) -> Unit = { _, _ -> },
+  onDeleteNoteItem: (String) -> Unit = {},
   onContinueChat: suspend (String, String?) -> String = { _, _ -> throw IllegalStateException("CHAT_UNAVAILABLE") },
   onOpenChat: (String) -> Unit = {},
   onAttachFile: suspend (Uri) -> Unit = { throw IllegalStateException("MEDIA_UNAVAILABLE") },
@@ -157,12 +178,17 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   isTabActive: Boolean = true,
   onDiscardEmptyDraft: () -> Unit = {}) {
   val context = LocalContext.current
+  val configuration = LocalConfiguration.current
+  val isChinese = remember(configuration) {
+    configuration.locales[0]?.language?.startsWith("zh", ignoreCase = true) == true
+  }
   val focusManager = LocalFocusManager.current
   val keyboard = LocalSoftwareKeyboardController.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val scope = rememberCoroutineScope()
   val editorController = remember(state.gatewayId) { NoteRichEditorController() }
   var initialEditorFocusBlock by remember(state.gatewayId) { mutableIntStateOf(0) }
+  var initialEditorFocusAtEnd by remember(state.gatewayId) { mutableStateOf(false) }
   var readingToolsOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   var attachmentSheetOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   var attachmentBusy by remember(state.gatewayId) { mutableStateOf(false) }
@@ -203,6 +229,29 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   }
   val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), ::attach)
   val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), ::attach)
+  var noteCameraUri by rememberSaveable(state.gatewayId) { mutableStateOf<String?>(null) }
+  val noteCameraPicker = rememberLauncherForActivityResult(CameraTakePictureContract()) { saved ->
+    val uri = noteCameraUri?.let(Uri::parse)
+    noteCameraUri = null
+    if (uri != null) {
+      if (saved) attach(uri) else CameraCaptureStore.discard(context, uri)
+    }
+  }
+  fun launchNoteCamera() {
+    var uri: Uri? = null
+    try {
+      uri = CameraCaptureStore.create(context)
+      noteCameraUri = uri.toString()
+      noteCameraPicker.launch(uri)
+    } catch (_: Exception) {
+      uri?.let { CameraCaptureStore.discard(context, it) }
+      noteCameraUri = null
+      xopcShowToast(context, R.string.camera_capture_error)
+    }
+  }
+  val noteCameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    if (granted) launchNoteCamera() else xopcShowToast(context, R.string.camera_capture_error)
+  }
   val uriHandler = LocalUriHandler.current
   var localQuery by rememberSaveable(state.gatewayId) { mutableStateOf(state.search) }
   val query = dockSearchQuery ?: localQuery
@@ -234,6 +283,8 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   var voiceCaptureNoteId by rememberSaveable(state.gatewayId) { mutableStateOf(initialNoteId) }
   var recordings by remember(state.gatewayId, selectedId) { mutableStateOf<List<NoteRecording>>(emptyList()) }
   var selectedRecordingId by remember(state.gatewayId, selectedId) { mutableStateOf<String?>(null) }
+  var pendingRecordingSeek by remember(state.gatewayId, selectedId) { mutableStateOf<Pair<String, Long>?>(null) }
+  var pendingRecordingSeekVersion by remember(state.gatewayId, selectedId) { mutableIntStateOf(0) }
   var recordingsRevision by remember(state.gatewayId, selectedId) { mutableIntStateOf(0) }
   var suggestionsDismissed by remember(state.gatewayId, selectedId) { mutableStateOf(false) }
   val voiceScope = state.gatewayId
@@ -370,9 +421,18 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   var restoreConfirmOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   var deleteConfirmOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   var historyTimestamp by rememberSaveable(state.gatewayId) { mutableStateOf<Long?>(null) }
+  var selectedTags by rememberSaveable(state.gatewayId) { mutableStateOf<List<String>>(emptyList()) }
   var tagsText by rememberSaveable(state.gatewayId) { mutableStateOf("") }
-  val parsedTags = tagsText.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+  val pendingInputTags = parseNoteTagTokens(tagsText)
+  val parsedTags = (selectedTags + pendingInputTags).distinct()
   val tagsValid = parsedTags.size <= 100 && parsedTags.all { it.length <= 512 }
+  fun commitTagInput() {
+    val tokens = parseNoteTagTokens(tagsText)
+    if (tokens.isNotEmpty() && tagsValid) {
+      selectedTags = (selectedTags + tokens).distinct()
+      tagsText = ""
+    }
+  }
   val closeEditor = {
     val draft = state.draft
     if (draft == null || draft.isBlankLocalDraft()) {
@@ -421,11 +481,19 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       onCreatedHandled(state.createdNoteId)
     }
   }
+  LaunchedEffect(editorOpen) {
+    if (!editorOpen) {
+      initialEditorFocusAtEnd = false
+      initialEditorFocusBlock = 0
+    }
+  }
   LaunchedEffect(state.restoredSnapshotId) {
     val id = state.restoredSnapshotId
     if (id != null) {
       historyOpen = false
       restoreConfirmOpen = false
+      initialEditorFocusAtEnd = false
+      initialEditorFocusBlock = 0
       editorOpen = true
       selectedId = id
       onRestorationHandled(id)
@@ -452,6 +520,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     moreOpen = false; tagsOpen = false; historyOpen = false; restoreConfirmOpen = false
     aiOpen = false; aiPreview = null; aiError = false
     readingToolsOpen = false
+    initialEditorFocusAtEnd = false; initialEditorFocusBlock = 0
     previewAttachment = null
     noteVoice.cancel(); noteVoiceElapsed = 0
     deleteConfirmOpen = false
@@ -466,7 +535,15 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     !state.metadataBusy && !state.deleteBusy
   fun enterEditing(blockIndex: Int = 0) {
     if (!canEditDetail) return
+    initialEditorFocusAtEnd = false
     initialEditorFocusBlock = blockIndex
+    editorOpen = true
+    onEditNote()
+  }
+  fun enterEditingAtEnd() {
+    if (!canEditDetail) return
+    initialEditorFocusAtEnd = true
+    initialEditorFocusBlock = 0
     editorOpen = true
     onEditNote()
   }
@@ -530,6 +607,10 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         recordingsRevision++
         onOpen(finished.noteId)
         onSearch(query.trim(), state.status)
+      },
+      onInsertTimestamp = { noteId, clipIndex, elapsedMs ->
+        val token = formatRecordingTimestampRef(clipIndex, elapsedMs, isChinese)
+        onAppendNoteTimestamp(noteId, token)
       },
     )
     return
@@ -714,7 +795,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
               }
             }
           }
-          if (activeDetail != null && (activeDetail.markdown.isNotBlank() || detailReader.entries.isNotEmpty())) {
+          if (activeDetail != null && shouldShowNoteHeaderSearch(activeDetail.markdown)) {
             XopcHeaderIconButton(
               onClick = { readingToolsOpen = true },
               modifier = Modifier.testTag("note-reading-tools"),
@@ -880,6 +961,10 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       onSave = onSaveDraft,
       modifier = Modifier.weight(1f),
       onResolveConflict = onResolveConflict,
+      onQuickPhoto = {
+        onInsertBlockChange(editorController.activeBlockIndex)
+        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+      },
       onAddAttachment = {
         onInsertBlockChange(editorController.activeBlockIndex)
         attachmentSheetOpen = true
@@ -888,7 +973,9 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       attachmentError = attachmentError,
       controller = editorController,
       initialFocusBlock = initialEditorFocusBlock,
-      attachments = activeDetail?.attachments.orEmpty(),
+      initialFocusAtEnd = initialEditorFocusAtEnd,
+      activeDetail = activeDetail?.takeIf { it.id == state.draft?.id },
+      attachments = activeDetail?.takeIf { it.id == state.draft?.id }?.attachments.orEmpty(),
       onLoadAttachment = onLoadAttachment,
       onPreviewAttachment = { previewAttachment = it },
       onDismissEditing = closeEditor,
@@ -913,11 +1000,24 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
               onOpenDraft(id)
               onNavigateRoute(MobileRoute.NoteEditor(noteId = id))
             } else {
+              initialEditorFocusAtEnd = false
               initialEditorFocusBlock = 0
               editorOpen = true; onOpenDraft(id)
             }
           }, searchOpen = false,
-          listState = notesListState, bottomContentPadding = 84.dp + effectiveBottomInset)
+          listState = notesListState, bottomContentPadding = 84.dp + effectiveBottomInset,
+          onSwipePin = { item ->
+            val nextPinned = !item.pinned
+            onUpdateNoteItemMetadata(item.id, NoteMetadataPatch(pinned = nextPinned))
+            xopcShowToast(context, if (nextPinned) R.string.notes_swipe_pin_done else R.string.notes_swipe_unpin_done)
+          },
+          onSwipeArchive = { item ->
+            onUpdateNoteItemMetadata(item.id, NoteMetadataPatch(status = "archived"))
+            xopcShowToast(context, R.string.notes_swipe_archive_done)
+          },
+          onSwipeDelete = { item ->
+            onDeleteNoteItem(item.id)
+          })
         BottomActionSearchBar(
           label = stringResource(R.string.notes_search),
           expanded = searchOpen,
@@ -978,6 +1078,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
                   onNew()
                   onNavigateRoute(MobileRoute.NoteEditor())
                 } else {
+                  initialEditorFocusAtEnd = false
                   initialEditorFocusBlock = 0
                   editorOpen = true; onNew()
                 }
@@ -992,17 +1093,37 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       onRetry = { onOpen(selectedId!!) },
       modifier = Modifier.weight(1f),
       onEdit = ::enterEditing,
+      onEditAtEnd = ::enterEditingAtEnd,
+      onStatusChange = { nextStatus ->
+        if (activeDetail?.status != nextStatus) {
+          onMetadataChange(NoteMetadataPatch(status = nextStatus))
+        }
+      },
       onToggleTask = onToggleTask,
       onManageTags = {
-        tagsText = activeDetail?.tags?.joinToString(", ").orEmpty()
+        selectedTags = activeDetail?.tags?.distinct().orEmpty()
+        tagsText = ""
         tagsOpen = true
       },
       onOpenLink = ::openNoteLink,
+      onRecordingTimestampClick = { ref ->
+        val clip = recordings.firstOrNull { it.clipIndex == ref.clipIndex }
+          ?: recordings.getOrNull(ref.clipIndex - 1)
+        if (clip != null) {
+          selectedRecordingId = clip.id
+          pendingRecordingSeek = clip.id to (ref.seconds * 1_000L)
+          pendingRecordingSeekVersion++
+          scope.launch { runCatching { detailScroll.animateScrollTo(0) } }
+        }
+      },
       onLoadAttachment = onLoadAttachment,
       onPreviewAttachment = { previewAttachment = it },
       recordings = recordings,
       selectedRecordingId = selectedRecordingId,
       onSelectRecording = { selectedRecordingId = it },
+      seekRequest = pendingRecordingSeek,
+      seekRequestVersion = pendingRecordingSeekVersion,
+      onSeekRequestHandled = { pendingRecordingSeek = null },
       onLoadRecordingAudio = { clip, file ->
         val access = noteRecordings ?: throw IllegalStateException("RECORDINGS_UNAVAILABLE")
         val gw = voiceScope ?: throw IllegalStateException("GATEWAY_UNAVAILABLE")
@@ -1176,16 +1297,68 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
             Box(Modifier.fillMaxWidth().padding(14.dp)) { MarkdownContent(aiPreview!!.proposedMarkdown) }
           }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          FilledTonalButton(onClick = { aiPreview = null }, shape = CircleShape,
-            modifier = Modifier.weight(1f).height(46.dp)) { Text(stringResource(R.string.notes_ai_retry)) }
-          Button(onClick = {
-            val proposal = aiPreview ?: return@Button
-            if (state.draft?.id == selectedId && state.draft?.markdown == proposal.originalMarkdown) {
-              onApplyAi(proposal); aiOpen = false; editorOpen = true
-            } else aiError = true
-          }, shape = CircleShape, modifier = Modifier.weight(1f).height(46.dp).testTag("note-ai-apply")) {
-            Text(stringResource(R.string.notes_ai_apply))
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Button(
+            onClick = {
+              val proposal = aiPreview ?: return@Button
+              if (state.draft?.id == selectedId && state.draft?.markdown == proposal.originalMarkdown) {
+                onApplyAi(proposal); aiOpen = false; aiPreview = null; editorOpen = true
+              } else aiError = true
+            },
+            enabled = !aiBusy,
+            shape = CircleShape,
+            modifier = Modifier.fillMaxWidth().height(46.dp).testTag("note-ai-apply"),
+          ) {
+            Text(stringResource(R.string.notes_ai_replace))
+          }
+          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(
+              onClick = {
+                val proposal = aiPreview ?: return@FilledTonalButton
+                if (state.draft?.id == selectedId && state.draft?.markdown == proposal.originalMarkdown) {
+                  onApplyAiAppend(proposal); aiOpen = false; aiPreview = null; editorOpen = true
+                } else aiError = true
+              },
+              enabled = !aiBusy,
+              shape = CircleShape,
+              modifier = Modifier.weight(1f).height(42.dp).testTag("note-ai-append"),
+            ) {
+              Text(stringResource(R.string.notes_ai_append), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            FilledTonalButton(
+              onClick = {
+                val proposal = aiPreview ?: return@FilledTonalButton
+                scope.launch {
+                  aiBusy = true; aiError = false
+                  try {
+                    val newId = onSaveAiAsNew(proposal)
+                    aiOpen = false
+                    aiPreview = null
+                    editorOpen = false
+                    selectedId = newId
+                    xopcShowToast(context, R.string.notes_ai_saved_new)
+                  } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                  } catch (_: Exception) {
+                    aiError = true
+                  } finally {
+                    aiBusy = false
+                  }
+                }
+              },
+              enabled = !aiBusy,
+              shape = CircleShape,
+              modifier = Modifier.weight(1f).height(42.dp).testTag("note-ai-save-new"),
+            ) {
+              Text(stringResource(R.string.notes_ai_save_new), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+          }
+          TextButton(
+            onClick = { aiPreview = null },
+            enabled = !aiBusy,
+            modifier = Modifier.align(Alignment.CenterHorizontally).testTag("note-ai-retry"),
+          ) {
+            Text(stringResource(R.string.notes_ai_retry))
           }
         }
       }
@@ -1200,51 +1373,129 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       state.draft?.let { it.title.isNotBlank() || it.markdown.isNotBlank() } == true
     XopcSheetHeader(title = stringResource(R.string.notes_insert_title), onClose = { attachmentSheetOpen = false })
     Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-      .padding(horizontal = 20.dp, vertical = 4.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      NoteSheetActionRow(R.drawable.action_photo, stringResource(R.string.assistant_action_photos),
-        enabled = canAttachMedia, tag = "note-attachment-photo") {
-        onInsertBlockChange(editorController.activeBlockIndex)
-        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+      .padding(horizontal = 20.dp, vertical = 6.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp)) {
+      Text(
+        text = stringResource(R.string.notes_insert_section_media),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        NoteInsertGridTile(
+          iconRes = R.drawable.action_photo,
+          label = stringResource(R.string.assistant_action_photos),
+          enabled = canAttachMedia,
+          tag = "note-attachment-photo",
+          modifier = Modifier.weight(1f),
+        ) {
+          onInsertBlockChange(editorController.activeBlockIndex)
+          photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+        NoteInsertGridTile(
+          iconRes = R.drawable.action_camera,
+          label = stringResource(R.string.assistant_action_camera),
+          enabled = canAttachMedia,
+          tag = "note-attachment-camera",
+          modifier = Modifier.weight(1f),
+        ) {
+          attachmentSheetOpen = false
+          onInsertBlockChange(editorController.activeBlockIndex)
+          if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED) launchNoteCamera()
+          else noteCameraPermission.launch(Manifest.permission.CAMERA)
+        }
+        NoteInsertGridTile(
+          iconRes = R.drawable.action_microphone,
+          label = stringResource(R.string.notes_record),
+          enabled = canAttachMedia,
+          tag = "note-attachment-voice",
+          modifier = Modifier.weight(1f),
+        ) {
+          attachmentSheetOpen = false
+          onInsertBlockChange(editorController.activeBlockIndex)
+          if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED) noteVoice.start()
+          else noteVoicePermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+        NoteInsertGridTile(
+          iconRes = R.drawable.action_folder,
+          label = stringResource(R.string.assistant_action_local_files),
+          enabled = canAttachMedia,
+          tag = "note-attachment-file",
+          modifier = Modifier.weight(1f),
+        ) {
+          onInsertBlockChange(editorController.activeBlockIndex)
+          filePicker.launch(arrayOf("*/*"))
+        }
       }
-      NoteSheetActionRow(R.drawable.action_folder, stringResource(R.string.assistant_action_local_files),
-        enabled = canAttachMedia, tag = "note-attachment-file") {
-        onInsertBlockChange(editorController.activeBlockIndex)
-        filePicker.launch(arrayOf("*/*"))
+
+      Text(
+        text = stringResource(R.string.notes_insert_section_blocks),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          NoteInsertGridTile(
+            iconRes = R.drawable.action_task_list,
+            label = stringResource(R.string.notes_insert_table),
+            tag = "note-insert-table",
+            modifier = Modifier.weight(1f),
+          ) {
+            attachmentSheetOpen = false
+            editorController.dispatchInsert("table")
+          }
+          NoteInsertGridTile(
+            iconRes = R.drawable.action_lightbulb,
+            label = stringResource(R.string.notes_insert_callout),
+            tag = "note-insert-callout",
+            modifier = Modifier.weight(1f),
+          ) {
+            attachmentSheetOpen = false
+            editorController.dispatchInsert("callout")
+          }
+          NoteInsertGridTile(
+            iconRes = R.drawable.action_code,
+            label = stringResource(R.string.notes_insert_code),
+            tag = "note-insert-code",
+            modifier = Modifier.weight(1f),
+          ) {
+            attachmentSheetOpen = false
+            editorController.dispatchInsert("code")
+          }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          NoteInsertGridTile(
+            iconRes = R.drawable.action_link,
+            label = stringResource(R.string.notes_insert_link),
+            tag = "note-insert-link",
+            modifier = Modifier.weight(1f),
+          ) {
+            attachmentSheetOpen = false
+            editorController.dispatchInsert("link")
+          }
+          NoteInsertGridTile(
+            iconRes = R.drawable.action_more_horizontal,
+            label = stringResource(R.string.notes_insert_divider),
+            tag = "note-insert-divider",
+            modifier = Modifier.weight(1f),
+          ) {
+            attachmentSheetOpen = false
+            editorController.dispatchInsert("divider")
+          }
+          Spacer(Modifier.weight(1f))
+        }
       }
-      NoteSheetActionRow(R.drawable.action_microphone, stringResource(R.string.notes_create_voice),
-        enabled = canAttachMedia, tag = "note-attachment-voice") {
-        attachmentSheetOpen = false
-        onInsertBlockChange(editorController.activeBlockIndex)
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-          PackageManager.PERMISSION_GRANTED) noteVoice.start()
-        else noteVoicePermission.launch(Manifest.permission.RECORD_AUDIO)
-      }
-      NoteSheetActionRow(R.drawable.action_task_list, stringResource(R.string.notes_insert_table),
-        tag = "note-insert-table") {
-        attachmentSheetOpen = false
-        editorController.dispatchInsert("table")
-      }
-      NoteSheetActionRow(R.drawable.action_lightbulb, stringResource(R.string.notes_insert_callout),
-        tag = "note-insert-callout") {
-        attachmentSheetOpen = false
-        editorController.dispatchInsert("callout")
-      }
-      NoteSheetActionRow(R.drawable.action_code, stringResource(R.string.notes_insert_code),
-        tag = "note-insert-code") {
-        attachmentSheetOpen = false
-        editorController.dispatchInsert("code")
-      }
-      NoteSheetActionRow(R.drawable.action_link, stringResource(R.string.notes_insert_link),
-        tag = "note-insert-link") {
-        attachmentSheetOpen = false
-        editorController.dispatchInsert("link")
-      }
-      NoteSheetActionRow(R.drawable.action_more_horizontal, stringResource(R.string.notes_insert_divider),
-        tag = "note-insert-divider") {
-        attachmentSheetOpen = false
-        editorController.dispatchInsert("divider")
-      }
+      Spacer(Modifier.height(6.dp))
     }
   }
   if (noteVoice.phase != "idle") AlertDialog(onDismissRequest = noteVoice::cancel,
@@ -1263,6 +1514,18 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         color = MaterialTheme.colorScheme.error)
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (noteVoice.phase == "recording" || noteVoice.phase == "paused") {
+          OutlinedButton(
+            onClick = {
+              val clipNum = ((recordings.maxOfOrNull { it.clipIndex } ?: 0) + 1).coerceAtLeast(1)
+              val token = formatRecordingTimestampRef(clipNum, noteVoice.elapsedSeconds * 1_000L, isChinese)
+              editorController.insertTextAtCursor(token)
+              xopcShowToast(context, context.getString(R.string.notes_timestamp_inserted, token))
+            },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.testTag("note-voice-insert-timestamp"),
+          ) {
+            ActionIcon(R.drawable.action_clock, size = 15.dp, color = MaterialTheme.colorScheme.primary)
+          }
           OutlinedButton(onClick = if (noteVoice.phase == "recording")
             noteVoice::pauseRecording else noteVoice::resumeRecording,
             modifier = Modifier.testTag("note-voice-pause-resume")) {
@@ -1373,6 +1636,12 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
       .padding(horizontal = 20.dp, vertical = 4.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      NoteSheetActionRow(R.drawable.action_search, stringResource(R.string.notes_reading_tools),
+        enabled = detail.markdown.isNotBlank() || detailReader.entries.isNotEmpty(),
+        tag = "note-more-find") {
+        moreOpen = false
+        readingToolsOpen = true
+      }
       NoteSheetActionRow(R.drawable.action_lightbulb, stringResource(R.string.notes_ai_edit),
         enabled = detail.remoteVersion != null && !state.metadataBusy && !state.deleteBusy,
         tag = "note-detail-ai") {
@@ -1393,7 +1662,8 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       }
       NoteSheetActionRow(R.drawable.message_bookmark, stringResource(R.string.notes_manage_tags),
         enabled = !state.metadataBusy, tag = "note-manage-tags") {
-        tagsText = detail.tags.joinToString(", ")
+        selectedTags = detail.tags.distinct()
+        tagsText = ""
         moreOpen = false
         tagsOpen = true
       }
@@ -1458,24 +1728,148 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       }
     }
   }
-  if (tagsOpen && detail != null) AlertDialog(onDismissRequest = { tagsOpen = false },
-    title = { Text(stringResource(R.string.notes_manage_tags)) },
-    text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      OutlinedTextField(tagsText, { tagsText = it.take(51_300) },
-        modifier = Modifier.testTag("note-tags-input"),
-        placeholder = { Text(stringResource(R.string.notes_tags_hint)) })
-      if (!tagsValid) Text(stringResource(R.string.notes_tags_limit),
-        color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("note-tags-limit"))
-    } },
-    confirmButton = { TextButton(onClick = {
-      tagsOpen = false
-      onMetadataChange(NoteMetadataPatch(tags = parsedTags))
-    }, enabled = !state.metadataBusy && tagsValid, modifier = Modifier.testTag("note-tags-save")) {
-      Text(stringResource(R.string.notes_tags_save))
-    } },
-    dismissButton = { TextButton(onClick = { tagsOpen = false }) {
-      Text(stringResource(R.string.assistant_close))
-    } })
+  if (tagsOpen && detail != null) {
+    val suggestedTags = remember(state.items, parsedTags) {
+      state.items.flatMap { it.tags }.distinct().filterNot { it in parsedTags }.take(18)
+    }
+    AlertDialog(
+      onDismissRequest = { tagsOpen = false },
+      title = { Text(stringResource(R.string.notes_manage_tags)) },
+      text = {
+        Column(
+          modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          if (selectedTags.isNotEmpty()) {
+            FlowRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              selectedTags.forEach { tag ->
+                Surface(
+                  onClick = { selectedTags = selectedTags.filterNot { it == tag } },
+                  shape = CircleShape,
+                  color = MaterialTheme.colorScheme.primaryContainer,
+                  modifier = Modifier.testTag("note-tag-chip-$tag"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Text(
+                      text = "#$tag",
+                      style = MaterialTheme.typography.labelMedium,
+                      color = MaterialTheme.colorScheme.primary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.widthIn(max = 180.dp),
+                    )
+                    Text(
+                      text = "×",
+                      style = MaterialTheme.typography.labelMedium,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                }
+              }
+            }
+          } else {
+            Text(
+              text = stringResource(R.string.notes_tags_empty_hint),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            OutlinedTextField(
+              value = tagsText,
+              onValueChange = { tagsText = it.take(51_300) },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+              keyboardActions = KeyboardActions(onDone = { commitTagInput() }),
+              placeholder = { Text(stringResource(R.string.notes_tags_hint)) },
+              modifier = Modifier.weight(1f).testTag("note-tags-input"),
+            )
+            FilledTonalButton(
+              onClick = ::commitTagInput,
+              enabled = pendingInputTags.isNotEmpty() && tagsValid,
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+              modifier = Modifier.height(44.dp).testTag("note-tags-add"),
+            ) {
+              Text(stringResource(R.string.notes_tags_add))
+            }
+          }
+          if (!tagsValid) {
+            Text(
+              text = stringResource(R.string.notes_tags_limit),
+              color = MaterialTheme.colorScheme.error,
+              modifier = Modifier.testTag("note-tags-limit"),
+            )
+          }
+          if (suggestedTags.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                text = stringResource(R.string.notes_tags_suggested),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                suggestedTags.forEach { tag ->
+                  Surface(
+                    onClick = {
+                      if (parsedTags.size < 100) {
+                        selectedTags = (selectedTags + tag).distinct()
+                      }
+                    },
+                    enabled = parsedTags.size < 100,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.testTag("note-tag-suggestion-$tag"),
+                  ) {
+                    Text(
+                      text = "#$tag",
+                      style = MaterialTheme.typography.labelMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                      maxLines = 1,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            tagsOpen = false
+            tagsText = ""
+            onMetadataChange(NoteMetadataPatch(tags = parsedTags))
+          },
+          enabled = !state.metadataBusy && tagsValid,
+          modifier = Modifier.testTag("note-tags-save"),
+        ) {
+          Text(stringResource(R.string.notes_tags_save))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { tagsOpen = false }) {
+          Text(stringResource(R.string.assistant_close))
+        }
+      },
+    )
+  }
 }
 
 @Composable
@@ -1485,11 +1879,14 @@ internal fun NoteDraftContent(
   onSave: () -> Unit,
   modifier: Modifier = Modifier,
   onResolveConflict: (Boolean) -> Unit = {},
+  onQuickPhoto: () -> Unit = {},
   onAddAttachment: () -> Unit = {},
   attachmentBusy: Boolean = false,
   attachmentError: Boolean = false,
   controller: NoteRichEditorController = remember { NoteRichEditorController() },
   initialFocusBlock: Int = 0,
+  initialFocusAtEnd: Boolean = false,
+  activeDetail: NoteDetail? = null,
   attachments: List<NoteAttachment> = emptyList(),
   onLoadAttachment: suspend (String, String) -> ByteArray = { _, _ -> byteArrayOf() },
   onPreviewAttachment: (NoteAttachment) -> Unit = {},
@@ -1497,6 +1894,10 @@ internal fun NoteDraftContent(
 ) {
   val draft = state.draft
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
+  val configuration = LocalConfiguration.current
+  val isChinese = remember(configuration) {
+    configuration.locales[0]?.language?.startsWith("zh", ignoreCase = true) == true
+  }
   Column(modifier = modifier.fillMaxWidth()) {
     if (draft == null) {
       Column(
@@ -1517,6 +1918,11 @@ internal fun NoteDraftContent(
     val conflict = state.draftConflict?.takeIf { it.id == draft.id }
     val enabled = !(state.draftSaving && conflict != null)
     val titleHint = stringResource(R.string.notes_title)
+    val metaDetail = activeDetail?.takeIf { it.id == draft.id } ?: state.detail?.takeIf { it.id == draft.id }
+    val metaTimestamp = remember(metaDetail?.updatedAt, draft.id, isChinese) {
+      formatNoteRelativeTimestamp(metaDetail?.updatedAt ?: System.currentTimeMillis(), isChinese)
+    }
+    val metaStatus = metaDetail?.status ?: "inbox"
     key(draft.id) {
       NoteRichEditor(
         markdown = draft.markdown,
@@ -1526,14 +1932,16 @@ internal fun NoteDraftContent(
         attachments = attachments,
         enabled = enabled,
         initialFocusBlock = initialFocusBlock,
+        initialFocusAtEnd = initialFocusAtEnd,
         controller = controller,
+        onQuickPhoto = onQuickPhoto,
         onOpenInsert = onAddAttachment,
         onDismissEditing = onDismissEditing,
         onLoadAttachment = onLoadAttachment,
         onPreviewAttachment = onPreviewAttachment,
         headerContent = {
           Column(
-            modifier = Modifier.fillMaxWidth().padding(top = headerTopPadding + 6.dp, bottom = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = headerTopPadding + 4.dp, bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             if (conflict != null) {
@@ -1611,6 +2019,27 @@ internal fun NoteDraftContent(
                 }
               },
             )
+            // Keep compact metadata row below title input (subtly dimmed) to prevent reading<->editing layout jump.
+            Row(
+              modifier = Modifier.fillMaxWidth().alpha(0.68f).testTag("note-editor-metadata"),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = metaTimestamp,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+              )
+              Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Text(
+                  text = noteStatusLabel(metaStatus),
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
           }
         },
       )
@@ -1618,18 +2047,108 @@ internal fun NoteDraftContent(
   }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NotesListContent(state: NotesUiState, search: String, onSearchChange: (String) -> Unit,
   onSubmit: () -> Unit, onStatus: (String) -> Unit, onOpen: (String) -> Unit,
   onLoadMore: () -> Unit, modifier: Modifier = Modifier, onOpenDraft: (String) -> Unit = {},
   searchOpen: Boolean = false, listState: LazyListState = rememberLazyListState(),
-  bottomContentPadding: Dp = 20.dp) {
+  bottomContentPadding: Dp = 20.dp,
+  onSwipePin: ((NoteSummary) -> Unit)? = null,
+  onSwipeArchive: ((NoteSummary) -> Unit)? = null,
+  onSwipeDelete: ((NoteSummary) -> Unit)? = null) {
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
+  val configuration = LocalConfiguration.current
+  val isChinese = remember(configuration) {
+    configuration.locales[0]?.language?.startsWith("zh", ignoreCase = true) == true
+  }
   var userPullRefreshing by remember { mutableStateOf(false) }
+  var selectedTag by rememberSaveable(state.gatewayId) { mutableStateOf<String?>(null) }
+  var pendingSwipeDelete by remember(state.gatewayId) { mutableStateOf<NoteSummary?>(null) }
+  val availableTags = remember(state.items) {
+    state.items.flatMap { it.tags }.distinct().take(24)
+  }
+  LaunchedEffect(state.status) {
+    selectedTag = null
+  }
+  LaunchedEffect(availableTags, state.loading) {
+    if (!state.loading && selectedTag != null && selectedTag !in availableTags) {
+      selectedTag = null
+    }
+  }
   LaunchedEffect(state.loading) {
     if (!state.loading) userPullRefreshing = false
   }
+  val filteredItems = remember(state.items, selectedTag) {
+    val activeTag = selectedTag
+    if (activeTag == null) state.items else state.items.filter { activeTag in it.tags }
+  }
+  pendingSwipeDelete?.let { target ->
+    XopcConfirmDialog(
+      onDismiss = { pendingSwipeDelete = null },
+      onConfirm = {
+        pendingSwipeDelete = null
+        onSwipeDelete?.invoke(target)
+      },
+      title = stringResource(R.string.notes_delete),
+      message = stringResource(R.string.notes_delete_confirm),
+      confirmLabel = stringResource(R.string.notes_delete),
+      destructive = true,
+      confirmTag = "note-swipe-confirm-delete",
+    )
+  }
   Column(modifier = modifier.padding(top = headerTopPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (availableTags.isNotEmpty()) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState())
+          .testTag("notes-tag-filter-strip"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        val allSelected = selectedTag == null
+        Surface(
+          onClick = { selectedTag = null },
+          shape = CircleShape,
+          color = if (allSelected) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerLow,
+          modifier = Modifier.height(30.dp).testTag("notes-tag-filter-all"),
+        ) {
+          Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            Text(
+              text = stringResource(R.string.notes_tag_filter_all),
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = if (allSelected) FontWeight.SemiBold else FontWeight.Normal,
+              color = if (allSelected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+            )
+          }
+        }
+        availableTags.forEach { tag ->
+          val active = selectedTag == tag
+          Surface(
+            onClick = { selectedTag = if (active) null else tag },
+            shape = CircleShape,
+            color = if (active) MaterialTheme.colorScheme.primaryContainer
+              else MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.height(30.dp).testTag("notes-tag-filter-$tag"),
+          ) {
+            Box(Modifier.padding(horizontal = 11.dp), contentAlignment = Alignment.Center) {
+              Text(
+                text = "#$tag",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (active) MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+              )
+            }
+          }
+        }
+      }
+    }
     XopcPullToRefreshBox(
       isRefreshing = userPullRefreshing && state.loading && state.items.isNotEmpty(),
       onRefresh = {
@@ -1653,16 +2172,109 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
         )
       }
       val visibleDrafts = visibleNoteDrafts(state.drafts)
-      if (!state.loading && !state.listError && state.items.isEmpty() && visibleDrafts.isEmpty()) item {
+      if (!state.loading && !state.listError && filteredItems.isEmpty() && visibleDrafts.isEmpty()) item {
         XopcEmptyState(
-          message = stringResource(if (search.isBlank()) R.string.notes_empty else R.string.notes_no_matches),
+          message = stringResource(if (search.isBlank() && selectedTag == null) R.string.notes_empty else R.string.notes_no_matches),
           modifier = Modifier.testTag("notes-empty"),
         )
       }
       items(visibleDrafts, key = { "draft-${it.id}" }) { draft ->
         NoteDraftCard(draft, onOpenDraft)
       }
-      items(state.items, key = { it.id }) { note -> NoteCard(note, onOpen) }
+      items(filteredItems, key = { it.id }) { note ->
+        val showArchivedBadge = state.status.isEmpty() && note.status == "archived"
+        val swipeEnabled = onSwipePin != null || onSwipeArchive != null || onSwipeDelete != null
+        if (swipeEnabled) {
+          val latestNote by rememberUpdatedState(note)
+          val latestOnSwipePin by rememberUpdatedState(onSwipePin)
+          val latestOnSwipeArchive by rememberUpdatedState(onSwipeArchive)
+          val latestOnSwipeDelete by rememberUpdatedState(onSwipeDelete)
+          @Suppress("DEPRECATION")
+          val dismissState = rememberSwipeToDismissBoxState(
+            confirmValueChange = { value ->
+              when (value) {
+                SwipeToDismissBoxValue.StartToEnd -> {
+                  latestOnSwipePin?.invoke(latestNote)
+                  false
+                }
+                SwipeToDismissBoxValue.EndToStart -> {
+                  if (latestNote.status != "archived" && latestOnSwipeArchive != null) {
+                    latestOnSwipeArchive?.invoke(latestNote)
+                  } else if (latestOnSwipeDelete != null) {
+                    pendingSwipeDelete = latestNote
+                  }
+                  false
+                }
+                SwipeToDismissBoxValue.Settled -> true
+              }
+            },
+          )
+          SwipeToDismissBox(
+            state = dismissState,
+            enableDismissFromStartToEnd = onSwipePin != null,
+            enableDismissFromEndToStart = onSwipeArchive != null || onSwipeDelete != null,
+            backgroundContent = {
+              val dir = dismissState.dismissDirection
+              if (dir == SwipeToDismissBoxValue.Settled) {
+                Box(Modifier.fillMaxSize())
+              } else {
+                val isPinSide = dir == SwipeToDismissBoxValue.StartToEnd
+                val isArchive = note.status != "archived" && onSwipeArchive != null
+                val bgColor = when {
+                  isPinSide -> MaterialTheme.colorScheme.primaryContainer
+                  isArchive -> MaterialTheme.colorScheme.secondaryContainer
+                  else -> MaterialTheme.colorScheme.errorContainer
+                }
+                val fgColor = when {
+                  isPinSide -> MaterialTheme.colorScheme.primary
+                  isArchive -> MaterialTheme.colorScheme.onSecondaryContainer
+                  else -> MaterialTheme.colorScheme.error
+                }
+                Box(
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .clip(themedCorners(16))
+                    .background(bgColor)
+                    .padding(horizontal = 18.dp),
+                  contentAlignment = if (isPinSide) Alignment.CenterStart else Alignment.CenterEnd,
+                ) {
+                  Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    ActionIcon(
+                      when {
+                        isPinSide -> R.drawable.action_pin
+                        isArchive -> R.drawable.action_archive
+                        else -> R.drawable.action_delete
+                      },
+                      size = 17.dp,
+                      color = fgColor,
+                    )
+                    Text(
+                      text = stringResource(
+                        when {
+                          isPinSide && note.pinned -> R.string.notes_unpin
+                          isPinSide -> R.string.notes_pin
+                          isArchive -> R.string.notes_archive
+                          else -> R.string.notes_delete
+                        },
+                      ),
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.Medium,
+                      color = fgColor,
+                    )
+                  }
+                }
+              }
+            },
+          ) {
+            NoteCard(note, isChinese = isChinese, showArchivedBadge = showArchivedBadge, onOpen = onOpen)
+          }
+        } else {
+          NoteCard(note, isChinese = isChinese, showArchivedBadge = showArchivedBadge, onOpen = onOpen)
+        }
+      }
       if (state.hasMore) item {
         OutlinedButton(onClick = onLoadMore, enabled = !state.loadingMore,
           modifier = Modifier.fillMaxWidth().testTag("notes-load-more")) {
@@ -2091,6 +2703,50 @@ private fun NoteDraftCard(draft: NoteDraft, onOpen: (String) -> Unit) {
 }
 
 @Composable
+private fun NoteInsertGridTile(
+  iconRes: Int,
+  label: String,
+  enabled: Boolean = true,
+  tag: String = "",
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit,
+) {
+  val contentAlpha = if (enabled) 1f else XopcDesignTokens.DisabledAlpha
+  Surface(
+    onClick = onClick,
+    enabled = enabled,
+    shape = themedCorners(14),
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    modifier = modifier
+      .height(78.dp)
+      .then(if (tag.isNotEmpty()) Modifier.testTag(tag) else Modifier),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 10.dp).alpha(contentAlpha),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically),
+    ) {
+      Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.size(34.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          ActionIcon(iconRes, size = 18.dp, color = MaterialTheme.colorScheme.onSurface)
+        }
+      }
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
 private fun NoteSheetActionRow(iconRes: Int, label: String, enabled: Boolean = true,
   destructive: Boolean = false, tag: String = "", onClick: () -> Unit) {
   val contentColor = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
@@ -2108,26 +2764,70 @@ private fun NoteSheetActionRow(iconRes: Int, label: String, enabled: Boolean = t
 }
 
 @Composable
-private fun NoteCard(note: NoteSummary, onOpen: (String) -> Unit) {
-  Card(onClick = { onOpen(note.id) }, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)
-    .testTag("note-${note.id}"), shape = themedCorners(16),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-      horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-      XopcListGlyph(R.drawable.tab_notes)
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        val title = note.title.ifBlank { stringResource(R.string.notes_untitled) }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-          if (note.pinned) {
-            ActionIcon(R.drawable.action_pin, size = 14.dp, color = MaterialTheme.colorScheme.primary)
-          }
-          Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+private fun NoteCard(
+  note: NoteSummary,
+  isChinese: Boolean,
+  showArchivedBadge: Boolean = false,
+  onOpen: (String) -> Unit,
+) {
+  Card(
+    onClick = { onOpen(note.id) },
+    modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("note-${note.id}"),
+    shape = themedCorners(16),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      val title = note.title.ifBlank { stringResource(R.string.notes_untitled) }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (note.pinned) {
+          ActionIcon(R.drawable.action_pin, size = 14.dp, color = MaterialTheme.colorScheme.primary)
         }
-        if (note.snippet.isNotBlank()) Text(note.snippet, maxLines = 2,
-          overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-          color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val date = DateFormat.getDateInstance().format(Date(note.updatedAt))
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        if (showArchivedBadge) {
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          ) {
+            Text(
+              text = stringResource(R.string.notes_archived),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+              maxLines = 1,
+            )
+          }
+        }
+      }
+      if (note.snippet.isNotBlank()) {
+        Text(
+          text = note.snippet,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        val date = formatNoteRelativeTimestamp(note.updatedAt, isChinese)
         val meta = buildString {
           append(date)
           if (note.projectNames.isNotEmpty()) {
@@ -2135,13 +2835,52 @@ private fun NoteCard(note: NoteSummary, onOpen: (String) -> Unit) {
             append(note.projectNames.joinToString(" · "))
           }
         }
-        Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (note.tags.isNotEmpty()) Text(note.tags.take(2).joinToString("  ") { "#$it" },
-          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
-          maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+          text = meta,
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
+        )
+        if (note.kind == "voice" || note.recordingDurationMs != null) {
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+              horizontalArrangement = Arrangement.spacedBy(3.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              ActionIcon(R.drawable.action_microphone, size = 11.dp, color = MaterialTheme.colorScheme.primary)
+              note.recordingDurationMs?.takeIf { it > 0L }?.let { durationMs ->
+                Text(
+                  text = formatRecordingClock(durationMs),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                  maxLines = 1,
+                )
+              }
+            }
+          }
+        }
+        note.tags.take(2).forEach { tag ->
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+          ) {
+            Text(
+              text = "#$tag",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.widthIn(max = 104.dp).padding(horizontal = 7.dp, vertical = 2.dp),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
       }
-      ActionIcon(R.drawable.action_chevron_right, color = MaterialTheme.colorScheme.onSurfaceVariant, size = 14.dp)
     }
   }
 }
@@ -2153,14 +2892,20 @@ internal fun NotesDetailContent(
   onRetry: () -> Unit,
   modifier: Modifier = Modifier,
   onEdit: (Int) -> Unit = {},
+  onEditAtEnd: () -> Unit = { onEdit(0) },
+  onStatusChange: ((String) -> Unit)? = null,
   onToggleTask: ((Int, Boolean) -> Unit)? = null,
   onManageTags: (() -> Unit)? = null,
   onOpenLink: (String) -> Unit = {},
+  onRecordingTimestampClick: ((RecordingTimestampRef) -> Unit)? = null,
   onLoadAttachment: suspend (String, String) -> ByteArray = { _, _ -> byteArrayOf() },
   onPreviewAttachment: (NoteAttachment) -> Unit = {},
   recordings: List<NoteRecording> = emptyList(),
   selectedRecordingId: String? = null,
   onSelectRecording: (String) -> Unit = {},
+  seekRequest: Pair<String, Long>? = null,
+  seekRequestVersion: Int = 0,
+  onSeekRequestHandled: () -> Unit = {},
   onLoadRecordingAudio: suspend (NoteRecording, File) -> Unit = { _, _ -> },
   onAddRecordingClip: (() -> Unit)? = null,
   onDeleteRecording: (NoteRecording) -> Unit = {},
@@ -2212,14 +2957,20 @@ internal fun NotesDetailContent(
           note = note,
           canEdit = canEdit,
           onEdit = onEdit,
+          onEditAtEnd = onEditAtEnd,
+          onStatusChange = onStatusChange,
           onToggleTask = onToggleTask,
           onManageTags = onManageTags,
           onOpenLink = onOpenLink,
+          onRecordingTimestampClick = onRecordingTimestampClick,
           onLoadAttachment = onLoadAttachment,
           onPreviewAttachment = onPreviewAttachment,
           recordings = recordings,
           selectedRecordingId = selectedRecordingId,
           onSelectRecording = onSelectRecording,
+          seekRequest = seekRequest,
+          seekRequestVersion = seekRequestVersion,
+          onSeekRequestHandled = onSeekRequestHandled,
           onLoadRecordingAudio = onLoadRecordingAudio,
           onAddRecordingClip = onAddRecordingClip,
           onDeleteRecording = onDeleteRecording,
@@ -2239,14 +2990,20 @@ private fun NoteBody(
   note: NoteDetail,
   canEdit: Boolean,
   onEdit: (Int) -> Unit,
+  onEditAtEnd: () -> Unit,
+  onStatusChange: ((String) -> Unit)?,
   onToggleTask: ((Int, Boolean) -> Unit)?,
   onManageTags: (() -> Unit)?,
   onOpenLink: (String) -> Unit,
+  onRecordingTimestampClick: ((RecordingTimestampRef) -> Unit)?,
   onLoadAttachment: suspend (String, String) -> ByteArray,
   onPreviewAttachment: (NoteAttachment) -> Unit,
   recordings: List<NoteRecording>,
   selectedRecordingId: String?,
   onSelectRecording: (String) -> Unit,
+  seekRequest: Pair<String, Long>?,
+  seekRequestVersion: Int,
+  onSeekRequestHandled: () -> Unit,
   onLoadRecordingAudio: suspend (NoteRecording, File) -> Unit,
   onAddRecordingClip: (() -> Unit)?,
   onDeleteRecording: (NoteRecording) -> Unit,
@@ -2256,6 +3013,13 @@ private fun NoteBody(
   recordingSuggestionsBusy: Boolean,
   reader: MarkdownNoteReadingState,
 ) {
+  val configuration = LocalConfiguration.current
+  val isChinese = remember(configuration) {
+    configuration.locales[0]?.language?.startsWith("zh", ignoreCase = true) == true
+  }
+  var showCreatedMeta by remember(note.id) { mutableStateOf(false) }
+  var statusMenuOpen by remember(note.id) { mutableStateOf(false) }
+
   Box(
     modifier = Modifier
       .fillMaxWidth()
@@ -2274,19 +3038,86 @@ private fun NoteBody(
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
+    val updatedLabel = remember(note.updatedAt, isChinese) {
+      formatNoteRelativeTimestamp(note.updatedAt, isChinese)
+    }
+    val createdLabel = remember(note.createdAt, isChinese) {
+      formatNoteRelativeTimestamp(note.createdAt, isChinese)
+    }
+    val charCount = remember(note.markdown) { countNoteCharacters(note.markdown) }
+    val timestampText = if (showCreatedMeta) {
+      "${stringResource(R.string.notes_created_at_prefix)} $createdLabel · ${stringResource(R.string.notes_char_count, charCount)}"
+    } else {
+      updatedLabel
+    }
     Text(
-      text = DateFormat.getDateTimeInstance().format(Date(note.updatedAt)),
+      text = timestampText,
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.weight(1f),
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier
+        .weight(1f)
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+        ) { showCreatedMeta = !showCreatedMeta }
+        .testTag("note-detail-timestamp"),
     )
-    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-      Text(
-        text = noteStatusLabel(note.status),
-        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+    Box {
+      val statusInteractive = canEdit && onStatusChange != null
+      Surface(
+        onClick = { if (statusInteractive) statusMenuOpen = true },
+        enabled = statusInteractive,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.testTag("note-status-pill"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = noteStatusLabel(note.status),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          if (statusInteractive) {
+            ActionIcon(
+              R.drawable.action_chevron_down,
+              size = 11.dp,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+      XopcDropdownMenu(
+        expanded = statusMenuOpen,
+        onDismissRequest = { statusMenuOpen = false },
+      ) {
+        listOf(
+          "inbox" to R.string.notes_inbox,
+          "processed" to R.string.notes_processed,
+          "archived" to R.string.notes_archived,
+        ).forEach { (statusValue, labelRes) ->
+          val selected = note.status == statusValue
+          DropdownMenuItem(
+            text = {
+              Text(
+                text = stringResource(labelRes),
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+              )
+            },
+            onClick = {
+              statusMenuOpen = false
+              onStatusChange?.invoke(statusValue)
+            },
+            modifier = Modifier.testTag("note-status-option-$statusValue"),
+          )
+        }
+      }
     }
   }
   if (note.tags.isNotEmpty() || (onManageTags != null && canEdit)) {
@@ -2339,6 +3170,9 @@ private fun NoteBody(
       onDismissSuggestions = onDismissRecordingSuggestions,
       onSuggestionAction = onRecordingSuggestionAction,
       suggestionsBusy = recordingSuggestionsBusy,
+      seekRequest = seekRequest,
+      seekRequestVersion = seekRequestVersion,
+      onSeekRequestHandled = onSeekRequestHandled,
     )
   }
   val unreferencedAttachments = remember(note.id, note.markdown, note.attachments, recordings) {
@@ -2367,6 +3201,7 @@ private fun NoteBody(
       onToggleTask = if (canEdit) onToggleTask else null,
       collapsibleHeadings = true,
       onBlockTap = if (canEdit) onEdit else null,
+      onRecordingTimestampClick = if (recordings.isNotEmpty()) onRecordingTimestampClick else null,
     )
   } else {
     Box(
@@ -2419,6 +3254,19 @@ private fun NoteBody(
         }
       }
     }
+  }
+  if (canEdit) {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 260.dp)
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onEditAtEnd,
+        )
+        .testTag("note-reading-trailing-tap"),
+    )
   }
 }
 

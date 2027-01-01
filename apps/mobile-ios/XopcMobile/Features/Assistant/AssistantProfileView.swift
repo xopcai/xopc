@@ -887,8 +887,7 @@ private struct AssistantProactivityView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(mobileTheme.canvas)
-        .navigationTitle("主动跟进")
-        .navigationBarTitleDisplayMode(.inline)
+        .mobilePageTitle(Text("主动跟进"))
         .task {
             if settings == nil {
                 await load()

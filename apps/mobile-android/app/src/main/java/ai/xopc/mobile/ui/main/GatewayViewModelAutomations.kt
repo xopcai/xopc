@@ -1,15 +1,12 @@
 package ai.xopc.mobile.ui.main
 
-
-
+import ai.xopc.mobile.gateway.GatewayHttpException
 import ai.xopc.mobile.gateway.ShareItem
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 
 fun GatewayViewModel.loadShares() {
@@ -86,148 +83,411 @@ internal fun GatewayViewModel.mutateShare(id: String, mutation: (ShareItem) -> S
   }
 }
 
+private fun ConnectionUiState.withAutomationState(
+  gatewayId: String,
+  transform: (AutomationUiState) -> AutomationUiState,
+): ConnectionUiState {
+  val scopedProgress = progress.takeIf { it.gatewayId == gatewayId } ?: ProgressUiState(gatewayId = gatewayId)
+  return copy(progress = scopedProgress.copy(automations = transform(scopedProgress.automations)))
+}
+
 fun GatewayViewModel.loadAutomations() {
   val gatewayId = mutableState.value.profile?.gatewayId ?: return
-  automationJob?.cancel()
-  val revision = ++automationRevision
+  automationListJob?.cancel()
+  val revision = ++automationListRevision
   mutableState.update { state ->
-    state.copy(progress = state.progress.copy(automations = state.progress.automations.copy(
-      listLoading = true, listError = false)))
+    state.withAutomationState(gatewayId) { it.copy(listLoading = true, listError = false) }
   }
-  automationJob = viewModelScope.launch {
+  automationListJob = viewModelScope.launch {
     try {
       val items = runInterruptible(Dispatchers.IO) { automationRepository.list() }
-      if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(items = items, listLoaded = true)))
+      if (revision == automationListRevision && mutableState.value.profile?.gatewayId == gatewayId) {
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { it.copy(items = items, listLoaded = true) }
+        }
       }
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) {
-      if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(listError = true)))
+      if (revision == automationListRevision && mutableState.value.profile?.gatewayId == gatewayId) {
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { it.copy(listError = true) }
+        }
       }
     } finally {
-      if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(listLoading = false)))
+      if (revision == automationListRevision && mutableState.value.profile?.gatewayId == gatewayId) {
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { it.copy(listLoading = false) }
+        }
       }
     }
   }
 }
 
-fun GatewayViewModel.openAutomation(id: String) {
+fun GatewayViewModel.closeAutomationConversation() {
+  val gatewayId = mutableState.value.profile?.gatewayId
+  automationJob?.cancel()
+  automationJob = null
+  automationRevision++
+  if (gatewayId != null) {
+    mutableState.update { state ->
+      state.withAutomationState(gatewayId) { auto ->
+        auto.copy(
+          detailLoading = false,
+          conversationLoading = false,
+          deletedId = null,
+          actionError = false,
+          runActionError = false,
+          editError = false,
+          deleteError = false,
+        )
+      }
+    }
+  }
+}
+
+fun GatewayViewModel.openAutomationConversation(
+  automationId: String?,
+  runId: String? = null,
+  prompt: String? = null,
+) {
   val gatewayId = mutableState.value.profile?.gatewayId ?: return
+  val trimmedAutomationId = automationId?.trim()?.takeIf(String::isNotBlank)
+  val trimmedRunId = runId?.trim()?.takeIf(String::isNotBlank)
+  if (trimmedAutomationId == null && trimmedRunId == null) return
   automationJob?.cancel()
   val revision = ++automationRevision
   mutableState.update { state ->
-    val previous = state.progress.automations
-    state.copy(progress = state.progress.copy(automations = previous.copy(
-      selectedId = id, detail = null, detailLoading = true, detailError = false,
-      runs = emptyList(), runsError = false, selectedRunId = null, run = null, events = emptyList(),
-      actionError = if (previous.selectedId == id) previous.actionError else false,
-      editError = if (previous.selectedId == id) previous.editError else false,
-      deleteError = if (previous.selectedId == id) previous.deleteError else false)))
+    state.withAutomationState(gatewayId) { previous ->
+      val sameAutomation = trimmedAutomationId != null && previous.selectedId == trimmedAutomationId
+      val seedDetail = previous.detail?.takeIf { sameAutomation && it.id == trimmedAutomationId }
+        ?: trimmedAutomationId?.let { id -> previous.items.firstOrNull { it.id == id } }
+      previous.copy(
+        selectedId = trimmedAutomationId
+          ?: previous.selectedId.takeIf { trimmedRunId != null && previous.focusedRunId == trimmedRunId },
+        detail = seedDetail,
+        detailLoading = true,
+        detailError = false,
+        runs = if (sameAutomation) previous.runs else emptyList(),
+        runsError = false,
+        conversationId = if (sameAutomation) previous.conversationId else null,
+        conversationLoading = true,
+        conversationError = false,
+        conversationReadOnly = false,
+        focusedRunId = trimmedRunId,
+        runEventsByRunId = if (sameAutomation) previous.runEventsByRunId else emptyMap(),
+        loadingEventRunIds = emptySet(),
+        failedEventRunIds = emptySet(),
+        actionError = false,
+        editError = false,
+        deleteError = false,
+        deletedId = null,
+        runActionError = false,
+      )
+    }
   }
   automationJob = viewModelScope.launch {
+    try {
+      var seedRun: ai.xopc.mobile.gateway.AutomationRunSummary? = null
+      val resolvedId = if (trimmedAutomationId != null) {
+        trimmedAutomationId
+      } else {
+        val fetchedRun = runInterruptible(Dispatchers.IO) { automationRepository.run(trimmedRunId!!) }
+        if (revision != automationRevision || mutableState.value.profile?.gatewayId != gatewayId) return@launch
+        seedRun = fetchedRun
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { auto ->
+            auto.copy(
+              selectedId = fetchedRun.automationId,
+              runs = listOf(fetchedRun),
+            )
+          }
+        }
+        fetchedRun.automationId
+      }
+      val detail = runInterruptible(Dispatchers.IO) { automationRepository.detail(resolvedId) }
+      if (revision != automationRevision || mutableState.value.profile?.gatewayId != gatewayId) return@launch
+      mutableState.update { state ->
+        state.withAutomationState(gatewayId) { auto ->
+          auto.copy(
+            selectedId = resolvedId,
+            detail = detail,
+            detailLoading = false,
+            detailError = false,
+          )
+        }
+      }
+      try {
+        val fetchedRuns = runInterruptible(Dispatchers.IO) { automationRepository.runs(resolvedId) }
+        val mergedRuns = if (seedRun != null && fetchedRuns.none { it.id == seedRun.id }) {
+          fetchedRuns + seedRun
+        } else {
+          fetchedRuns
+        }
+        if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) {
+          mutableState.update { state ->
+            state.withAutomationState(gatewayId) { auto ->
+              val preservedActive = auto.runs.filter { existing ->
+                existing.automationId == resolvedId &&
+                  mergedRuns.none { it.id == existing.id } &&
+                  isAutomationRunActive(existing.status)
+              }
+              auto.copy(
+                runs = preservedActive + mergedRuns,
+                runsError = false,
+              )
+            }
+          }
+        }
+      } catch (error: CancellationException) { throw error }
+      catch (_: Exception) {
+        if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) {
+          mutableState.update { state ->
+            state.withAutomationState(gatewayId) { it.copy(runsError = true) }
+          }
+        }
+      }
+      try {
+        val cid = runInterruptible(Dispatchers.IO) {
+          session.withActiveGateway(gatewayId) {
+            automationRepository.openConfiguration(automationId = resolvedId, runId = trimmedRunId)
+          }
+        }
+        if (revision != automationRevision || mutableState.value.profile?.gatewayId != gatewayId) return@launch
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { auto ->
+            auto.copy(
+              conversationId = cid,
+              conversationLoading = false,
+              conversationError = false,
+              conversationReadOnly = false,
+            )
+          }
+        }
+        selectConversationScoped(
+          id = cid,
+          taskId = null,
+          remember = false,
+          fallbackToAssistant = false,
+          automationConfiguration = true,
+          initialDraft = prompt.orEmpty(),
+        )
+      } catch (error: CancellationException) { throw error }
+      catch (error: GatewayHttpException) {
+        if (revision != automationRevision || mutableState.value.profile?.gatewayId != gatewayId) return@launch
+        if (error.status == 403) {
+          mutableState.update { state ->
+            state.withAutomationState(gatewayId) { auto ->
+              auto.copy(
+                conversationId = null,
+                conversationLoading = false,
+                conversationError = false,
+                conversationReadOnly = true,
+              )
+            }
+          }
+        } else {
+          mutableState.update { state ->
+            state.withAutomationState(gatewayId) { auto ->
+              auto.copy(
+                conversationId = null,
+                conversationLoading = false,
+                conversationError = true,
+                conversationReadOnly = false,
+              )
+            }
+          }
+        }
+      } catch (_: Exception) {
+        if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) {
+          mutableState.update { state ->
+            state.withAutomationState(gatewayId) { auto ->
+              auto.copy(
+                conversationId = null,
+                conversationLoading = false,
+                conversationError = true,
+                conversationReadOnly = false,
+              )
+            }
+          }
+        }
+      }
+    } catch (error: CancellationException) { throw error }
+    catch (_: Exception) {
+      if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) {
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { auto ->
+            auto.copy(
+              detailError = true,
+              detailLoading = false,
+              conversationLoading = false,
+            )
+          }
+        }
+      }
+    } finally {
+      if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) {
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { it.copy(detailLoading = false) }
+        }
+      }
+    }
+  }
+}
+
+fun GatewayViewModel.loadRunEvents(runId: String) {
+  val gatewayId = mutableState.value.profile?.gatewayId ?: return
+  val current = mutableState.value.progress.automations
+  if (runId in current.loadingEventRunIds) return
+  val revision = automationRevision
+  mutableState.update { state ->
+    state.withAutomationState(gatewayId) { auto ->
+      auto.copy(
+        loadingEventRunIds = auto.loadingEventRunIds + runId,
+        failedEventRunIds = auto.failedEventRunIds - runId,
+      )
+    }
+  }
+  viewModelScope.launch {
+    try {
+      val events = runInterruptible(Dispatchers.IO) { automationRepository.events(runId) }
+      if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) {
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { auto ->
+            auto.copy(
+              runEventsByRunId = auto.runEventsByRunId + (runId to events),
+              loadingEventRunIds = auto.loadingEventRunIds - runId,
+              failedEventRunIds = auto.failedEventRunIds - runId,
+            )
+          }
+        }
+      }
+    } catch (error: CancellationException) { throw error }
+    catch (_: Exception) {
+      if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) {
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { auto ->
+            auto.copy(
+              loadingEventRunIds = auto.loadingEventRunIds - runId,
+              failedEventRunIds = auto.failedEventRunIds + runId,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+fun GatewayViewModel.refreshSelectedAutomationAndRuns(refreshList: Boolean = false) {
+  val gatewayId = mutableState.value.profile?.gatewayId ?: return
+  val id = mutableState.value.progress.automations.selectedId ?: return
+  val revision = automationRevision
+  viewModelScope.launch {
     try {
       val detail = runInterruptible(Dispatchers.IO) { automationRepository.detail(id) }
-      if (revision != automationRevision || mutableState.value.profile?.gatewayId != gatewayId) return@launch
-      mutableState.update { it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(
-        detail = detail, detailLoading = false))) }
-      try {
-        val runs = runInterruptible(Dispatchers.IO) { automationRepository.runs(id) }
-        if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(runs = runs)))
+      val runs = runInterruptible(Dispatchers.IO) { automationRepository.runs(id) }
+      if (revision == automationRevision &&
+        mutableState.value.profile?.gatewayId == gatewayId &&
+        mutableState.value.progress.automations.selectedId == id) {
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { auto ->
+            val focusedRun = auto.focusedRunId?.let { rid ->
+              auto.runs.firstOrNull { it.id == rid }
+            }
+            val mergedRuns = if (focusedRun != null && runs.none { it.id == focusedRun.id }) {
+              runs + focusedRun
+            } else {
+              runs
+            }
+            auto.copy(
+              detail = detail,
+              detailError = false,
+              runs = mergedRuns,
+              runsError = false,
+              items = auto.items.map { entry -> if (entry.id == id) detail else entry },
+            )
+          }
         }
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(runsError = true)))
-        }
+      }
+      if (refreshList && mutableState.value.profile?.gatewayId == gatewayId) {
+        loadAutomations()
       }
     } catch (error: CancellationException) { throw error }
-    catch (_: Exception) {
-      if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(detailError = true)))
-      }
-    } finally {
-      if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(detailLoading = false)))
+    catch (error: GatewayHttpException) {
+      if (error.status == 404 &&
+        revision == automationRevision &&
+        mutableState.value.profile?.gatewayId == gatewayId &&
+        mutableState.value.progress.automations.selectedId == id) {
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { auto ->
+            auto.copy(
+              deletedId = id,
+              items = auto.items.filterNot { entry -> entry.id == id },
+            )
+          }
+        }
+        loadAutomations()
       }
     }
+    catch (_: Exception) { /* Silent background refresh; preserve existing timeline. */ }
   }
 }
 
-fun GatewayViewModel.openAutomationRun(id: String) {
-  val gatewayId = mutableState.value.profile?.gatewayId ?: return
-  automationJob?.cancel()
-  val revision = ++automationRevision
-  mutableState.update { state ->
-    val previous = state.progress.automations
-    val sameRun = previous.selectedRunId == id
-    state.copy(progress = state.progress.copy(automations = state.progress.automations.copy(
-      selectedRunId = id, run = if (sameRun) previous.run else null,
-      runLoading = true, runError = false,
-      events = if (sameRun) previous.events else emptyList(), eventsError = false,
-      runActionError = if (sameRun) previous.runActionError else false,
-      rerunNavigationId = null)))
+fun GatewayViewModel.sendAutomationRepairPrompt(prompt: String): Boolean {
+  val current = mutableState.value
+  val cid = current.progress.automations.conversationId ?: return false
+  if (current.selectedConversationId != cid) return false
+  val trimmed = prompt.trim()
+  if (trimmed.isEmpty()) return false
+  val sent = sendContent(
+    id = cid,
+    content = trimmed,
+    refsOverride = emptyList(),
+    attachmentsOverride = emptyList(),
+    preserveDraft = true,
+    replyToOverride = null,
+    useReplyToOverride = true,
+  )
+  if (!sent) {
+    mutableState.update { if (it.selectedConversationId == cid) it.copy(draftText = trimmed) else it }
   }
-  automationJob = viewModelScope.launch {
-    try {
-      val run = runInterruptible(Dispatchers.IO) { automationRepository.run(id) }
-      if (revision != automationRevision || mutableState.value.profile?.gatewayId != gatewayId) return@launch
-      mutableState.update { it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(
-        run = run, runLoading = false))) }
-      try {
-        val events = runInterruptible(Dispatchers.IO) { automationRepository.events(id) }
-        if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(events = events)))
-        }
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(eventsError = true)))
-        }
-      }
-    } catch (error: CancellationException) { throw error }
-    catch (_: Exception) {
-      if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(runError = true)))
-      }
-    } finally {
-      if (revision == automationRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(runLoading = false)))
-      }
-    }
-  }
+  return sent
 }
 
 fun GatewayViewModel.actOnAutomationRun(id: String, action: String) {
   val current = mutableState.value
   val gatewayId = current.profile?.gatewayId ?: return
-  val run = current.progress.automations.run?.takeIf {
-    it.id == id && current.progress.automations.selectedRunId == id
-  } ?: return
-  if (current.progress.automations.runActionBusy) return
-  mutableState.update { it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(
-    runActionBusy = true, runActionError = false))) }
+  val automations = current.progress.automations
+  val run = automations.runs.firstOrNull { it.id == id } ?: return
+  if (automations.runActionBusy) return
+  mutableState.update { state ->
+    state.withAutomationState(gatewayId) { it.copy(runActionBusy = true, runActionError = false) }
+  }
   viewModelScope.launch {
     var failed = false
-    var rerunId: String? = null
+    var createdRun: ai.xopc.mobile.gateway.AutomationRunSummary? = null
     try {
       runInterruptible(Dispatchers.IO) {
         when (action) {
           "cancel" -> automationRepository.cancelRun(run)
-          "rerun" -> automationRepository.rerun(run).also { rerunId = it.id }
+          "rerun" -> createdRun = automationRepository.rerun(run)
           else -> throw IllegalArgumentException("INVALID_AUTOMATION_RUN_ACTION")
         }
       }
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) { failed = true }
     finally {
-      if (mutableState.value.profile?.gatewayId == gatewayId &&
-        mutableState.value.progress.automations.selectedRunId == id) {
-        mutableState.update { it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(
-          runActionBusy = false, runActionError = failed, rerunNavigationId = rerunId))) }
-        if (rerunId == null) openAutomationRun(id)
+      if (mutableState.value.profile?.gatewayId == gatewayId) {
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { auto ->
+            val nextRuns = if (createdRun != null && auto.selectedId == run.automationId &&
+              auto.runs.none { it.id == createdRun!!.id }) {
+              listOf(createdRun!!) + auto.runs
+            } else auto.runs
+            auto.copy(runActionBusy = false, runActionError = failed, runs = nextRuns)
+          }
+        }
+        refreshSelectedAutomationAndRuns()
+        loadAutomations()
       }
     }
   }
@@ -240,16 +500,19 @@ fun GatewayViewModel.actOnAutomation(id: String, action: String) {
   val item = (automations.detail?.takeIf { it.id == id && automations.selectedId == id }
     ?: automations.items.firstOrNull { it.id == id }) ?: return
   if (automations.actionBusy || automations.deleteBusy) return
-  mutableState.update { it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(
-    actionBusy = true, actionError = false))) }
+  mutableState.update { state ->
+    state.withAutomationState(gatewayId) { it.copy(actionBusy = true, actionError = false) }
+  }
   viewModelScope.launch {
     var failed = false
+    var createdRun: ai.xopc.mobile.gateway.AutomationRunSummary? = null
+    var updatedItem: ai.xopc.mobile.gateway.AutomationSummary? = null
     try {
       runInterruptible(Dispatchers.IO) {
         when (action) {
-          "run" -> automationRepository.runNow(item)
-          "pause" -> automationRepository.setEnabled(item, false)
-          "resume" -> automationRepository.setEnabled(item, true)
+          "run" -> createdRun = automationRepository.runNow(item)
+          "pause" -> updatedItem = automationRepository.setEnabled(item, false)
+          "resume" -> updatedItem = automationRepository.setEnabled(item, true)
           else -> throw IllegalArgumentException("INVALID_AUTOMATION_ACTION")
         }
       }
@@ -257,19 +520,38 @@ fun GatewayViewModel.actOnAutomation(id: String, action: String) {
     catch (_: Exception) { failed = true }
     finally {
       if (mutableState.value.profile?.gatewayId == gatewayId) {
-        mutableState.update { it.copy(progress = it.progress.copy(automations = it.progress.automations.copy(
-          actionBusy = false, actionError = failed))) }
-        if (mutableState.value.progress.automations.selectedId == id) openAutomation(id)
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { auto ->
+            val nextRuns = if (createdRun != null && auto.selectedId == id &&
+              auto.runs.none { it.id == createdRun!!.id }) {
+              listOf(createdRun!!) + auto.runs
+            } else auto.runs
+            val nextDetail = if (updatedItem != null && auto.selectedId == id) updatedItem else auto.detail
+            val nextItems = if (updatedItem != null) {
+              auto.items.map { entry -> if (entry.id == id) updatedItem!! else entry }
+            } else auto.items
+            auto.copy(
+              actionBusy = false,
+              actionError = failed,
+              detail = nextDetail,
+              items = nextItems,
+              runs = nextRuns,
+            )
+          }
+        }
+        if (mutableState.value.progress.automations.selectedId == id) refreshSelectedAutomationAndRuns()
         loadAutomations()
       }
     }
   }
 }
 
-suspend fun GatewayViewModel.requestAutomationConfiguration(projectId: String?, assistantLocale: String?): String {
+suspend fun GatewayViewModel.requestAutomationConfiguration(projectId: String?): String {
   val gatewayId = mutableState.value.profile?.gatewayId ?: error("NO_GATEWAY")
   return runInterruptible(Dispatchers.IO) {
-    session.withActiveGateway(gatewayId) { automationRepository.openConfiguration(projectId, assistantLocale) }
+    session.withActiveGateway(gatewayId) {
+      automationRepository.openConfiguration(projectId = projectId)
+    }
   }
 }
 
@@ -284,26 +566,50 @@ fun GatewayViewModel.updateAutomation(id: String, name: String, instruction: Str
     it.id == id && current.progress.automations.selectedId == id
   } ?: return
   if (current.progress.automations.editBusy) return
-  mutableState.update { it.copy(progress = it.progress.copy(automations =
-    it.progress.automations.copy(editBusy = true, editError = false))) }
+  mutableState.update { state ->
+    state.withAutomationState(gatewayId) { it.copy(editBusy = true, editError = false) }
+  }
   viewModelScope.launch {
+    var saved: ai.xopc.mobile.gateway.AutomationSummary? = null
     try {
-      val updated = runInterruptible(Dispatchers.IO) {
+      saved = runInterruptible(Dispatchers.IO) {
         automationRepository.update(item, name, instruction, cron, key)
-      }
-      if (mutableState.value.profile?.gatewayId == gatewayId &&
-        mutableState.value.progress.automations.selectedId == id) {
-        mutableState.update { it.copy(progress = it.progress.copy(automations =
-          it.progress.automations.copy(editBusy = false, detail = updated,
-            editedRevision = it.progress.automations.editedRevision + 1))) }
-        loadAutomations()
       }
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) {
-      if (mutableState.value.profile?.gatewayId == gatewayId &&
-        mutableState.value.progress.automations.selectedId == id) mutableState.update {
-        it.copy(progress = it.progress.copy(automations =
-          it.progress.automations.copy(editBusy = false, editError = true)))
+      // Refresh below so 409 revision conflicts pick up the latest updatedAtMs.
+    } finally {
+      if (mutableState.value.profile?.gatewayId == gatewayId) {
+        val updated = saved
+        if (updated != null) {
+          mutableState.update { state ->
+            state.withAutomationState(gatewayId) { auto ->
+              val stillSelected = auto.selectedId == id
+              auto.copy(
+                editBusy = false,
+                editError = false,
+                detail = if (stillSelected) updated else auto.detail,
+                items = auto.items.map { entry -> if (entry.id == id) updated else entry },
+                editedRevision = if (stillSelected) auto.editedRevision + 1 else auto.editedRevision,
+              )
+            }
+          }
+          loadAutomations()
+        } else {
+          mutableState.update { state ->
+            state.withAutomationState(gatewayId) { auto ->
+              val stillSelected = auto.selectedId == id
+              auto.copy(
+                editBusy = false,
+                editError = if (stillSelected) true else auto.editError,
+              )
+            }
+          }
+          if (mutableState.value.progress.automations.selectedId == id) {
+            refreshSelectedAutomationAndRuns()
+          }
+          loadAutomations()
+        }
       }
     }
   }
@@ -316,22 +622,34 @@ fun GatewayViewModel.deleteAutomation(id: String, key: String) {
   val item = (automations.detail?.takeIf { it.id == id && automations.selectedId == id }
     ?: automations.items.firstOrNull { it.id == id }) ?: return
   if (automations.deleteBusy || automations.actionBusy) return
-  mutableState.update { it.copy(progress = it.progress.copy(automations =
-    it.progress.automations.copy(deleteBusy = true, deleteError = false, deletedId = null))) }
+  mutableState.update { state ->
+    state.withAutomationState(gatewayId) { it.copy(deleteBusy = true, deleteError = false, deletedId = null) }
+  }
   viewModelScope.launch {
     try {
       runInterruptible(Dispatchers.IO) { automationRepository.delete(item, key) }
       if (mutableState.value.profile?.gatewayId == gatewayId) {
-        mutableState.update { it.copy(progress = it.progress.copy(automations =
-          it.progress.automations.copy(deleteBusy = false, deletedId = id,
-            items = it.progress.automations.items.filterNot { entry -> entry.id == id }))) }
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { auto ->
+            auto.copy(
+              deleteBusy = false,
+              deletedId = id,
+              items = auto.items.filterNot { entry -> entry.id == id },
+            )
+          }
+        }
         loadAutomations()
       }
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) {
-      if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(progress = it.progress.copy(automations =
-          it.progress.automations.copy(deleteBusy = false, deleteError = true)))
+      if (mutableState.value.profile?.gatewayId == gatewayId) {
+        mutableState.update { state ->
+          state.withAutomationState(gatewayId) { it.copy(deleteBusy = false, deleteError = true) }
+        }
+        if (mutableState.value.progress.automations.selectedId == id) {
+          refreshSelectedAutomationAndRuns()
+        }
+        loadAutomations()
       }
     }
   }

@@ -340,6 +340,209 @@ fun GatewayViewModel.applyNoteAi(preview: NoteAiPreview) {
   }
 }
 
+fun GatewayViewModel.applyNoteAiAppend(preview: NoteAiPreview) {
+  val notes = mutableState.value.notes
+  val draft = notes.draft ?: return
+  if (draft.id != notes.selectedId || draft.markdown != preview.originalMarkdown) return
+  val combined = buildNoteAiAppendMarkdown(draft.markdown, preview.proposedMarkdown)
+  changeNoteDraft(draft.title, combined)
+}
+
+suspend fun GatewayViewModel.saveNoteAiAsNew(preview: NoteAiPreview): String {
+  val gatewayId = mutableState.value.profile?.gatewayId
+  val notes = mutableState.value.notes
+  val activeDraft = notes.draft?.takeIf { it.id == notes.selectedId }
+  val baseTitle = deriveAiNewNoteTitle(
+    previewTitle = preview.title,
+    currentTitle = activeDraft?.title?.takeIf { it.isNotBlank() } ?: notes.detail?.title,
+    proposedMarkdown = preview.proposedMarkdown,
+  )
+  val newDraft = NoteDraft(
+    id = "local-${UUID.randomUUID()}",
+    title = baseTitle,
+    markdown = preview.proposedMarkdown,
+    mutationId = UUID.randomUUID().toString(),
+    version = 1,
+  )
+  val created = runInterruptible(Dispatchers.IO) { noteRepository.create(newDraft) }
+  if (gatewayId != null && mutableState.value.profile?.gatewayId == gatewayId) {
+    val cleanPreviousDraft = notes.draft?.takeIf { it.id == notes.selectedId && it.version == notes.draftSyncedVersion }
+    if (cleanPreviousDraft != null) {
+      withContext(Dispatchers.IO) {
+        noteDraftLock.withLock { noteDraftStore.remove(gatewayId, cleanPreviousDraft.id) }
+      }
+    }
+    ++noteDetailRevision
+    noteDetailJob?.cancel()
+    mutableState.update { state ->
+      val current = state.notes
+      val clearDraft = cleanPreviousDraft != null &&
+        current.draft?.id == cleanPreviousDraft.id &&
+        current.draft.version == current.draftSyncedVersion
+      state.copy(
+        notes = current.copy(
+          selectedId = created.id,
+          detail = created,
+          detailLoading = false,
+          detailError = false,
+          draft = if (clearDraft) null else current.draft,
+          draftSavedVersion = if (clearDraft) 0 else current.draftSavedVersion,
+          draftSyncedVersion = if (clearDraft) 0 else current.draftSyncedVersion,
+          draftConflict = if (clearDraft) null else current.draftConflict,
+          drafts = if (clearDraft) current.drafts.filterNot { it.id == cleanPreviousDraft!!.id } else current.drafts,
+        ),
+      )
+    }
+  }
+  loadNotes()
+  return created.id
+}
+
+fun GatewayViewModel.appendNoteTimestamp(noteId: String, token: String) {
+  val gatewayId = mutableState.value.profile?.gatewayId ?: return
+  val notes = mutableState.value.notes
+  val activeDraft = notes.draft?.takeIf { it.id == noteId }
+  if (activeDraft != null) {
+    val nextMarkdown = if (activeDraft.markdown.isBlank()) token
+      else "${activeDraft.markdown.trimEnd()}\n$token"
+    changeNoteDraft(activeDraft.title, nextMarkdown)
+    return
+  }
+  viewModelScope.launch {
+    noteTimestampLock.withLock {
+      if (mutableState.value.profile?.gatewayId != gatewayId) return@withLock
+      // Re-check if a draft became active while waiting for the lock.
+      val lockedDraft = mutableState.value.notes.draft?.takeIf { it.id == noteId }
+      if (lockedDraft != null) {
+        val nextMarkdown = if (lockedDraft.markdown.isBlank()) token
+          else "${lockedDraft.markdown.trimEnd()}\n$token"
+        changeNoteDraft(lockedDraft.title, nextMarkdown)
+        return@withLock
+      }
+      var previousDetail: ai.xopc.mobile.gateway.NoteDetail? = null
+      try {
+        var detail = mutableState.value.notes.detail?.takeIf { it.id == noteId && it.remoteVersion != null }
+          ?: runInterruptible(Dispatchers.IO) { noteRepository.detail(noteId) }
+        var attempts = 0
+        while (attempts < 2) {
+          attempts++
+          val revision = detail.remoteVersion ?: return@withLock
+          previousDetail = detail
+          val updatedMarkdown = if (detail.markdown.isBlank()) token
+            else "${detail.markdown.trimEnd()}\n\n$token"
+          val optimistic = detail.copy(markdown = updatedMarkdown)
+          if (mutableState.value.notes.selectedId == detail.id) {
+            mutableState.update { state ->
+              state.copy(notes = state.notes.copy(detail = optimistic, detailError = false))
+            }
+          }
+          val draft = NoteDraft(
+            id = detail.id,
+            title = detail.title,
+            markdown = updatedMarkdown,
+            mutationId = UUID.randomUUID().toString(),
+            version = 1,
+            baseRemoteVersion = revision,
+          )
+          val result = runInterruptible(Dispatchers.IO) { noteRepository.sync(draft) }
+          if (mutableState.value.profile?.gatewayId != gatewayId) return@withLock
+          if (result.conflict) {
+            detail = result.note
+            continue
+          }
+          mutableState.update { state ->
+            if (state.notes.selectedId != detail.id) state
+            else state.copy(notes = state.notes.copy(detail = result.note, detailError = false))
+          }
+          loadNotes()
+          return@withLock
+        }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        if (mutableState.value.profile?.gatewayId == gatewayId) {
+          mutableState.update { state ->
+            if (state.notes.selectedId != noteId) state
+            else state.copy(notes = state.notes.copy(detail = previousDetail ?: state.notes.detail, detailError = true))
+          }
+        }
+      }
+    }
+  }
+}
+
+fun GatewayViewModel.updateNoteItemMetadata(noteId: String, patch: NoteMetadataPatch) {
+  val gatewayId = mutableState.value.profile?.gatewayId ?: return
+  viewModelScope.launch {
+    try {
+      val detail = runInterruptible(Dispatchers.IO) { noteRepository.detail(noteId) }
+      val updated = runInterruptible(Dispatchers.IO) { noteRepository.updateMetadata(detail, patch) }
+      if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
+      mutableState.update { state ->
+        val notes = state.notes
+        val removedFromFilteredList = notes.status.isNotEmpty() && updated.status != notes.status
+        val nextItems = if (removedFromFilteredList) {
+          notes.items.filterNot { it.id == noteId }
+        } else {
+          notes.items.map { item ->
+            if (item.id == noteId) item.copy(
+              title = updated.title,
+              status = updated.status,
+              pinned = updated.pinned,
+              tags = updated.tags,
+              updatedAt = updated.updatedAt,
+            ) else item
+          }
+        }
+        state.copy(notes = notes.copy(
+          detail = if (notes.selectedId == noteId) updated else notes.detail,
+          items = nextItems,
+          total = if (removedFromFilteredList) {
+            (notes.total - notes.items.count { it.id == noteId }).coerceAtLeast(0)
+          } else notes.total,
+        ))
+      }
+      loadNotes()
+    } catch (error: CancellationException) {
+      throw error
+    } catch (_: Exception) {
+      // List stays intact on transient error.
+    }
+  }
+}
+
+fun GatewayViewModel.deleteNoteItem(noteId: String) {
+  val gatewayId = mutableState.value.profile?.gatewayId ?: return
+  viewModelScope.launch {
+    try {
+      val detail = runInterruptible(Dispatchers.IO) { noteRepository.detail(noteId) }
+      runInterruptible(Dispatchers.IO) { noteRepository.delete(detail, UUID.randomUUID().toString()) }
+      withContext(Dispatchers.IO) { noteDraftLock.withLock { noteDraftStore.remove(gatewayId, noteId) } }
+      if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
+      mutableState.update { state ->
+        val notes = state.notes
+        val selected = notes.selectedId == noteId
+        val sameDraft = notes.draft?.id == noteId
+        state.copy(notes = notes.copy(
+          items = notes.items.filterNot { it.id == noteId },
+          total = (notes.total - notes.items.count { it.id == noteId }).coerceAtLeast(0),
+          selectedId = if (selected) null else notes.selectedId,
+          detail = if (selected) null else notes.detail,
+          draft = if (sameDraft) null else notes.draft,
+          draftSavedVersion = if (sameDraft) 0 else notes.draftSavedVersion,
+          draftSyncedVersion = if (sameDraft) 0 else notes.draftSyncedVersion,
+          drafts = notes.drafts.filterNot { it.id == noteId },
+        ))
+      }
+      loadNotes()
+    } catch (error: CancellationException) {
+      throw error
+    } catch (_: Exception) {
+      // Keep item visible if delete failed.
+    }
+  }
+}
+
 suspend fun GatewayViewModel.openNoteConversation(id: String, prompt: String? = null): String {
   draftWriteJob?.join()
   val conversationId = runInterruptible(Dispatchers.IO) {

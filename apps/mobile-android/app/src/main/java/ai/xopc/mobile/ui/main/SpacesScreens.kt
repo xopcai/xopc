@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -256,67 +257,86 @@ internal fun SpaceContainerScreen(
       .padding(insets),
   ) {
     Column(Modifier.fillMaxSize()) {
-      Row(
+      ChatHeaderBar(
         modifier = Modifier
           .fillMaxWidth()
-          .background(scheme.surface)
-          .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        if (isPinnedTabRoot && onOpenSidebar != null) {
-          XopcHeaderIconButton(onClick = onOpenSidebar) {
-            Icon(painterResource(R.drawable.action_menu), "打开导航", Modifier.size(20.dp), tint = scheme.onSurface)
-          }
-        } else if (onBack != null) {
-          XopcHeaderIconButton(onClick = onBack) {
-            Icon(painterResource(R.drawable.action_back), "返回", Modifier.size(20.dp), tint = scheme.onSurface)
-          }
-        }
-
-        Column(Modifier.weight(1f)) {
-          Text(
-            text = space.name,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = scheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          when {
-            isOffline -> Text(
-              text = if (pendingCount > 0) "离线已保存 · 待同步 $pendingCount 条" else "离线已保存",
-              style = MaterialTheme.typography.labelSmall,
-              color = scheme.onSurfaceVariant,
-            )
-            pendingCount > 0 -> Text(
-              text = "正在同步 $pendingCount 条…",
-              style = MaterialTheme.typography.labelSmall,
-              color = scheme.primary,
-            )
-          }
-        }
-
-        XopcHeaderIconButton(
-          onClick = {
-            if (entryUrl == null) {
-              prepareToken += 1
-            } else {
-              reloadToken += 1
-              coroutineScope.launch(Dispatchers.IO) { bridge.flushPendingMutations() }
+          .padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 8.dp),
+        leading = {
+          if (isPinnedTabRoot && onOpenSidebar != null) {
+            XopcHeaderIconButton(onClick = onOpenSidebar) {
+              Icon(painterResource(R.drawable.action_menu), "打开导航", Modifier.size(20.dp), tint = scheme.onSurface)
             }
-          },
-          modifier = Modifier.testTag("space-reload"),
-        ) {
-          Icon(painterResource(R.drawable.action_refresh), "刷新应用", Modifier.size(18.dp), tint = scheme.onSurface)
-        }
-        XopcHeaderIconButton(
-          onClick = { showQuickSettings = true },
-          modifier = Modifier.testTag("space-settings"),
-        ) {
-          Icon(painterResource(R.drawable.action_settings), "应用设置", Modifier.size(18.dp), tint = scheme.onSurface)
-        }
-      }
+          } else if (onBack != null) {
+            XopcHeaderIconButton(onClick = onBack) {
+              Icon(painterResource(R.drawable.action_back), "返回", Modifier.size(20.dp), tint = scheme.onSurface)
+            }
+          }
+        },
+        center = {
+          Surface(
+            shape = CircleShape,
+            color = floatingPillSurfaceColor(scheme),
+            modifier = Modifier.heightIn(min = XopcDesignTokens.ButtonHeightMd),
+          ) {
+            Column(
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.Center,
+            ) {
+              Text(
+                text = space.name,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              when {
+                isOffline -> Text(
+                  text = if (pendingCount > 0) "离线已保存 · 待同步 $pendingCount 条" else "离线已保存",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = scheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                pendingCount > 0 -> Text(
+                  text = "正在同步 $pendingCount 条…",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = scheme.primary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+        },
+        trailing = {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(XopcDesignTokens.ItemGap),
+          ) {
+            XopcHeaderIconButton(
+              onClick = {
+                if (entryUrl == null) {
+                  prepareToken += 1
+                } else {
+                  reloadToken += 1
+                  coroutineScope.launch(Dispatchers.IO) { bridge.flushPendingMutations() }
+                }
+              },
+              modifier = Modifier.testTag("space-reload"),
+            ) {
+              Icon(painterResource(R.drawable.action_refresh), "刷新应用", Modifier.size(18.dp), tint = scheme.onSurface)
+            }
+            XopcHeaderIconButton(
+              onClick = { showQuickSettings = true },
+              modifier = Modifier.testTag("space-settings"),
+            ) {
+              Icon(painterResource(R.drawable.action_settings), "应用设置", Modifier.size(18.dp), tint = scheme.onSurface)
+            }
+          }
+        },
+      )
 
       val seedCount = space.seedRecordCount ?: 0
       if (!seedBannerDismissed && seedCount > 0) {

@@ -503,7 +503,6 @@ class Handler(BaseHTTPRequestHandler):
        'items':[],'total':0,'inboxPendingCount':len(approval['pending']) if approval is not None else 0})
   elif path=='/api/proactive/inbox': data=envelope({'items':approval['pending'] if approval is not None else []})
   elif path.startswith('/api/tasks/') and path.endswith('/external-actions'): data={'ok':True,'items':[]}
-  elif path=='/api/assistant/schedules': data=envelope([])
   elif path=='/api/assistant/profile':
    patch=json.loads(body)
    if patch['revision']!=record['revision']: status=409;data={'ok':False,'error':'Settings changed'}
@@ -646,9 +645,16 @@ class Handler(BaseHTTPRequestHandler):
    status=503; data={'error':'笔记暂时不可用'}
   elif path=='/api/automations/configuration-conversations' and self.command=='POST':
    scope=json.loads(body or b'{}')
-   if scope not in ({}, {'projectId':'fixture-project'}, {'assistantLocale':'zh'}, {'assistantLocale':'en'}):
+   valid_keys={'automationId','projectId','runId'}
+   if not isinstance(scope, dict) or any(k not in valid_keys or not isinstance(v, str) for k, v in scope.items()):
     status=400; data={'message':'Invalid schedule scope'}
+   elif scope.get('projectId') and scope['projectId']!='fixture-project':
+    status=404; data={'message':'Project not found'}
+   elif scope.get('automationId') and scope['automationId']!=automation['id']:
+    status=404; data={'message':'Automation not found'}
    else: data={'conversationId':schedule_chat}
+  elif path==f'/api/automations/configuration-conversations/{schedule_chat}' and self.command=='GET':
+   data={'automation':automation,'deleted':False}
   elif path==f'/api/music-generation/sessions/{assistant}/jobs' and music_fixture:
    data={'jobs':[music_job], 'configured':True, 'transcriptId':f'transcript-{assistant}'}
   elif path==f'/api/music-generation/sessions/{assistant}/jobs' and live_music_fixture:

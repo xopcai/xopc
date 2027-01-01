@@ -409,6 +409,7 @@ export struct XopcCapabilitiesView {
         if (this.category === 'devices') {
           Column() {
             XopcDeviceConnectionsView({ laneActive: true,
+              topInset: XOPC_PAGE_HEADER_HEIGHT_VP,
               onUseChat: (id: string): void => { this.onDeviceChat(id); },
               onShareFile: (attachment: XopcChatAttachment): Promise<void> => this.onDeviceFile(attachment),
               onLocalTool: (tool: string): void => {
@@ -417,7 +418,7 @@ export struct XopcCapabilitiesView {
                   : $r('app.string.device_connection_location_prompt');
                 this.onSetupChat(this.getLabel(prompt), false);
               } })
-          }.layoutWeight(1).width('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
+          }.layoutWeight(1).width('100%')
         } else if (this.category === 'skills') {
           this.skillLibrary()
         } else {
@@ -736,7 +737,7 @@ export struct XopcCapabilitiesView {
             }
           }
         }
-      }.width('100%').layoutWeight(1).contentStartOffset(4).contentEndOffset(this.undoSkill ? 12 : 78).scrollBar(BarState.Off)
+      }.width('100%').layoutWeight(1).contentStartOffset(XOPC_PAGE_HEADER_HEIGHT_VP + 4).contentEndOffset(this.undoSkill ? 12 : 78).scrollBar(BarState.Off)
         .onScrollIndex((_start: number, end: number): void => {
           if (this.market && !this.marketLoadMoreFailed && this.skillItems.length > 0 && end >= this.skillItems.length - 2) {
             this.loadMoreMarket();
@@ -755,7 +756,7 @@ export struct XopcCapabilitiesView {
           })
         }.width('100%').padding({ bottom: 80 })
       }
-    }.width('100%').layoutWeight(1).padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
+    }.width('100%').layoutWeight(1)
   }
 
   @Builder

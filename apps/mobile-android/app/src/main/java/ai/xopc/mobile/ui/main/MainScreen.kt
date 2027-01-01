@@ -290,11 +290,14 @@ internal fun MainScreen(
   onRefreshConnectionWait: () -> Unit = {},
   onConnectionWaitAction: suspend (ai.xopc.mobile.gateway.ConnectionWaitSnapshot, String, String?, String?) -> String? = { _, _, _, _ -> null },
   onLoadAutomations: () -> Unit = {},
-  onOpenAutomation: (String) -> Unit = {},
-  onOpenAutomationRun: (String) -> Unit = {},
+  onOpenAutomationConversation: (String?, String?, String?) -> Unit = { _, _, _ -> },
+  onCloseAutomationConversation: () -> Unit = {},
+  onLoadAutomationRunEvents: (String) -> Unit = {},
+  onRefreshAutomationDetail: (Boolean) -> Unit = {},
+  onSendAutomationRepairPrompt: ((String) -> Boolean)? = null,
   onAutomationAction: (String, String) -> Unit = { _, _ -> },
   assistantOverviewAccess: ai.xopc.mobile.gateway.AssistantOverviewAccess? = null,
-  onRequestAutomationConfiguration: suspend (String?, String?) -> String = { _, _ -> error("UNAVAILABLE") },
+  onRequestAutomationConfiguration: suspend (String?) -> String = { _ -> error("UNAVAILABLE") },
   onShowAutomationConfiguration: (String, String) -> Unit = { _, _ -> },
   onUpdateAutomation: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
   onDeleteAutomation: (String, String) -> Unit = { _, _ -> },
@@ -372,6 +375,11 @@ internal fun MainScreen(
   onDismissNoteShare: () -> Unit = {},
   onNoteAiPreview: suspend (String) -> NoteAiPreview = { throw IllegalStateException("AI_UNAVAILABLE") },
   onApplyNoteAi: (NoteAiPreview) -> Unit = {},
+  onApplyNoteAiAppend: (NoteAiPreview) -> Unit = {},
+  onSaveNoteAiAsNew: suspend (NoteAiPreview) -> String = { throw IllegalStateException("AI_UNAVAILABLE") },
+  onAppendNoteTimestamp: (String, String) -> Unit = { _, _ -> },
+  onUpdateNoteItemMetadata: (String, NoteMetadataPatch) -> Unit = { _, _ -> },
+  onDeleteNoteItem: (String) -> Unit = {},
   onContinueNoteChat: suspend (String, String?) -> String = { _, _ -> throw IllegalStateException("CHAT_UNAVAILABLE") },
   onAttachNoteFile: suspend (Uri) -> Unit = { throw IllegalStateException("MEDIA_UNAVAILABLE") },
   onAttachNoteVoice: suspend (ByteArray, Int) -> Unit = { _, _ ->
@@ -766,8 +774,11 @@ internal fun MainScreen(
     onLoadMoreProgressTasks = onLoadMoreProgressTasks,
     onRefreshProgressTasks = onRefreshProgressTasks,
     onLoadAutomations = onLoadAutomations,
-    onOpenAutomation = onOpenAutomation,
-    onOpenAutomationRun = onOpenAutomationRun,
+    onOpenAutomationConversation = onOpenAutomationConversation,
+    onCloseAutomationConversation = onCloseAutomationConversation,
+    onLoadAutomationRunEvents = onLoadAutomationRunEvents,
+    onRefreshAutomationDetail = onRefreshAutomationDetail,
+    onSendAutomationRepairPrompt = onSendAutomationRepairPrompt,
     onAutomationAction = onAutomationAction,
     assistantOverviewAccess = assistantOverviewAccess,
     onRequestAutomationConfiguration = onRequestAutomationConfiguration,
@@ -820,6 +831,9 @@ internal fun MainScreen(
     onDeleteNote = onDeleteNote, onNoteDeletionHandled = onNoteDeletionHandled,
     onShareNote = onShareNote, onDismissNoteShare = onDismissNoteShare,
     onNoteAiPreview = onNoteAiPreview, onApplyNoteAi = onApplyNoteAi,
+    onApplyNoteAiAppend = onApplyNoteAiAppend, onSaveNoteAiAsNew = onSaveNoteAiAsNew,
+    onAppendNoteTimestamp = onAppendNoteTimestamp,
+    onUpdateNoteItemMetadata = onUpdateNoteItemMetadata, onDeleteNoteItem = onDeleteNoteItem,
     onContinueNoteChat = onContinueNoteChat,
     onAttachNoteFile = onAttachNoteFile,
     onAttachNoteVoice = onAttachNoteVoice,
@@ -1003,11 +1017,14 @@ internal fun MainContent(
   onRefreshConnectionWait: () -> Unit = {},
   onConnectionWaitAction: suspend (ai.xopc.mobile.gateway.ConnectionWaitSnapshot, String, String?, String?) -> String? = { _, _, _, _ -> null },
   onLoadAutomations: () -> Unit = {},
-  onOpenAutomation: (String) -> Unit = {},
-  onOpenAutomationRun: (String) -> Unit = {},
+  onOpenAutomationConversation: (String?, String?, String?) -> Unit = { _, _, _ -> },
+  onCloseAutomationConversation: () -> Unit = {},
+  onLoadAutomationRunEvents: (String) -> Unit = {},
+  onRefreshAutomationDetail: (Boolean) -> Unit = {},
+  onSendAutomationRepairPrompt: ((String) -> Boolean)? = null,
   onAutomationAction: (String, String) -> Unit = { _, _ -> },
   assistantOverviewAccess: ai.xopc.mobile.gateway.AssistantOverviewAccess? = null,
-  onRequestAutomationConfiguration: suspend (String?, String?) -> String = { _, _ -> error("UNAVAILABLE") },
+  onRequestAutomationConfiguration: suspend (String?) -> String = { _ -> error("UNAVAILABLE") },
   onShowAutomationConfiguration: (String, String) -> Unit = { _, _ -> },
   onUpdateAutomation: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
   onDeleteAutomation: (String, String) -> Unit = { _, _ -> },
@@ -1086,6 +1103,11 @@ internal fun MainContent(
   onDismissNoteShare: () -> Unit = {},
   onNoteAiPreview: suspend (String) -> NoteAiPreview = { throw IllegalStateException("AI_UNAVAILABLE") },
   onApplyNoteAi: (NoteAiPreview) -> Unit = {},
+  onApplyNoteAiAppend: (NoteAiPreview) -> Unit = {},
+  onSaveNoteAiAsNew: suspend (NoteAiPreview) -> String = { throw IllegalStateException("AI_UNAVAILABLE") },
+  onAppendNoteTimestamp: (String, String) -> Unit = { _, _ -> },
+  onUpdateNoteItemMetadata: (String, NoteMetadataPatch) -> Unit = { _, _ -> },
+  onDeleteNoteItem: (String) -> Unit = {},
   onContinueNoteChat: suspend (String, String?) -> String = { _, _ -> throw IllegalStateException("CHAT_UNAVAILABLE") },
   onAttachNoteFile: suspend (Uri) -> Unit = { throw IllegalStateException("MEDIA_UNAVAILABLE") },
   onAttachNoteVoice: suspend (ByteArray, Int) -> Unit = { _, _ ->
@@ -1234,8 +1256,11 @@ internal fun MainContent(
     onRefreshConnectionWait = onRefreshConnectionWait,
     onConnectionWaitAction = onConnectionWaitAction,
     onLoadAutomations = onLoadAutomations,
-    onOpenAutomation = onOpenAutomation,
-    onOpenAutomationRun = onOpenAutomationRun,
+    onOpenAutomationConversation = onOpenAutomationConversation,
+    onCloseAutomationConversation = onCloseAutomationConversation,
+    onLoadAutomationRunEvents = onLoadAutomationRunEvents,
+    onRefreshAutomationDetail = onRefreshAutomationDetail,
+    onSendAutomationRepairPrompt = onSendAutomationRepairPrompt,
     onAutomationAction = onAutomationAction,
     assistantOverviewAccess = assistantOverviewAccess,
     onRequestAutomationConfiguration = onRequestAutomationConfiguration,
@@ -1306,6 +1331,11 @@ internal fun MainContent(
     onDismissNoteShare = onDismissNoteShare,
     onNoteAiPreview = onNoteAiPreview,
     onApplyNoteAi = onApplyNoteAi,
+    onApplyNoteAiAppend = onApplyNoteAiAppend,
+    onSaveNoteAiAsNew = onSaveNoteAiAsNew,
+    onAppendNoteTimestamp = onAppendNoteTimestamp,
+    onUpdateNoteItemMetadata = onUpdateNoteItemMetadata,
+    onDeleteNoteItem = onDeleteNoteItem,
     onContinueNoteChat = onContinueNoteChat,
     onAttachNoteFile = onAttachNoteFile,
     onAttachNoteVoice = onAttachNoteVoice,
@@ -1454,11 +1484,14 @@ private class MainContentScope(
   val onRefreshConnectionWait: () -> Unit = {},
   val onConnectionWaitAction: suspend (ai.xopc.mobile.gateway.ConnectionWaitSnapshot, String, String?, String?) -> String? = { _, _, _, _ -> null },
   val onLoadAutomations: () -> Unit = {},
-  val onOpenAutomation: (String) -> Unit = {},
-  val onOpenAutomationRun: (String) -> Unit = {},
+  val onOpenAutomationConversation: (String?, String?, String?) -> Unit = { _, _, _ -> },
+  val onCloseAutomationConversation: () -> Unit = {},
+  val onLoadAutomationRunEvents: (String) -> Unit = {},
+  val onRefreshAutomationDetail: (Boolean) -> Unit = {},
+  val onSendAutomationRepairPrompt: ((String) -> Boolean)? = null,
   val onAutomationAction: (String, String) -> Unit = { _, _ -> },
   val assistantOverviewAccess: ai.xopc.mobile.gateway.AssistantOverviewAccess?,
-  val onRequestAutomationConfiguration: suspend (String?, String?) -> String = { _, _ -> error("UNAVAILABLE") },
+  val onRequestAutomationConfiguration: suspend (String?) -> String = { _ -> error("UNAVAILABLE") },
   val onShowAutomationConfiguration: (String, String) -> Unit = { _, _ -> },
   val onUpdateAutomation: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
   val onDeleteAutomation: (String, String) -> Unit = { _, _ -> },
@@ -1537,6 +1570,11 @@ private class MainContentScope(
   val onDismissNoteShare: () -> Unit = {},
   val onNoteAiPreview: suspend (String) -> NoteAiPreview = { throw IllegalStateException("AI_UNAVAILABLE") },
   val onApplyNoteAi: (NoteAiPreview) -> Unit = {},
+  val onApplyNoteAiAppend: (NoteAiPreview) -> Unit = {},
+  val onSaveNoteAiAsNew: suspend (NoteAiPreview) -> String = { throw IllegalStateException("AI_UNAVAILABLE") },
+  val onAppendNoteTimestamp: (String, String) -> Unit = { _, _ -> },
+  val onUpdateNoteItemMetadata: (String, NoteMetadataPatch) -> Unit = { _, _ -> },
+  val onDeleteNoteItem: (String) -> Unit = {},
   val onContinueNoteChat: suspend (String, String?) -> String = { _, _ -> throw IllegalStateException("CHAT_UNAVAILABLE") },
   val onAttachNoteFile: suspend (Uri) -> Unit = { throw IllegalStateException("MEDIA_UNAVAILABLE") },
   val onAttachNoteVoice: suspend (ByteArray, Int) -> Unit = { _, _ ->
@@ -1607,11 +1645,23 @@ private class MainContentScope(
   val chatStarters = LocalChatStartersController.current
   val starterDeckState = chatStarters?.state?.collectAsState()?.value ?: ChatStartersUiState()
   val isAdaRoot = activeTab == MobileTab.Ada && topRoute == null
+  val activeAutomationState = connection.progress.takeIf { it.gatewayId == gatewayId }?.automations
+    ?: AutomationUiState()
+  val activeAutomationMatchesRoute = (topRoute as? MobileRoute.AutomationConversation)?.let { autoRoute ->
+    autoRoute.automationId == null ||
+      activeAutomationState.selectedId == autoRoute.automationId ||
+      (activeAutomationState.selectedId == null && activeAutomationState.detail?.id == autoRoute.automationId)
+  } ?: false
+  val isAutomationConversationChat = topRoute is MobileRoute.AutomationConversation &&
+    activeAutomationMatchesRoute &&
+    !activeAutomationState.conversationReadOnly &&
+    activeAutomationState.conversationId != null
   val isChatRoute = isAdaRoot ||
     topRoute is MobileRoute.SessionChat ||
     topRoute is MobileRoute.TaskChat ||
     topRoute is MobileRoute.ProjectChat ||
-    topRoute is MobileRoute.AutomationSetupChat
+    topRoute is MobileRoute.AutomationSetupChat ||
+    isAutomationConversationChat
   val sessionChatConnection = (topRoute as? MobileRoute.SessionChat)?.let {
     connection.forSessionChat(it.effectiveConversationId)
   }
@@ -1624,6 +1674,8 @@ private class MainContentScope(
   val chatRouteReady = when (topRoute) {
     is MobileRoute.TaskChat -> topRoute.matchesConversation(connection.selectedConversationId, connection.taskConversationTaskId)
     is MobileRoute.SessionChat -> sessionChatConnection != null
+    is MobileRoute.AutomationConversation -> isAutomationConversationChat &&
+      connection.selectedConversationId == activeAutomationState.conversationId
     else -> true
   }
   val conversationId = activeChatConnection.selectedConversationId.takeIf { chatRouteReady }
@@ -1974,6 +2026,20 @@ private class MainContentScope(
           onSelectProjectConversation(cid, route.projectId)
         }
       }
+      route is MobileRoute.AutomationSetupChat -> {
+        val cid = route.conversationId
+        if (cid != null && connection.selectedConversationId != cid) {
+          onShowAutomationConfiguration(cid, "")
+        }
+      }
+      route is MobileRoute.AutomationConversation -> {
+        val autoState = connection.progress.takeIf { it.gatewayId == gatewayId }?.automations
+        val matches = route.automationId == null || autoState?.selectedId == route.automationId
+        val cid = autoState?.takeIf { matches && !it.conversationReadOnly }?.conversationId
+        if (cid != null && connection.selectedConversationId != cid) {
+          onShowAutomationConfiguration(cid, "")
+        }
+      }
     }
   }
 
@@ -2194,15 +2260,32 @@ private class MainContentScope(
     onSelectProjectConversation(id, projectId)
   }
 
-  val automationLocale = LocalConfiguration.current.locales[0].toLanguageTag()
-  fun arrangeAutomation(projectId: String?, assistantSchedule: Boolean, prompt: String) {
+  fun openAutomationConversationRoute(
+    automationId: String? = null,
+    runId: String? = null,
+    openControlSheet: Boolean = false,
+    prompt: String? = null,
+  ) {
+    val returnId = conversationId
+    onOpenAutomationConversation(automationId, runId, prompt)
+    navState.push(
+      MobileRoute.AutomationConversation(
+        automationId = automationId,
+        runId = runId,
+        openControlSheet = openControlSheet,
+        returnConversationId = returnId,
+      ),
+    )
+  }
+
+  fun arrangeAutomation(projectId: String?, prompt: String) {
     if (openingAutomation || gatewayId == null || topRoute is MobileRoute.AutomationSetupChat) return
     openingAutomation = true
     val sourceTab = activeTab
     val sourceConversation = conversationId
     voiceScope.launch {
       try {
-        val id = onRequestAutomationConfiguration(projectId, automationLocale.takeIf { assistantSchedule })
+        val id = onRequestAutomationConfiguration(projectId)
         if (latestGateway != gatewayId || latestConversation != sourceConversation ||
           projectId != null && latestProject != projectId) return@launch
         onShowAutomationConfiguration(id, prompt)
@@ -2211,17 +2294,15 @@ private class MainContentScope(
             returnConversationId = sourceConversation,
             projectId = projectId,
             prompt = prompt,
-            assistantSchedule = assistantSchedule,
             conversationId = id,
           ),
           tab = sourceTab,
         )
       } catch (error: kotlinx.coroutines.CancellationException) {
         throw error
-      } catch (error: Exception) {
+      } catch (_: Exception) {
         if (latestGateway == gatewayId && latestConversation == sourceConversation)
-          xopcShowToast(voiceContext, if (assistantSchedule && (error as? ai.xopc.mobile.gateway.GatewayHttpException)?.status == 400)
-            R.string.automation_setup_assistant_update_gateway else R.string.automation_create_error)
+          xopcShowToast(voiceContext, R.string.automation_create_error)
       } finally { openingAutomation = false }
     }
   }
@@ -2248,6 +2329,19 @@ private class MainContentScope(
           removed.returnConversationId?.let(onRestoreConversation)
         }
         removed.projectId?.let(onOpenProgressProject)
+      }
+      is MobileRoute.AutomationConversation -> {
+        val boundId = connection.progress.automations.conversationId
+        val wasBound = (boundId != null && boundId == connection.selectedConversationId) ||
+          connection.automationConfigurationChat
+        onCloseAutomationConversation()
+        if (wasBound) {
+          val restoreId = removed.returnConversationId
+            ?: connection.rememberedLastConversation?.id
+            ?: assistantConversationId
+          restoreId?.let(onRestoreConversation)
+        }
+        onLoadAutomations()
       }
       is MobileRoute.ProjectChat -> {
         if (removed.conversationId == connection.selectedConversationId) {
@@ -2538,7 +2632,7 @@ private class MainContentScope(
       onOpenProgressTask = onOpenProgressTask,
       onOpenAssistant = onOpenAssistant,
       onSelectConversation = onSelectConversation,
-      onOpenAutomationRun = onOpenAutomationRun,
+      onOpenAutomationRun = { runId -> onOpenAutomationConversation(null, runId, null) },
       onOpenNote = onOpenNote,
     )
   }
@@ -2817,7 +2911,9 @@ private class MainContentScope(
           } else {
             val dockLocaleIsZh = LocalConfiguration.current.locales[0]?.language == "zh"
             val isTaskChatBottom = topRoute is MobileRoute.TaskChat
-            val isAutomationBottom = topRoute is MobileRoute.AutomationSetupChat || activeChatConnection.automationConfigurationChat
+            val isAutomationBottom = topRoute is MobileRoute.AutomationSetupChat ||
+              topRoute is MobileRoute.AutomationConversation ||
+              activeChatConnection.automationConfigurationChat
             val isAssistantBottom = activeChatConnection.me.agent?.let {
               it.state == "ready" && it.conversationId == activeChatConnection.selectedConversationId
             } == true
@@ -2975,6 +3071,7 @@ private class MainContentScope(
                     } == true
                     AssistantActionPanel(
                       canSwitchAgent = topRoute !is MobileRoute.AutomationSetupChat &&
+                        topRoute !is MobileRoute.AutomationConversation &&
                         topRoute !is MobileRoute.TaskChat && !isAdaRoot,
                       onOpenAgentPicker = {
                         assistantActionsOpen = false
@@ -2996,7 +3093,9 @@ private class MainContentScope(
                         }
                       },
                       showsVoiceCall = !showingAssistantVoiceHeader &&
-                        topRoute !is MobileRoute.AutomationSetupChat && topRoute !is MobileRoute.TaskChat,
+                        topRoute !is MobileRoute.AutomationSetupChat &&
+                        topRoute !is MobileRoute.AutomationConversation &&
+                        topRoute !is MobileRoute.TaskChat,
                       canStartVoiceCall = voiceCall.phase == "idle" &&
                         !awaitingVoicePermission && !startVoiceWhenConversationReady &&
                         !activeChatConnection.creatingConversation &&
@@ -3231,10 +3330,15 @@ private class MainContentScope(
             taskChatRoute: MobileRoute.TaskChat? = null,
             projectChatRoute: MobileRoute.ProjectChat? = null,
             automationSetupRoute: MobileRoute.AutomationSetupChat? = null,
+            automationConversationRoute: MobileRoute.AutomationConversation? = null,
+            automationHeader: (@Composable () -> Unit)? = null,
+            onOpenAutomationSheet: ((String?) -> Unit)? = null,
+            onRepairAutomationRun: ((ai.xopc.mobile.gateway.AutomationRunSummary) -> Unit)? = null,
           ) {
             val surfaceConversationId = sessionChatRoute?.effectiveConversationId
               ?: projectChatRoute?.conversationId
               ?: automationSetupRoute?.conversationId
+              ?: automationConversationRoute?.let { activeAutomationState.conversationId }
               ?: chatConn.selectedConversationId
             val surfaceReadingPosition = remember(readingPositionStore, surfaceConversationId) {
               readingPositionStore.positionFor(surfaceConversationId)
@@ -3306,8 +3410,8 @@ private class MainContentScope(
                     "task" -> openTaskConversation(msgTarget.id)
                     "task-detail" -> { onOpenProgressTask(msgTarget.id); navState.openTaskDetail(msgTarget.id) }
                     "project" -> { onOpenProgressProject(msgTarget.id); navState.push(MobileRoute.ProjectDetail(msgTarget.id)) }
-                    "automation" -> { onOpenAutomation(msgTarget.id); navState.push(MobileRoute.AutomationDetail(msgTarget.id)) }
-                    "automation-run" -> { onOpenAutomationRun(msgTarget.id); navState.push(MobileRoute.AutomationRun(msgTarget.id)) }
+                    "automation" -> openAutomationConversationRoute(automationId = msgTarget.id)
+                    "automation-run" -> openAutomationConversationRoute(runId = msgTarget.id)
                     "mcp-setup" -> linkedMcp = msgTarget
                     "session" -> if (msgTarget.id != chatConn.selectedConversationId) {
                       val summary = connection.conversationSummary(msgTarget.id)
@@ -3394,6 +3498,18 @@ private class MainContentScope(
                 sessionTitleOverride = sessionChatRoute?.title,
                 isTaskChatRoute = taskChatRoute != null,
                 isAutomationSetupRoute = automationSetupRoute != null,
+                isAutomationConversationRoute = automationConversationRoute != null,
+                automationItem = if (automationConversationRoute != null) activeAutomationState.detail else null,
+                automationRuns = if (automationConversationRoute != null) activeAutomationState.runs else emptyList(),
+                focusedAutomationRunId = if (automationConversationRoute != null) {
+                  activeAutomationState.focusedRunId ?: automationConversationRoute.runId
+                } else null,
+                automationHeader = automationHeader,
+                onOpenAutomationSheet = onOpenAutomationSheet,
+                onRepairAutomationRun = onRepairAutomationRun,
+                onCancelAutomationRun = { runId -> onAutomationRunAction(runId, "cancel") },
+                onRerunAutomationRun = { runId -> onAutomationRunAction(runId, "rerun") },
+                automationRunActionBusy = activeAutomationState.runActionBusy,
                 isActive = isTabActive,
                 taskChrome = { search, options, readAloudAction ->
                   val tid = taskChatRoute?.taskId ?: chatConn.taskConversationTaskId
@@ -3440,18 +3556,24 @@ private class MainContentScope(
                 chatConn = connection.forAdaRoot(),
                 isAdaRootSurface = true,
               )
-              MobileTab.Conversations -> Column(Modifier.fillMaxSize().then(sidebarGesture).padding(tabRootInsets)) {
-                XopcPageHeader(backTag = "chat-header-sidebar", onBack = openSidebar,
-                  title = stringResource(R.string.tab_conversations), leadingContent = {
-                    IconButton(onClick = openSidebar, modifier = Modifier.testTag("chat-header-sidebar")) {
-                      Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer))
+              MobileTab.Conversations -> XopcFloatingHeaderScaffold(
+                modifier = Modifier.fillMaxSize().then(sidebarGesture).padding(tabRootInsets),
+                header = {
+                  XopcPageHeader(
+                    backTag = "chat-header-sidebar",
+                    onBack = openSidebar,
+                    title = stringResource(R.string.tab_conversations),
+                    leadingContent = { PageSidebarButton("chat-header-sidebar", openSidebar) },
+                  )
+                },
+              ) { headerTopPadding ->
+                Column(Modifier.fillMaxSize().padding(top = headerTopPadding)) {
+                  if (openingOrdinaryDraft || connection.creatingConversation) {
+                    BrandLoadingPanel()
+                  } else if (ordinaryDraftFailed) {
+                    Button(onClick = { openNewOrdinaryDraft() }, modifier = Modifier.padding(horizontal = 16.dp)) {
+                      Text(stringResource(R.string.assistant_action_new_chat))
                     }
-                  })
-                if (openingOrdinaryDraft || connection.creatingConversation) {
-                  BrandLoadingPanel()
-                } else if (ordinaryDraftFailed) {
-                  Button(onClick = { openNewOrdinaryDraft() }, modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text(stringResource(R.string.assistant_action_new_chat))
                   }
                 }
               }
@@ -3481,6 +3603,11 @@ private class MainContentScope(
                 onDismissShare = onDismissNoteShare,
                 onAiPreview = onNoteAiPreview,
                 onApplyAi = onApplyNoteAi,
+                onApplyAiAppend = onApplyNoteAiAppend,
+                onSaveAiAsNew = onSaveNoteAiAsNew,
+                onAppendNoteTimestamp = onAppendNoteTimestamp,
+                onUpdateNoteItemMetadata = onUpdateNoteItemMetadata,
+                onDeleteNoteItem = onDeleteNoteItem,
                 onContinueChat = onContinueNoteChat,
                 onOpenChat = ::openConversationRoute,
                 onAttachFile = onAttachNoteFile,
@@ -3509,6 +3636,7 @@ private class MainContentScope(
                 gatewayId = gatewayId,
                 insets = tabRootInsets,
                 bottomChromeInset = tabBottomChromeInset,
+                isRootTab = true,
                 isTabActive = isTabActive && navState.activeStack.isEmpty(),
                 onSearchOpenChange = { open -> if (isTabActive) dockSearch.updateExternalOpen(open) },
                 searchDismissRevision = if (isTabActive) dockSearch.dismissRevision else 0,
@@ -3516,17 +3644,15 @@ private class MainContentScope(
                 sidebarGesture = sidebarGesture,
                 onOpenSidebar = openSidebar,
                 onRefresh = onLoadAutomations,
-                onOpen = { id ->
-                  onOpenAutomation(id)
-                  navState.push(MobileRoute.AutomationDetail(id))
-                },
-                onEdit = { id ->
-                  onOpenAutomation(id)
-                  navState.push(MobileRoute.AutomationDetail(id, startEditing = true))
+                onOpen = { id -> openAutomationConversationRoute(automationId = id) },
+                onEdit = { id -> openAutomationConversationRoute(automationId = id, openControlSheet = true) },
+                onRunNow = { id ->
+                  onAutomationAction(id, "run")
+                  openAutomationConversationRoute(automationId = id)
                 },
                 onToggle = onAutomationAction,
                 onDelete = onDeleteAutomation,
-                onSchedule = { prompt -> arrangeAutomation(null, false, prompt) },
+                onSchedule = { prompt -> arrangeAutomation(null, prompt) },
               )
               MobileTab.More -> MobileMoreScreen(
                 tabRootInsets, tabBottomChromeInset, openSidebar,
@@ -3551,8 +3677,7 @@ private class MainContentScope(
                 onUseLibraryFile = onUseLibraryFile,
                 onOpenTaskConversation = ::openTaskConversation,
                 onOpenAutomationRun = { runId ->
-                  onOpenAutomationRun(runId)
-                  navState.push(MobileRoute.AutomationRun(runId))
+                  openAutomationConversationRoute(runId = runId)
                 },
                 onOpenConversationRoute = ::openConversationRoute,
               )
@@ -3611,6 +3736,70 @@ private class MainContentScope(
                 isAdaRootSurface = false,
                 automationSetupRoute = route,
               )
+              MobileRoute.Automations -> AutomationsTabScreen(
+                state = connection.progress.takeIf { it.gatewayId == gatewayId }?.automations
+                  ?: AutomationUiState(listLoading = true),
+                gatewayId = gatewayId,
+                insets = rootInsets,
+                bottomChromeInset = 0.dp,
+                isRootTab = false,
+                isTabActive = isTabActive,
+                onBack = ::popCurrentRoute,
+                onRefresh = onLoadAutomations,
+                onOpen = { id -> openAutomationConversationRoute(automationId = id) },
+                onEdit = { id -> openAutomationConversationRoute(automationId = id, openControlSheet = true) },
+                onRunNow = { id ->
+                  onAutomationAction(id, "run")
+                  openAutomationConversationRoute(automationId = id)
+                },
+                onToggle = onAutomationAction,
+                onDelete = onDeleteAutomation,
+                onSchedule = { prompt -> arrangeAutomation(null, prompt) },
+              )
+              is MobileRoute.AutomationConversation -> AutomationConversationHost(
+                route = route,
+                connection = connection,
+                state = activeAutomationState,
+                insets = rootInsets,
+                onBack = {
+                  closeKeyboard()
+                  popCurrentRoute()
+                },
+                onRetryOpen = { onOpenAutomationConversation(route.automationId, route.runId, null) },
+                onRefreshAutomation = { onRefreshAutomationDetail(false) },
+                onRefreshAfterChatTurn = { onRefreshAutomationDetail(true) },
+                onAction = onAutomationAction,
+                onUpdate = onUpdateAutomation,
+                onDelete = onDeleteAutomation,
+                onLoadRunEvents = onLoadAutomationRunEvents,
+                onRunAction = onAutomationRunAction,
+                onCopyText = onCopyMessageText,
+                onSendRepairPrompt = { prompt ->
+                  val sent = onSendAutomationRepairPrompt?.invoke(prompt) ?: run {
+                    onDraftChange(prompt)
+                    assistantComposerValue = TextFieldValue(prompt, selection = TextRange(prompt.length))
+                    val cid = activeAutomationState.conversationId
+                    if (cid != null) {
+                      onSendMessage(cid)
+                      true
+                    } else false
+                  }
+                  if (!sent) {
+                    assistantComposerValue = TextFieldValue(prompt, selection = TextRange(prompt.length))
+                    assistantFocusRevision++
+                  }
+                },
+                renderChat = { automationHeader, onOpenSheet, onRepairRun ->
+                  renderChatSurface(
+                    chatConn = connection,
+                    isAdaRootSurface = false,
+                    automationConversationRoute = route,
+                    automationHeader = automationHeader,
+                    onOpenAutomationSheet = onOpenSheet,
+                    onRepairAutomationRun = onRepairRun,
+                  )
+                },
+              )
               is MobileRoute.AssistantOverview -> {
                 val overviewAgent = connection.me.agent?.takeIf { it.state == "ready" }
                 if (overviewAgent != null) {
@@ -3632,10 +3821,7 @@ private class MainContentScope(
                         popCurrentRoute()
                         assistantFocusRevision++
                       },
-                      onOpenSchedule = { id ->
-                        onOpenAutomation(id)
-                        navState.push(MobileRoute.AutomationDetail(id))
-                      },
+                      onOpenSchedule = { id -> openAutomationConversationRoute(automationId = id) },
                       onDelivery = { delivery ->
                         val source = delivery.conversationId ?: overviewAgent.conversationId
                         val media = delivery.media
@@ -3653,10 +3839,7 @@ private class MainContentScope(
                             navState.push(MobileRoute.NoteDetail(deliveryTarget.id))
                           }
                           deliveryTarget?.kind == "task" -> openTaskConversation(deliveryTarget.id)
-                          deliveryTarget?.kind == "automation" -> {
-                            onOpenAutomation(deliveryTarget.id)
-                            navState.push(MobileRoute.AutomationDetail(deliveryTarget.id))
-                          }
+                          deliveryTarget?.kind == "automation" -> openAutomationConversationRoute(automationId = deliveryTarget.id)
                           deliveryTarget?.kind == "project" -> {
                             onOpenProgressProject(deliveryTarget.id)
                             navState.push(MobileRoute.ProjectDetail(deliveryTarget.id))
@@ -3744,25 +3927,19 @@ private class MainContentScope(
                 searchDismissRevision = if (isTabActive) dockSearch.dismissRevision else 0,
               )
               is MobileRoute.TaskDetail, is MobileRoute.TaskEditor, is MobileRoute.ProjectDetail,
-              MobileRoute.TasksBrowse, MobileRoute.ProjectsBrowse, MobileRoute.Automations,
-              is MobileRoute.AutomationDetail, is MobileRoute.AutomationRun -> {
+              MobileRoute.TasksBrowse, MobileRoute.ProjectsBrowse -> {
                 val initialPage = when (route) {
                   is MobileRoute.TaskDetail -> "detail"
                   is MobileRoute.TaskEditor -> "create"
                   is MobileRoute.ProjectDetail -> "project"
                   MobileRoute.TasksBrowse -> "tasks"
                   MobileRoute.ProjectsBrowse -> "projects"
-                  MobileRoute.Automations -> "automations"
-                  is MobileRoute.AutomationDetail -> "automation"
-                  is MobileRoute.AutomationRun -> "automation-run"
                   else -> "tasks"
                 }
                 val initialItemId = when (route) {
                   is MobileRoute.TaskDetail -> route.taskId
                   is MobileRoute.TaskEditor -> route.projectId
                   is MobileRoute.ProjectDetail -> route.projectId
-                  is MobileRoute.AutomationDetail -> route.automationId
-                  is MobileRoute.AutomationRun -> route.runId
                   else -> null
                 }
                 ProgressScreen(
@@ -3782,19 +3959,13 @@ private class MainContentScope(
                   onCreateTask = onCreateProgressTask,
                   onOpenTaskChat = ::openTaskConversation,
                   onSaveTask = onSaveProgressTask,
-                  onLoadAutomations = onLoadAutomations,
-                  onOpenAutomation = onOpenAutomation,
-                  onOpenAutomationRun = onOpenAutomationRun,
-                  onAutomationAction = onAutomationAction,
-                  onArrangeAutomation = { id, prompt -> arrangeAutomation(id, false, prompt) },
+                  onOpenAutomation = { id -> openAutomationConversationRoute(automationId = id) },
+                  onArrangeAutomation = { id, prompt -> arrangeAutomation(id, prompt) },
                   onWriteProject = onWriteProgressProject,
                   onCreateProjectNote = { projectId ->
                     onCreateProjectNote(projectId)
                     navState.push(MobileRoute.NoteEditor(projectId = projectId))
                   },
-                  onUpdateAutomation = onUpdateAutomation,
-                  onDeleteAutomation = onDeleteAutomation,
-                  onAutomationRunAction = onAutomationRunAction,
                   onOpenChat = ::openConversationRoute,
                   onOpenProjectChat = { session ->
                     connection.progress.projectId?.let { openProjectChat(session.id, it) }
@@ -3821,7 +3992,6 @@ private class MainContentScope(
                   chatBusy = connection.creatingConversation || openingProjectChat,
                   initialPage = initialPage,
                   initialItemId = initialItemId,
-                  startEditingAutomation = (route as? MobileRoute.AutomationDetail)?.startEditing == true,
                   onExit = ::popCurrentRoute,
                   onCloseDelivery = ::popCurrentRoute,
                   externalActions = assistantOverviewAccess?.taskExternalActions,
@@ -3855,6 +4025,11 @@ private class MainContentScope(
                 onDismissShare = onDismissNoteShare,
                 onAiPreview = onNoteAiPreview,
                 onApplyAi = onApplyNoteAi,
+                onApplyAiAppend = onApplyNoteAiAppend,
+                onSaveAiAsNew = onSaveNoteAiAsNew,
+                onAppendNoteTimestamp = onAppendNoteTimestamp,
+                onUpdateNoteItemMetadata = onUpdateNoteItemMetadata,
+                onDeleteNoteItem = onDeleteNoteItem,
                 onContinueChat = onContinueNoteChat,
                 onOpenChat = ::openConversationRoute,
                 onAttachFile = onAttachNoteFile,
@@ -3942,8 +4117,7 @@ private class MainContentScope(
                       when {
                         source.kind == "task" && source.taskId != null -> openTaskConversation(source.taskId)
                         source.kind == "automation" && source.automationRunId != null -> {
-                          onOpenAutomationRun(source.automationRunId)
-                          navState.push(MobileRoute.AutomationRun(source.automationRunId))
+                          openAutomationConversationRoute(runId = source.automationRunId)
                         }
                         else -> openConversationRoute(source.conversationId)
                       }
@@ -4719,6 +4893,14 @@ private fun MainShortcutEffect(
   val pendingShortcut by ai.xopc.mobile.XopcShortcutInbox.target.collectAsStateWithLifecycle()
   val pendingSpaceRemixUrl by ai.xopc.mobile.XopcSpaceRemixInbox.url.collectAsStateWithLifecycle()
   val pendingPairingLink by ai.xopc.mobile.XopcPairingLinkInbox.link.collectAsStateWithLifecycle()
+  val pendingCloudOAuth by ai.xopc.mobile.gateway.CloudSocialAuthInbox.callbackUri.collectAsStateWithLifecycle()
+  LaunchedEffect(pendingCloudOAuth, isPaired) {
+    if (!isPaired || pendingCloudOAuth == null) return@LaunchedEffect
+    if (navState.topRoute != MobileRoute.Settings("cloud-signin")) {
+      onDismissOverlays()
+      navState.push(MobileRoute.Settings("cloud-signin"))
+    }
+  }
   LaunchedEffect(pendingPairingLink) {
     if (pendingPairingLink == null) return@LaunchedEffect
     val link = ai.xopc.mobile.XopcPairingLinkInbox.consume() ?: return@LaunchedEffect

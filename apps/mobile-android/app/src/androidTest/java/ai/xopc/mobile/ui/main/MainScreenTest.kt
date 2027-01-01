@@ -1607,38 +1607,40 @@ class MainScreenTest {
     attentionTasks.assertIsDisplayed().assertIsSelected()
   }
 
-  @Test fun automationEditKeepsDraftAndRequiresDiscardConfirmation() {
+  @Test fun automationControlSheetEditsAndSavesRuleFromTaskConversation() {
     val item = AutomationSummary("auto-edit", "Morning brief", "", true, "schedule", "0 9 * * *",
       "Summarize", null, null, null, null, null, 123L,
       canEditDetails = true, canEditSchedule = true, canDelete = true)
     var current = item
-    val state = mutableStateOf(ProgressUiState(gatewayId = "test-gateway",
-      automations = AutomationUiState(items = listOf(item))))
+    val state = mutableStateOf(
+      AutomationUiState(
+        items = listOf(item),
+        selectedId = item.id,
+        detail = item,
+      ),
+    )
     var saved = ""
     composeTestRule.setContent {
-      ProgressScreen(state = state.value, insets = androidx.compose.foundation.layout.PaddingValues(),
-        onRefreshTasks = {}, onLoadMore = {}, onOpenTask = {},
-        onSearchChange = {}, onSubmitSearch = {}, onTaskCommand = {}, onStartTask = {},
-        onCreateTaskWithChat = {}, onLoadProjects = {}, onOpenProject = {},
-        onCreateTask = {}, onOpenTaskChat = {}, onSaveTask = { _, _, _ -> },
-        onOpenChat = {}, onLoadAutomations = {}, onOpenAutomation = { id ->
-          state.value = state.value.copy(automations = state.value.automations.copy(selectedId = id, detail = current))
-        }, onUpdateAutomation = { _, name, _, _, _ ->
+      AutomationControlSheet(
+        item = current,
+        state = state.value,
+        agents = emptyList(),
+        onDismiss = {},
+        onAction = {},
+        onUpdate = { name, _, _, _ ->
           saved = name
           current = current.copy(name = name, updatedAtMs = 124L)
-          state.value = state.value.copy(automations = state.value.automations.copy(detail = current,
-            editedRevision = state.value.automations.editedRevision + 1))
-        }, initialPage = "automations")
+          state.value = state.value.copy(detail = current, editedRevision = state.value.editedRevision + 1)
+        },
+        onDelete = {},
+        onLoadRunEvents = {},
+        onRunAction = { _, _ -> },
+      )
     }
-    composeTestRule.onNodeWithTag("automation-auto-edit").performClick()
     composeTestRule.onNodeWithTag("automation-edit").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("automation-edit-name").performTextClearance()
+    composeTestRule.onNodeWithTag("automation-edit-name").performScrollTo().performTextClearance()
     composeTestRule.onNodeWithTag("automation-edit-name").performTextInput("Morning brief updated")
-    composeTestRule.onNodeWithTag("progress-back").assertExists()
     androidx.test.espresso.Espresso.closeSoftKeyboard()
-    androidx.test.espresso.Espresso.pressBack()
-    composeTestRule.onNodeWithTag("automation-edit-discard-confirm").assertExists()
-    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.progress_cancel)).performClick()
     composeTestRule.onNodeWithTag("automation-edit-save").performScrollTo().performClick()
     assert(saved == "Morning brief updated")
     composeTestRule.onNodeWithTag("automation-edit").assertExists()
@@ -2037,17 +2039,17 @@ class MainScreenTest {
     composeTestRule.setContent {
       MainScreen(connection = state.value, onOpenProgressProject = { id ->
         state.value = state.value.copy(progress = state.value.progress.copy(projectId = id, project = project))
-      }, onOpenAutomation = { id ->
-        automationId = id
+      }, onOpenAutomationConversation = { id, _, _ ->
+        automationId = id.orEmpty()
         state.value = state.value.copy(progress = state.value.progress.copy(
-          automations = AutomationUiState(selectedId = id, detailLoading = true)))
+          automations = AutomationUiState(selectedId = id, detailLoading = true, conversationLoading = true)))
       }, onLoadAutomations = { automationListLoads++ })
     }
     composeTestRule.onNodeWithTag("message-target-project-project-1").performClick()
     composeTestRule.onNodeWithTag("progress-project-detail").assertIsDisplayed()
     composeTestRule.onNodeWithTag("progress-back").performClick()
     composeTestRule.onNodeWithTag("message-target-automation-automation-1").performClick()
-    composeTestRule.onNodeWithTag("automation-detail-loading").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("automation-conversation-loading").assertIsDisplayed()
     composeTestRule.runOnIdle {
       assertEquals("automation-1", automationId)
       assertEquals(0, automationListLoads)
@@ -3297,9 +3299,8 @@ class MainScreenTest {
       XopcTheme {
         MainContent(selectedTab = tab.value, onSelectTab = { tab.value = it }, connection = state.value,
           onLoadAutomations = { automationReads++ },
-          onRequestAutomationConfiguration = { project, assistantLocale ->
+          onRequestAutomationConfiguration = { project ->
             assertEquals(null, project)
-            assertEquals(null, assistantLocale)
             "schedule-conversation"
           }, onShowAutomationConfiguration = { id, prompt ->
             state.value = state.value.copy(selectedConversationId = id, automationConfigurationChat = true, draftText = prompt)
@@ -3308,14 +3309,13 @@ class MainScreenTest {
           }, onSendMessage = { sends++ })
       }
     }
-    composeTestRule.onNodeWithTag("automation-ideas-toggle").performClick()
     composeTestRule.onNodeWithTag("automation-idea-morning").performClick()
     composeTestRule.onNodeWithTag("automation-configuration-close").assertExists()
     composeTestRule.onNodeWithTag("assistant-input").assertTextContains(
       composeTestRule.activity.getString(R.string.automation_idea_morning_prompt))
     assertEquals(0, sends)
     composeTestRule.onNodeWithTag("automation-configuration-close").performClick()
-    composeTestRule.onNodeWithTag("automation-ideas-toggle").assertExists()
+    composeTestRule.onNodeWithTag("automation-idea-morning").assertExists()
     composeTestRule.runOnIdle {
       assertEquals("source", state.value.selectedConversationId)
       assertEquals(2, automationReads)

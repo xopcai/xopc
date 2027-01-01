@@ -108,7 +108,7 @@ struct NoteFormatHalfSheet: View {
         .background(mobileTheme.panel)
     }
 
-    private func blockPill(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func blockPill(_ title: LocalizedStringKey, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.subheadline.weight(.semibold))

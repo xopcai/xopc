@@ -22,7 +22,7 @@ import {
   XopcPaginationFooter,
   XopcSectionLabel,
 } from './MobileComponents';
-import { XopcAutomationIdeas } from './AutomationIdeas';
+import { XopcAutomationStarters } from './AutomationIdeas';
 
 @ComponentV2
 export struct XopcProjectSpaceView {
@@ -251,7 +251,7 @@ export struct XopcProjectSpaceView {
             ListItem() { XopcListSkeleton() }
           } else if (this.model.project && !this.model.automations.length) {
             ListItem() {
-              XopcAutomationIdeas({ projectScoped: true, onChoose: (prompt: string): void => {
+              XopcAutomationStarters({ projectScoped: true, onChoose: (prompt: string): void => {
                 this.onNavigate({ page: 'automation-setup', itemId: '', projectId: this.projectId, prompt });
               } })
             }

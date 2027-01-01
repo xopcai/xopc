@@ -18,13 +18,14 @@ enum NoteHighlightTone: String, CaseIterable, Codable, Hashable, Identifiable, S
     }
 
     var displayName: String {
-        switch self {
+        let key = switch self {
         case .amber: "暖黄"
         case .mint: "薄荷"
         case .blue: "浅蓝"
         case .purple: "柔紫"
         case .coral: "珊瑚"
         }
+        return AppLocalization.string(key, locale: AppLocalization.selectedLocale)
     }
 
     /// Two-tone background fill calibrated for light and dark surfaces.
@@ -83,13 +84,14 @@ enum NoteCalloutKind: String, CaseIterable, Codable, Hashable, Identifiable, Sen
     }
 
     var title: String {
-        switch self {
+        let key = switch self {
         case .note: "提示"
         case .tip: "技巧"
         case .important: "重要"
         case .warning: "注意"
         case .caution: "警示"
         }
+        return AppLocalization.string(key, locale: AppLocalization.selectedLocale)
     }
 
     var systemImage: String {
@@ -220,5 +222,127 @@ struct NoteDocBlock: Equatable, Identifiable, Sendable {
         default:
             NoteDocBlock(kind: kind, text: text)
         }
+    }
+
+    var isTextEditable: Bool {
+        switch kind {
+        case .paragraph, .heading, .bullet, .numbered, .todo, .quote, .callout:
+            true
+        case .code, .table, .divider, .image, .attachment:
+            false
+        }
+    }
+
+    var isStyledDemotable: Bool {
+        switch kind {
+        case .heading, .bullet, .numbered, .todo, .quote, .callout:
+            true
+        default:
+            false
+        }
+    }
+}
+
+/// Pure editing helpers for line-start Markdown shortcuts and smart empty-block backspace.
+enum NoteBlockEditing: Sendable {
+    struct ShortcutOutcome: Equatable, Sendable {
+        let block: NoteDocBlock
+        let trailingParagraph: NoteDocBlock?
+    }
+
+    struct BackspaceOutcome: Equatable, Sendable {
+        let blocks: [NoteDocBlock]
+        let focusIndex: Int
+        let changed: Bool
+    }
+
+    /// Detects Markdown line-start shortcuts typed at the beginning of a paragraph block.
+    static func applyLineStartShortcut(to block: NoteDocBlock, newText: String) -> ShortcutOutcome? {
+        guard block.kind == .paragraph else { return nil }
+        return matchHeadingOrBulletShortcut(blockID: block.id, newText: newText)
+            ?? matchChecklistOrBlockShortcut(blockID: block.id, newText: newText)
+            ?? matchNumberedShortcut(blockID: block.id, newText: newText)
+    }
+
+    private static func matchHeadingOrBulletShortcut(blockID: String, newText: String) -> ShortcutOutcome? {
+        if newText.hasPrefix("### ") {
+            return ShortcutOutcome(block: NoteDocBlock(id: blockID, kind: .heading, level: 3, text: String(newText.dropFirst(4))), trailingParagraph: nil)
+        }
+        if newText.hasPrefix("## ") {
+            return ShortcutOutcome(block: NoteDocBlock(id: blockID, kind: .heading, level: 2, text: String(newText.dropFirst(3))), trailingParagraph: nil)
+        }
+        if newText.hasPrefix("# ") {
+            return ShortcutOutcome(block: NoteDocBlock(id: blockID, kind: .heading, level: 1, text: String(newText.dropFirst(2))), trailingParagraph: nil)
+        }
+        if newText.hasPrefix("- ") || newText.hasPrefix("* ") {
+            return ShortcutOutcome(block: NoteDocBlock(id: blockID, kind: .bullet, level: 0, text: String(newText.dropFirst(2))), trailingParagraph: nil)
+        }
+        return nil
+    }
+
+    private static func matchChecklistOrBlockShortcut(blockID: String, newText: String) -> ShortcutOutcome? {
+        if newText.hasPrefix("[] ") {
+            return ShortcutOutcome(block: NoteDocBlock(id: blockID, kind: .todo, level: 0, checked: false, text: String(newText.dropFirst(3))), trailingParagraph: nil)
+        }
+        if newText.hasPrefix("[ ] ") {
+            return ShortcutOutcome(block: NoteDocBlock(id: blockID, kind: .todo, level: 0, checked: false, text: String(newText.dropFirst(4))), trailingParagraph: nil)
+        }
+        if newText.hasPrefix("[x] ") || newText.hasPrefix("[X] ") {
+            return ShortcutOutcome(block: NoteDocBlock(id: blockID, kind: .todo, level: 0, checked: true, text: String(newText.dropFirst(4))), trailingParagraph: nil)
+        }
+        if newText.hasPrefix("> ") {
+            return ShortcutOutcome(block: NoteDocBlock(id: blockID, kind: .quote, level: 0, text: String(newText.dropFirst(2))), trailingParagraph: nil)
+        }
+        if newText.hasPrefix("--- ") {
+            return ShortcutOutcome(
+                block: NoteDocBlock(id: blockID, kind: .divider),
+                trailingParagraph: NoteDocBlock(kind: .paragraph, text: String(newText.dropFirst(4)))
+            )
+        }
+        return nil
+    }
+
+    /// Converts a paragraph whose line before Return is `---` into a divider + trailing paragraph.
+    static func applyDividerOnEnter(to block: NoteDocBlock, before: String, after: String) -> ShortcutOutcome? {
+        guard block.kind == .paragraph,
+              before.trimmingCharacters(in: .whitespaces) == "---"
+        else { return nil }
+        return ShortcutOutcome(
+            block: NoteDocBlock(id: block.id, kind: .divider),
+            trailingParagraph: NoteDocBlock(kind: .paragraph, text: after)
+        )
+    }
+
+    private static func matchNumberedShortcut(blockID: String, newText: String) -> ShortcutOutcome? {
+        let digits = newText.prefix { $0.isNumber }
+        guard !digits.isEmpty, digits.count < 6, let order = Int(digits), order >= 1 else { return nil }
+        let afterDigits = newText.dropFirst(digits.count)
+        guard afterDigits.hasPrefix(". ") else { return nil }
+        return ShortcutOutcome(
+            block: NoteDocBlock(id: blockID, kind: .numbered, level: 0, order: order, text: String(afterDigits.dropFirst(2))),
+            trailingParagraph: nil
+        )
+    }
+
+    /// Demotes an empty styled block back to a paragraph, or removes an empty paragraph at `index > 0`
+    /// and focuses the preceding block.
+    static func handleBackspaceOnEmptyBlock(blocks: [NoteDocBlock], at index: Int) -> BackspaceOutcome {
+        guard blocks.indices.contains(index), blocks[index].text.isEmpty else {
+            return BackspaceOutcome(blocks: blocks, focusIndex: index, changed: false)
+        }
+        var next = blocks
+        let target = next[index]
+        if target.isStyledDemotable {
+            next[index].kind = .paragraph
+            next[index].level = 0
+            next[index].checked = false
+            next[index].order = 1
+            return BackspaceOutcome(blocks: next, focusIndex: index, changed: true)
+        }
+        if target.kind == .paragraph, index > 0 {
+            next.remove(at: index)
+            return BackspaceOutcome(blocks: next, focusIndex: index - 1, changed: true)
+        }
+        return BackspaceOutcome(blocks: blocks, focusIndex: index, changed: false)
     }
 }

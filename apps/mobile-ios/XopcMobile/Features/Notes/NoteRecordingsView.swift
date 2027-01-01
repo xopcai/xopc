@@ -8,6 +8,7 @@ struct NoteRecordingLiveBanner: View {
     let onTogglePause: () -> Void
     let onFinish: () -> Void
     let onCancel: () -> Void
+    var onInsertTimestamp: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -102,6 +103,22 @@ struct NoteRecordingLiveBanner: View {
                     .accessibilityIdentifier("note-recording-cancel")
                 } else if controller.isStarting {
                     ProgressView().controlSize(.small).tint(mobileTheme.action)
+                }
+            }
+
+            if controller.isRecording, let onInsertTimestamp {
+                HStack(spacing: 8) {
+                    Button(action: onInsertTimestamp) {
+                        Label("时间戳", systemImage: "timer")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(mobileTheme.action)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 30)
+                            .background(mobileTheme.active, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("note-recording-insert-timestamp")
+                    Spacer(minLength: 0)
                 }
             }
 

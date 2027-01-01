@@ -102,19 +102,12 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   onOpenProjectChat: (ProgressProjectSession) -> Unit = { onOpenChat(it.id) },
   onOpenNote: (String) -> Unit = {},
   onCreateProjectChat: (String) -> Unit = {},
-  onLoadAutomations: () -> Unit = {},
   onOpenAutomation: (String) -> Unit = {},
-  onOpenAutomationRun: (String) -> Unit = {},
-  onAutomationAction: (String, String) -> Unit = { _, _ -> },
   onArrangeAutomation: (String?, String) -> Unit = { _, _ -> },
   onWriteProject: suspend (ProjectMutation) -> ProgressProject = { error("UNAVAILABLE") },
   onCreateProjectNote: (String) -> Unit = {},
-  onUpdateAutomation: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
-  onDeleteAutomation: (String, String) -> Unit = { _, _ -> },
-  onAutomationRunAction: (String, String) -> Unit = { _, _ -> },
   initialPage: String = "tasks",
   initialItemId: String? = null,
-  startEditingAutomation: Boolean = false,
   onExit: (() -> Unit)? = null,
   chatBusy: Boolean = false,
   initialDeliveryKind: String? = null,
@@ -128,7 +121,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   var page by rememberSaveable(state.gatewayId, initialPage) {
     mutableStateOf(when (initialDeliveryKind) {
       "task" -> "detail"
-      "automation" -> "automation-run"
       else -> initialPage
     })
   }
@@ -142,15 +134,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   var projectSearchOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   var projectSearchActive by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   var projectSearchResetRevision by rememberSaveable(state.gatewayId) { mutableStateOf(0) }
-  var automationSearchOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
-  var automationSearchActive by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
-  var automationSearchResetRevision by rememberSaveable(state.gatewayId) { mutableStateOf(0) }
-  var automationFilter by rememberSaveable(state.gatewayId) {
-    mutableStateOf(navigation.selection("automation-filter", listOf("all", "enabled", "paused", "attention"), "all"))
-  }
-  var pendingAutomationEditId by rememberSaveable(state.gatewayId, initialItemId, startEditingAutomation) {
-    mutableStateOf<String?>(initialItemId.takeIf { initialPage == "automation" && startEditingAutomation })
-  }
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
   fun collapseTaskSearch() {
@@ -167,12 +150,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   fun closeProjectSearch() {
     projectSearchOpen = false
     if (projectSearchActive) projectSearchResetRevision++
-    focusManager.clearFocus(force = true)
-    keyboardController?.hide()
-  }
-  fun closeAutomationSearch() {
-    automationSearchOpen = false
-    if (automationSearchActive) automationSearchResetRevision++
     focusManager.clearFocus(force = true)
     keyboardController?.hide()
   }
@@ -227,23 +204,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   var projectWriteBusy by remember(state.gatewayId) { mutableStateOf(false) }
   var projectWriteError by remember(state.gatewayId) { mutableStateOf(false) }
   val projectWriteScope = rememberCoroutineScope()
-  var selectedAutomationId by rememberSaveable(state.gatewayId) { mutableStateOf(initialItemId.takeIf { initialPage == "automation" }) }
-  var automationReturnPage by rememberSaveable(state.gatewayId) { mutableStateOf("automations") }
-  var selectedRunId by rememberSaveable(state.gatewayId) {
-    mutableStateOf(initialDeliveryId.takeIf { initialDeliveryKind == "automation" }
-      ?: initialItemId.takeIf { initialPage == "automation-run" })
-  }
-  var automationEditName by rememberSaveable(state.gatewayId, selectedAutomationId) { mutableStateOf("") }
-  var automationEditInstruction by rememberSaveable(state.gatewayId, selectedAutomationId) { mutableStateOf("") }
-  var automationEditCron by rememberSaveable(state.gatewayId, selectedAutomationId) { mutableStateOf("") }
-  var automationOriginalName by rememberSaveable(state.gatewayId, selectedAutomationId) { mutableStateOf("") }
-  var automationOriginalInstruction by rememberSaveable(state.gatewayId, selectedAutomationId) { mutableStateOf("") }
-  var automationOriginalCron by rememberSaveable(state.gatewayId, selectedAutomationId) { mutableStateOf("") }
-  var automationEditKey by rememberSaveable(state.gatewayId, selectedAutomationId) {
-    mutableStateOf(UUID.randomUUID().toString())
-  }
-  var automationEditStartedRevision by rememberSaveable(state.gatewayId, selectedAutomationId) { mutableStateOf(0) }
-  var discardAutomationEditOpen by rememberSaveable(state.gatewayId, selectedAutomationId) { mutableStateOf(false) }
   var createTitle by rememberSaveable(state.gatewayId) { mutableStateOf("") }
   var createBody by rememberSaveable(state.gatewayId) { mutableStateOf("") }
   var createProjectId by rememberSaveable(state.gatewayId) { mutableStateOf("") }
@@ -255,11 +215,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   var requestedTaskId by remember(state.gatewayId) { mutableStateOf<String?>(null) }
   val editDirty = editTitle != editOriginalTitle || editBody != editOriginalBody ||
     editProject != editOriginalProject || editPriority != editOriginalPriority || editDueAt != editOriginalDueAt
-  val automationEditDirty = automationEditName != automationOriginalName ||
-    automationEditInstruction != automationOriginalInstruction || automationEditCron != automationOriginalCron
-  var runReturnPage by rememberSaveable(state.gatewayId) {
-    mutableStateOf(if (initialDeliveryKind == "automation") "delivery" else "automation")
-  }
   LaunchedEffect(page, state.gatewayId) {
     if (page == "tasks") {
       onRefreshTasks()
@@ -271,10 +226,8 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
     when {
       page == "tasks" && (taskSearchOpen || state.taskSearchText.isNotBlank()) -> { closeTaskSearch(); return }
       page == "projects" && (projectSearchOpen || projectSearchActive) -> { closeProjectSearch(); return }
-      page == "automations" && (automationSearchOpen || automationSearchActive) -> { closeAutomationSearch(); return }
     }
-    if (projectWriteBusy || state.commandBusy || state.editBusy || state.createBusy ||
-      state.automations.editBusy || state.automations.deleteBusy) return
+    if (projectWriteBusy || state.commandBusy || state.editBusy || state.createBusy) return
     when (page) {
       "edit" -> if (editDirty) discardEditOpen = true else page = "detail"
       "create" -> if (createTitle.isNotBlank() || createBody.isNotBlank() ||
@@ -287,15 +240,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         else -> page = detailReturnPage
       }
       "project" -> if (initialPage == "project" && selectedProjectId == initialItemId) onExit?.invoke() else page = "projects"
-      "automations", "tasks", "projects" -> onExit?.invoke()
-      "automation-run" -> when {
-        runReturnPage == "delivery" -> onCloseDelivery()
-        initialPage == "automation-run" && runReturnPage == "automation" -> onExit?.invoke()
-        else -> page = runReturnPage
-      }
-      "automation" -> if (initialPage == "automation" && selectedAutomationId == initialItemId &&
-        automationReturnPage == "automations") onExit?.invoke() else page = automationReturnPage
-      "automation-edit" -> if (automationEditDirty) discardAutomationEditOpen = true else page = "automation"
+      "tasks", "projects" -> onExit?.invoke()
       else -> onExit?.invoke()
     }
   }
@@ -304,7 +249,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   }
   BackHandler(enabled = page == "tasks" && (taskSearchOpen || state.taskSearchText.isNotBlank())) { closeTaskSearch() }
   BackHandler(enabled = page == "projects" && (projectSearchOpen || projectSearchActive)) { closeProjectSearch() }
-  BackHandler(enabled = page == "automations" && (automationSearchOpen || automationSearchActive)) { closeAutomationSearch() }
   LaunchedEffect(page, selectedTaskId, state.detailTaskId) {
     val id = selectedTaskId
     if ((page == "detail" || page == "edit") && id != null &&
@@ -316,23 +260,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   LaunchedEffect(page, selectedProjectId, state.projectId) {
     val id = selectedProjectId
     if (page == "project" && id != null && state.projectId != id) onOpenProject(id)
-  }
-  LaunchedEffect(page, selectedAutomationId, selectedRunId,
-    state.automations.selectedId, state.automations.selectedRunId) {
-    if ((page == "automation" || page == "automation-edit") && selectedAutomationId != null &&
-      state.automations.selectedId != selectedAutomationId) onOpenAutomation(selectedAutomationId!!)
-    if (page == "automation-run" && selectedRunId != null &&
-      state.automations.selectedRunId != selectedRunId) onOpenAutomationRun(selectedRunId!!)
-  }
-  LaunchedEffect(page, selectedRunId, state.automations.selectedRunId,
-    state.automations.run?.status, state.automations.runLoading, state.automations.runActionBusy) {
-    val run = state.automations.run
-    if (page == "automation-run" && selectedRunId == state.automations.selectedRunId &&
-      run?.id == selectedRunId && run?.status in setOf("queued", "running", "cancelling") &&
-      !state.automations.runLoading && !state.automations.runActionBusy) {
-      kotlinx.coroutines.delay(4000)
-      selectedRunId?.let(onOpenAutomationRun)
-    }
   }
   LaunchedEffect(state.editSavedRevision) {
     if (page == "edit" && state.editSavedRevision > editStartedRevision) page = "detail"
@@ -352,19 +279,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
           onOpenTask(createdId)
         }
       }
-    }
-  }
-  LaunchedEffect(page, state.automations.editedRevision) {
-    if (page == "automation-edit" &&
-      state.automations.editedRevision > automationEditStartedRevision) {
-      page = "automation"
-      selectedAutomationId?.let(onOpenAutomation)
-    }
-  }
-  LaunchedEffect(page, state.automations.deletedId) {
-    if (page == "automation" && state.automations.deletedId == selectedAutomationId) {
-      if (initialPage == "automation" && selectedAutomationId == initialItemId) onExit?.invoke()
-      else page = "automations"
     }
   }
   val selectedTask = state.detailTask.takeIf { state.detailTaskId == selectedTaskId }
@@ -404,41 +318,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
       finally { projectWriteBusy = false }
     }
   }
-  fun openAutomation(id: String) {
-    pendingAutomationEditId = null
-    automationReturnPage = page
-    selectedAutomationId = id
-    page = "automation"
-    onOpenAutomation(id)
-  }
-  fun editAutomation(item: AutomationSummary) {
-    if (item.id != selectedAutomationId || !item.canEditSchedule) return
-    automationEditName = item.name
-    automationEditInstruction = item.instruction
-    automationEditCron = item.schedule
-    automationOriginalName = item.name
-    automationOriginalInstruction = item.instruction
-    automationOriginalCron = item.schedule
-    automationEditKey = UUID.randomUUID().toString()
-    automationEditStartedRevision = state.automations.editedRevision
-    page = "automation-edit"
-  }
-  LaunchedEffect(page, state.automations.detail, pendingAutomationEditId) {
-    val item = state.automations.detail
-    if (page == "automation" && item != null && pendingAutomationEditId == item.id) {
-      pendingAutomationEditId = null
-      editAutomation(item)
-    }
-  }
-  fun openRun(id: String) {
-    if (page != "automation-run") runReturnPage = page
-    selectedRunId = id
-    page = "automation-run"
-    onOpenAutomationRun(id)
-  }
-  LaunchedEffect(page, state.automations.rerunNavigationId) {
-    if (page == "automation-run") state.automations.rerunNavigationId?.let(::openRun)
-  }
   val listBottomPadding = bottomChromeInset + 20.dp
   val motionAllowed = rememberMotionAllowed()
   val taskCounts = remember(state.tasks) { taskFilterCounts(state.tasks) }
@@ -456,18 +335,13 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   XopcFloatingHeaderScaffold(
     modifier = Modifier.fillMaxSize().padding(insets),
     header = {
-      val automationName = state.automations.detail?.takeIf { page == "automation" && it.id == selectedAutomationId }?.name
       XopcPageHeader(
         backTag = "progress-back",
         onBack = ::goBack,
         backEnabled = !state.commandBusy && !state.editBusy,
         showBack = onExit != null || page != initialPage,
         leadingContent = null,
-        title = when {
-          page == "automations" || page == "automation" -> automationName ?: stringResource(R.string.progress_automations)
-          else -> null
-        },
-        plainTitle = page == "automations",
+        title = null,
         titleContent = when {
           page == "projects" -> ({
             PageTitleMenu(projectFilterOptions, projectFilter, "progress-project-filter-menu", Modifier.fillMaxWidth()) { next ->
@@ -499,16 +373,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         },
         modifier = Modifier.testTag("progress-header"),
       ) {
-        if (page == "automations") {
-          AutomationFilterMenuButton(
-            items = state.automations.items,
-            filter = automationFilter,
-            onFilter = { next ->
-              automationFilter = next
-              navigation.rememberSelection("automation-filter", next)
-            },
-          )
-        } else if (page == "project") {
+        if (page == "project") {
           XopcHeaderIconButton(onClick = { projectMenuOpen = true },
             enabled = state.project?.id == selectedProjectId && selectedProjectId != null,
             accent = true,
@@ -525,7 +390,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
       }
     },
   ) { headerTopPadding ->
-    val fullBleedList = page in setOf("automations", "projects", "tasks")
+    val fullBleedList = page in setOf("projects", "tasks")
     Column(modifier = Modifier.fillMaxSize()
       .padding(horizontal = if (fullBleedList) 0.dp else XopcDesignTokens.PagePaddingX)) {
     if (state.createTaskChatError && page == "tasks") Text(
@@ -593,7 +458,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
               state.projectNotes, state.projectNotesLoading, state.projectNotesError,
               state.projectAutomations, state.projectAutomationsLoading, state.projectAutomationsError,
               onCreate = { createTask(state.project.id) }, onOpenTask = onOpenTaskChat, onOpenChat = onOpenProjectChat,
-              onOpenNote = onOpenNote, onOpenAutomation = ::openAutomation,
+              onOpenNote = onOpenNote, onOpenAutomation = onOpenAutomation,
               onSchedule = { prompt -> onArrangeAutomation(state.project.id, prompt) },
               onCreateChat = { onCreateProjectChat(state.project.id) }, chatBusy = chatBusy,
               onRetryProject = { selectedProjectId?.let(onOpenProject) })
@@ -635,42 +500,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
           page = "edit"
         }
       }
-      "automations" -> AutomationListContent(state.automations, state.gatewayId, onLoadAutomations,
-        ::openAutomation, automationSearchOpen, filter = automationFilter,
-        onFilter = { filter ->
-          automationFilter = filter
-          navigation.rememberSelection("automation-filter", filter)
-        },
-        onEdit = { id -> openAutomation(id); pendingAutomationEditId = id },
-        onToggle = onAutomationAction, onDelete = onDeleteAutomation,
-        onSearchOpenChange = { automationSearchOpen = it },
-        searchResetRevision = automationSearchResetRevision,
-        onSearchActiveChange = { automationSearchActive = it }) { prompt -> onArrangeAutomation(null, prompt) }
-      "automation" -> AutomationDetailContent(state.automations.takeIf { it.selectedId == selectedAutomationId }
-        ?: AutomationUiState(detailLoading = true),
-        { selectedAutomationId?.let(onOpenAutomation) }, ::openRun,
-        { action -> selectedAutomationId?.let { onAutomationAction(it, action) } },
-        onEdit = {
-          state.automations.detail?.let(::editAutomation)
-        }, onDelete = { key -> selectedAutomationId?.let { onDeleteAutomation(it, key) } })
-      "automation-edit" -> state.automations.detail?.takeIf {
-        it.id == selectedAutomationId && it.canEditSchedule
-      }?.let { item ->
-        AutomationEditContent(item, automationEditName,
-          { automationEditName = it; automationEditKey = UUID.randomUUID().toString() },
-          automationEditInstruction,
-          { automationEditInstruction = it; automationEditKey = UUID.randomUUID().toString() },
-          automationEditCron,
-          { automationEditCron = it; automationEditKey = UUID.randomUUID().toString() },
-          state.automations.editBusy, state.automations.editError) {
-          onUpdateAutomation(item.id, automationEditName, automationEditInstruction,
-            automationEditCron, automationEditKey)
-        }
-      }
-      "automation-run" -> AutomationRunContent(state.automations,
-        { selectedRunId?.let(onOpenAutomationRun) }, onOpenChat, ::openAutomation,
-        { action -> selectedRunId?.let { onAutomationRunAction(it, action) } })
-
     }
     }
   }
@@ -695,19 +524,6 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
       ProjectEditor(activeProject.takeIf { projectEditorMode == "edit" }, projectWriteBusy,
         projectWriteError, ::writeProject)
     }
-  if (discardAutomationEditOpen) XopcConfirmDialog(
-    onDismiss = { discardAutomationEditOpen = false },
-    onConfirm = {
-      discardAutomationEditOpen = false
-      page = "automation"
-      selectedAutomationId?.let(onOpenAutomation)
-    },
-    title = stringResource(R.string.progress_discard_title),
-    message = stringResource(R.string.automation_discard_edit_message),
-    confirmLabel = stringResource(R.string.progress_discard),
-    destructive = true,
-    confirmTag = "automation-edit-discard-confirm",
-  )
   if (discardEditOpen) XopcConfirmDialog(
     onDismiss = { discardEditOpen = false },
     onConfirm = {
@@ -1001,7 +817,7 @@ private fun ProgressProjectDetail(project: ProgressProject, section: String, tas
           Text(stringResource(R.string.progress_project_automations_error))
         }
       }
-      else if (section == "automations" && automations.isEmpty()) item { AutomationIdeas(projectScoped = true, onSelect = onSchedule) }
+      else if (section == "automations" && automations.isEmpty()) item { AutomationStarterSection(projectScoped = true, onSelect = onSchedule) }
       items(if (section == "overview") automations.take(3) else automations,
         key = { "automation-${it.id}" }) { automation ->
         Card(onClick = { onOpenAutomation(automation.id) },

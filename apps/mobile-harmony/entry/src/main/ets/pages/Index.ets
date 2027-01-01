@@ -1,4 +1,5 @@
-import { XOPC_ICON_HEADER, xopcBackIcon } from '../common/designTokens';
+import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, xopcBackIcon } from '../common/designTokens';
+import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader } from '../view/MobileComponents';
 import { xopcSheetOptions } from '../common/dialogActions';
 import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
@@ -210,11 +211,15 @@ struct XopcIndex {
       const authUrl = await this.connection.startCloudSocialSignIn(provider);
       this.pendingSocialProvider = provider;
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
-      if (context) {
-        await context.openLink(authUrl, { appLinkingOnly: false });
+      if (!context) {
+        throw new Error('SOCIAL_UNAVAILABLE');
       }
-    } catch (_) {
+      await context.openLink(authUrl, { appLinkingOnly: false });
+    } catch (error) {
       this.pendingSocialProvider = '';
+      if (!this.connection.errorMessage) {
+        this.connection.errorMessage = (error as Error)?.message || 'SOCIAL_UNAVAILABLE';
+      }
     }
   }
 
@@ -335,30 +340,45 @@ struct XopcIndex {
     } finally { this.scanning = false; }
   }
 
+  private secondaryHeaderTitle(): ResourceStr {
+    if (this.connection.busy) return '';
+    if (this.showHelp) return $r('app.string.pair_help_title');
+    if (this.cloudEntry) return 'XOPC Cloud';
+    if (this.manualEntry) return $r('app.string.pair_manual_title');
+    if (this.selfHostedEntry) return $r('app.string.connections_section_self_hosted');
+    return $r('app.string.pair_title');
+  }
+
   @Builder
   connectionHeader() {
-    Row({ space: 10 }) {
-      if (this.manualEntry || this.cloudEntry || this.selfHostedEntry || this.showHelp || this.connection.gatewayPage === 'add') {
+    if (this.manualEntry || this.cloudEntry || this.selfHostedEntry || this.showHelp || this.connection.gatewayPage === 'add') {
+      XopcPageHeader({
+        heading: this.secondaryHeaderTitle(),
+        showStaticTitle: this.secondaryHeaderTitle() !== '',
+        backVisible: true,
+        backId: 'pairing-back',
+        backEnabled: !this.connection.busy,
+        onBack: (): void => {
+          if (this.connection.gatewayPage === 'add') this.backFromGatewayFlow(); else this.closeSecondary();
+        },
+      })
+    } else {
+      Row({ space: 10 }) {
+        Row({ space: 8 }) {
+          Image($r('app.media.brand_logo')).width(24).height(24).objectFit(ImageFit.Contain).accessibilityText('xopc')
+          Text('xopc').fontSize(17).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+        }.height(44).padding({ left: 14, right: 16 }).borderRadius(22).backgroundColor(this.colors.panel)
+          .alignItems(VerticalAlign.Center)
+        Blank().layoutWeight(1)
         Button({ type: ButtonType.Circle }) {
-          SymbolGlyph(xopcBackIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
-        }.id('pairing-back').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
-          .clickEffect(xopcClickEffect())
-          .enabled(!this.connection.busy).accessibilityText($r('app.string.back')).onClick((): void => {
-            if (this.connection.gatewayPage === 'add') this.backFromGatewayFlow(); else this.closeSecondary();
-          })
-      } else {
-        Image($r('app.media.brand_logo')).width(30).height(30).objectFit(ImageFit.Contain).accessibilityText('xopc')
-        Text('xopc').fontSize(21).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-      }
-      Blank().layoutWeight(1)
-      if (this.connection.gatewayPage !== 'add' && !this.cloudEntry && !this.selfHostedEntry && !this.manualEntry && !this.showHelp) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.slider_horizontal_2')).fontSize(22).fontColor([this.colors.secondary])
-        }.id('open-settings').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+          SymbolGlyph($r('sys.symbol.slider_horizontal_2')).fontSize(20).fontColor([this.colors.foreground])
+        }.id('open-settings').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
+          .hitTestBehavior(HitTestMode.Default).clickEffect(xopcClickEffect())
           .accessibilityText($r('app.string.settings')).enabled(!this.connection.busy && !this.scanning)
           .onClick((): void => { this.invitationEditor.stopEditing(); this.showSettings = true; })
-      }
-    }.width('100%').height(56).padding({ left: 20, right: 16 })
+      }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: 8, bottom: 8 })
+        .backgroundColor(Color.Transparent).hitTestBehavior(HitTestMode.None)
+    }
   }
 
   @Builder
@@ -596,21 +616,23 @@ struct XopcIndex {
 
   @Builder
   pairingContent() {
-    this.connectionHeader()
-    Scroll() {
-      if (!this.connection.busy && this.connection.gatewayPage !== 'add' && !this.cloudEntry && !this.selfHostedEntry && !this.manualEntry && !this.showHelp) {
-        Column() {
-          this.welcomeSplitContent()
-        }.width('100%').padding({ left: 20, right: 20 })
-      } else {
-        Column() {
-          this.connectionIntro()
-          this.connectionActions()
-        }.width('100%').constraintSize({ minHeight: this.contentHeight }).justifyContent(FlexAlign.SpaceBetween)
-          .padding({ left: 20, right: 20 })
-      }
-    }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
-      .onAreaChange((_previous: Area, current: Area): void => { this.contentHeight = Number(current.height); })
+    Stack({ alignContent: Alignment.Top }) {
+      Scroll() {
+        if (!this.connection.busy && this.connection.gatewayPage !== 'add' && !this.cloudEntry && !this.selfHostedEntry && !this.manualEntry && !this.showHelp) {
+          Column() {
+            this.welcomeSplitContent()
+          }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 4 })
+        } else {
+          Column() {
+            this.connectionIntro()
+            this.connectionActions()
+          }.width('100%').constraintSize({ minHeight: this.contentHeight }).justifyContent(FlexAlign.SpaceBetween)
+            .padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 4 })
+        }
+      }.width('100%').height('100%').scrollBar(BarState.Off)
+        .onAreaChange((_previous: Area, current: Area): void => { this.contentHeight = Number(current.height); })
+      this.connectionHeader()
+    }.width('100%').layoutWeight(1)
   }
 
   @Builder

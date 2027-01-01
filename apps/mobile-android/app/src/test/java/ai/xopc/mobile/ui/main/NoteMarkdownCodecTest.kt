@@ -173,4 +173,116 @@ class NoteMarkdownCodecTest {
     assertEquals("WARNING" to "Watch out", parseCalloutDirective("[!warning] Watch out"))
     assertNull(parseCalloutDirective("Normal quote"))
   }
+
+  @Test
+  fun applyMarkdownLineShortcutConvertsParagraphPrefixesToBlocks() {
+    val para = createEmptyNoteBlock(NoteBlockKind.PARAGRAPH, "")
+
+    val h1 = applyMarkdownLineShortcut(para, "# Title")
+    assertEquals(NoteBlockKind.HEADING, h1?.block?.kind)
+    assertEquals(1, h1?.block?.level)
+    assertEquals("Title", h1?.block?.text)
+
+    val h2 = applyMarkdownLineShortcut(para, "## Sub")
+    assertEquals(NoteBlockKind.HEADING, h2?.block?.kind)
+    assertEquals(2, h2?.block?.level)
+    assertEquals("Sub", h2?.block?.text)
+
+    val h3 = applyMarkdownLineShortcut(para, "### Deep")
+    assertEquals(NoteBlockKind.HEADING, h3?.block?.kind)
+    assertEquals(3, h3?.block?.level)
+    assertEquals("Deep", h3?.block?.text)
+
+    val bulletDash = applyMarkdownLineShortcut(para, "- item")
+    assertEquals(NoteBlockKind.BULLET, bulletDash?.block?.kind)
+    assertEquals("item", bulletDash?.block?.text)
+
+    val bulletStar = applyMarkdownLineShortcut(para, "* item")
+    assertEquals(NoteBlockKind.BULLET, bulletStar?.block?.kind)
+    assertEquals("item", bulletStar?.block?.text)
+
+    val numbered = applyMarkdownLineShortcut(para, "3. third")
+    assertEquals(NoteBlockKind.NUMBERED, numbered?.block?.kind)
+    assertEquals(3, numbered?.block?.order)
+    assertEquals("third", numbered?.block?.text)
+
+    val todoEmpty = applyMarkdownLineShortcut(para, "[] buy milk")
+    assertEquals(NoteBlockKind.TODO, todoEmpty?.block?.kind)
+    assertFalse(todoEmpty!!.block.checked)
+    assertEquals("buy milk", todoEmpty.block.text)
+
+    val todoSpaced = applyMarkdownLineShortcut(para, "[ ] review PR")
+    assertEquals(NoteBlockKind.TODO, todoSpaced?.block?.kind)
+    assertFalse(todoSpaced!!.block.checked)
+    assertEquals("review PR", todoSpaced.block.text)
+
+    val todoChecked = applyMarkdownLineShortcut(para, "[x] shipped")
+    assertEquals(NoteBlockKind.TODO, todoChecked?.block?.kind)
+    assertTrue(todoChecked!!.block.checked)
+    assertEquals("shipped", todoChecked.block.text)
+
+    val quote = applyMarkdownLineShortcut(para, "> wisdom")
+    assertEquals(NoteBlockKind.QUOTE, quote?.block?.kind)
+    assertEquals("wisdom", quote?.block?.text)
+
+    val divider = applyMarkdownLineShortcut(para, "---")
+    assertEquals(NoteBlockKind.DIVIDER, divider?.block?.kind)
+    assertTrue(divider!!.appendTrailingParagraph)
+
+    val dividerSpaced = applyMarkdownLineShortcut(para, "--- ")
+    assertEquals(NoteBlockKind.DIVIDER, dividerSpaced?.block?.kind)
+    assertTrue(dividerSpaced!!.appendTrailingParagraph)
+
+    // Selection-aware cursor preservation: typing at start vs pasting full line
+    val typedAtStart = applyMarkdownLineShortcut(para, "# Existing", selectionOffset = 2)
+    assertEquals(NoteBlockKind.HEADING, typedAtStart?.block?.kind)
+    assertEquals("Existing", typedAtStart?.block?.text)
+    assertEquals(0, typedAtStart?.cursorOffset)
+
+    val pastedHeading = applyMarkdownLineShortcut(para, "# Title", selectionOffset = 7)
+    assertEquals(NoteBlockKind.HEADING, pastedHeading?.block?.kind)
+    assertEquals("Title", pastedHeading?.block?.text)
+    assertEquals(5, pastedHeading?.cursorOffset)
+
+    val pastedTodo = applyMarkdownLineShortcut(para, "- [ ] buy milk", selectionOffset = 14)
+    assertEquals(NoteBlockKind.TODO, pastedTodo?.block?.kind)
+    assertEquals("buy milk", pastedTodo?.block?.text)
+    assertEquals(8, pastedTodo?.cursorOffset)
+
+    // Non-paragraph or non-matching text should not convert
+    val heading = createEmptyNoteBlock(NoteBlockKind.HEADING, "Already heading")
+    assertNull(applyMarkdownLineShortcut(heading, "# Still heading"))
+    assertNull(applyMarkdownLineShortcut(para, "Regular text"))
+    assertNull(applyMarkdownLineShortcut(para, "# No\nmultiline"))
+  }
+
+  @Test
+  fun demoteOrMergeBlockDemotesStyledBlocksAndMergesEmptyParagraphs() {
+    val styledKinds = listOf(
+      createEmptyNoteBlock(NoteBlockKind.HEADING, "Title").copy(level = 2),
+      createEmptyNoteBlock(NoteBlockKind.BULLET, "Item"),
+      createEmptyNoteBlock(NoteBlockKind.NUMBERED, "Step").copy(order = 4),
+      createEmptyNoteBlock(NoteBlockKind.TODO, "Task").copy(checked = true),
+      createEmptyNoteBlock(NoteBlockKind.QUOTE, "Quote"),
+      createEmptyNoteBlock(NoteBlockKind.CALLOUT, "Tip").copy(calloutKind = "TIP"),
+    )
+    for (block in styledKinds) {
+      val result = demoteOrMergeBlock(listOf(block), 0)
+      assertEquals(NoteBlockKind.PARAGRAPH, result?.blocks?.first()?.kind)
+      assertEquals(block.text, result?.blocks?.first()?.text)
+      assertEquals(0, result?.activeIndex)
+      assertEquals(0, result?.cursorOffset)
+    }
+
+    val prev = createEmptyNoteBlock(NoteBlockKind.PARAGRAPH, "Previous line")
+    val empty = createEmptyNoteBlock(NoteBlockKind.PARAGRAPH, "")
+    val merged = demoteOrMergeBlock(listOf(prev, empty), 1)
+    assertEquals(1, merged?.blocks?.size)
+    assertEquals(0, merged?.activeIndex)
+    assertEquals("Previous line".length, merged?.cursorOffset)
+
+    // Index 0 empty paragraph or non-empty paragraph returns null
+    assertNull(demoteOrMergeBlock(listOf(empty), 0))
+    assertNull(demoteOrMergeBlock(listOf(prev, createEmptyNoteBlock(NoteBlockKind.PARAGRAPH, "Keep")), 1))
+  }
 }

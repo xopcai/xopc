@@ -3,6 +3,7 @@ import SwiftUI
 struct AutomationEditorView: View {
     let configuration: GatewayConfiguration
     let existing: AutomationRecord
+    var onSaved: ((AutomationRecord) -> Void)?
 
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.locale) private var locale
@@ -14,9 +15,14 @@ struct AutomationEditorView: View {
     @State private var isSaving = false
     @State private var error: String?
 
-    init(configuration: GatewayConfiguration, existing: AutomationRecord) {
+    init(
+        configuration: GatewayConfiguration,
+        existing: AutomationRecord,
+        onSaved: ((AutomationRecord) -> Void)? = nil
+    ) {
         self.configuration = configuration
         self.existing = existing
+        self.onSaved = onSaved
         _name = State(initialValue: existing.name)
         _instruction = State(initialValue: existing.action.instruction ?? "")
         _cron = State(initialValue: existing.trigger.schedule?.cronExpression ?? "")
@@ -81,11 +87,12 @@ struct AutomationEditorView: View {
         defer { isSaving = false }
         do {
             let client = GatewayClient(configuration: configuration)
-            _ = try await client.updateScheduledAutomation(
+            let updated = try await client.updateScheduledAutomation(
                 existing, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                 instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines),
                 cron: cron.trimmingCharacters(in: .whitespacesAndNewlines), enabled: isEnabled
             )
+            onSaved?(updated)
             dismiss()
         } catch {
             self.error = error.localizedDescription
