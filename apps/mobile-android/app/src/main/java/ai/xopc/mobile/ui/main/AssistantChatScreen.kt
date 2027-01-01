@@ -503,38 +503,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   val showConnectionWait = connection.connectionWait.gatewayId == connection.profile?.gatewayId &&
     connection.connectionWait.conversationId == connection.selectedConversationId &&
     connection.connectionWait.snapshot?.wait?.phase?.let { it != "ready" } == true
-  val anchoredBrowserForms = remember(displayMessages, connection.browserInputForms) {
-    val byRenderId = linkedMapOf<String, MutableList<ai.xopc.mobile.gateway.BrowserInputFormView>>()
-    val unanchored = mutableListOf<ai.xopc.mobile.gateway.BrowserInputFormView>()
-    for (form in connection.browserInputForms.sortedBy { it.createdAt }) {
-      val anchorId = (displayMessages.lastOrNull { it.role == "assistant" && it.turnId == form.runId }
-        ?: displayMessages.lastOrNull { it.role == "user" && it.turnId == form.runId })?.renderId
-      if (anchorId != null) {
-        byRenderId.getOrPut(anchorId) { mutableListOf() }.add(form)
-      } else {
-        unanchored.add(form)
-      }
-    }
-    byRenderId to unanchored
-  }
-  val browserFormsByRenderId = anchoredBrowserForms.first
-  val unanchoredBrowserForms = anchoredBrowserForms.second
-  val anchoredBrowserTakeovers = remember(displayMessages, connection.browserTakeovers) {
-    val byRenderId = linkedMapOf<String, MutableList<ai.xopc.mobile.gateway.BrowserTakeoverView>>()
-    val unanchored = mutableListOf<ai.xopc.mobile.gateway.BrowserTakeoverView>()
-    for (takeover in connection.browserTakeovers.sortedBy { it.createdAt }) {
-      val anchorId = (displayMessages.lastOrNull { it.role == "assistant" && it.turnId == takeover.runId }
-        ?: displayMessages.lastOrNull { it.role == "user" && it.turnId == takeover.runId })?.renderId
-      if (anchorId != null) {
-        byRenderId.getOrPut(anchorId) { mutableListOf() }.add(takeover)
-      } else {
-        unanchored.add(takeover)
-      }
-    }
-    byRenderId to unanchored
-  }
-  val browserTakeoversByRenderId = anchoredBrowserTakeovers.first
-  val unanchoredBrowserTakeovers = anchoredBrowserTakeovers.second
   val messageListState = readingPosition.listState
   var positionedAtLatest by readingPosition.positionedAtLatest
   var followBottom by readingPosition.followBottom
@@ -592,7 +560,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       it.expiresAt > System.currentTimeMillis()
   }
   val leadingRows = (if (hasHandoffIncoming) 1 else 0) + (if (connection.historyBefore != null) 1 else 0)
-  val timelineItems = remember(automationRuns, displayMessages) {
+  val baseTimeline = remember(automationRuns, displayMessages) {
     if (automationRuns.isEmpty()) {
       displayMessages.mapIndexed { index, message ->
         AutomationTimelineEntry.ChatEntry(index, message, message.timestampMs ?: 0L)
@@ -601,8 +569,13 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       interleaveAutomationTimeline(automationRuns, displayMessages)
     }
   }
+  val hasOlderHistory = connection.historyBefore != null
+  val timelineItems = remember(baseTimeline, selectedMessageConversationId, connection.browserInputForms,
+    connection.browserTakeovers, hasOlderHistory, connection.messages) {
+    placeBrowserInteractions(baseTimeline, selectedMessageConversationId, connection.browserInputForms,
+      connection.browserTakeovers, hasOlderHistory, connection.messages)
+  }
   val latestRowIndex = leadingRows + timelineItems.size + (if (hasUnanchoredMedia) 1 else 0) +
-    unanchoredBrowserForms.size + unanchoredBrowserTakeovers.size +
     (if (showStagedProgress || showAssistantWaiting) 1 else 0) + answeredSecrets.size +
     (if (hasHandoffOutgoing) 1 else 0) +
     (if (activeNextTurnSuggestion != null) 1 else 0)
@@ -754,13 +727,13 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     }
     observedSendSequence = connection.chatSendSequence
   }
-  val latestDisplayMessages by rememberUpdatedState(displayMessages)
+  val timelineKeys = remember(timelineItems) { timelineItems.mapTo(hashSetOf()) { it.key } }
+  val latestTimelineKeys by rememberUpdatedState(timelineKeys)
   val latestLeadingRows by rememberUpdatedState(leadingRows)
   val latestOnLoadOlderHistory by rememberUpdatedState(onLoadOlderHistory)
   fun captureOlderAnchor(): Pair<String, Int>? {
-    val messages = latestDisplayMessages
     val visible = messageListState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
-      messages.any { it.renderId == item.key }
+      item.key in latestTimelineKeys
     }
     return (visible?.key as? String)?.let { it to visible.offset }
   }
@@ -866,7 +839,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   }
   LaunchedEffect(connection.historyLoadingOlder) {
     if (!connection.historyLoadingOlder) return@LaunchedEffect
-    val preLoadIds = latestDisplayMessages.mapTo(mutableSetOf()) { it.renderId }
+    val preLoadIds = latestTimelineKeys
     snapshotFlow {
       messageListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key in preLoadIds }
         ?.let { (it.key as String) to it.offset }
@@ -874,7 +847,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
       if (anchor != null) olderAnchor = anchor
     }
   }
-  LaunchedEffect(connection.historyLoadingOlder, displayMessages.firstOrNull()?.renderId) {
+  LaunchedEffect(connection.historyLoadingOlder, timelineItems.firstOrNull()?.key) {
     val saved = olderAnchor ?: return@LaunchedEffect
     if (connection.historyLoadingOlder) return@LaunchedEffect
     val index = timelineItems.indexOfFirst { it.key == saved.first }
@@ -968,7 +941,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     }
   }
   LaunchedEffect(scrollToTopRevision) {
-    if (scrollToTopRevision > 0 && displayMessages.isNotEmpty()) {
+    if (scrollToTopRevision > 0 && timelineItems.isNotEmpty()) {
       val layout = messageListState.layoutInfo
       val currentLatestRowIndex = latestRowIndexState
       if (currentLatestRowIndex < layout.totalItemsCount) {
@@ -1031,8 +1004,8 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   val starterLocale = if (modelLanguage == "zh") "zh" else "en"
   val starterProjectId = connection.context?.project?.id?.takeIf(String::isNotBlank)
     ?: connection.projectChatOriginId?.takeIf(String::isNotBlank)
-  val isEmptyForWelcome = !connection.historyLoading && displayMessages.isEmpty() && automationRuns.isEmpty() && generatedCards.isEmpty() &&
-    answeredSecrets.isEmpty() && connection.browserInputForms.isEmpty() && connection.browserTakeovers.isEmpty() &&
+  val isEmptyForWelcome = !connection.historyLoading && timelineItems.isEmpty() && generatedCards.isEmpty() &&
+    answeredSecrets.isEmpty() &&
     !connection.chatError &&
     connection.historyBefore == null && connection.activeRunId == null &&
     connection.liveText.isBlank() && connection.optimisticText.isBlank() && !showStagedProgress
@@ -1098,12 +1071,9 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           .testTag("assistant-read-aloud-error"), scopeKey = reader)
       val topBannerActive = statusIssue != null || reader.state.error.isNotEmpty()
       val contentTopClearance = if (topBannerActive) 0.dp else timelineHeaderClearance
-      if (connection.historyLoading && displayMessages.isEmpty() && automationRuns.isEmpty()) {
+      if (connection.historyLoading && timelineItems.isEmpty()) {
         Box(modifier = Modifier.weight(1f).padding(top = contentTopClearance)) { AssistantHistorySkeleton() }
-      } else if (!connection.historyLoading && displayMessages.isEmpty() && automationRuns.isEmpty() && generatedCards.isEmpty() &&
-        answeredSecrets.isEmpty() && !connection.chatError &&
-        connection.historyBefore == null && connection.activeRunId == null &&
-        connection.liveText.isBlank() && connection.optimisticText.isBlank() && !showStagedProgress) {
+      } else if (isEmptyForWelcome) {
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()
           .nestedScroll(welcomeScrollKeyboardDismiss)
           .padding(ChatMessagePadding(bottomChromeInsets, contentTopClearance, 0.dp))
@@ -1389,15 +1359,19 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             when (entry) {
               is AutomationTimelineEntry.RunEntry -> "automation-run"
               is AutomationTimelineEntry.ChatEntry -> entry.message.role
+              is AutomationTimelineEntry.BrowserEntry.Input -> "browser-input-form"
+              is AutomationTimelineEntry.BrowserEntry.Takeover -> "browser-takeover"
             }
           },
         ) { entry ->
+          val tailMeasurement = if (entry.key == lastTimelineKey) {
+            Modifier.onSizeChanged { timelineTailHeight = it.height }
+          } else Modifier
           when (entry) {
+            is AutomationTimelineEntry.BrowserEntry.Input -> BrowserInputCard(entry.form, tailMeasurement)
+            is AutomationTimelineEntry.BrowserEntry.Takeover -> BrowserTakeoverCard(entry.takeover, tailMeasurement)
             is AutomationTimelineEntry.RunEntry -> {
               val run = entry.run
-              val runTailMeasurement = if (entry.key == lastTimelineKey) {
-                Modifier.onSizeChanged { timelineTailHeight = it.height }
-              } else Modifier
               AutomationRunTimelineEntry(
                 run = run,
                 automationName = automationItem?.name.orEmpty(),
@@ -1409,7 +1383,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                 onRepairWithAda = onRepairAutomationRun?.let { handler -> { handler(run) } },
                 onCancelRun = { onCancelAutomationRun?.invoke(run.id) },
                 onRerun = { onRerunAutomationRun?.invoke(run.id) },
-                modifier = runTailMeasurement,
+                modifier = tailMeasurement,
               )
             }
             is AutomationTimelineEntry.ChatEntry -> {
@@ -1427,9 +1401,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           val timeSeparator = ChatTimeFormatter.separatorLabel(index, timestampNowMs, locale, is24Hour = is24HourFormat) {
             displayMessages[it].timestampMs
           }
-          val tailMeasurement = if (entry.key == lastTimelineKey) {
-            Modifier.onSizeChanged { timelineTailHeight = it.height }
-          } else Modifier
           val animatePlacement = shouldAnimateTimelinePlacement(
             motionAllowed = timelineMotionAllowed,
             followBottom = followBottom,
@@ -1698,18 +1669,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                 }
               }
             }
-            browserFormsByRenderId[message.renderId]?.forEach { inputForm ->
-              BrowserInputCard(
-                form = inputForm,
-                modifier = Modifier.padding(top = 8.dp),
-              )
-            }
-            browserTakeoversByRenderId[message.renderId]?.forEach { takeover ->
-              BrowserTakeoverCard(
-                takeover = takeover,
-                modifier = Modifier.padding(top = 8.dp),
-              )
-            }
             generatedCards[message.renderId]?.let { cards ->
               GeneratedMediaRows(
                 cards, generatedMedia.submitting || mediaRunActive, generatedMedia.failedDraftId,
@@ -1727,12 +1686,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               playGeneratedMedia, confirmGeneratedMedia, selectedMessageConversationId, activeMusic, openGeneratedMedia,
             ) { if (trackMusicBounds) musicCardBounds = it }
           }
-        }
-        items(unanchoredBrowserForms, key = { "browser-input-form-${it.formId}" }) { inputForm ->
-          BrowserInputCard(form = inputForm)
-        }
-        items(unanchoredBrowserTakeovers, key = { "browser-takeover-${it.assistanceId}" }) { takeover ->
-          BrowserTakeoverCard(takeover = takeover)
         }
         if (showStagedProgress || showAssistantWaiting) {
           item(key = "assistant-waiting") {

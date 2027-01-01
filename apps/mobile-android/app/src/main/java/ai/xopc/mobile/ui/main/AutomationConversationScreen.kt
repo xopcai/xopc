@@ -4,6 +4,8 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.AutomationRunEvent
 import ai.xopc.mobile.gateway.AutomationRunSummary
 import ai.xopc.mobile.gateway.AutomationSummary
+import ai.xopc.mobile.gateway.BrowserInputFormView
+import ai.xopc.mobile.gateway.BrowserTakeoverView
 import ai.xopc.mobile.gateway.ConversationAgent
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.theme.LocalStatusColors
@@ -92,6 +94,27 @@ internal sealed interface AutomationTimelineEntry {
     override val orderBucket: Int = 1
     override val tieOrder: Int = index
     override val key: String = message.renderId
+  }
+
+  sealed interface BrowserEntry : AutomationTimelineEntry {
+    val runId: String
+    val isTerminal: Boolean
+    override val orderBucket: Int get() = 2
+    override val tieOrder: Int get() = 0
+
+    data class Input(val form: BrowserInputFormView) : BrowserEntry {
+      override val key = "browser-input-form-${form.formId}"
+      override val sortTimeMs get() = form.createdAt
+      override val runId get() = form.runId
+      override val isTerminal get() = !form.isActive
+    }
+
+    data class Takeover(val takeover: BrowserTakeoverView) : BrowserEntry {
+      override val key = "browser-takeover-${takeover.assistanceId}"
+      override val sortTimeMs get() = takeover.createdAt
+      override val runId get() = takeover.runId
+      override val isTerminal get() = takeover.isTerminal
+    }
   }
 }
 
