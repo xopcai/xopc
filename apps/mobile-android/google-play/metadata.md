@@ -45,7 +45,7 @@ xopc does not provide a hosted account, hosted gateway, purchases, or subscripti
 - Privacy policy (English): https://xopc.ai/en/privacy
 - Support (Chinese): https://xopc.ai/zh/support
 - Support (English): https://xopc.ai/en/support
-- Developer contact: lyxopc.ai@gmail.com
+- Developer contact: contact@xopc.ai
 
 ## App access for review
 

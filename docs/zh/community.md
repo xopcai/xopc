@@ -29,6 +29,6 @@ Discord 适合快速、轻量的交流。新成员从 `#welcome-and-rules` 开�
 
 ## 安全与私下报告
 
-请勿在公开渠道发布漏洞、凭据或敏感个人信息。安全漏洞请通过 [GitHub Security Advisories](https://github.com/xopcai/xopc/security/advisories/new) 提交。需要私下报告违反行为准则的情况时，请发送邮件至 [lyxopc.ai@gmail.com](mailto:lyxopc.ai@gmail.com)。
+请勿在公开渠道发布漏洞、凭据或敏感个人信息。安全漏洞请通过 [GitHub Security Advisories](https://github.com/xopcai/xopc/security/advisories/new) 提交。需要私下报告违反行为准则的情况时，请发送邮件至 [contact@xopc.ai](mailto:contact@xopc.ai)。
 
 社区渠道由维护者和志愿者共同维护，回复采用尽力而为原则，不承诺固定响应时间。

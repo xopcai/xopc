@@ -3,7 +3,7 @@
 > AGC 模板协议已于 2026-10-11 生成并关联受邀测试草稿。本文件保留本地说明，正式托管文本以 [AGC 隐私政策](https://agreement-drcn.hispace.dbankcloud.cn/index.html?lang=zh&agreementId=2058664212267329472) 为准。
 
 运营主体：徐巧民  
-联系邮箱：lyxopc.ai@gmail.com  
+联系邮箱：contact@xopc.ai  
 适用应用：xopc，包名 `ai.xopc.xopc`，鸿蒙测试版 0.1.0
 
 ## 一、适用范围

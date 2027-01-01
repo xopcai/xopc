@@ -29,6 +29,6 @@ Follow [@xopcai](https://x.com/xopcai) for official announcements, product news,
 
 ## Security and private reports
 
-Do not post vulnerabilities, credentials, or sensitive personal information in public channels. Report security vulnerabilities through [GitHub Security Advisories](https://github.com/xopcai/xopc/security/advisories/new). For a private Code of Conduct report, email [lyxopc.ai@gmail.com](mailto:lyxopc.ai@gmail.com).
+Do not post vulnerabilities, credentials, or sensitive personal information in public channels. Report security vulnerabilities through [GitHub Security Advisories](https://github.com/xopcai/xopc/security/advisories/new). For a private Code of Conduct report, email [contact@xopc.ai](mailto:contact@xopc.ai).
 
 Community channels are maintained by volunteers. Responses are best-effort and there is no guaranteed support response time.

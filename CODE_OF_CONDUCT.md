@@ -25,7 +25,7 @@ We are committed to making every official xopc community space welcoming, respec
 
 Moderators may edit or remove content, issue a warning, temporarily restrict participation, or permanently remove someone from an official community space. Enforcement decisions should be proportionate, documented privately, and made without retaliation against good-faith reporters.
 
-To report a problem privately, email [lyxopc.ai@gmail.com](mailto:lyxopc.ai@gmail.com) with the channel, relevant links or screenshots, and any immediate safety concern. Reports will be shared only with the people needed to review and address them. Security vulnerabilities must instead use [GitHub Security Advisories](https://github.com/xopcai/xopc/security/advisories/new).
+To report a problem privately, email [contact@xopc.ai](mailto:contact@xopc.ai) with the channel, relevant links or screenshots, and any immediate safety concern. Reports will be shared only with the people needed to review and address them. Security vulnerabilities must instead use [GitHub Security Advisories](https://github.com/xopcai/xopc/security/advisories/new).
 
 ## Scope
 

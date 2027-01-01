@@ -2,7 +2,7 @@
 
 Publisher / operator: Qiaomin Xu (徐巧民)
 
-Private privacy and deletion contact: lyxopc.ai@gmail.com
+Private privacy and deletion contact: contact@xopc.ai
 
 Effective date: September 4, 2026
 
@@ -40,10 +40,10 @@ For independently operated gateways and providers, contact the relevant operator
 
 You can withdraw mobile content-sharing permission in Settings → About → Privacy and data sharing, disable clipboard suggestions and notifications, and change system permissions. Withdrawal blocks new content submissions from the app; it does not retract content already received or stop already scheduled server work. Pause automations and ongoing work separately.
 
-Use the corresponding workspace screens to delete content, revoke the device on the gateway, and contact the gateway operator for backup or downstream deletion. Uninstalling the app does not delete remote content. For data controlled by Qiaomin Xu, contact lyxopc.ai@gmail.com privately. Include enough information to identify the relevant interaction; the publisher may request reasonable proof that you control the affected account, device or email address before responding.
+Use the corresponding workspace screens to delete content, revoke the device on the gateway, and contact the gateway operator for backup or downstream deletion. Uninstalling the app does not delete remote content. For data controlled by Qiaomin Xu, contact contact@xopc.ai privately. Include enough information to identify the relevant interaction; the publisher may request reasonable proof that you control the affected account, device or email address before responding.
 
 ## Updates and contact
 
 Material changes will be announced through this policy page, app release notes or an in-app notice. Users may request access to, correction of or deletion of personal data controlled by the publisher as provided by applicable law. Requests concerning user-operated gateways or user-selected services should be directed to their respective operators.
 
-For privacy questions, contact lyxopc.ai@gmail.com. Do not post personal content or credentials in public issue trackers.
+For privacy questions, contact contact@xopc.ai. Do not post personal content or credentials in public issue trackers.
