@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Foundation
 import Testing
 @testable import XopcMobile
@@ -268,6 +269,7 @@ extension ProductStateTests {
         #expect(withRunObj["runId"] as? String == "run-9")
     }
 
+    // swiftlint:disable:next function_body_length
     @Test func automationSupportsConfigurationChatMatchesBackendPolicy() throws {
         func decodeAutomation(_ json: String) throws -> AutomationRecord {
             try JSONDecoder().decode(AutomationDetailEnvelope.self, from: Data(json.utf8)).automation
@@ -398,9 +400,9 @@ extension ProductStateTests {
         ])
     }
 
-    @Test func nonGatewayAuth401CodesAreRecognizedWithoutInvalidatingSession() {
-        let client = GatewayClient(configuration: GatewayConfiguration(
-            baseURL: URL(string: "https://gateway.example.com")!,
+    @Test func nonGatewayAuth401CodesAreRecognizedWithoutInvalidatingSession() throws {
+        let client = try GatewayClient(configuration: GatewayConfiguration(
+            baseURL: #require(URL(string: "https://gateway.example.com")),
             token: "tok"
         ))
         #expect(client.isNonGatewayAuth401(data: Data(#"{"ok":false,"error":{"code":"hosted_share_auth_required","message":"Connect"}}"#.utf8)))
@@ -410,13 +412,14 @@ extension ProductStateTests {
         #expect(!client.isNonGatewayAuth401(data: Data(#"{"error":"Unauthorized"}"#.utf8)))
     }
 
+    // swiftlint:disable:next function_body_length
     @Test func shareListTreatsHostedAuthRequiredAsDisconnectedAndRoutesLocalMutations() async throws {
         let sessionConfig = URLSessionConfiguration.ephemeral
         sessionConfig.protocolClasses = [ShareCenterMockURLProtocol.self]
         let session = URLSession(configuration: sessionConfig)
-        let client = GatewayClient(
+        let client = try GatewayClient(
             configuration: GatewayConfiguration(
-                baseURL: URL(string: "https://gateway.example.com")!,
+                baseURL: #require(URL(string: "https://gateway.example.com")),
                 token: "test-token"
             ),
             session: session
@@ -432,7 +435,25 @@ extension ProductStateTests {
                 return (res, Data(#"{"ok":false,"error":{"code":"hosted_share_auth_required","message":"Connect XOPC Hosted Share before publishing"}}"#.utf8))
             case "GET /api/shares":
                 let res = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
-                return (res, Data(#"{"ok":true,"payload":{"shares":[{"id":"local-1","kind":"file","fileName":"report.pdf","shareUrl":"http://192.168.1.5:18790/s/1","createdAt":"2026-09-22T00:00:00Z","expiresAt":"2099-01-01T00:00:00Z","revoked":false,"expired":false}]}}"#.utf8))
+                return (res, Data(#"""
+                {
+                  "ok": true,
+                  "payload": {
+                    "shares": [
+                      {
+                        "id": "local-1",
+                        "kind": "file",
+                        "fileName": "report.pdf",
+                        "shareUrl": "http://192.168.1.5:18790/s/1",
+                        "createdAt": "2026-09-22T00:00:00Z",
+                        "expiresAt": "2099-01-01T00:00:00Z",
+                        "revoked": false,
+                        "expired": false
+                      }
+                    ]
+                  }
+                }
+                """#.utf8))
             case "PATCH /api/shares/local-1", "DELETE /api/shares/local-1",
                  "POST /api/hosted-publications/pub-1/renew", "DELETE /api/hosted-publications/pub-1":
                 let res = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
@@ -476,9 +497,9 @@ extension ProductStateTests {
         ])
 
         requests.removeAll()
-        let cloudClient = GatewayClient(
+        let cloudClient = try GatewayClient(
             configuration: GatewayConfiguration(
-                baseURL: URL(string: "https://cloud.xopc.ai")!,
+                baseURL: #require(URL(string: "https://cloud.xopc.ai")),
                 token: "cloud-token",
                 kind: .cloud
             ),
@@ -494,8 +515,13 @@ extension ProductStateTests {
 private final class ShareCenterMockURLProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
 
-    override static func canInit(with _: URLRequest) -> Bool { true }
-    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override static func canInit(with _: URLRequest) -> Bool {
+        true
+    }
+
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
 
     override func startLoading() {
         guard let handler = Self.handler else {

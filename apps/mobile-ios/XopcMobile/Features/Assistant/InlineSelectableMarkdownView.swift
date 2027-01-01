@@ -214,13 +214,12 @@ final class InlineMarkdownTextView: UITextView, UITextViewDelegate, UIGestureRec
     }
 
     private func hasLink(at point: CGPoint) -> Bool {
-        guard let attributed = attributedText, attributed.length > 0 else { return false }
-        guard let position = closestPosition(to: point) else { return false }
+        guard let attributed = attributedText, attributed.length > 0, let position = closestPosition(to: point) else { return false }
         let offset = offset(from: beginningOfDocument, to: position)
         let candidateIndices = [offset, offset - 1].filter { $0 >= 0 && $0 < attributed.length }
         for index in candidateIndices {
-            guard attributed.attribute(.link, at: index, effectiveRange: nil) != nil else { continue }
-            guard let start = self.position(from: beginningOfDocument, offset: index),
+            guard attributed.attribute(.link, at: index, effectiveRange: nil) != nil,
+                  let start = self.position(from: beginningOfDocument, offset: index),
                   let end = self.position(from: start, offset: 1),
                   let range = textRange(from: start, to: end)
             else { continue }

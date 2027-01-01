@@ -40,11 +40,13 @@ extension AutomationRecord {
               trigger.kind == "schedule",
               trigger.schedule?.kind == "once",
               !isRunningNow,
-              state?.lastRunStatus == "succeeded" else {
+              state?.lastRunStatus == "succeeded"
+        else {
             return false
         }
         guard let rawAt = trigger.schedule?.onceAt,
-              let scheduledDate = parseAutomationISO8601(rawAt) else {
+              let scheduledDate = parseAutomationISO8601(rawAt)
+        else {
             return true
         }
         let scheduledMs = Int64(scheduledDate.timeIntervalSince1970 * 1000)
@@ -52,7 +54,7 @@ extension AutomationRecord {
     }
 }
 
-extension Array where Element == AutomationRecord {
+extension [AutomationRecord] {
     var visibleUserAutomations: [AutomationRecord] {
         filter { !$0.isSystemManaged }
     }

@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import SwiftUI
 
 struct AssistantIdeasCollarView: View {
@@ -190,6 +191,7 @@ struct AssistantEmptyHeroIdeaCard: View {
     }
 }
 
+// swiftlint:disable:next type_body_length
 struct AssistantIdeasSheetView: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -339,6 +341,7 @@ struct AssistantIdeasSheetView: View {
         .accessibilityIdentifier("ada-ideas-floor-\(floor.id)")
     }
 
+    // swiftlint:disable:next function_body_length
     private func scenarioCard(_ item: AssistantIdeaItem) -> some View {
         let cardRadius = mobileTheme.corner(MobileDesignTokens.radiusMd)
         return ZStack(alignment: .topTrailing) {

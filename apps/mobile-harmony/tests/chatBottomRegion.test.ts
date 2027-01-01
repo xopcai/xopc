@@ -371,8 +371,7 @@ describe('chat bottom region composition', () => {
       home.indexOf(".id('home-chat-viewport')"));
     expect(mainChat).not.toContain('pendingAttention');
     expect(home).not.toContain('XopcWorkbenchView');
-    expect(options).toContain("heading: $r('app.string.chat_model')");
-    expect(options).toContain("onOpen: (): void => { this.onMode('model'); }");
+    expect(options).toMatch(/\$r\('app\.string\.chat_model'\),\s*this\.model\.modelName\(appSettings\.effectiveLanguage\(\)\),\s*\(\): void => \{ this\.onMode\('model'\); \}/);
   });
 
   it('sizes chat sheets from their active mode and content instead of a fixed viewport percentage', () => {
@@ -431,7 +430,7 @@ describe('chat bottom region composition', () => {
     expect(chat).not.toContain(".id('chat-composer-scope')");
     expect(chat).toContain('contextSummary: this.contextMenuSummary()');
     expect(chat).toContain("onContext: (): void => { this.sheetMode = 'context'; }");
-    expect(options).toContain("heading: $r('app.string.chat_context'), summary: this.contextSummary");
+    expect(options).toMatch(/\$r\('app\.string\.chat_context'\),\s*this\.contextSummary,\s*\(\): void => \{ this\.onContext\(\); \}/);
   });
 
   it('keeps read-aloud state and playback controls in the header', () => {

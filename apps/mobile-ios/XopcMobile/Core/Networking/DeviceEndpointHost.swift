@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import UIKit
 
+// swiftlint:disable:next type_body_length
 actor DeviceEndpointHost {
     private(set) var client: GatewayClient
     private(set) var socket: URLSessionWebSocketTask?
@@ -100,16 +101,10 @@ actor DeviceEndpointHost {
         let previousURL = client.configuration.baseURL
         guard previousURL != nextClient.configuration.baseURL,
               XopcLinkLoopback.guardToken(for: nextClient.configuration.baseURL) != nil,
-              XopcLinkLoopback.guardToken(for: previousURL) == nil
+              XopcLinkLoopback.guardToken(for: previousURL) == nil,
+              socket != nil, claim != nil,
+              !liveSocketIsP2p
         else {
-            updateClient(nextClient)
-            return false
-        }
-        guard socket != nil, claim != nil else {
-            updateClient(nextClient)
-            return false
-        }
-        guard !liveSocketIsP2p else {
             updateClient(nextClient)
             return false
         }

@@ -19,10 +19,10 @@ struct AssistantIdeasModelsTests {
         #expect(Set(allColdIDs).count == allColdIDs.count)
     }
 
-    @Test func initialSlotIndexAlignsWithFirstEmptySlotAndCaret() {
+    @Test func initialSlotIndexAlignsWithFirstEmptySlotAndCaret() throws {
         let briefPrompt = "帮我设一个自动化：每「天早上 8:30」，帮我汇总「」并推送简短摘要给我。"
         #expect(AssistantIdeasCatalog.initialSlotIndex(for: briefPrompt) == 1)
-        let expectedEmpty = briefPrompt.range(of: "「」")!.lowerBound
+        let expectedEmpty = try #require(briefPrompt.range(of: "「」")?.lowerBound)
         #expect(AssistantIdeasCatalog.caretOffset(for: briefPrompt) == briefPrompt.index(after: expectedEmpty).utf16Offset(in: briefPrompt))
 
         let allDefaultPrompt = "帮我设一个自动化：每天「早上 8:30」，整理「AI 动态」。"
@@ -37,15 +37,15 @@ struct AssistantIdeasModelsTests {
         #expect(warm.map(\.id) == ["ada-idea-research", "ada-idea-follow", "ada-idea-brief", "ada-idea-today"])
     }
 
-    @Test func caretOffsetTargetsEmptyChineseAndEnglishSlots() {
+    @Test func caretOffsetTargetsEmptyChineseAndEnglishSlots() throws {
         let zhPrompt = "帮我持续跟进「」，重点留意「」，有进展提醒我。"
         let zhCaret = AssistantIdeasCatalog.caretOffset(for: zhPrompt)
-        let expectedZh = zhPrompt.range(of: "「」")!.lowerBound
+        let expectedZh = try #require(zhPrompt.range(of: "「」")?.lowerBound)
         #expect(zhCaret == zhPrompt.index(after: expectedZh).utf16Offset(in: zhPrompt))
 
         let enPrompt = "Keep following up on \"\", watching for \"\"."
         let enCaret = AssistantIdeasCatalog.caretOffset(for: enPrompt)
-        let expectedEn = enPrompt.range(of: "\"\"")!.lowerBound
+        let expectedEn = try #require(enPrompt.range(of: "\"\"")?.lowerBound)
         #expect(enCaret == enPrompt.index(after: expectedEn).utf16Offset(in: enPrompt))
     }
 

@@ -3175,7 +3175,7 @@ export struct XopcChatView {
         .width('100%')
         .padding({ left: 6, right: 6, top: 6, bottom: 6 })
       if (row.text) {
-        Divider().strokeWidth(0.5).color(this.colors.border).margin({ left: 10, right: 10 })
+        Blank().height(0.5)
         this.messagePopoverListItem(
           { id: 'select', label: $r('app.string.chat_select_text'), symbol: $r('sys.symbol.doc_text'), enabled: true },
           false,
@@ -3359,7 +3359,7 @@ export struct XopcChatView {
           .padding({ left: 6, right: 6, top: 6, bottom: 6 })
       }
       if (this.assistantPopoverQuickActions(row).length > 0 && this.assistantPopoverListActions(row).length > 0) {
-        Divider().strokeWidth(0.5).color(this.colors.border).margin({ left: 10, right: 10 })
+        Blank().height(0.5)
       }
       ForEach(this.assistantPopoverListActions(row), (action: XopcChatMessageMenuAction) => {
         this.messagePopoverListItem(

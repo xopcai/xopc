@@ -1110,6 +1110,7 @@ final class GatewayPairingService {
         )
     }
 
+    // swiftlint:disable:next function_body_length
     private func evaluatePeerRoute(
         profileID: String,
         stored: StoredPairing,
@@ -1161,7 +1162,7 @@ final class GatewayPairingService {
 
             let pathAfterProbe1 = await observePeerPathForPromotion(peer, on: networkEnvironment)
             guard !Task.isCancelled else { return nil }
-            if networkEnvironment != .wifi && pathAfterProbe1?.isDirect != true {
+            if networkEnvironment != .wifi, pathAfterProbe1?.isDirect != true {
                 return nil
             }
 

@@ -499,7 +499,7 @@ describe('HarmonyOS Rich UI views & i18n wiring', () => {
     expect(preview).toContain('.geolocationAccess(false)');
     expect(preview).toContain('.databaseAccess(false)');
     expect(preview).toContain('.multiWindowAccess(false)');
-    expect(preview).toContain('.bindSheet($$this.sheetOpen, this.previewSheet');
+    expect(preview).toContain('.bindContentCover($$this.sheetOpen, this.previewSheet');
 
     expect(mcpApp).toContain('/api/mcp-apps/');
     expect(mcpApp).toContain('/resource');

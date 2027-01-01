@@ -281,7 +281,7 @@ extension AssistantView {
                         .mobileTextStyle(.secondary)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    if !composerFocused && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !voiceMode {
+                    if !composerFocused, draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !voiceMode {
                         AssistantEmptyHeroIdeaCard { item in
                             applyAssistantIdea(item, sendImmediately: false)
                         }

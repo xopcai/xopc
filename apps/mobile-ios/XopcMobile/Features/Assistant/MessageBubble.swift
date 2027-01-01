@@ -1295,7 +1295,7 @@ private struct MessageBubbleTapAndPressModifier: ViewModifier {
             .contentShape(.rect)
             .accessibilityAction(named: Text("消息操作"), onTap)
 
-        if tapEnabled && longPressEnabled {
+        if tapEnabled, longPressEnabled {
             base
                 .onTapGesture(perform: onTap)
                 .onLongPressGesture(minimumDuration: 0.35, perform: onLongPress)

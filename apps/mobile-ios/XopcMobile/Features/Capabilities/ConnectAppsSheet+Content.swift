@@ -156,8 +156,12 @@ extension ConnectAppsSheet {
                 scroll.scrollTo("connect-apps-top", anchor: .top)
             }
             .onChange(of: sectionIDs) { _, ids in
-                if applyPendingDiscoverScroll(sectionIDs: ids, using: scroll) { return }
-                if let current = activeElevatorSectionID, ids.contains(current) { return }
+                if applyPendingDiscoverScroll(sectionIDs: ids, using: scroll) {
+                    return
+                }
+                if let current = activeElevatorSectionID, ids.contains(current) {
+                    return
+                }
                 activeElevatorSectionID = ids.first
             }
             .scrollDismissesKeyboard(.interactively)

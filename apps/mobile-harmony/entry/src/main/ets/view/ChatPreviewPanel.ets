@@ -366,16 +366,16 @@ export struct ChatPreviewPanel {
         Button({ type: ButtonType.Normal }) {
           Row({ space: 6 }) {
             if (this.submitting) {
-              LoadingProgress().width(14).height(14).color('#FFFFFF')
+              LoadingProgress().width(14).height(14).color(this.colors.onAccent)
             } else {
               SymbolGlyph($r('sys.symbol.checkmark_circle'))
                 .fontSize(13)
-                .fontColor(['#FFFFFF'])
+                .fontColor([this.colors.onAccent])
             }
             Text($r('app.string.chat_preview_complete'))
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
-              .fontColor('#FFFFFF')
+              .fontColor(this.colors.onAccent)
           }.alignItems(VerticalAlign.Center)
         }
         .id('chat-preview-complete-' + this.preview.id + '-' + idSuffix)
@@ -489,7 +489,6 @@ export struct ChatPreviewPanel {
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 10, bottom: 16 })
-      .border({ width: { top: 1 }, color: this.colors.divider })
     }
     .width('100%')
     .height('100%')

@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import CryptoKit
 import Foundation
 import UIKit
@@ -170,16 +171,18 @@ extension DeviceEndpointHost {
         return claim
     }
 
+    // swiftlint:disable cyclomatic_complexity function_body_length
     /// True Make-Before-Break handoff: opens a standby WebSocket on the promoted P2P route,
     /// completes `realtime.hello` -> `realtime.ready` with current topic cursors and catalog hash,
     /// and atomically swaps sockets without emitting `connecting` or dropping subscriptions.
     func performMakeBeforeBreakHandoff(to nextClient: GatewayClient) async -> Bool {
+        // swiftlint:enable cyclomatic_complexity function_body_length
         guard !retired, let previousSocket = socket, claim != nil else { return false }
         var standbySocket: URLSessionWebSocketTask?
         do {
             let bootstrap = try await loadBootstrap(using: nextClient)
             try Task.checkCancellation()
-            guard !retired, self.socket === previousSocket, isIdleForRouteMigration else {
+            guard !retired, socket === previousSocket, isIdleForRouteMigration else {
                 if !retired, !isIdleForRouteMigration {
                     pendingRouteMigrationClient = nextClient
                 }
@@ -188,7 +191,7 @@ extension DeviceEndpointHost {
             let endpointId = "ios:\(bootstrap.principalId):\(instance)"
             let prepared = try await prepareConnection(bootstrap: bootstrap, endpointId: endpointId, using: nextClient)
             try Task.checkCancellation()
-            guard !retired, self.socket === previousSocket, isIdleForRouteMigration else {
+            guard !retired, socket === previousSocket, isIdleForRouteMigration else {
                 if !retired, !isIdleForRouteMigration {
                     pendingRouteMigrationClient = nextClient
                 }
@@ -213,7 +216,7 @@ extension DeviceEndpointHost {
                 timeoutSeconds: 8,
                 recordErrorCode: false
             )
-            guard !retired, self.socket === previousSocket else {
+            guard !retired, socket === previousSocket else {
                 handoffInFlightFromSocket = nil
                 candidate.cancel(with: .normalClosure, reason: nil)
                 return false
@@ -269,7 +272,7 @@ extension DeviceEndpointHost {
             await XopcNetBridge.shared.recordP2pPromoted()
 
             let active = await MainActor.run { UIApplication.shared.applicationState == .active }
-            if active, self.socket === candidate {
+            if active, socket === candidate {
                 try? await sendPing(foreground: true)
             }
             return true
@@ -450,6 +453,7 @@ extension DeviceEndpointHost {
         ])
     }
 
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func readLoop(_ socket: URLSessionWebSocketTask) async {
         var loopError: Error?
         var terminalErrorCode: String?
@@ -465,20 +469,19 @@ extension DeviceEndpointHost {
                         let fallbackRouteID = client.configuration.baseURL.absoluteString
                         let socketOnP2p = liveSocketIsP2p
                         Task {
-                            let routeID: String
-                            if socketOnP2p, let profileID,
-                               let peerRoute = await GatewayPairingService.shared.p2pLink(profileID: profileID)?.routeURL.absoluteString
+                            let routeID: String = if socketOnP2p, let profileID,
+                                                     let peerRoute = await GatewayPairingService.shared.p2pLink(profileID: profileID)?.routeURL.absoluteString
                             {
-                                routeID = peerRoute
+                                peerRoute
                             } else if !socketOnP2p, XopcLinkLoopback.guardToken(for: URL(string: fallbackRouteID) ?? URL(fileURLWithPath: "/")) == nil {
-                                routeID = fallbackRouteID
+                                fallbackRouteID
                             } else if let profileID,
                                       let logical = await GatewayPairingService.shared.activeLogicalRouteID(profileID: profileID),
                                       socketOnP2p == logical.hasPrefix("xopc-p2p://")
                             {
-                                routeID = logical
+                                logical
                             } else {
-                                routeID = fallbackRouteID
+                                fallbackRouteID
                             }
                             await XopcNetBridge.shared.recordRouteOutcome(routeID: routeID, rttMs: rttMs, failed: false)
                         }

@@ -906,7 +906,8 @@ export class XopcRealtimeClient {
         }).catch((_err: Error): void => { finish(null); });
       });
 
-      if (!readyResult || this.stopped || oldGeneration !== this.generation || this.socket !== oldSocket) {
+      const readyEndpoint = readyResult?.endpoint;
+      if (!readyResult || !readyEndpoint || this.stopped || oldGeneration !== this.generation || this.socket !== oldSocket) {
         return false;
       }
 
@@ -923,7 +924,7 @@ export class XopcRealtimeClient {
       this.foregroundTimeoutMs = readyResult.heartbeatTimeoutMs > 0 ? readyResult.heartbeatTimeoutMs : 45000;
       this.backgroundTimeoutMs = readyResult.backgroundHeartbeatTimeoutMs && readyResult.backgroundHeartbeatTimeoutMs > 0
         ? readyResult.backgroundHeartbeatTimeoutMs : this.foregroundTimeoutMs;
-      this.claim = { type: 'endpoint', endpointId: readyResult.endpoint.endpointId, token: readyResult.endpoint.turnToken };
+      this.claim = { type: 'endpoint', endpointId: readyEndpoint.endpointId, token: readyEndpoint.turnToken };
       this.endpointEnvironment = new XopcEndpointEnvironment();
       this.providerAccepted = false;
       this.providerSequence = 0;

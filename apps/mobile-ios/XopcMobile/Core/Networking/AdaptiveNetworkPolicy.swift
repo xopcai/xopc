@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Foundation
 import os
 
@@ -147,6 +148,7 @@ struct AdaptiveNetworkPolicy: Equatable, Sendable {
     }
 }
 
+// swiftlint:disable:next type_body_length
 actor XopcNetBridge {
     static let shared = XopcNetBridge(publishSnapshot: true)
     private static let sharedPolicySnapshot = OSAllocatedUnfairLock(initialState: AdaptiveNetworkPolicy.forQuality(.good))

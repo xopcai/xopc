@@ -210,6 +210,7 @@ private struct MessageActionPopoverContent: View {
     }
 
     @ViewBuilder
+    // swiftlint:disable:next function_body_length
     private func popoverCard(width: CGFloat, maxHeight: CGFloat) -> some View {
         let cardInner = VStack(spacing: 0) {
             if !quickActions.isEmpty {

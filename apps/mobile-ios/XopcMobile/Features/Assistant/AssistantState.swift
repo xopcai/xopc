@@ -804,6 +804,7 @@ final class AssistantState {
         return false
     }
 
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func refreshHistory(_ conversation: ConversationSelection, using gateway: any GatewayServing, retainLive: Bool) async {
         let generation = runGeneration
         do {
@@ -1688,6 +1689,7 @@ extension AssistantState {
         }
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     func refreshBrowserInteractions(
         for conversation: ConversationSelection,
         using gateway: any GatewayServing

@@ -424,7 +424,7 @@ export struct XopcSideChatSheet {
             void copyChatMessage(row.text).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
           })
         }.width('100%').padding({ left: 6, right: 6, top: 6, bottom: 6 })
-        Divider().strokeWidth(0.5).color(this.colors.border).margin({ left: 10, right: 10 })
+        Blank().height(0.5)
         this.sidePopoverListItem($r('app.string.chat_select_text'), $r('sys.symbol.doc_text'), false, true, (): void => {
           this.textSelectionSource = row.text;
           this.textSelectionOpen = true;
@@ -449,7 +449,7 @@ export struct XopcSideChatSheet {
           }
         })
       }.width('100%').padding({ left: 6, right: 6, top: 6, bottom: 6 })
-      Divider().strokeWidth(0.5).color(this.colors.border).margin({ left: 10, right: 10 })
+      Blank().height(0.5)
       this.sidePopoverListItem($r('app.string.chat_select_text'), $r('sys.symbol.doc_text'), false, true, (): void => {
         const text = chatAnswerText(row);
         if (text) {
@@ -474,7 +474,7 @@ export struct XopcSideChatSheet {
         })
       }
       if (this.isRunning && row.live) {
-        Divider().strokeWidth(0.5).color(this.colors.border).margin({ left: 10, right: 10 })
+        Blank().height(0.5)
         this.sidePopoverListItem($r('app.string.stop'), $r('sys.symbol.xmark_circle'), true, !this.store.isStopping(this.sideChatId), (): void => {
           void this.store.abortRun(this.sideChatId);
         })

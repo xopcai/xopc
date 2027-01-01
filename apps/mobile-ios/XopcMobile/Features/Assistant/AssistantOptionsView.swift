@@ -125,7 +125,9 @@ struct AssistantSessionActionsView: View {
     }
 
     private var approvalIconTint: Color {
-        if options.isPlanMode { return mobileTheme.action }
+        if options.isPlanMode {
+            return mobileTheme.action
+        }
         switch options.approvalTier {
         case .full: return mobileTheme.warningForeground
         case .auto: return mobileTheme.action
@@ -134,7 +136,9 @@ struct AssistantSessionActionsView: View {
     }
 
     private var approvalBadgeBackground: Color {
-        if options.isPlanMode { return mobileTheme.accentSoft }
+        if options.isPlanMode {
+            return mobileTheme.accentSoft
+        }
         switch options.approvalTier {
         case .full: return mobileTheme.warningFill
         case .auto: return mobileTheme.accentSoft
@@ -428,7 +432,7 @@ struct AssistantSessionActionsView: View {
             .padding(.top, 2)
     }
 
-    private func optionGroupCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    private func optionGroupCard(@ViewBuilder content: () -> some View) -> some View {
         VStack(spacing: 0) {
             content()
         }

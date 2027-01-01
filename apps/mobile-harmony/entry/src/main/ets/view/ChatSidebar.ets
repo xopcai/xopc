@@ -104,7 +104,7 @@ struct XopcSidebarStatusDot {
             .onAppear((): void => {
               this.expanded = true;
             })
-            .onDisappear((): void => {
+            .onDisAppear((): void => {
               this.expanded = false;
             })
         } else {

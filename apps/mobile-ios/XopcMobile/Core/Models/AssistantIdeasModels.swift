@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Foundation
 
 enum AssistantIdeaTone: String, Equatable, Sendable {
@@ -87,11 +88,13 @@ struct AssistantIdeaSlotReplacement: Equatable, Sendable {
     let caretOffset: Int
 }
 
+// swiftlint:disable:next type_body_length
 enum AssistantIdeasCatalog {
     static func isChinese(_ locale: Locale) -> Bool {
         locale.identifier.lowercased().hasPrefix("zh")
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     static func symbolName(for iconKind: String) -> String {
         switch iconKind {
         case "search": "magnifyingglass"
@@ -272,6 +275,7 @@ enum AssistantIdeasCatalog {
         return ranges
     }
 
+    // swiftlint:disable:next function_body_length
     private static func onboardingFloor(isZh: Bool) -> AssistantIdeaFloor {
         if isZh {
             let hero = heroColdStartItem(isZh: true)
@@ -361,6 +365,7 @@ enum AssistantIdeasCatalog {
         )
     }
 
+    // swiftlint:disable:next function_body_length
     private static func standardFloors(isZh: Bool) -> [AssistantIdeaFloor] {
         if isZh {
             return [

@@ -293,6 +293,7 @@ extension XopcLinkTests {
         #expect(snap.publicRelayRequestRatio == 0.5)
     }
 
+    // swiftlint:disable:next function_body_length
     @Test func netBridgeUpgradeGateEnforcesStabilityQualityAndAntiFlapping() async {
         let bridge = XopcNetBridge(publishSnapshot: false)
         _ = await bridge.updateOsState(environment: .cellular, offline: false, constrained: false, nowMs: 1000)

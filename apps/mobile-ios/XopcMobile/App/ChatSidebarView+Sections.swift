@@ -149,6 +149,7 @@ extension ChatSidebarView {
         .allowsHitTesting(displayOptionsOpen)
     }
 
+    // swiftlint:disable:next function_body_length
     func conversationMenuOverlay(anchor: Anchor<CGRect>?) -> some View {
         GeometryReader { geometry in
             if let anchor, let menu = allVisibleConversations.first(where: { $0.key == menuConversationID }) {

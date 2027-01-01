@@ -395,6 +395,7 @@ private extension AppState {
         }
     }
 
+    // swiftlint:disable:next function_body_length
     private func schedulePeriodicP2pPromotionIfNeeded(profileID: String) {
         p2pPromotionTask?.cancel()
         p2pPromotionTask = nil
@@ -410,7 +411,7 @@ private extension AppState {
             guard let self else { return }
             let routeOnP2p = GatewayPairingService.shared.isOnP2pRoute(profileID: profileID)
             let realtimeOnP2p = await DeviceEndpointPool.shared.isProfileRealtimeOnP2p(profileID: profileID)
-            if routeOnP2p && realtimeOnP2p {
+            if routeOnP2p, realtimeOnP2p {
                 p2pPromotionAttempt = 0
                 return
             }

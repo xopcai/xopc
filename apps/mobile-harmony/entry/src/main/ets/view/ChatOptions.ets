@@ -223,7 +223,7 @@ export struct XopcChatOptions {
   }
 
   @Builder optionDivider() {
-    Divider().strokeWidth(0.5).color(this.colors.border).margin({ left: 46 })
+    Blank().height(0.5)
   }
 
   @Builder optionSectionLabel(label: string) {
