@@ -378,7 +378,7 @@ actor XopcNetBridge {
             if steady > maxAllowed {
                 return P2pUpgradeDecision(allowed: false, reason: "slower_than_https", steadyP2pRttMs: steady, cooldownRemainingMs: 0)
             }
-        } else if steady > Self.p2pMaxSteadyRttMs && currentQuality != .poor {
+        } else if steady > Self.p2pMaxSteadyRttMs, currentQuality != .poor {
             return P2pUpgradeDecision(allowed: false, reason: "p2p_rtt_too_high", steadyP2pRttMs: steady, cooldownRemainingMs: 0)
         }
         let reason = httpsDegraded ? "rescue_degraded_https" : (isDirect ? "stable_direct_p2p" : "stable_wifi_p2p")
