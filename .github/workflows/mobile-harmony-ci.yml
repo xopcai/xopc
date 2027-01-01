@@ -101,10 +101,10 @@ jobs:
         run: |
           echo '::error::Run check_agc_access with all build and release inputs at their defaults.'
           exit 1
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.12.1
       - name: Read xopc version metadata from Huawei
@@ -125,8 +125,8 @@ jobs:
       sdk_sha: ${{ steps.runner.outputs.sdk_sha }}
       sdk_version: ${{ steps.runner.outputs.sdk_version }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.12.1
       - name: Select the verified Huawei toolchain
@@ -191,12 +191,12 @@ jobs:
           appendFileSync(GITHUB_OUTPUT, `sha=${EXPECTED_SHA}\n`);
           NODE
           fi
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.source.outputs.sha != github.sha
         with:
           ref: ${{ steps.source.outputs.sha }}
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.12.1
           cache: pnpm
@@ -254,15 +254,15 @@ jobs:
       HARMONY_TOOLS_SHA256: ${{ needs.host-checks.outputs.sdk_sha }}
       HARMONY_TOOLS_VERSION: ${{ needs.host-checks.outputs.sdk_version }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.host-checks.outputs.sha }}
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.12.1
           cache: pnpm
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: runner.os == 'Linux'
         with:
           distribution: temurin
@@ -279,7 +279,7 @@ jobs:
           fi
       - name: Cache the encrypted Huawei tools archive
         if: steps.sdk-cache.outputs.fingerprint != ''
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/harmony-tools.zip.enc
           key: harmony-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.HARMONY_TOOLS_SHA256 }}-${{ steps.sdk-cache.outputs.fingerprint }}
@@ -330,7 +330,7 @@ jobs:
           "$HARMONY_TOOLS_DIR/bin/hvigorw" --version
           echo "HARMONY_TOOLS_DIR=$HARMONY_TOOLS_DIR" >> "$GITHUB_ENV"
       - name: Cache HarmonyOS ohpm and hvigor state
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         continue-on-error: true
         with:
           path: |
@@ -358,7 +358,7 @@ jobs:
           bash native/xopc-link/scripts/build-mobile.sh ohos --sync-harmony
       - name: Build and lint native preview
         run: node apps/mobile-harmony/scripts/build-ci.mjs
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: runner.os == 'macOS' && (inputs.prepare_only || (github.event_name == 'workflow_dispatch' && (inputs.sign_test_hap || inputs.release_channel != 'none')))
         with:
           distribution: temurin
@@ -376,7 +376,7 @@ jobs:
         run: node apps/mobile-harmony/scripts/sign-test-hap.mjs
       - name: Upload encrypted test package
         if: github.event_name == 'workflow_dispatch' && inputs.sign_test_hap
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: harmony-api23plus-test-encrypted-${{ github.sha }}
           path: |
@@ -385,7 +385,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Upload unsigned build artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: harmony-api23plus-unsigned-${{ github.sha }}
           path: |
@@ -450,10 +450,10 @@ jobs:
     environment: harmony-testing
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.host-checks.outputs.sha }}
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.12.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
