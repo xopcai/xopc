@@ -152,8 +152,10 @@ export class XopcChatRepository {
     if (!transcriptId || configVersion === undefined) return;
     const key = this.appendConfigCacheKey(id);
     if (this.appendConfigCache.size >= 128 && !this.appendConfigCache.has(key)) {
-      const oldest = this.appendConfigCache.keys().next().value;
-      if (oldest !== undefined) this.appendConfigCache.delete(oldest);
+      for (const oldest of this.appendConfigCache.keys()) {
+        this.appendConfigCache.delete(oldest);
+        break;
+      }
     }
     this.appendConfigCache.set(key, { transcriptId, configVersion });
   }

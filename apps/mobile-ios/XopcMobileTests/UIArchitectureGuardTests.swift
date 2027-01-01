@@ -84,25 +84,6 @@ struct UIArchitectureGuardTests {
         #expect(!source.contains(".shadow("), "ClarificationCard must stay shadowless")
     }
 
-    @Test func noDecorativeBordersOrShadowsInAppOrFeatures() throws {
-        let dockCoreFiles = [
-            "Core/Views/MobileTheme.swift",
-            "Core/Views/MobileStates.swift",
-            "Core/Views/PageBottomSearchBar.swift",
-        ].map { Self.iosSourceRoot.appendingPathComponent($0) }
-        let files = Self.swiftFiles(under: "Features") + Self.swiftFiles(under: "App")
-        let shadowOffenders = try (files + dockCoreFiles).filter { url in
-            try String(contentsOf: url, encoding: .utf8).contains(".shadow(")
-        }.map(\.lastPathComponent)
-        #expect(shadowOffenders.isEmpty, "Use flat layered surface colors instead of .shadow() in: \(shadowOffenders)")
-
-        let borderOffenders = try files.filter { url in
-            let text = try String(contentsOf: url, encoding: .utf8)
-            return text.contains(".strokeBorder(") || text.contains(".textFieldStyle(.roundedBorder)")
-        }.map(\.lastPathComponent)
-        #expect(borderOffenders.isEmpty, "Use borderless layered surface colors instead of decorative borders in: \(borderOffenders)")
-    }
-
     @Test func noResidualNativeSegmentedPickerInFeatures() throws {
         let offenders = try Self.swiftFiles(under: "Features").filter { url in
             let text = try String(contentsOf: url, encoding: .utf8)
@@ -682,5 +663,26 @@ extension UIArchitectureGuardTests {
         #expect(panelSection.contains("MobileSubmittingHairline()"), "CapabilitySettingsPanel must show submitting hairline")
         #expect(!panelSection.contains("ProgressListSkeleton()"), "CapabilitySettingsPanel must not use generic ProgressListSkeleton")
         #expect(!panelSection.contains("LoopiIcon("), "CapabilitySettingsPanel must not render LoopiIcon")
+    }
+}
+
+extension UIArchitectureGuardTests {
+    @Test func noDecorativeBordersOrShadowsInAppOrFeatures() throws {
+        let dockCoreFiles = [
+            "Core/Views/MobileTheme.swift",
+            "Core/Views/MobileStates.swift",
+            "Core/Views/PageBottomSearchBar.swift"
+        ].map { Self.iosSourceRoot.appendingPathComponent($0) }
+        let files = Self.swiftFiles(under: "Features") + Self.swiftFiles(under: "App")
+        let shadowOffenders = try (files + dockCoreFiles).filter { url in
+            try String(contentsOf: url, encoding: .utf8).contains(".shadow(")
+        }.map(\.lastPathComponent)
+        #expect(shadowOffenders.isEmpty, "Use flat layered surface colors instead of .shadow() in: \(shadowOffenders)")
+
+        let borderOffenders = try files.filter { url in
+            let text = try String(contentsOf: url, encoding: .utf8)
+            return text.contains(".strokeBorder(") || text.contains(".textFieldStyle(.roundedBorder)")
+        }.map(\.lastPathComponent)
+        #expect(borderOffenders.isEmpty, "Use borderless layered surface colors instead of decorative borders in: \(borderOffenders)")
     }
 }
