@@ -1,13 +1,14 @@
 import { request as httpRequest } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { expect, it, vi } from 'vitest';
 
 import { ConfigSchema } from '../../../../config/schema.js';
+import { SessionStore } from '../../../../session/store.js';
 import { createBrowserSession } from '../../../../storage/sqlite/browser-session-repository.js';
 import { DurableState } from '../../../../storage/sqlite/durable-state.js';
 import { createConversation } from '../../../../storage/sqlite/conversation-repository.js';
@@ -104,9 +105,10 @@ it('limits Slack search to a pinned local browser, transcript, account and one u
     expect(await result.json()).toEqual({ items: [], hasMore: false });
     expect((await search()).status).toBe(403);
     expect(mocks.render).toHaveBeenCalledTimes(1);
-    if (process.env.XOPC_TEST_PRIVATE_CHROMIUM === '1') {
+    const desktop = process.env.XOPC_TEST_PRIVATE_ELECTRON === '1';
+    if (desktop || process.env.XOPC_TEST_PRIVATE_CHROMIUM === '1') {
       needsScope = true;
-      const { chromium } = await import('playwright-core');
+      const { chromium, _electron } = await import('playwright-core');
       const { build } = await import('esbuild');
       const bundle = await build({
         stdin: { loader: 'tsx', resolveDir: join(process.cwd(), 'web'), contents: `
@@ -118,9 +120,40 @@ it('limits Slack search to a pinned local browser, transcript, account and one u
         alias: { '@': join(process.cwd(), 'web/src') }, jsx: 'automatic', bundle: true, write: false,
         define: { 'process.env.NODE_ENV': '"production"' },
       });
-      const instance = await chromium.launch({ headless: true });
+      const main = join(dir, 'main.cjs');
+      const profile = join(dir, 'profile');
+      mkdirSync(profile);
+      const markers = ['private-query', 'marker <b>private</b>', 'https://example.slack.com/archives/C1/p1704220800123456', 'private-file.pdf'];
+      if (desktop) await build({
+        stdin: { loader: 'ts', resolveDir: process.cwd(), contents: `
+          import { app, BrowserWindow, shell } from 'electron';
+          import { attachExternalUrlHandlers } from './electron/ipc/external-navigation';
+          app.setPath('userData', __dirname + '/profile');
+          const opened = [];
+          shell.openExternal = async url => { opened.push(url); };
+          app.whenReady().then(() => {
+            const win = new BrowserWindow({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+            attachExternalUrlHandlers(win, { onDeepLink() {}, onNavigateMainWindow() {} });
+            globalThis.opened = opened;
+            globalThis.win = win;
+            win.loadURL('about:blank');
+          });
+        ` },
+        platform: 'node', external: ['electron'], bundle: true, outfile: main,
+      });
+      const app = desktop ? await _electron.launch({ args: [main], timeout: 12000 }) : undefined;
+      const instance = app ?? await chromium.launch({ headless: true });
       try {
-        const tab = await instance.newPage();
+        const tab = 'firstWindow' in instance ? await instance.firstWindow({ timeout: 6000 }) : await instance.newPage({ timezoneId: 'America/Los_Angeles', locale: 'en-US' });
+        const checkExternal = async (name: string) => {
+          if (!app) return;
+          const link = tab.getByRole('link', { name, exact: true });
+          const href = await link.getAttribute('href');
+          await link.click();
+          await expect.poll(() => app.evaluate(() => (globalThis as typeof globalThis & { opened: string[] }).opened.at(-1))).toBe(href);
+          expect(app.windows()).toHaveLength(1);
+          expect(tab.url()).toBe(origin + '/fixture');
+        };
         tab.setDefaultTimeout(4500);
         await tab.context().addCookies([{ name: 'xopc-local-session', value: browser.token, url: origin, httpOnly: true }]);
         await tab.route(origin + '/fixture', route => route.fulfill({ contentType: 'text/html',
@@ -139,19 +172,25 @@ it('limits Slack search to a pinned local browser, transcript, account and one u
         await tab.getByRole('button', { name: 'Request search access' }).waitFor();
         await expectFreshTarget();
         await tab.getByRole('button', { name: 'Request search access' }).click();
+        await checkExternal('Authorize in Slack');
         await tab.getByRole('button', { name: 'Check authorization' }).click();
         await tab.getByRole('button', { name: 'Confirm account update' }).waitFor();
         await expectFreshTarget();
         await tab.getByRole('button', { name: 'Confirm account update' }).click();
         await tab.getByLabel('Search terms').waitFor();
         expect(needsScope).toBe(false);
-        const text = 'marker <b>private</b>';
+        const text = markers[1] + ' ' + markers[3];
         mocks.render.mockResolvedValue({ items: [{ author: 'Test', text, postedAt: '2027-01-01T00:00:00Z',
-          permalink: 'https://example.slack.com/archives/C1/p1704220800123456' }], hasMore: false });
+          permalink: 'https://example.slack.com/archives/C1/p1704220800123456' }], hasMore: true });
         await expectFreshTarget();
         await tab.getByLabel('Search terms').fill('private-query');
         await tab.getByRole('button', { name: 'Search', exact: true }).click();
         await tab.getByText(text, { exact: true }).waitFor();
+        await tab.getByText(/Showing the first page/).waitFor();
+        if (!desktop) expect(await tab.locator('article time').innerText()).toContain('12/31/2026');
+        await checkExternal('Slack');
+        const exported = await new SessionStore({ config: ConfigSchema.parse({}) }).exportSession(conversationId, 'json');
+        for (const marker of markers) expect(exported).not.toContain(marker);
         expect(await tab.locator('article b').count()).toBe(0);
         expect(await tab.evaluate<string>('JSON.stringify([localStorage, sessionStorage, location.href])')).not.toContain('private-query');
         await tab.getByRole('button', { name: 'Clear' }).click();
@@ -163,6 +202,16 @@ it('limits Slack search to a pinned local browser, transcript, account and one u
           await tab.getByRole('button', { name: 'Search', exact: true }).click();
           await tab.getByText(text, { exact: true }).waitFor();
         };
+        await repeat();
+        entry.epoch++;
+        await tab.clock.fastForward(11000);
+        await tab.getByText(text).waitFor({ state: 'detached' });
+        const count = mocks.render.mock.calls.length;
+        await tab.reload();
+        await tab.addScriptTag({ content: bundle.outputFiles[0].text });
+        expect(await tab.getByLabel('Search terms').inputValue()).toBe('');
+        expect(mocks.render).toHaveBeenCalledTimes(count);
+        targets.clear();
         await repeat();
         await tab.clock.fastForward(61000);
         await tab.getByText(text).waitFor({ state: 'detached' });
@@ -177,7 +226,9 @@ it('limits Slack search to a pinned local browser, transcript, account and one u
         expect(stored).not.toContain('private-query');
         expect(stored).not.toContain(text);
         const files = () => [database.path, database.path + '-wal'].filter(file => existsSync(file)).map(file => readFileSync(file));
-        const markers = ['private-query', text, 'https://example.slack.com/archives/C1/p1704220800123456'];
+        for (const marker of markers) expect(stored).not.toContain(marker);
+        expect(await tab.evaluate('caches.keys()')).toEqual([]);
+        expect(await tab.evaluate('indexedDB.databases()')).toEqual([]);
         for (const marker of markers) expect(files().some(bytes => bytes.includes(marker))).toBe(false);
         database.db.exec('CREATE TABLE privacy_scan_control (value TEXT)');
         for (const marker of markers) {
@@ -186,6 +237,16 @@ it('limits Slack search to a pinned local browser, transcript, account and one u
         }
       } finally {
         await instance.close();
+      }
+      if (desktop) {
+        const files = readdirSync(profile, { recursive: true, withFileTypes: true }).filter(file => file.isFile());
+        expect(files.length).toBeGreaterThan(0);
+        for (const file of files) {
+          const bytes = readFileSync(join(file.parentPath, file.name));
+          for (const marker of markers) {
+            expect(bytes.includes(marker) || bytes.includes(Buffer.from(marker, 'utf16le')), file.name).toBe(false);
+          }
+        }
       }
     }
     proof.epoch = String(entry.epoch);

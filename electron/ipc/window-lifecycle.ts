@@ -14,7 +14,7 @@ import {
 import type { getElectronMenuMessages } from '../i18n.js';
 import { getRendererCrashPageDataUrl } from '../loading-page.js';
 import { isEmbeddedGatewayLoopbackUrl } from '../loopback-url.js';
-import { decideElectronNavigation } from '../navigation-policy.js';
+export { attachExternalUrlHandlers } from './external-navigation.js';
 import {
   appQuitConfirmationGate,
   bypassNextAppQuitConfirmation,
@@ -186,53 +186,6 @@ export function attachMainWindowDiagnostics(
 
   win.webContents.on('did-finish-load', () => {
     appendWindowLifecycleLog(win, deps.debugWindowLifecycle, 'did-finish-load');
-  });
-}
-
-/**
- * Open published sites and off-origin http(s) links in the system browser instead of replacing
- * the app window / spawning an in-app BrowserWindow (e.g. chat markdown with target=_blank).
- */
-export function attachExternalUrlHandlers(
-  win: BrowserWindow,
-  deps: {
-    onDeepLink: (url: string) => void;
-    onNavigateMainWindow: (route: string) => void;
-  },
-): void {
-  const wc = win.webContents;
-  const openExternal = (url: string) => {
-    void shell.openExternal(url).catch((error) => {
-      console.warn(
-        `[main] Failed to open external URL: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    });
-  };
-
-  wc.setWindowOpenHandler((details) => {
-    const decision = decideElectronNavigation(wc.getURL(), details.url);
-    if (decision.kind === 'internal-deep-link') {
-      deps.onDeepLink(decision.url);
-    } else if (decision.kind === 'same-origin' && decision.route) {
-      deps.onNavigateMainWindow(decision.route);
-    } else if (decision.kind === 'external-http') {
-      openExternal(decision.url);
-    }
-    return { action: 'deny' };
-  });
-
-  wc.on('will-navigate', (event, navigationUrl) => {
-    const decision = decideElectronNavigation(wc.getURL(), navigationUrl);
-    if (decision.kind === 'same-origin' && !decision.route) return;
-
-    event.preventDefault();
-    if (decision.kind === 'internal-deep-link') {
-      deps.onDeepLink(decision.url);
-    } else if (decision.kind === 'same-origin' && decision.route) {
-      deps.onNavigateMainWindow(decision.route);
-    } else if (decision.kind === 'external-http') {
-      openExternal(decision.url);
-    }
   });
 }
 

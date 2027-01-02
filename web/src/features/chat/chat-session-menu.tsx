@@ -57,9 +57,11 @@ export function ChatSessionMenu({
   const [shareOpen, setShareOpen] = useState<boolean | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [pinning, setPinning] = useState(false);
+  const slackCheck = useRef(0);
   const [slackEnabled, setSlackEnabled] = useState(false);
   const [slackOpen, setSlackOpen] = useState(false);
   const canEdit = pinned !== undefined;
+  const canSearch = canEdit && !archived && !projectId;
 
   const scheduleAfterClose = useCallback((action: () => void) => {
     afterMenuClose.current = action;
@@ -111,7 +113,11 @@ export function ChatSessionMenu({
   return (
     <>
       <DropdownMenu.Root modal={false} onOpenChange={open => {
-        if (open && canEdit && !archived && !projectId) void slackPrivateAvailable(conversationId).then(setSlackEnabled);
+        const check = ++slackCheck.current;
+        setSlackEnabled(false);
+        if (open && canSearch) void slackPrivateAvailable(conversationId).then(enabled => {
+          if (enabled && check === slackCheck.current) setSlackEnabled(true);
+        });
       }}>
         <DropdownMenu.Trigger asChild>
           <button
@@ -144,7 +150,7 @@ export function ChatSessionMenu({
             collisionPadding={8}
             className={SESSION_MENU_CONTENT_CLASS}
           >
-            {slackEnabled && <DropdownMenu.Item className="cursor-pointer rounded-lg px-3 py-2 text-sm text-fg outline-none focus:bg-surface-hover"
+            {canSearch && slackEnabled && <DropdownMenu.Item className="cursor-pointer rounded-lg px-3 py-2 text-sm text-fg outline-none focus:bg-surface-hover"
               onSelect={() => scheduleAfterClose(() => setSlackOpen(true))}>
               {language === 'zh' ? '搜索 Slack 公开频道' : 'Search public Slack channels'}
             </DropdownMenu.Item>}
@@ -181,7 +187,7 @@ export function ChatSessionMenu({
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
-      {slackOpen && <SlackPrivateDialog key={conversationId} conversationId={conversationId} zh={language === 'zh'} onClose={() => setSlackOpen(false)} />}
+      {canSearch && slackOpen && <SlackPrivateDialog key={conversationId} conversationId={conversationId} zh={language === 'zh'} onClose={() => setSlackOpen(false)} />}
       {canEdit && renameOpen ? (
         <SessionRenameDialog
           conversationId={conversationId}
