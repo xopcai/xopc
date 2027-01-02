@@ -148,7 +148,7 @@ it('serves only category metadata to a signed mobile device through the authenti
   const ownerToken = 'mobile-catalog-owner-token';
   const keys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const device = createDevice({ displayName: 'Test mobile', platform: 'ios',
-    publicKeyJwk: keys.publicKey.export({ format: 'jwk' }), scopes: [...DEFAULT_MOBILE_SCOPES] });
+    publicKeyJwk: keys.publicKey.export({ format: 'jwk' }), scopes: DEFAULT_MOBILE_SCOPES.filter(scope => scope !== 'gateway.admin') });
   getSqliteDatabase().prepare('UPDATE devices SET request_proof_version = 1 WHERE device_id = ?').run(device.id);
   const credential = issueDeviceTokenPair(device.id).accessToken;
   const gatewayId = getOrCreateGatewayIdentity().id;

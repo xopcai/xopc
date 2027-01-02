@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setGatewayPrincipal } from '../../../security/gateway-principal.js';
-import { DEFAULT_MOBILE_SCOPES, type GatewayScope } from '../../../security/gateway-scopes.js';
+import { type GatewayScope } from '../../../security/gateway-scopes.js';
 import { gatewayScopes } from '../../middleware/scopes.js';
 
 const { listConnectorApprovals, getConnectorApproval, decideConnectorApproval } = vi.hoisted(() => ({
@@ -18,6 +18,8 @@ vi.mock('../../../../storage/sqlite/index.js', async (original) => ({
 }));
 
 import { registerConnectorRoutes } from '../connectors.js';
+
+const sessionScopes = ['sessions.read', 'sessions.write'] as const;
 
 function app(scopes: readonly GatewayScope[] = ['gateway.admin']) {
   const hono = new Hono();
@@ -36,21 +38,21 @@ function app(scopes: readonly GatewayScope[] = ['gateway.admin']) {
 describe('connector routes', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('lets a normally paired phone list confirmations for its conversation', async () => {
-    const response = await app(DEFAULT_MOBILE_SCOPES).request('/api/connectors/approvals?status=pending&conversationId=agent%3Amain%3Awebchat%3Achat');
+  it('lets a session-scoped phone list confirmations for its conversation', async () => {
+    const response = await app(sessionScopes).request('/api/connectors/approvals?status=pending&conversationId=agent%3Amain%3Awebchat%3Achat');
     expect(response.status).toBe(200);
     expect(listConnectorApprovals).toHaveBeenCalledWith(expect.objectContaining({ principalId: 'local-owner', conversationId: 'agent:main:webchat:chat' }));
   });
 
   it.each(['?status=pending', '?conversationId=chat&principalId=someone-else'])('rejects unscoped mobile reads %s', async query => {
-    expect((await app(DEFAULT_MOBILE_SCOPES).request(`/api/connectors/approvals${query}`)).status).toBe(403);
+    expect((await app(sessionScopes).request(`/api/connectors/approvals${query}`)).status).toBe(403);
     expect(listConnectorApprovals).not.toHaveBeenCalled();
   });
 
-  it.each(['approved', 'denied'])('lets a paired phone submit %s for the matching session', async decision => {
+  it.each(['approved', 'denied'])('lets a session-scoped phone submit %s for the matching session', async decision => {
     getConnectorApproval.mockReturnValue({ id: 'confirmation', principalId: 'local-owner', conversationId: 'chat' });
     decideConnectorApproval.mockReturnValue({ id: 'confirmation', status: decision });
-    const response = await app(DEFAULT_MOBILE_SCOPES).request('/api/connectors/approvals/respond', {
+    const response = await app(sessionScopes).request('/api/connectors/approvals/respond', {
       method: 'POST', body: JSON.stringify({ id: 'confirmation', conversationId: 'chat', decision }),
     });
     expect(response.status).toBe(200);
@@ -64,7 +66,7 @@ describe('connector routes', () => {
     [undefined, 'chat', 'local-owner'],
   ])('rejects mismatched confirmation context', async (storedConversationId, conversationId, principalId) => {
     getConnectorApproval.mockReturnValue({ id: 'confirmation', principalId, conversationId: storedConversationId });
-    const response = await app(DEFAULT_MOBILE_SCOPES).request('/api/connectors/approvals/respond', {
+    const response = await app(sessionScopes).request('/api/connectors/approvals/respond', {
       method: 'POST', body: JSON.stringify({ id: 'confirmation', conversationId, decision: 'approved' }),
     });
     expect(response.status).toBe(403);

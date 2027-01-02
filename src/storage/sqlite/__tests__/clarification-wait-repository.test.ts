@@ -312,7 +312,8 @@ describe('clarification wait repository', () => {
     expect(resumed?.origin).toEqual(phoneOrigin);
     expect(currentDeviceExecutionActor(conversationId, 'phone-resume-1')).toMatchObject({
       kind: 'device',
-      principalId: 'phone-1',
+      principalId: 'gateway-owner',
+      deviceId: 'phone-1',
     });
 
     finishSessionInputRun(conversationId, 'phone-resume-1', 'completed');

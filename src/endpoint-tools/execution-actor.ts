@@ -19,6 +19,16 @@ export function isDeviceExecutionInputOwner(conversationId: string, clientMessag
   return actors.get(actorKey(conversationId, clientMessageId))?.principal.principalId === deviceExecutionPrincipalId(principal);
 }
 
+export function canInheritExecutionInputOrigin(conversationId: string, clientMessageId: string, principal: GatewayPrincipal): boolean {
+  const original = actors.get(actorKey(conversationId, clientMessageId))?.principal;
+  if (!original) return false;
+  if (original.kind === 'device' || principal.kind === 'device') {
+    return original.kind === 'device' && principal.kind === 'device'
+      && original.deviceId !== undefined && original.deviceId === principal.deviceId;
+  }
+  return original.principalId === deviceExecutionPrincipalId(principal);
+}
+
 /** Only authenticated input handlers may establish the identity of a queued request. */
 export function recordDeviceExecutionActor(conversationId: string, clientMessageId: string, principal: GatewayPrincipal): void {
   principal = { ...principal, principalId: deviceExecutionPrincipalId(principal) };

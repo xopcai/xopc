@@ -12,7 +12,7 @@ import {
   openXopcDatabase,
   resetXopcDatabaseSingletonForTest,
 } from '../../storage/sqlite/index.js';
-import { ensureXopcDatabaseSchema, setSchemaVersion, XOPC_DB_SCHEMA_VERSION } from '../../storage/sqlite/schema.js';
+import { ensureXopcDatabaseSchema, readSchemaVersion, setSchemaVersion, XOPC_DB_SCHEMA_VERSION } from '../../storage/sqlite/schema.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { loadTranscriptRowsForSession } from '../../storage/sqlite/transcript-repository.js';
 import { deliverAutomationCompletion } from '../automation-completion-delivery.js';
@@ -171,6 +171,6 @@ describe('unified Ada automation completion delivery & v352 migration', () => {
       instruction: 'Check inbox',
     });
     expect(parsedReq.management).toBeUndefined();
-    expect(XOPC_DB_SCHEMA_VERSION).toBe(352);
+    expect(readSchemaVersion(upgradedDb)).toBe(XOPC_DB_SCHEMA_VERSION);
   });
 });

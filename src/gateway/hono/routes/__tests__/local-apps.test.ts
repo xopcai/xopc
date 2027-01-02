@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { GatewayService } from '../../../service.js';
 import { setGatewayPrincipal } from '../../../security/gateway-principal.js';
-import { DEFAULT_MOBILE_SCOPES, type GatewayScope } from '../../../security/gateway-scopes.js';
+import type { GatewayScope } from '../../../security/gateway-scopes.js';
 import { gatewayScopes } from '../../middleware/scopes.js';
 
 import { registerLocalAppStoreRoutes } from '../local-app-store.js';
@@ -221,8 +221,10 @@ describe('local apps mobile scope routes', () => {
     return app;
   }
 
-  it('allows paired mobile clients to list and create apps without exposing draft preview URLs', async () => {
-    const app = createScopedApp(DEFAULT_MOBILE_SCOPES);
+  const workspaceScopes = ['workspace.read', 'workspace.write'] as const;
+
+  it('allows workspace-scoped mobile clients to list and create apps without exposing draft preview URLs', async () => {
+    const app = createScopedApp(workspaceScopes);
 
     const listRes = await app.request('/api/local-apps');
     expect(listRes.status).toBe(200);
@@ -239,7 +241,7 @@ describe('local apps mobile scope routes', () => {
     expect(createdBody.app.draftPreviewUrl).toBeUndefined();
   });
 
-  it('still returns draft preview URLs to gateway admins on create and blocks mobile from admin routes', async () => {
+  it('still returns draft preview URLs to gateway admins on create and blocks workspace-scoped devices from admin routes', async () => {
     const adminApp = createScopedApp(['gateway.admin']);
     const createRes = await adminApp.request('/api/local-apps', {
       method: 'POST',
@@ -250,7 +252,7 @@ describe('local apps mobile scope routes', () => {
     const adminBody = await createRes.json() as { app: Record<string, unknown> };
     expect(adminBody.app.draftPreviewUrl).toBe(sampleDetail.draftPreviewUrl);
 
-    const mobileApp = createScopedApp(DEFAULT_MOBILE_SCOPES);
+    const mobileApp = createScopedApp(workspaceScopes);
     expect((await mobileApp.request('/api/local-apps/app-1')).status).toBe(403);
     expect((await mobileApp.request('/api/local-apps/app-1/install', { method: 'POST' })).status).toBe(403);
 
@@ -263,8 +265,8 @@ describe('local apps mobile scope routes', () => {
     })).status).toBe(403);
   });
 
-  it('serves store app catalog, detail, install, upgrade, and remove to paired mobile without leaking draftPreviewUrl', async () => {
-    const mobileApp = createScopedApp(DEFAULT_MOBILE_SCOPES);
+  it('serves store app catalog, detail, install, upgrade, and remove to workspace-scoped mobile without leaking draftPreviewUrl', async () => {
+    const mobileApp = createScopedApp(workspaceScopes);
 
     const catalogRes = await mobileApp.request('/api/local-apps/store');
     expect(catalogRes.status).toBe(200);

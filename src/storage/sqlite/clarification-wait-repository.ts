@@ -12,8 +12,8 @@ import type {
 } from '@xopcai/gateway-contract';
 import type { GatewayPrincipal } from '../../gateway/security/gateway-principal.js';
 import {
+  canInheritExecutionInputOrigin,
   deviceExecutionPrincipalId,
-  isDeviceExecutionInputOwner,
   recordDeviceExecutionActor,
 } from '../../endpoint-tools/execution-actor.js';
 
@@ -463,7 +463,7 @@ export function resolveClarification(input: ResolveClarificationInput): ResolveC
     }
     const resumeOrigin = origin?.origin.type === 'endpoint'
       && input.responseActor
-      && isDeviceExecutionInputOwner(wait.conversationId, origin.clientMessageId, input.responseActor)
+      && canInheritExecutionInputOrigin(wait.conversationId, origin.clientMessageId, input.responseActor)
       ? origin.origin
       : { type: 'system' as const, source: 'internal' as const };
     insertSessionInput({
