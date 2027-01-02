@@ -30,7 +30,8 @@ enum class SidebarSortBy(val key: String) {
 enum class SidebarSessionFilter(val key: String) {
   All("all"),
   Chat("chat"),
-  Automation("automation");
+  Automation("automation"),
+  Channel("channel");
 
   companion object {
     fun fromKey(raw: String?): SidebarSessionFilter = entries.firstOrNull { it.key == raw } ?: All

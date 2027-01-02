@@ -279,9 +279,33 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     val userReplyPreview = message.replyTo?.let { reply ->
       reply.preview.ifBlank { reply.mediaSummary.orEmpty() }
     }
-    val contentCount = message.media.size + message.references.size + message.targets.size +
+    val visibleTargets = remember(message.targets, message.a2uiSurfaces, message.chatPreviews, message.mcpAppSurfaces) {
+      filterVisibleMessageTargets(
+        targets = message.targets,
+        a2uiSurfaces = message.a2uiSurfaces,
+        chatPreviews = message.chatPreviews,
+        mcpAppSurfaces = message.mcpAppSurfaces,
+      )
+    }
+    val detachedChatPreviews = if (!isUser) message.chatPreviews else emptyList()
+    val hasDetachedPreviews = detachedChatPreviews.isNotEmpty()
+    val hasBubbleBody = if (!hasDetachedPreviews) {
+      true
+    } else {
+      message.text.isNotBlank() ||
+        message.references.isNotEmpty() ||
+        message.media.isNotEmpty() ||
+        message.voiceCallSummary != null ||
+        message.a2uiSurfaces.isNotEmpty() ||
+        message.mcpAppSurfaces.isNotEmpty() ||
+        message.scheduleProposals.isNotEmpty() ||
+        message.outcome?.artifacts?.isNotEmpty() == true ||
+        message.outcome?.status == "failed" ||
+        visibleTargets.isNotEmpty()
+    }
+    val contentCount = message.media.size + message.references.size + visibleTargets.size +
       message.scheduleProposals.size + message.a2uiSurfaces.size +
-      message.chatPreviews.size + message.mcpAppSurfaces.size +
+      (if (isUser) message.chatPreviews.size else 0) + message.mcpAppSurfaces.size +
       message.outcome?.artifacts.orEmpty().size
     val hasWideSyntax = remember(isUser, displayText) { !isUser && assistantWideText.containsMatchIn(displayText) }
     val wideAssistant = !isUser && (showPreview || contentCount > 0 || message.voiceCallSummary != null || message.outcome?.status == "failed" || hasWideSyntax)
@@ -400,6 +424,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       label = "message bubble scale",
     )
     val bubbleInteraction = remember(message.id) { MutableInteractionSource() }
+    if (hasBubbleBody) {
     Box(widthModifier.onGloballyPositioned { coords ->
       if (coords.isAttached) {
         bubbleBoundsInRoot = coords.boundsInRoot()
@@ -617,8 +642,10 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       message.a2uiSurfaces.forEach { surface ->
         androidx.compose.runtime.key(surface.id) { ChatA2uiPanel(surface) }
       }
-      message.chatPreviews.forEach { preview ->
-        androidx.compose.runtime.key(preview.id) { ChatPreviewPanel(preview) }
+      if (isUser) {
+        message.chatPreviews.forEach { preview ->
+          androidx.compose.runtime.key(preview.id) { ChatPreviewPanel(preview) }
+        }
       }
       message.mcpAppSurfaces.forEach { mcpApp ->
         androidx.compose.runtime.key(mcpApp.surfaceId) { ChatMcpAppPanel(mcpApp) }
@@ -634,14 +661,6 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         message.text.isNotBlank(), onMore, loadMedia, loadPlaybackUrl) { item, gallery ->
         if (mediaPreviewKind(item) == "image") onOpenPreview(item, messageImages)
         else if (item.uri.startsWith("https://")) onOpenLink(item.uri) else onOpenPreview(item, gallery)
-      }
-      val visibleTargets = remember(message.targets, message.a2uiSurfaces, message.chatPreviews, message.mcpAppSurfaces) {
-        filterVisibleMessageTargets(
-          targets = message.targets,
-          a2uiSurfaces = message.a2uiSurfaces,
-          chatPreviews = message.chatPreviews,
-          mcpAppSurfaces = message.mcpAppSurfaces,
-        )
       }
       if (!isUser && (message.outcome?.artifacts?.isNotEmpty() == true ||
         visibleTargets.isNotEmpty() || message.scheduleProposals.isNotEmpty() ||
@@ -699,12 +718,28 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       }
     }
     }
+    }
     if (showsSpeakingPill) {
       ChatMessageSpeakingPill(
         messageId = message.id,
         phase = effectiveReadPhase,
         onToggle = onQuickReadAloud,
       )
+    }
+    if (hasDetachedPreviews) {
+      Column(
+        modifier = Modifier
+          .widthIn(max = 672.dp)
+          .fillMaxWidth()
+          .padding(top = if (hasBubbleBody) 8.dp else 0.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        detachedChatPreviews.forEach { preview ->
+          androidx.compose.runtime.key(preview.id) {
+            ChatPreviewPanel(preview)
+          }
+        }
+      }
     }
     }
   }

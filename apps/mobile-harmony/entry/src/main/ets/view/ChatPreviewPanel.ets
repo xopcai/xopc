@@ -496,7 +496,7 @@ export struct ChatPreviewPanel {
   }
 
   build() {
-    Column({ space: 10 }) {
+    Column({ space: 0 }) {
       Row({ space: 8 }) {
         Text(this.displayTitle())
           .fontSize(14)
@@ -506,17 +506,20 @@ export struct ChatPreviewPanel {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
         if (!this.loading && !this.loadFailed && !this.completed) {
-          Button($r('app.string.chat_preview_reload'), { type: ButtonType.Normal })
-            .id('chat-preview-reload-' + this.preview.id)
-            .height(30)
-            .padding({ left: 8, right: 8 })
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.secondary)
-            .backgroundColor(this.colors.input)
-            .borderRadius(this.colors.corner(8))
-            .clickEffect(xopcClickEffect())
-            .onClick((): void => { void this.fetchRevision(); })
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+              .fontSize(14)
+              .fontColor([this.colors.secondary])
+          }
+          .id('chat-preview-reload-' + this.preview.id)
+          .width(32)
+          .height(32)
+          .padding(0)
+          .backgroundColor(this.colors.input)
+          .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+          .accessibilityText($r('app.string.chat_preview_reload'))
+          .clickEffect(xopcClickEffect())
+          .onClick((): void => { void this.fetchRevision(); })
           Button({ type: ButtonType.Normal }) {
             Row({ space: 4 }) {
               SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
@@ -529,19 +532,26 @@ export struct ChatPreviewPanel {
             }.alignItems(VerticalAlign.Center)
           }
           .id('chat-preview-expand-' + this.preview.id)
-          .height(30)
-          .padding({ left: 8, right: 8 })
+          .height(32)
+          .padding({ left: 10, right: 10 })
           .backgroundColor(this.colors.accentSoft)
-          .borderRadius(this.colors.corner(8))
+          .borderRadius(999)
           .clickEffect(xopcClickEffect())
           .onClick((): void => { this.sheetOpen = true; })
         }
       }
       .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
       .alignItems(VerticalAlign.Center)
 
+      Row().width('100%').height(0.5).backgroundColor(this.colors.border)
+
       if (this.loading) {
-        this.loadingSkeleton()
+        Column() {
+          this.loadingSkeleton()
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
       } else if (this.loadFailed) {
         Column({ space: 8 }) {
           Text($r('app.string.chat_preview_load_failed'))
@@ -560,12 +570,13 @@ export struct ChatPreviewPanel {
             .onClick((): void => { void this.fetchRevision(); })
         }
         .width('100%')
+        .padding(12)
         .alignItems(HorizontalAlign.Start)
       } else if (this.sheetOpen) {
         Text($r('app.string.chat_preview_opened_in_sheet'))
           .fontSize(13)
           .fontColor(this.colors.secondary)
-          .padding({ top: 4, bottom: 4 })
+          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
       } else {
         Column() {
           ChatPreviewWebCanvas({
@@ -580,25 +591,34 @@ export struct ChatPreviewPanel {
         }
         .width('100%')
         .backgroundColor(this.colors.panel)
-        .borderRadius(this.colors.corner(12))
-        .clipShape(this.colors.cornerClip(12))
       }
 
       if (!this.loading && !this.loadFailed) {
-        this.promoteActionRow('inline')
-      }
-      if (this.promoteFailed) {
+        Row().width('100%').height(0.5).backgroundColor(this.colors.border)
+        Column({ space: 6 }) {
+          this.promoteActionRow('inline')
+          if (this.promoteFailed) {
+            Text($r('app.string.chat_preview_save_failed'))
+              .fontSize(12)
+              .fontColor(this.colors.danger)
+          }
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+        .alignItems(HorizontalAlign.Start)
+      } else if (this.promoteFailed) {
         Text($r('app.string.chat_preview_save_failed'))
           .fontSize(12)
           .fontColor(this.colors.danger)
+          .padding({ left: 12, right: 12, bottom: 10 })
       }
     }
     .id('chat-preview-' + this.preview.id)
     .width('100%')
     .alignItems(HorizontalAlign.Start)
-    .padding(14)
     .backgroundColor(this.colors.chat.card)
     .borderRadius(this.colors.corner(XOPC_GENERATED_RADIUS_LG))
+    .clipShape(this.colors.cornerClip(XOPC_GENERATED_RADIUS_LG))
     .bindContentCover($$this.sheetOpen, this.previewSheet, {
       modalTransition: ModalTransition.DEFAULT,
       enableSafeArea: true,

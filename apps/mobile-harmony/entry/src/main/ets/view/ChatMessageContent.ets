@@ -54,6 +54,7 @@ export struct XopcChatMessageContent {
   @Param draftSchedule: XopcChatSchedule | null = null;
   @Param scheduleLoaded: boolean = false;
   @Param scheduleBusy: boolean = false;
+  @Param excludeChatPreviews: boolean = false;
   @Event onActivateSchedule: (scheduleId: string) => void = (_scheduleId: string): void => {};
   @Event onEditSchedule: (prefill: XopcChatSchedulePrefill) => void = (_prefill: XopcChatSchedulePrefill): void => {};
   @Event onCancelSchedule: (scheduleId: string) => void = (_scheduleId: string): void => {};
@@ -407,7 +408,8 @@ export struct XopcChatMessageContent {
       if (this.row.role === 'assistant') {
         XopcChatResultTail({ row: this.row, conversationId: this.conversationId, messageImageGallery: this.galleryMedia,
           activeSchedule: this.activeSchedule, draftSchedule: this.draftSchedule,
-          scheduleLoaded: this.scheduleLoaded, scheduleBusy: this.scheduleBusy, skillLabels: this.skillLabels,
+          scheduleLoaded: this.scheduleLoaded, scheduleBusy: this.scheduleBusy,
+          excludeChatPreviews: this.excludeChatPreviews, skillLabels: this.skillLabels,
           onActivateSchedule: this.onActivateSchedule, onEditSchedule: this.onEditSchedule, onCancelSchedule: this.onCancelSchedule,
           onNavigate: this.onNavigate, onFillDraft: this.onFillDraft })
       }

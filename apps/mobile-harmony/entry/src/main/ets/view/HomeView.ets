@@ -1232,7 +1232,7 @@ export struct XopcHomeView {
       void this.openTaskChat(route);
       return;
     }
-    if (route.page === 'automation-setup') { void this.openAutomationChat(route); return; }
+    if (route.page === 'automation-setup') { this.openAutomationChat(route); return; }
     if (route.page === 'understanding-chat') {
       void this.openUnderstandingChat(route);
       return;
@@ -1260,26 +1260,33 @@ export struct XopcHomeView {
     }
   }
 
-  private async openAutomationChat(route: XopcMobileRoute): Promise<void> {
-    const revision = this.navigationRevision;
-    const tab = this.selectedTab;
-    const stack = this.stackFor(tab);
-    const destination = this.detailRoute;
-    const depth = stack.size();
-    this.automationOpening = true;
-    try {
-      const id = await this.workspaceRepository.openAutomationConfiguration(route.projectId ?? '');
-      if (this.disposed || revision !== this.navigationRevision || tab !== this.selectedTab
-        || destination !== this.detailRoute || depth !== stack.size()) return;
-      const target: XopcMobileRoute = { page: 'automation-configuration-chat', itemId: id, prompt: route.prompt };
-      this.tabNav.pushOnTab(tab, target);
-      this.placeDestination(stack, target);
-    } catch (error) {
-      if (!this.disposed && revision === this.navigationRevision && tab === this.selectedTab
-        && destination === this.detailRoute && depth === stack.size()) {
-        xopcToast(this.getUIContext(), userErrorMessage((error as Error).message, 'save'));
-      }
-    } finally { this.automationOpening = false; }
+  private async openAdaCreationChat(prompt: string, agentSetup: boolean = false): Promise<void> {
+    const trimmed = prompt.trim();
+    const seeded = agentSetup && !trimmed.startsWith('/skill:')
+      ? (trimmed ? `/skill:design-agent ${trimmed}` : '/skill:design-agent ')
+      : trimmed;
+    let conversationId = this.assistant.record?.conversationId || this.adaConversationId;
+    if (!conversationId) {
+      const opened = await this.assistant.openOrCreate();
+      conversationId = opened?.conversationId || this.assistant.record?.conversationId || this.adaConversationId;
+    }
+    if (this.disposed) return;
+    if (conversationId && seeded) {
+      chatDraftIntake.stage(conversationId, seeded, [], resolveAssistantPromptCaretOffset(seeded));
+    }
+    this.switchToAdaRoot();
+    this.adaFocusRevision++;
+  }
+
+  private openAutomationChat(route: XopcMobileRoute): void {
+    const isZh = appSettings.effectiveLanguage().startsWith('zh');
+    const rawPrompt = (route.prompt ?? '').trim();
+    const base = rawPrompt || (isZh ? '帮我设一个自动化：每' : 'Set up an automation for me: every ');
+    const projectId = (route.projectId ?? '').trim();
+    const seeded = projectId
+      ? (isZh ? `在项目「${projectId}」下，${base}` : `For project "${projectId}", ${base}`)
+      : base;
+    void this.openAdaCreationChat(seeded, false);
   }
 
   private async openProjectChat(projectId: string, title: string = ''): Promise<void> {
@@ -1888,7 +1895,7 @@ export struct XopcHomeView {
             this.setPushedBackHandler(this.pushedBackKey(page, param), handler);
           },
           onAssistantChanged: (): void => { void this.assistant.refresh(); },
-          onSetupChat: (prompt: string, agentSetup: boolean): void => { void this.openOrdinaryChat('', prompt, agentSetup); },
+          onSetupChat: (prompt: string, agentSetup: boolean): void => { void this.openAdaCreationChat(prompt, agentSetup); },
           onDeviceChat: (id: string): void => { this.openConversationTarget(id); },
           onDeviceFile: (attachment: XopcChatAttachment): Promise<void> => this.useLibraryFile(attachment),
           onOpenAgent: (id: string, isAssistant: boolean): void => {

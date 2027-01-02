@@ -95,7 +95,11 @@ data class CloudBootstrap(
   val email: String? = null,
   val displayName: String? = null,
   val creditsBalance: Long? = null,
+  val grantedCredits: Long? = null,
+  val purchasedCredits: Long? = null,
   val availableCreditMicro: Long? = null,
+  val grantedCreditMicro: Long? = null,
+  val purchasedCreditMicro: Long? = null,
   val minWakeCreditMicro: Long? = null,
   val cellState: String? = null,
   val cellReady: Boolean = false,
@@ -530,12 +534,24 @@ class CloudAuthClient(
     val credits = json.optJSONObject("credits")
     val cell = json.optJSONObject("cell")
     val availableMicro = parseCreditMicro(credits, "availableCreditMicro")
+    val grantedMicro = parseCreditMicro(credits, "grantedCreditMicro")
+    val purchasedMicro = parseCreditMicro(credits, "purchasedCreditMicro")
     val minWakeMicro = parseCreditMicro(credits, "minWakeCreditMicro")
     val balance = when {
       availableMicro != null -> maxOf(0L, availableMicro) / CLOUD_MICRO_PER_CREDIT
       credits?.has("balance") == true && !credits.isNull("balance") -> credits.optLong("balance")
       credits?.has("available") == true && !credits.isNull("available") -> credits.optLong("available")
       json.has("creditsBalance") && !json.isNull("creditsBalance") -> json.optLong("creditsBalance")
+      else -> null
+    }
+    val grantedCredits = when {
+      grantedMicro != null -> maxOf(0L, grantedMicro) / CLOUD_MICRO_PER_CREDIT
+      credits?.has("granted") == true && !credits.isNull("granted") -> credits.optLong("granted")
+      else -> null
+    }
+    val purchasedCredits = when {
+      purchasedMicro != null -> maxOf(0L, purchasedMicro) / CLOUD_MICRO_PER_CREDIT
+      credits?.has("purchased") == true && !credits.isNull("purchased") -> credits.optLong("purchased")
       else -> null
     }
     val cellState = cell?.optString("state")?.takeIf(String::isNotBlank)
@@ -549,7 +565,11 @@ class CloudAuthClient(
       email = user?.optString("email")?.takeIf(String::isNotBlank),
       displayName = user?.optString("name")?.takeIf(String::isNotBlank),
       creditsBalance = balance,
+      grantedCredits = grantedCredits,
+      purchasedCredits = purchasedCredits,
       availableCreditMicro = availableMicro,
+      grantedCreditMicro = grantedMicro,
+      purchasedCreditMicro = purchasedMicro,
       minWakeCreditMicro = minWakeMicro,
       cellState = cellState,
       cellReady = cellReady,

@@ -504,16 +504,23 @@ suspend fun GatewayViewModel.refreshAssistantUnread(gatewayId: String, viewedCon
   catch (_: Exception) { /* Keep the last server-confirmed count until the next refresh. */ }
 }
 
-internal fun GatewayViewModel.openAssistant(remember: Boolean) {
+internal fun GatewayViewModel.openAssistant(remember: Boolean, initialDraft: String? = null) {
   val gatewayId = mutableState.value.profile?.gatewayId ?: return
   if (mutableState.value.me.agentCreating) return
   assistantJob?.cancel()
   val revision = historyRevision
+  val draftSeed = initialDraft?.takeIf(String::isNotBlank)
   mutableState.update { it.copy(restoringHomeChat = !remember, me = it.me.copy(agentCreating = true,
     agentLoading = false, agentError = false)) }
   assistantJob = viewModelScope.launch {
     try {
-      val agent = runInterruptible(Dispatchers.IO) { assistantRepository.openOrCreate() }
+      val agent = runInterruptible(Dispatchers.IO) {
+        val opened = assistantRepository.openOrCreate()
+        if (draftSeed != null) {
+          conversations.saveComposerDraft(opened.conversationId, draftSeed)
+        }
+        opened
+      }
       if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
       assistantOpenConnectionError = false
       val cachedAvatar = if (agent.appearance == "custom") {
@@ -535,7 +542,13 @@ internal fun GatewayViewModel.openAssistant(remember: Boolean) {
         )
       }
       if (revision == historyRevision) {
-        selectConversationScoped(agent.conversationId, null, remember = remember, fallbackToAssistant = false)
+        selectConversationScoped(
+          agent.conversationId,
+          null,
+          remember = remember,
+          fallbackToAssistant = false,
+          initialDraft = draftSeed.orEmpty(),
+        )
         if (remember) {
           rememberChatTab(MobileTab.Ada)
           mutableState.update { it.copy(chatNavigationId = agent.conversationId) }

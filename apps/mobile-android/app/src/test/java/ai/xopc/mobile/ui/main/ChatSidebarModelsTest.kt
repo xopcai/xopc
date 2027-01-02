@@ -115,6 +115,7 @@ class ChatSidebarModelsTest {
     assertEquals(SidebarSessionFilter.All, SidebarSessionFilter.fromKey("unknown"))
     assertEquals(SidebarSessionFilter.Chat, SidebarSessionFilter.fromKey("chat"))
     assertEquals(SidebarSessionFilter.Automation, SidebarSessionFilter.fromKey("automation"))
+    assertEquals(SidebarSessionFilter.Channel, SidebarSessionFilter.fromKey("channel"))
 
     val ordinary = ConversationSummary("ordinary", "Ordinary", "2026-12-07T12:00:00Z", 2, "main", sourceChannel = "webchat")
     val run = ConversationSummary("run", "Run", "2026-12-07T12:00:00Z", 2, "main", sourceChannel = "automation", isAutomationRun = true)
@@ -125,6 +126,11 @@ class ChatSidebarModelsTest {
     assertEquals(listOf("ordinary", "run", "setup", "scheduled"), items.filter { it.matchesSidebarFilter(SidebarSessionFilter.All) }.map { it.id })
     assertEquals(listOf("ordinary", "scheduled"), items.filter { it.matchesSidebarFilter(SidebarSessionFilter.Chat) }.map { it.id })
     assertEquals(listOf("run", "setup", "scheduled"), items.filter { it.matchesSidebarFilter(SidebarSessionFilter.Automation) }.map { it.id })
+    val feishu = ordinary.copy(sourceChannel = " Feishu ")
+    val dingtalk = ordinary.copy(sourceChannel = "dingtalk")
+    assertEquals(listOf(feishu, dingtalk), (items + listOf(feishu, dingtalk, feishu.copy(sessionType = "subagent")))
+      .filter { it.matchesSidebarFilter(SidebarSessionFilter.Channel) })
+    assertEquals("/connector-icons/dingtalk-mark.svg", dingtalk.channelIconPath)
   }
 
   @Test

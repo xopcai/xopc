@@ -48,6 +48,7 @@ enum ChatPreviewHTMLBuilder {
             "--color-fg:\(foreground);--color-fg-muted:\(muted);",
             "--color-edge:\(edge);--color-accent:\(accent);",
             "--font-sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC',sans-serif}",
+            "html{max-width:100%;overflow-x:auto}",
             "html,body{margin:0;min-height:100%;background:var(--color-surface-panel);",
             "color:var(--color-fg);font-family:var(--font-sans)}*{box-sizing:border-box}"
         ].joined()
@@ -213,14 +214,22 @@ struct ChatPreviewPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             headerRow
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            Divider()
+                .overlay(theme.border.opacity(0.6))
             previewContent(expanded: false)
+            Divider()
+                .overlay(theme.border.opacity(0.6))
             footerRow
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
         }
-        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.card, in: .rect(cornerRadius: theme.corner(MobileDesignTokens.radiusLg)))
+        .background(theme.card)
+        .clipShape(.rect(cornerRadius: theme.corner(MobileDesignTokens.radiusLg)))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-preview-\(preview.id)")
         .task(id: preview.uniqueKey) {
@@ -259,22 +268,24 @@ struct ChatPreviewPanel: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(AppLocalization.string("rich_ui_reload", locale: locale))
                 .accessibilityIdentifier("chat-preview-reload-\(preview.id)")
-                Button {
-                    isExpandedSheetPresented = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.caption2.weight(.semibold))
-                        Text(verbatim: AppLocalization.string("rich_ui_expand", locale: locale))
-                            .font(.caption.weight(.medium))
+                if loader?.revision != nil {
+                    Button {
+                        isExpandedSheetPresented = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.caption2.weight(.semibold))
+                            Text(verbatim: AppLocalization.string("rich_ui_expand", locale: locale))
+                                .font(.caption.weight(.medium))
+                        }
+                        .foregroundStyle(theme.action)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 32)
+                        .background(theme.input, in: Capsule())
                     }
-                    .foregroundStyle(theme.action)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 32)
-                    .background(theme.input, in: Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("chat-preview-expand-\(preview.id)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chat-preview-expand-\(preview.id)")
             }
         }
     }
@@ -294,7 +305,6 @@ struct ChatPreviewPanel: View {
             )
             .frame(height: expanded ? nil : inlineHeight)
             .frame(maxWidth: .infinity, maxHeight: expanded ? .infinity : nil)
-            .clipShape(.rect(cornerRadius: theme.corner(MobileDesignTokens.radiusMd)))
         } else if loader?.loadFailed == true {
             VStack(alignment: .leading, spacing: 8) {
                 Text(verbatim: AppLocalization.string("rich_ui_preview_load_failed", locale: locale))
@@ -311,9 +321,10 @@ struct ChatPreviewPanel: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .background(theme.grouped, in: .rect(cornerRadius: theme.corner(MobileDesignTokens.radiusMd)))
+            .background(theme.grouped)
         } else {
             RichUiSkeletonCard(reduceMotion: reduceMotion)
+                .padding(12)
         }
     }
 

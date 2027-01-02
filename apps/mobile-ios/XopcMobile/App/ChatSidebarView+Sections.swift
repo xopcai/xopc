@@ -111,7 +111,9 @@ extension ChatSidebarView {
                 animateIndicator: isPresented,
                 isAutomationRun: conversation.isAutomationRun,
                 isAutomationSetup: conversation.isAutomationSetup,
-                activeScheduleMode: conversation.activeSchedule?.mode
+                activeScheduleMode: conversation.activeSchedule?.mode,
+                channelIconPath: conversation.sidebarChannelIconPath,
+                gatewayOrigin: gatewayBaseURL
             )
         }
         .buttonStyle(SidebarConversationButtonStyle { openConversationMenu(conversation, haptic: true) })
@@ -176,6 +178,8 @@ extension ChatSidebarView {
                         isAutomationRun: menu.isAutomationRun,
                         isAutomationSetup: menu.isAutomationSetup,
                         activeScheduleMode: menu.activeSchedule?.mode,
+                        channelIconPath: menu.sidebarChannelIconPath,
+                        gatewayOrigin: gatewayBaseURL,
                         spotlight: true
                     )
                     .scaleEffect(reduceMotion ? 1.0 : 1.015)

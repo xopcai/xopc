@@ -4,9 +4,7 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalStatusColors
 import ai.xopc.mobile.theme.themedCorners
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -43,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -61,21 +57,16 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AssistantIdeasCollarChips(
   isZh: Boolean,
   isColdStart: Boolean,
-  compactOnly: Boolean,
   activeSlotSession: AssistantIdeaSlotSession?,
   onOpenSheet: () -> Unit,
-  onSelectQuickItem: (AssistantIdeaItem) -> Unit,
   onSelectSlotOption: (String) -> Unit,
   onExitSlotSession: () -> Unit,
-  onToggleCompact: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
-  var menuExpanded by remember { mutableStateOf(false) }
 
   CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
     Row(
@@ -138,113 +129,43 @@ internal fun AssistantIdeasCollarChips(
           }
         }
       } else {
-        Box {
-          Box(
-            modifier = Modifier
-              .heightIn(min = 32.dp)
-              .clip(CircleShape)
-              .background(scheme.surface)
-              .combinedClickable(
-                onClick = onOpenSheet,
-                onLongClick = { menuExpanded = true },
-              )
-              .testTag("ada-ideas-open-sheet"),
-            contentAlignment = Alignment.Center,
+        Surface(
+          onClick = onOpenSheet,
+          shape = CircleShape,
+          color = scheme.surface,
+          modifier = Modifier.heightIn(min = 32.dp).testTag("ada-ideas-open-sheet"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
           ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-              Icon(
-                painterResource(R.drawable.action_lightbulb),
-                contentDescription = null,
-                modifier = Modifier.size(14.dp),
-                tint = scheme.primary,
-              )
-              Text(
-                text = if (isZh) "灵感" else "Ideas",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.onSurface,
-                maxLines = 1,
-              )
-              if (isColdStart) {
-                Box(
-                  modifier = Modifier
-                    .size(5.dp)
-                    .background(scheme.primary, CircleShape),
-                )
-              }
-              Icon(
-                painterResource(R.drawable.action_chevron_down),
-                contentDescription = null,
-                modifier = Modifier.size(12.dp),
-                tint = scheme.onSurfaceVariant,
-              )
-            }
-          }
-
-          XopcDropdownMenu(
-            expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false },
-          ) {
-            DropdownMenuItem(
-              text = {
-                Text(
-                  if (compactOnly) {
-                    if (isZh) "显示快捷场景胶囊" else "Show quick scenario pills"
-                  } else {
-                    if (isZh) "仅保留「灵感」胶囊" else "Keep only Ideas pill"
-                  },
-                )
-              },
-              leadingIcon = {
-                Icon(
-                  painterResource(R.drawable.action_lightbulb),
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp),
-                )
-              },
-              onClick = {
-                menuExpanded = false
-                onToggleCompact()
-              },
+            Icon(
+              painterResource(R.drawable.action_lightbulb),
+              contentDescription = null,
+              modifier = Modifier.size(14.dp),
+              tint = scheme.primary,
             )
-          }
-        }
-
-        if (!compactOnly) {
-          val quickItems = remember(isZh, isColdStart) {
-            AssistantIdeasCatalog.quickCollarItems(isZh = isZh, isColdStart = isColdStart)
-          }
-          quickItems.forEach { item ->
-            Surface(
-              onClick = { onSelectQuickItem(item) },
-              shape = CircleShape,
-              color = scheme.surface,
-              modifier = Modifier.heightIn(min = 32.dp).testTag("ada-ideas-quick-${item.id}"),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-              ) {
-                Icon(
-                  painterResource(AssistantIdeasCatalog.iconRes(item.iconKind)),
-                  contentDescription = null,
-                  modifier = Modifier.size(13.dp),
-                  tint = scheme.onSurfaceVariant,
-                )
-                Text(
-                  text = item.shortLabel,
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.Medium,
-                  color = scheme.onSurface,
-                  maxLines = 1,
-                )
-              }
+            Text(
+              text = if (isZh) "灵感" else "Ideas",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = scheme.onSurface,
+              maxLines = 1,
+            )
+            if (isColdStart) {
+              Box(
+                modifier = Modifier
+                  .size(5.dp)
+                  .background(scheme.primary, CircleShape),
+              )
             }
+            Icon(
+              painterResource(R.drawable.action_chevron_down),
+              contentDescription = null,
+              modifier = Modifier.size(12.dp),
+              tint = scheme.onSurfaceVariant,
+            )
           }
         }
       }
@@ -415,7 +336,7 @@ internal fun AssistantIdeasSheet(
   }
 
   XopcBottomSheet(
-    preset = XopcSheetPreset.Medium,
+    preset = XopcSheetPreset.Large,
     onDismissRequest = onDismiss,
   ) {
     Column(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {

@@ -131,7 +131,7 @@ export function createXopcChatPreviewTool(deps: XopcUseToolDeps): AgentToolWithM
     name: 'xopc_chat_preview',
     label: 'XOPC Chat Preview',
     description:
-      'Create, revise, or inspect a lightweight interactive HTML/CSS/JS preview or micro-app in the current conversation. Pass complete {title, markup, styles, script} in one call; keep surrounding reply to 1–2 short sentences without listing controls already visible in the preview.',
+      'Create, revise, or inspect a lightweight interactive HTML/CSS/JS preview or micro-app in the current conversation. Pass complete {title, markup, styles, script} in one call; keep surrounding reply to 1–2 short sentences without listing controls already visible in the preview. Write fluid, mobile-first CSS (width: 100%, avoid fixed >320px widths) so cards fit cleanly on ~360px phone screens as well as desktop.',
     parameters: XopcChatPreviewSchema,
     mutatesWorkspace: true,
     mutationScope: 'external',

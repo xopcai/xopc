@@ -24,6 +24,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,10 +42,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
@@ -157,7 +163,8 @@ internal fun buildChatPreviewHtml(
     ":root{color-scheme:$mode}"
   }
   val baseCss =
-    "${rootVars}html,body{margin:0;min-height:100%;background:var(--color-surface-panel,$fallbackBg);" +
+    "${rootVars}html{max-width:100%;overflow-x:auto}" +
+      "html,body{margin:0;min-height:100%;background:var(--color-surface-panel,$fallbackBg);" +
       "color:var(--color-fg,$fallbackFg);font-family:var(--font-sans,ui-sans-serif,system-ui,-apple-system,'Roboto',sans-serif)}" +
       "*{box-sizing:border-box}"
   val safeStyles = revision.styles.replace(CLOSING_STYLE_TAG, Regex.escapeReplacement("<\\/style"))
@@ -340,203 +347,238 @@ internal fun ChatPreviewPanel(preview: ChatPreviewSurface) {
     }
   }
 
-  ChatA2uiCard("chat-preview-${preview.id}") {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = colors.onSurface,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f),
-      )
-      if (html != null && !completed) {
-        TextButton(
-          onClick = { retryToken += 1 },
-          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-          modifier = Modifier.testTag("chat-preview-reload-${preview.id}"),
+  val reloadLabel = stringResource(R.string.chat_preview_reload)
+  Surface(
+    modifier = Modifier.fillMaxWidth().testTag("chat-preview-${preview.id}"),
+    shape = themedCorners(GeneratedDesignTokens.RadiusLg),
+    color = chatColors.card,
+    contentColor = colors.onSurface,
+  ) {
+    MaterialTheme(colorScheme = colors.copy(primary = chatColors.action, onPrimary = chatColors.onAction)) {
+      Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           Text(
-            text = stringResource(R.string.chat_preview_reload),
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.onSurfaceVariant,
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
           )
+          if (html != null && !completed) {
+            Box(
+              modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = { retryToken += 1 })
+                .semantics { contentDescription = reloadLabel }
+                .testTag("chat-preview-reload-${preview.id}"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(32.dp)
+                  .clip(CircleShape)
+                  .background(colors.surfaceContainer),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  painter = painterResource(R.drawable.action_refresh),
+                  contentDescription = null,
+                  tint = colors.onSurfaceVariant,
+                  modifier = Modifier.size(16.dp),
+                )
+              }
+            }
+            TextButton(
+              onClick = { sheetOpen = true },
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+              modifier = Modifier.testTag("chat-preview-expand-${preview.id}"),
+            ) {
+              Text(
+                text = stringResource(R.string.chat_preview_expand),
+                style = MaterialTheme.typography.labelMedium,
+                color = chatColors.action,
+              )
+            }
+          }
         }
-        TextButton(
-          onClick = { sheetOpen = true },
-          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-          modifier = Modifier.testTag("chat-preview-expand-${preview.id}"),
-        ) {
-          Text(
-            text = stringResource(R.string.chat_preview_expand),
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.primary,
-          )
-        }
-      }
-    }
 
-    when {
-      loading -> {
-        XopcListSkeleton(rows = 3)
-      }
-      loadError || html == null -> {
+        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+
+        when {
+          loading -> {
+            Box(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+              XopcListSkeleton(rows = 3)
+            }
+          }
+          loadError || html == null -> {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surfaceContainerLow)
+                .padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.chat_preview_load_failed),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+              )
+              TextButton(
+                onClick = { retryToken += 1 },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+              ) {
+                Text(stringResource(R.string.chat_preview_retry))
+              }
+            }
+          }
+          sheetOpen -> {
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surfaceContainerLow)
+                .padding(14.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.chat_preview_expand),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+              )
+            }
+          }
+          else -> {
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(contentHeightDp.dp)
+                .background(colors.surfaceContainerLow),
+            ) {
+              SandboxedChatPreviewWebView(
+                html = html,
+                onHeightChanged = { reported -> contentHeightDp = reported.coerceIn(200, 520) },
+                onRenderCrash = { loadError = true },
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
+          }
+        }
+
+        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .clip(themedCorners(GeneratedDesignTokens.RadiusMd))
-            .background(colors.surfaceContainerLow)
-            .padding(14.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          Text(
-            text = stringResource(R.string.chat_preview_load_failed),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-          )
-          TextButton(
-            onClick = { retryToken += 1 },
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Text(stringResource(R.string.chat_preview_retry))
+            if (completed) {
+              Row(
+                modifier = Modifier
+                  .clip(CircleShape)
+                  .background(statusColors.successSoft)
+                  .padding(horizontal = 10.dp, vertical = 6.dp)
+                  .testTag("chat-preview-completed-${preview.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                ActionIcon(
+                  R.drawable.action_check_circle,
+                  color = statusColors.success,
+                  size = 15.dp,
+                )
+                Text(
+                  text = stringResource(R.string.chat_preview_completed),
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Medium,
+                  color = statusColors.success,
+                )
+              }
+            } else {
+              Button(
+                onClick = onComplete,
+                enabled = !submitting && !loading && html != null,
+                shape = themedCorners(GeneratedDesignTokens.RadiusMd),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.testTag("chat-preview-complete-${preview.id}"),
+              ) {
+                Text(
+                  text = stringResource(R.string.chat_preview_complete),
+                  style = MaterialTheme.typography.labelMedium,
+                )
+              }
+            }
+            if (promoted) {
+              Row(
+                modifier = Modifier
+                  .clip(CircleShape)
+                  .background(statusColors.successSoft)
+                  .padding(horizontal = 10.dp, vertical = 6.dp)
+                  .testTag("chat-preview-saved-${preview.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                ActionIcon(
+                  R.drawable.action_check_circle,
+                  color = statusColors.success,
+                  size = 15.dp,
+                )
+                Text(
+                  text = stringResource(R.string.chat_preview_saved_as_app),
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Medium,
+                  color = statusColors.success,
+                )
+              }
+            } else {
+              FilledTonalButton(
+                onClick = onPromote,
+                enabled = !promoting && !loading && html != null,
+                shape = themedCorners(GeneratedDesignTokens.RadiusMd),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.testTag("chat-preview-save-${preview.id}"),
+              ) {
+                if (promoting) {
+                  CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                  )
+                  Box(Modifier.size(6.dp))
+                  Text(
+                    text = stringResource(R.string.chat_preview_saving_app),
+                    style = MaterialTheme.typography.labelMedium,
+                  )
+                } else {
+                  Text(
+                    text = stringResource(R.string.chat_preview_save_as_app),
+                    style = MaterialTheme.typography.labelMedium,
+                  )
+                }
+              }
+            }
           }
-        }
-      }
-      sheetOpen -> {
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .clip(themedCorners(GeneratedDesignTokens.RadiusMd))
-            .background(colors.surfaceContainerLow)
-            .padding(14.dp),
-        ) {
-          Text(
-            text = stringResource(R.string.chat_preview_expand),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-          )
-        }
-      }
-      else -> {
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(contentHeightDp.dp)
-            .clip(themedCorners(GeneratedDesignTokens.RadiusMd))
-            .background(colors.surfaceContainerLow),
-        ) {
-          SandboxedChatPreviewWebView(
-            html = html,
-            onHeightChanged = { reported -> contentHeightDp = reported.coerceIn(200, 520) },
-            onRenderCrash = { loadError = true },
-            modifier = Modifier.fillMaxSize(),
-          )
-        }
-      }
-    }
 
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      if (completed) {
-        Row(
-          modifier = Modifier
-            .clip(CircleShape)
-            .background(statusColors.successSoft)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-            .testTag("chat-preview-completed-${preview.id}"),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          ActionIcon(
-            R.drawable.action_check_circle,
-            color = statusColors.success,
-            size = 15.dp,
-          )
-          Text(
-            text = stringResource(R.string.chat_preview_completed),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
-            color = statusColors.success,
-          )
-        }
-      } else {
-        Button(
-          onClick = onComplete,
-          enabled = !submitting && !loading && html != null,
-          shape = themedCorners(GeneratedDesignTokens.RadiusMd),
-          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-          modifier = Modifier.testTag("chat-preview-complete-${preview.id}"),
-        ) {
-          Text(
-            text = stringResource(R.string.chat_preview_complete),
-            style = MaterialTheme.typography.labelMedium,
-          )
-        }
-      }
-      if (promoted) {
-        Row(
-          modifier = Modifier
-            .clip(CircleShape)
-            .background(statusColors.successSoft)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-            .testTag("chat-preview-saved-${preview.id}"),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          ActionIcon(
-            R.drawable.action_check_circle,
-            color = statusColors.success,
-            size = 15.dp,
-          )
-          Text(
-            text = stringResource(R.string.chat_preview_saved_as_app),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
-            color = statusColors.success,
-          )
-        }
-      } else {
-        FilledTonalButton(
-          onClick = onPromote,
-          enabled = !promoting && !loading && html != null,
-          shape = themedCorners(GeneratedDesignTokens.RadiusMd),
-          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-          modifier = Modifier.testTag("chat-preview-save-${preview.id}"),
-        ) {
-          if (promoting) {
-            CircularProgressIndicator(
-              modifier = Modifier.size(14.dp),
-              strokeWidth = 2.dp,
-            )
-            Box(Modifier.size(6.dp))
+          if (promoteFailed) {
             Text(
-              text = stringResource(R.string.chat_preview_saving_app),
-              style = MaterialTheme.typography.labelMedium,
-            )
-          } else {
-            Text(
-              text = stringResource(R.string.chat_preview_save_as_app),
-              style = MaterialTheme.typography.labelMedium,
+              text = stringResource(R.string.chat_preview_save_failed),
+              style = MaterialTheme.typography.bodySmall,
+              color = colors.error,
             )
           }
         }
       }
-    }
-
-    if (promoteFailed) {
-      Text(
-        text = stringResource(R.string.chat_preview_save_failed),
-        style = MaterialTheme.typography.bodySmall,
-        color = colors.error,
-      )
     }
   }
 

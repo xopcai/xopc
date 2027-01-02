@@ -103,7 +103,7 @@ class CloudAuthTest {
             assertEquals("Bearer acc-2", headers["Authorization"])
             CloudHttpResponse(
               200,
-              """{"user":{"id":"u1","email":"ada@example.com","name":"Ada"},"credits":{"balance":4200},"cell":{"state":"running","ready":true}}""",
+              """{"user":{"id":"u1","email":"ada@example.com","name":"Ada"},"credits":{"availableCreditMicro":"328280000","grantedCreditMicro":"100000000","purchasedCreditMicro":"228280000"},"cell":{"state":"running","ready":true}}""",
             )
           }
           "/api/cloud/account/delete" -> {
@@ -127,7 +127,9 @@ class CloudAuthTest {
     assertEquals("ref-2", refreshed.refreshToken)
 
     val boot = client.bootstrap(accessToken = refreshed.accessToken)
-    assertEquals(4200L, boot.creditsBalance)
+    assertEquals(32828L, boot.creditsBalance)
+    assertEquals(10000L, boot.grantedCredits)
+    assertEquals(22828L, boot.purchasedCredits)
     assertTrue(boot.cellReady)
 
     client.deleteAccount(accessToken = refreshed.accessToken)

@@ -22,11 +22,13 @@ import { XopcChatViewModel } from '../viewmodel/chatViewModel';
 import { cloudRuntimeModel } from '../viewmodel/cloudRuntimeViewModel';
 import { connectionModel } from '../viewmodel/connectionViewModel';
 import { XopcConversationMcpAction } from './ConversationMcpAction';
-import { XopcChatRow, XopcChatAttachment, XopcChatBlock, XopcComposerReplyTarget, XopcContextRef, XopcReferenceItem,
+import { XopcChatRow, XopcChatAttachment, XopcChatBlock, XopcChatPreviewSurface, XopcComposerReplyTarget, XopcContextRef, XopcReferenceItem,
   XopcHistoryMedia, XopcChatAgent, XopcHostDirectory,
   XopcSecretRequestView, XopcSecretSubmission, XopcSessionItem } from '../model/chat';
 import { XopcChatMessageContent } from './ChatMessageContent';
-import { XopcChatStepsView } from './ChatStepsView';
+import { ChatPreviewPanel } from './ChatPreviewPanel';
+import { chatPreviewSurfaces } from '../common/chatRichUi';
+import { XopcAdaThinkingBubble, XopcChatStepsView } from './ChatStepsView';
 import { chatHasRunningTool, chatStageStatus } from '../common/chatLiveActivity';
 import { CHAT_ACTION_PANEL_CLOSE_MS, CHAT_ACTION_PANEL_OPEN_MS, XopcChatActionPanel } from './ChatActionPanel';
 import { newSessionPreferences } from '../service/newSessionPreferences';
@@ -200,7 +202,6 @@ export struct XopcChatView {
   @Local generatedMusic: XopcGeneratedMusicPlayback = generatedMusicPlayback;
   @Local adaIdeasSheetOpen: boolean = false;
   @Local activeIdeaSlotSession?: AssistantIdeaSlotSession = undefined;
-  @Local compactIdeasCollar: boolean = false;
   private pendingAssistantIdeaAction?: PendingAssistantIdeaAction = undefined;
   private removeTakeoverLifecycleListener?: () => void;
   private locatedMusicRevision: number = 0;
@@ -673,13 +674,28 @@ export struct XopcChatView {
   @Local inlineSelectedCount: number = 0;
   @Local copiedMessageId: string = '';
   @Local inlineMoreMenuRowId: string = '';
+  @Local messageMenuAnchor: XopcMessageMenuRect = { left: 0, top: 0, right: 0, bottom: 0 };
+  @Local messageMenuContainerWidth: number = 360;
+  @Local messageMenuContainerHeight: number = 780;
+  @Local messageMenuViewportTop: number = 0;
+  @Local messageMenuViewportBottom: number = 780;
+  @Local messageMenuTapPoint: XopcMessageMenuPoint | undefined = undefined;
   private lastComposerDismissedAt: number = 0;
   private lastBubbleChildHandledAt: number = 0;
   private copiedMessageTimer: number = -1;
   private pendingUserMenuAction: string = '';
   private pendingAssistantMenuAction: string = '';
   private assistantMenuTouch: XopcChatMenuTouch = { rowId: '', x: 0, y: 0 };
+  private messageMenuTouchAt: number = 0;
   @Local selectionOrigin: XopcChatMenuTouch = { rowId: '', x: 0, y: 0 };
+
+  @Computed get activeMenuRow(): XopcChatRow | undefined {
+    if (!this.inlineMoreMenuRowId) return undefined;
+    for (let i = 0; i < this.presentationRows.length; i++) {
+      if (this.presentationRows[i].id === this.inlineMoreMenuRowId) return this.presentationRows[i];
+    }
+    return undefined;
+  }
   @Computed get canOpenSideChat(): boolean {
     return !this.embedded && !this.assistantConversation && !!this.chat.selectedId && !this.chat.localDraft;
   }
@@ -821,12 +837,14 @@ export struct XopcChatView {
     const actions: XopcChatMessageMenuAction[] = [];
     const answer = chatAnswerText(row);
     if (this.chat.runId && row.live) {
-      actions.push({
-        id: 'stop',
-        label: $r('app.string.stop'),
-        symbol: $r('sys.symbol.xmark_circle'),
-        enabled: !this.chat.stopping,
-      });
+      if (!this.assistantConversation) {
+        actions.push({
+          id: 'stop',
+          label: $r('app.string.stop'),
+          symbol: $r('sys.symbol.xmark_circle'),
+          enabled: !this.chat.stopping,
+        });
+      }
       if (answer) {
         actions.push({ id: 'copy', label: $r('app.string.chat_copy'), symbol: $r('sys.symbol.doc_plaintext'), enabled: true });
         actions.push({ id: 'select', label: $r('app.string.chat_select_text'), symbol: $r('sys.symbol.doc_text'), enabled: true });
@@ -1948,7 +1966,6 @@ export struct XopcChatView {
 
   aboutToAppear(): void {
     this.visible = this.activePage;
-    this.compactIdeasCollar = appSettings.readPreference('ada.ideas.compactCollar') === '1';
     if (this.visible) { this.bindBack(); }
     this.appliedRequestRevision = this.requestRevision;
     this.chat.taskId = this.taskId;
@@ -2865,7 +2882,7 @@ export struct XopcChatView {
               : !this.editingTurnId && this.chat.canQueue(this.draft)),
           onSend: (): void => { void this.send(); },
         })
-      } else if (this.chat.runId && !this.prompt.prompt && !this.chat.activeSecretRequest && !this.showVoice) {
+      } else if (!this.assistantConversation && this.chat.runId && !this.prompt.prompt && !this.chat.activeSecretRequest && !this.showVoice) {
         XopcChatComposerStopButton({
           buttonId: 'chat-composer-stop',
           stopping: this.chat.stopping,
@@ -3794,18 +3811,21 @@ export struct XopcChatView {
                     draftSchedule: this.scheduleVm.draft,
                     scheduleLoaded: this.scheduleVm.loaded,
                     scheduleBusy: this.scheduleVm.busy,
+                    excludeChatPreviews: true,
                     onActivateSchedule: (scheduleId: string): void => { void this.activateScheduleFromUi(scheduleId); },
                     onEditSchedule: (prefill: XopcChatSchedulePrefill): void => { this.openScheduleSheet('config', prefill); },
                     onCancelSchedule: (scheduleId: string): void => { void this.cancelScheduleFromUi(scheduleId); },
                     connection: this.chat.connection, showWaiting: false,
                     showFailure: this.assistantConversation,
-                    reasoning: this.context.config?.activityDetail?.effective || 'on', onNavigate: (route: XopcMobileRoute): void => { this.navigateChatRoute(route); },
+                    reasoning: this.assistantConversation ? 'off' : (this.context.config?.activityDetail?.effective || 'on'), onNavigate: (route: XopcMobileRoute): void => { this.navigateChatRoute(route); },
                     onFillDraft: (text: string): void => { this.fillProductDraft(text); } })
                 }.id('chat-assistant-card-' + item.item.id).width(this.assistantBubbleWidth(item.item))
                   .constraintSize({ maxWidth: '100%' }).alignItems(HorizontalAlign.Start)
                   .padding({ left: 14, right: 14, top: 13, bottom: 13 })
                   .backgroundColor(this.colors.assistantBubble).borderRadius(this.colors.corner(20))
                   .overlay(this.messageHighlightOverlay(item.item.id, 20))
+                  .scale(this.inlineMoreMenuRowId === item.item.id && !this.layout.reduceMotion
+                    ? { x: 1.012, y: 1.012 } : { x: 1, y: 1 })
                   .onClick((): void => {
                     if (this.selectingMessageId !== item.item.id
                       && chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages)
@@ -3816,41 +3836,34 @@ export struct XopcChatView {
                     this.openMessageMenu(item.item, false);
                   }, CHAT_MESSAGE_TAP_SLOP_VP)
                   .onTouch((event: TouchEvent): void => {
-                    const touch = event.touches[0];
-                    if (event.type === TouchType.Down && touch) {
-                      this.assistantMenuTouch = { rowId: item.item.id, x: touch.windowX, y: touch.windowY };
-                    }
+                    this.recordMessageMenuTouch(item.item.id, event);
                   })
                   .gesture(LongPressGesture({ duration: 350 }).onAction((): void => {
                     if (!this.usesDirectInlineSelection(item.item)) {
                       this.openMessageMenu(item.item, true);
                     }
                   }))
-                  .bindContextMenu(this.inlineMoreMenuRowId === item.item.id && (!item.item.live || !!this.chat.runId) && this.selectingMessageId !== item.item.id,
-                    this.assistantMessageMenu(item.item), xopcContextMenuOptions({
-                    transition: xopcFloatingMenuTransition(this.layout.reduceMotion),
-                    aboutToAppear: (): void => { this.beginMessageMenu(); },
-                    onDisappear: (): void => {
-                      if (this.inlineMoreMenuRowId === item.item.id) this.inlineMoreMenuRowId = '';
-                      this.finishAssistantMenu(item.item);
-                    },
-                  }))
                 if (this.showsAssistantStatusStrip(item.item)) {
                   this.assistantStatusStrip(item.item)
                 }
               }.width('92%').constraintSize({ maxWidth: 640 }).alignItems(HorizontalAlign.Start)
               }
+              if (chatPreviewSurfaces(item.item).length > 0) {
+                Column({ space: 10 }) {
+                  Repeat<XopcChatPreviewSurface>(chatPreviewSurfaces(item.item)).each((previewItem: RepeatItem<XopcChatPreviewSurface>) => {
+                    ChatPreviewPanel({ preview: previewItem.item })
+                  }).key((preview: XopcChatPreviewSurface): string => preview.id + ':' + preview.sourceHash)
+                }
+                .width('100%')
+                .constraintSize({ maxWidth: 672 })
+                .alignItems(HorizontalAlign.Start)
+                .margin({ top: chatHasAssistantCardContent(item.item, this.assistantConversation) ? 8 : 0 })
+              }
               if (this.assistantConversation && item.item.live && (!chatAnswerStarted(item.item) || chatHasRunningTool(item.item)) && !this.prompt.prompt && !this.chat.activeSecretRequest) {
-                XopcChatStepsView({
-                  row: item.item,
-                  staged: false,
+                XopcAdaThinkingBubble({
+                  rowId: item.item.id,
                   animateDots: this.chat.connection === 'connected' && this.atBottom && this.activePage
                     && this.layout.foreground && !this.layout.reduceMotion,
-                  agentId: this.assistant?.agentId ?? '',
-                  agentAppearance: this.assistant?.appearance ?? 'loopi',
-                  agentAvatarReference: '',
-                  agentFallbackLabel: this.assistant?.displayName ?? '',
-                  agentRevision: this.assistant?.revision ?? 0,
                 })
               } else if (!this.assistantConversation && (item.item.live || !!chatStageStatus(item.item))) {
                 XopcChatStepsView({
@@ -4789,25 +4802,17 @@ export struct XopcChatView {
     XopcAssistantIdeasCollar({
       language: appSettings.effectiveLanguage(),
       isColdStart: this.isAssistantColdStart(),
-      compactOnly: this.compactIdeasCollar,
       activeSlotSession: this.hasActiveAssistantIdeaSlots() ? this.activeIdeaSlotSession : undefined,
       onOpenSheet: (): void => {
         this.dismissComposer();
         this.setPanel(false);
         this.adaIdeasSheetOpen = true;
       },
-      onSelectQuickItem: (item: AssistantIdeaItem): void => {
-        void this.applyAssistantIdea(item, false);
-      },
       onSelectSlotOption: (option: string): void => {
         this.applyAssistantIdeaSlotOption(option);
       },
       onExitSlotSession: (): void => {
         this.activeIdeaSlotSession = undefined;
-      },
-      onToggleCompact: (): void => {
-        this.compactIdeasCollar = !this.compactIdeasCollar;
-        appSettings.writePreference('ada.ideas.compactCollar', this.compactIdeasCollar ? '1' : '0');
       },
     })
   }
@@ -5035,7 +5040,7 @@ export struct XopcChatView {
       Column().id('chat-memory-refs-sheet-host').width('100%').height(0)
         .bindSheet($$this.memoryRefsSheetOpen, this.memoryReferencesSheet, xopcSheetOptions('medium'))
       Column().id('chat-ada-ideas-sheet-host').width('100%').height(0)
-        .bindSheet($$this.adaIdeasSheetOpen, this.adaIdeasSheetBuilder, xopcSheetOptions('medium', {
+        .bindSheet($$this.adaIdeasSheetOpen, this.adaIdeasSheetBuilder, xopcSheetOptions('large', {
           onDisappear: (): void => {
             if (!this.adaIdeasSheetOpen) {
               this.consumePendingAssistantIdea();

@@ -15,6 +15,7 @@ import {
   hasActiveScheduleSession,
   isAutomationRunSession,
   isAutomationSetupSession,
+  sidebarChannelIconPath,
   matchesSidebarFilter,
   resolveSidebarGroupIndicatorStatus,
   resolveSidebarIndicatorStatus,
@@ -297,12 +298,14 @@ export struct XopcChatSidebar {
   }
 
   private filterChipLabel(filter: XopcSidebarSessionFilter): Resource {
+    if (filter === 'channel') return $r('app.string.sidebar_filter_chip_channel');
     return filter === 'automation'
       ? $r('app.string.sidebar_filter_chip_automation')
       : $r('app.string.sidebar_filter_chip_chat');
   }
 
   private filterOptionLabel(filter: XopcSidebarSessionFilter): Resource {
+    if (filter === 'channel') return $r('app.string.sidebar_filter_channel');
     if (filter === 'chat') return $r('app.string.sidebar_filter_chat');
     if (filter === 'automation') return $r('app.string.sidebar_filter_automation');
     return $r('app.string.sidebar_filter_all');
@@ -547,6 +550,9 @@ export struct XopcChatSidebar {
       if (this.indicatorStatusFor(item) !== 'none') {
         XopcSidebarStatusDot({ status: this.indicatorStatusFor(item), active: this.reveal > 0 })
       }
+      if (sidebarChannelIconPath(item)) {
+        XopcCapabilityLogo({ category: 'channels', iconUrl: sidebarChannelIconPath(item), extent: 18, radius: 9, symbolSize: 11 })
+      }
       Column({ space: 2 }) {
         Text(this.titleFor(item) || $r('app.string.sessions'))
           .fontSize(14.5).fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -773,6 +779,15 @@ export struct XopcChatSidebar {
             this.displayOptionsSubmenu = '';
           },
         )
+        this.displayOptionsChoice(
+          'chat-sidebar-filter-channel',
+          $r('app.string.sidebar_filter_channel'),
+          this.display.filter === 'channel',
+          (): void => {
+            this.onSetFilter('channel');
+            this.displayOptionsSubmenu = '';
+          },
+        )
       }
 
       // Archived Only switch
@@ -853,6 +868,9 @@ export struct XopcChatSidebar {
       Row({ space: 8 }) {
         if (this.indicatorStatusFor(item) !== 'none') {
           XopcSidebarStatusDot({ status: this.indicatorStatusFor(item), active: this.reveal > 0 })
+        }
+        if (sidebarChannelIconPath(item)) {
+          XopcCapabilityLogo({ category: 'channels', iconUrl: sidebarChannelIconPath(item), extent: 18, radius: 9, symbolSize: 11 })
         }
         Column({ space: 2 }) {
           Text(this.titleFor(item) || $r('app.string.sessions'))

@@ -198,6 +198,7 @@ class RichUiSurfaceTest {
       "--color-fg" to "#F4F6F8",
     ))
     assertTrue(html.contains("""data-theme="dark""""))
+    assertTrue(html.contains("html{max-width:100%;overflow-x:auto}"))
     assertTrue(html.contains("Content-Security-Policy"))
     assertTrue(html.contains("connect-src 'none'"))
     assertTrue(html.contains("<\\/style"))

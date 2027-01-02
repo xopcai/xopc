@@ -509,6 +509,7 @@ internal fun ChatSidebar(
   userDisplayName: String = "XOPC",
   connectedCapabilities: List<SidebarCapabilityTile> = emptyList(),
   onConnectApps: () -> Unit = {},
+  gatewayOrigin: String? = null,
 ) {
   val listState = rememberLazyListState()
   val motionAllowed = rememberMotionAllowed()
@@ -584,8 +585,8 @@ internal fun ChatSidebar(
   val isZh = LocalConfiguration.current.locales[0].language.startsWith("zh")
   val justNowLabel = stringResource(R.string.sidebar_time_just_now)
   val yesterdayLabel = if (isZh) stringResource(R.string.sidebar_period_yesterday) else "1d"
-  val rowFormat = remember(isZh, justNowLabel, yesterdayLabel) {
-    SidebarRowFormat(isZh = isZh, justNowLabel = justNowLabel, yesterdayLabel = yesterdayLabel)
+  val rowFormat = remember(isZh, justNowLabel, yesterdayLabel, gatewayOrigin) {
+    SidebarRowFormat(isZh = isZh, justNowLabel = justNowLabel, yesterdayLabel = yesterdayLabel, gatewayOrigin = gatewayOrigin)
   }
   val viewConfiguration = LocalViewConfiguration.current
   val sidebarViewConfiguration = remember(viewConfiguration) {
@@ -775,16 +776,22 @@ internal fun ChatSidebar(
             val chipText = when {
               sidebarDisplay.archivedOnly && sidebarDisplay.filter != SidebarSessionFilter.All -> {
                 val filterValue = stringResource(
-                  if (sidebarDisplay.filter == SidebarSessionFilter.Automation) R.string.sidebar_filter_automation
-                  else R.string.sidebar_filter_chat,
+                  when (sidebarDisplay.filter) {
+                    SidebarSessionFilter.Automation -> R.string.sidebar_filter_automation
+                    SidebarSessionFilter.Channel -> R.string.sidebar_filter_channel
+                    else -> R.string.sidebar_filter_chat
+                  },
                 )
                 "${stringResource(R.string.conversations_archived)} · $filterValue"
               }
               sidebarDisplay.archivedOnly -> stringResource(R.string.conversations_archived)
               else -> {
                 val filterValue = stringResource(
-                  if (sidebarDisplay.filter == SidebarSessionFilter.Automation) R.string.sidebar_filter_automation
-                  else R.string.sidebar_filter_chat,
+                  when (sidebarDisplay.filter) {
+                    SidebarSessionFilter.Automation -> R.string.sidebar_filter_automation
+                    SidebarSessionFilter.Channel -> R.string.sidebar_filter_channel
+                    else -> R.string.sidebar_filter_chat
+                  },
                 )
                 stringResource(R.string.sidebar_filter_chip, filterValue)
               }
@@ -1412,6 +1419,7 @@ private data class SidebarRowFormat(
   val isZh: Boolean,
   val justNowLabel: String,
   val yesterdayLabel: String,
+  val gatewayOrigin: String? = null,
 )
 
 private val LocalSidebarRowFormat = staticCompositionLocalOf {
@@ -1512,6 +1520,10 @@ private fun RowScope.SidebarConversationRowBody(
   }
   if (indicator != SidebarConversationIndicator.None) {
     SidebarStatusDot(indicator = indicator)
+  }
+  conversation.channelIconPath?.let { path ->
+    CapabilityLogo(path, format.gatewayOrigin, "", R.drawable.chat_dock_conversations,
+      extent = 18.dp, shape = CircleShape, fallbackIconSize = 12.dp)
   }
   Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Text(

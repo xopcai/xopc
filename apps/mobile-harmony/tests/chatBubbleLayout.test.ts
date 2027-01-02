@@ -117,7 +117,7 @@ describe('assistant message bubble width', () => {
     expect(chatPlainAssistantBubbleText({ ...reply, deliveries })).toBe('');
   });
 
-  it('reserves the reading width for chat previews and MCP Apps during and after streaming', () => {
+  it('keeps short assistant text compact for detached chat previews while reserving width for inline MCP Apps', () => {
     const previewDeliveries = [{
       version: 2,
       operation: 'created' as const,
@@ -150,9 +150,9 @@ describe('assistant message bubble width', () => {
         title: 'PR #1',
       },
     }];
-    expect(chatPlainAssistantBubbleText({ ...reply, deliveries: previewDeliveries, live: true })).toBe('');
-    expect(chatPlainAssistantBubbleText({ ...reply, deliveries: previewDeliveries })).toBe('');
-    expect(chatPlainAssistantBubbleText({ ...reply, deliveries: wirePreviewDeliveries, live: true })).toBe('');
+    expect(chatPlainAssistantBubbleText({ ...reply, deliveries: previewDeliveries, live: true })).toBe('OK');
+    expect(chatPlainAssistantBubbleText({ ...reply, deliveries: previewDeliveries })).toBe('OK');
+    expect(chatPlainAssistantBubbleText({ ...reply, deliveries: wirePreviewDeliveries, live: true })).toBe('OK');
     expect(chatPlainAssistantBubbleText({ ...reply, deliveries: mcpDeliveries, live: true })).toBe('');
     expect(chatPlainAssistantBubbleText({ ...reply, deliveries: mcpDeliveries })).toBe('');
   });

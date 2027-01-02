@@ -248,17 +248,15 @@ extension AppState {
         externalIntakeRevision += 1
     }
 
-    func startCapabilityChat(agentId: String, prompt: String, agentSetupLanguage: String?) {
-        let draft = makeDraft(agentId: agentId, agentSetupLanguage: agentSetupLanguage)
-        do {
-            try ComposerDraftStore().save(
-                SavedComposerDraft(text: prompt),
-                scope: ComposerDraftStore.scope(gatewayConfiguration, conversationID: draft.id)
-            )
-            openOrdinaryConversation(draft)
-        } catch {
-            connectionStorageError = error.localizedDescription
+    func startCapabilityChat(agentId _: String, prompt: String, agentSetupLanguage: String?) {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let seeded: String = if agentSetupLanguage != nil, !trimmed.hasPrefix("/skill:") {
+            trimmed.isEmpty ? "/skill:design-agent " : "/skill:design-agent \(trimmed)"
+        } else {
+            trimmed
         }
+        rememberLastChatTab(.ada)
+        handoffAssistantDraft(seeded)
     }
 
     func handleSceneDidEnterBackground() async {

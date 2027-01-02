@@ -307,7 +307,7 @@ private extension ChatSidebarStore {
             let sessions = entry.sessions.filter {
                 $0.key != assistantID && $0.status != "archived" && $0.matchesSidebarFilter(activeFilter)
             }
-            if activeFilter == .automation, sessions.isEmpty, !entry.sessionHasMore {
+            if [.automation, .channel].contains(activeFilter), sessions.isEmpty, !entry.sessionHasMore {
                 return nil
             }
             return SidebarProjectGroup(
@@ -352,7 +352,7 @@ private extension ChatSidebarStore {
             }
             let groups: [SidebarProjectGroup] = page.items.filter { $0.status != "archived" }.compactMap { project in
                 let list = byProject[project.id] ?? []
-                if activeFilter == .automation, list.isEmpty {
+                if [.automation, .channel].contains(activeFilter), list.isEmpty {
                     return nil
                 }
                 return SidebarProjectGroup(project: project, sessions: list, sessionTotal: list.count, sessionHasMore: false)

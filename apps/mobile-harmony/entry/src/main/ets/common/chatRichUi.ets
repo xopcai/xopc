@@ -228,6 +228,7 @@ function buildHostThemeStyleCss(dark: boolean): string {
   const bg = dark ? '#1B1F27' : '#FFFFFF';
   const fg = dark ? '#F3F4F6' : '#111827';
   return ':root{color-scheme:' + mode + ';' + entries.join(';') + '}'
+    + 'html{max-width:100%;overflow-x:auto}'
     + 'html,body{margin:0;min-height:100%;background:var(--color-surface-panel,' + bg
     + ');color:var(--color-fg,' + fg
     + ');font-family:var(--font-sans,ui-sans-serif,system-ui,-apple-system,sans-serif)}*{box-sizing:border-box}';

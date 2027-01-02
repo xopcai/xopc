@@ -121,54 +121,38 @@ struct AutomationStarterSection: View {
 }
 
 struct AutomationSetupPresentation: ViewModifier {
+    @Environment(AppState.self) private var appState
+    @Environment(\.locale) private var locale
     let configuration: GatewayConfiguration
     let scope: AutomationChatScope
     @Binding var prompt: String?
     let onClosed: () -> Void
-    @State private var conversation: ConversationSelection?
-    @State private var error: String?
+
+    private func handoffPrompt(for rawPrompt: String) -> String {
+        let isZh = locale.identifier.lowercased().hasPrefix("zh")
+        let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmed.isEmpty
+            ? (isZh ? "帮我设一个自动化：每" : "Set up an automation for me: every ")
+            : trimmed
+        switch scope {
+        case .workspace:
+            return base
+        case let .project(projectID):
+            let cleanID = projectID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanID.isEmpty else { return base }
+            return isZh ? "在项目「\(cleanID)」下，\(base)" : "For project \"\(cleanID)\", \(base)"
+        }
+    }
 
     func body(content: Content) -> some View {
         content
-            .task(id: prompt) {
-                guard let prompt else { return }
-                do {
-                    let selection = try await GatewayClient(configuration: configuration)
-                        .openAutomationSetup(scope)
-                    try Task.checkCancellation()
-                    let key = ComposerDraftStore.scope(configuration, conversationID: selection.id)
-                    let store = ComposerDraftStore()
-                    if !prompt.isEmpty {
-                        var saved = try store.read(key)
-                        if saved.text.isEmpty {
-                            saved.text = prompt
-                            try store.save(saved, scope: key)
-                        }
-                    }
-                    conversation = selection
-                    self.prompt = nil
-                } catch is CancellationError {
-                    self.prompt = nil
-                } catch {
-                    if !Task.isCancelled {
-                        self.prompt = nil
-                        self.error = error.localizedDescription
-                    }
-                }
+            .onChange(of: prompt) { _, next in
+                guard let next else { return }
+                let seeded = handoffPrompt(for: next)
+                prompt = nil
+                appState.rememberLastChatTab(.ada)
+                appState.handoffAssistantDraft(seeded)
             }
-            .fullScreenCover(item: $conversation, onDismiss: onClosed) { selection in
-                NavigationStack {
-                    ScopedAssistantChat(configuration: configuration, selection: selection,
-                                        heading: "用对话创建定时任务", automationSetup: true)
-                }
-            }
-            .alert("无法打开定时任务对话", isPresented: Binding(get: { error != nil }, set: {
-                if !$0 {
-                    error = nil
-                }
-            })) {
-                Button("关闭", role: .cancel) {}
-            } message: { Text(error ?? "") }
     }
 }
 

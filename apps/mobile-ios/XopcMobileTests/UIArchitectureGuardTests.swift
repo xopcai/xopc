@@ -727,4 +727,24 @@ extension UIArchitectureGuardTests {
         #expect(connectApps.contains("ElevatorCategoryBar("),
                 "ConnectAppsSheet must render pinned ElevatorCategoryBar for elevator category navigation")
     }
+
+    @Test func adaChatUsesThinkingBubbleWithoutAbortControls() throws {
+        let timeline = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/AssistantView+Timeline.swift"),
+            encoding: .utf8
+        )
+        #expect(timeline.contains("AdaThinkingBubbleView("),
+                "Ada chat must render AdaThinkingBubbleView instead of LiveExecutionStatusBar")
+        #expect(!timeline.contains("isAssistantConversation: true"),
+                "Ada chat must not render LiveExecutionStatusBar or thinking/execution steps")
+        #expect(timeline.contains("canStopRun: !isAssistantConversation &&"),
+                "Ada chat message menu must not expose stop/abort action")
+
+        let headerAndComposer = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/AssistantView+HeaderAndComposer.swift"),
+            encoding: .utf8
+        )
+        #expect(headerAndComposer.contains("onStop: isAssistantConversation ? nil :"),
+                "Ada composer must disable abort/stop button while keeping stop for ordinary agents")
+    }
 }

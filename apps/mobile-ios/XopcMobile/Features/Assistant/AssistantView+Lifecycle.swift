@@ -197,15 +197,11 @@ extension AssistantView {
         if isAssistantConversation {
             AssistantIdeasCollarView(
                 isColdStart: isAssistantColdStart,
-                compactOnly: compactAssistantIdeasCollar,
                 activeSlotSession: hasActiveAssistantIdeaSlots ? activeIdeaSlotSession : nil,
                 onOpenSheet: {
                     composerFocused = false
                     isActionPanelExpanded = false
                     showingAssistantIdeas = true
-                },
-                onSelectQuickItem: { item in
-                    applyAssistantIdea(item, sendImmediately: false)
                 },
                 onSelectSlotOption: { option in
                     applyAssistantIdeaSlotOption(option)
@@ -213,11 +209,6 @@ extension AssistantView {
                 onExitSlotSession: {
                     MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
                         activeIdeaSlotSession = nil
-                    }
-                },
-                onToggleCompact: {
-                    MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
-                        compactAssistantIdeasCollar.toggle()
                     }
                 }
             )
@@ -581,7 +572,7 @@ extension AssistantView {
                         pendingAssistantIdeaAction = .navigate(href)
                     }
                 )
-                .mobileSheetPreset(.medium)
+                .mobileSheetPreset(.large)
             }
             .onChange(of: draft) { _, newDraft in
                 if activeIdeaSlotSession != nil, !AssistantIdeasCatalog.hasSlots(in: newDraft) {

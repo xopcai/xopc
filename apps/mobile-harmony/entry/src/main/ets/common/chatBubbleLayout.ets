@@ -6,7 +6,7 @@ import {
   CHAT_USER_SINGLE_PHOTO_MIN_WIDTH_VP,
 } from './chatImageViewport';
 import { chatAnswerStarted, chatAnswerText, chatDeliveries } from './chatRichContent';
-import { isRichUiPresentationKind } from './chatRichUi';
+import { isChatPreviewDelivery, isRichUiPresentationKind } from './chatRichUi';
 import { filePreviewKind } from './filePreview';
 
 export const CHAT_MESSAGE_MAX_WIDTH = '84%';
@@ -90,7 +90,8 @@ export function chatTextBubbleWidth(
 export function chatPlainAssistantBubbleText(row: XopcChatRow): string {
   if (row.voiceCallSummary || row.media?.length || row.refs?.length || row.outcome?.deliverables.length || row.outcome?.status === 'failed'
     || row.a2uiUpdates?.length
-    || row.deliveries?.some((delivery: XopcProductDelivery): boolean => isRichUiPresentationKind(delivery.presentation?.kind))
+    || row.deliveries?.some((delivery: XopcProductDelivery): boolean =>
+      isRichUiPresentationKind(delivery.presentation?.kind) && !isChatPreviewDelivery(delivery))
     || (!row.live && chatDeliveries(row).length) || row.blocks?.some((block: XopcChatBlock): boolean => block.kind === 'review')) return '';
   const text = chatAnswerText(row);
   return /[\r\n#`*_~[\]<>|$\\]|^(?:[-+]\s|\d+[.)]\s)/.test(text) ? '' : text;

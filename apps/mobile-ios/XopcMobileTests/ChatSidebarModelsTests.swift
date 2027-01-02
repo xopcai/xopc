@@ -135,6 +135,8 @@ final class ChatSidebarModelsTests: XCTestCase {
         XCTAssertEqual(SidebarPreferencesStore.readFilter(defaults: defaults), .automation)
         SidebarPreferencesStore.writeFilter(.chat, defaults: defaults)
         XCTAssertEqual(SidebarPreferencesStore.readFilter(defaults: defaults), .chat)
+        SidebarPreferencesStore.writeFilter(.channel, defaults: defaults)
+        XCTAssertEqual(SidebarPreferencesStore.readFilter(defaults: defaults), .channel)
 
         let ordinary = ConversationSummary(
             key: "ordinary", agentId: "main", name: "Ordinary", status: "active",
@@ -164,6 +166,15 @@ final class ChatSidebarModelsTests: XCTestCase {
         XCTAssertEqual(items.filter { $0.matchesSidebarFilter(.all) }.map(\.key), ["ordinary", "run", "setup", "scheduled"])
         XCTAssertEqual(items.filter { $0.matchesSidebarFilter(.chat) }.map(\.key), ["ordinary", "scheduled"])
         XCTAssertEqual(items.filter { $0.matchesSidebarFilter(.automation) }.map(\.key), ["run", "setup", "scheduled"])
+        var feishu = scheduled
+        feishu.sourceChannel = " Feishu "
+        var dingtalk = ordinary
+        dingtalk.sourceChannel = "dingtalk"
+        var worker = dingtalk
+        worker.sessionType = "subagent"
+        XCTAssertEqual((items + [feishu, dingtalk, worker]).filter { $0.matchesSidebarFilter(.channel) }, [feishu, dingtalk])
+        XCTAssertEqual(dingtalk.sidebarChannelIconPath, "/connector-icons/dingtalk-mark.svg")
+        XCTAssertTrue(feishu.matchesSidebarFilter(.automation))
     }
 
     func testSidebarUserIdentityPriorityResolution() {

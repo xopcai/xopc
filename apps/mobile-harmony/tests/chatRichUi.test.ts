@@ -500,6 +500,16 @@ describe('HarmonyOS Rich UI views & i18n wiring', () => {
     expect(preview).toContain('.databaseAccess(false)');
     expect(preview).toContain('.multiWindowAccess(false)');
     expect(preview).toContain('.bindContentCover($$this.sheetOpen, this.previewSheet');
+    expect(preview).not.toContain('.padding(14)');
+
+    const chatView = readFileSync(new URL('../entry/src/main/ets/view/ChatView.ets', import.meta.url), 'utf8');
+    const sideChat = readFileSync(new URL('../entry/src/main/ets/view/SideChatSheet.ets', import.meta.url), 'utf8');
+    expect(chatView).toContain('excludeChatPreviews: true');
+    expect(chatView).toContain('ChatPreviewPanel({ preview: previewItem.item })');
+    expect(sideChat).toContain('excludeChatPreviews: true');
+    expect(sideChat).toContain('ChatPreviewPanel({ preview: previewItem.item })');
+    expect(tail).toContain('constraintSize({ maxWidth: 672 })');
+    expect(buildChatPreviewDocumentHtml('<div>Hi</div>', '', '', false)).toContain('html{max-width:100%;overflow-x:auto}');
 
     expect(mcpApp).toContain('/api/mcp-apps/');
     expect(mcpApp).toContain('/resource');

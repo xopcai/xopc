@@ -41,8 +41,10 @@ import {
   XopcChatAgent,
   XopcChatAttachment,
   XopcChatModel,
+  XopcChatPreviewSurface,
   XopcChatRow,
 } from '../model/chat';
+import { chatPreviewSurfaces } from '../common/chatRichUi';
 import { XopcClarificationCommand } from '../model/clarification';
 import { XopcSideChatView } from '../model/sideChat';
 import { pickChatAttachment } from '../service/chatAttachmentPicker';
@@ -58,6 +60,7 @@ import {
   XopcChatDraftAttachmentStrip,
 } from './ChatComposerShared';
 import { XopcChatMessageContent } from './ChatMessageContent';
+import { ChatPreviewPanel } from './ChatPreviewPanel';
 import { XopcChatTextSelectionSheet } from './ChatSelectableText';
 import { XopcChatStepsView } from './ChatStepsView';
 import { XopcClarificationCard } from './ClarificationCard';
@@ -811,6 +814,7 @@ export struct XopcSideChatSheet {
                           connection: 'connected',
                           showWaiting: false,
                           showFailure: true,
+                          excludeChatPreviews: true,
                           textSelectable: false,
                           animateStreaming: row.live === true && this.followBottom && !this.layout.reduceMotion,
                           onReading: (): void => {
@@ -836,6 +840,17 @@ export struct XopcSideChatSheet {
                           this.openSideRowMenu(row, true);
                         }))
                     }.width('92%').constraintSize({ maxWidth: 640 }).alignItems(HorizontalAlign.Start)
+                  }
+                  if (chatPreviewSurfaces(row).length > 0) {
+                    Column({ space: 10 }) {
+                      Repeat<XopcChatPreviewSurface>(chatPreviewSurfaces(row)).each((previewItem: RepeatItem<XopcChatPreviewSurface>) => {
+                        ChatPreviewPanel({ preview: previewItem.item })
+                      }).key((preview: XopcChatPreviewSurface): string => preview.id + ':' + preview.sourceHash)
+                    }
+                    .width('100%')
+                    .constraintSize({ maxWidth: 672 })
+                    .alignItems(HorizontalAlign.Start)
+                    .margin({ top: chatHasAssistantCardContent(row, true) ? 8 : 0 })
                   }
                   if (!this.endedReason && (row.live === true || !!chatStageStatus(row))) {
                     XopcChatStepsView({

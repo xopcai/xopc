@@ -215,7 +215,7 @@ export const mcpUiSurfaceTools = {
     scope: 'sessions.write' as const,
     output: ChatPreviewMutationOutputSchema,
     description:
-      'Create a sandboxed interactive HTML/CSS/JS preview card (L2) inline in the CURRENT conversation. Pass complete { title, markup, styles, script, preferredHeight?: 220..720 } in one call; keep surrounding prose to 1-2 short sentences. Use for custom interactive prototypes, calculators, or visual mockups that A2UI components cannot express.',
+      'Create a sandboxed interactive HTML/CSS/JS preview card (L2) inline in the CURRENT conversation. Pass complete { title, markup, styles, script, preferredHeight?: 220..720 } in one call; keep surrounding prose to 1-2 short sentences. Use for custom interactive prototypes, calculators, or visual mockups that A2UI components cannot express. Write fluid, mobile-first CSS (width: 100%, avoid fixed >320px widths) so cards fit cleanly on ~360px phone screens as well as desktop.',
   },
   'xopc.chat_preview.revise': {
     scope: 'sessions.write' as const,

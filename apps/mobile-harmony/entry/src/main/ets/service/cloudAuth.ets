@@ -96,7 +96,11 @@ export interface XopcCloudBootstrap {
   email?: string;
   displayName?: string;
   creditsBalance?: number;
+  grantedCredits?: number;
+  purchasedCredits?: number;
   availableCreditMicro?: number;
+  grantedCreditMicro?: number;
+  purchasedCreditMicro?: number;
   minWakeCreditMicro?: number;
   cellState?: string;
   cellReady: boolean;
@@ -140,9 +144,12 @@ export class XopcCloudRuntimeStatus {
   waitlistStatus: string = 'none';
   accessReason: string = '';
   creditsBalance: number = -1;
+  grantedCredits: number = -1;
+  purchasedCredits: number = -1;
   email: string = '';
   displayName: string = '';
   cellState: string = '';
+  cellReady: boolean = false;
   private listeners: XopcCloudRuntimeListener[] = [];
 
   subscribe(listener: XopcCloudRuntimeListener): () => void {
@@ -220,6 +227,7 @@ export class XopcCloudRuntimeStatus {
     if (bootstrap.email) this.email = bootstrap.email;
     if (bootstrap.displayName) this.displayName = bootstrap.displayName.trim();
     if (bootstrap.cellState) this.cellState = bootstrap.cellState;
+    this.cellReady = bootstrap.cellReady === true || bootstrap.cellState === 'running' || bootstrap.cellState === 'online';
     this.inviteRequired = bootstrap.accessAllowed === false;
     this.accessRevoked = bootstrap.accessStatus === 'revoked';
     if (bootstrap.waitlistStatus) this.waitlistStatus = bootstrap.waitlistStatus;
@@ -230,6 +238,12 @@ export class XopcCloudRuntimeStatus {
         ? bootstrap.availableCreditMicro >= Math.max(1, bootstrap.minWakeCreditMicro ?? 0)
         : bootstrap.creditsBalance > 0;
       if (hasEnoughCredits) this.insufficientCredits = false;
+    }
+    if (typeof bootstrap.grantedCredits === 'number' && Number.isFinite(bootstrap.grantedCredits)) {
+      this.grantedCredits = bootstrap.grantedCredits;
+    }
+    if (typeof bootstrap.purchasedCredits === 'number' && Number.isFinite(bootstrap.purchasedCredits)) {
+      this.purchasedCredits = bootstrap.purchasedCredits;
     }
     this.notify();
   }
@@ -243,9 +257,12 @@ export class XopcCloudRuntimeStatus {
     this.waitlistStatus = 'none';
     this.accessReason = '';
     this.creditsBalance = -1;
+    this.grantedCredits = -1;
+    this.purchasedCredits = -1;
     this.email = '';
     this.displayName = '';
     this.cellState = '';
+    this.cellReady = false;
     this.notify();
   }
 }
@@ -286,7 +303,11 @@ interface CloudAccessPayload { allowed?: boolean; status?: string; waitlistStatu
 interface CloudCreditsPayload {
   balance?: number;
   available?: number;
+  granted?: number;
+  purchased?: number;
   availableCreditMicro?: string | number;
+  grantedCreditMicro?: string | number;
+  purchasedCreditMicro?: string | number;
   minWakeCreditMicro?: string | number;
 }
 interface CloudCellPayload { state?: string; status?: string; lifecycle?: string; ready?: boolean; }
@@ -562,6 +583,8 @@ export class XopcCloudAuthClient {
 
   private parseBootstrapPayload(data: CloudBootstrapPayload): XopcCloudBootstrap {
     const availableCreditMicro = parseCreditMicroValue(data.credits?.availableCreditMicro);
+    const grantedCreditMicro = parseCreditMicroValue(data.credits?.grantedCreditMicro);
+    const purchasedCreditMicro = parseCreditMicroValue(data.credits?.purchasedCreditMicro);
     const minWakeCreditMicro = parseCreditMicroValue(data.credits?.minWakeCreditMicro);
     const balance = availableCreditMicro !== undefined
       ? Number((Math.max(0, availableCreditMicro) / CLOUD_MICRO_PER_CREDIT).toFixed(2))
@@ -572,13 +595,27 @@ export class XopcCloudAuthClient {
           : typeof data.creditsBalance === 'number'
             ? data.creditsBalance
             : undefined;
+    const grantedCredits = grantedCreditMicro !== undefined
+      ? Number((Math.max(0, grantedCreditMicro) / CLOUD_MICRO_PER_CREDIT).toFixed(2))
+      : typeof data.credits?.granted === 'number'
+        ? data.credits.granted
+        : undefined;
+    const purchasedCredits = purchasedCreditMicro !== undefined
+      ? Number((Math.max(0, purchasedCreditMicro) / CLOUD_MICRO_PER_CREDIT).toFixed(2))
+      : typeof data.credits?.purchased === 'number'
+        ? data.credits.purchased
+        : undefined;
     const cellState = data.cell?.state ?? data.cell?.status ?? data.cell?.lifecycle;
     return {
       userId: data.user?.id,
       email: data.user?.email,
       displayName: data.user?.name,
       creditsBalance: balance,
+      grantedCredits,
+      purchasedCredits,
       availableCreditMicro,
+      grantedCreditMicro,
+      purchasedCreditMicro,
       minWakeCreditMicro,
       cellState,
       cellReady: data.cell?.ready === true || cellState === 'running' || cellState === 'online',

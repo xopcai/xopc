@@ -104,7 +104,6 @@ struct AssistantView<Dock: View>: View {
     @State var showingAssistantIdeas = false
     @State var pendingAssistantIdeaAction: PendingAssistantIdeaAction?
     @State var activeIdeaSlotSession: AssistantIdeaSlotSession?
-    @AppStorage("xopc.ada.ideas.compactCollar") var compactAssistantIdeasCollar = false
     let readAloud = ChatReadAloud.shared
     @State var readAloudOwner = UUID()
     var activeReadAloudOwner: UUID {

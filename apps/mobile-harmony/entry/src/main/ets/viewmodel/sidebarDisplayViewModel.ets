@@ -90,6 +90,7 @@ export class XopcSidebarDisplayViewModel {
       hasActiveRun: row.hasActiveRun,
       lastMessagePreview: row.lastMessagePreview,
       sourceChannel: row.sourceChannel,
+      sessionType: row.sessionType,
       activeSchedule: row.activeSchedule,
       customData: row.customData,
     };
@@ -112,6 +113,7 @@ export class XopcSidebarDisplayViewModel {
       hasActiveRun: row.hasActiveRun,
       lastMessagePreview: row.lastMessagePreview,
       sourceChannel: row.sourceChannel,
+      sessionType: row.sessionType,
       activeSchedule: row.activeSchedule,
       customData: row.customData,
     };
@@ -420,7 +422,7 @@ export class XopcSidebarDisplayViewModel {
           (item: XopcSessionItem): boolean =>
             item.status !== 'archived' && item.key !== assistantConversationId && matchesSidebarFilter(item, activeFilter),
         );
-        if (activeFilter === 'automation' && sessions.length === 0 && !group.sessionHasMore) {
+        if ((activeFilter === 'automation' || activeFilter === 'channel') && sessions.length === 0 && !group.sessionHasMore) {
           continue;
         }
         filteredGroups.push({
@@ -486,7 +488,7 @@ export class XopcSidebarDisplayViewModel {
           if (p.status === 'archived') continue;
           names[p.id] = p.title;
           const pSessions = sessionsByProject.get(p.id) ?? [];
-          if (activeFilter === 'automation' && pSessions.length === 0) continue;
+          if ((activeFilter === 'automation' || activeFilter === 'channel') && pSessions.length === 0) continue;
           groups.push({
             project: {
               id: p.id,

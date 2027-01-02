@@ -2826,7 +2826,11 @@ class GatewayViewModel internal constructor(application: Application, internal v
   }
 
   fun startCapabilityChat(prompt: String, agentSetupLanguage: String?) {
-    createConversationFor(mutableState.value.defaultAgentId, false, prompt = prompt, agentSetupLanguage = agentSetupLanguage)
+    val trimmed = prompt.trim()
+    val seeded = if (agentSetupLanguage != null && !trimmed.startsWith("/skill:")) {
+      if (trimmed.isEmpty()) "/skill:design-agent " else "/skill:design-agent $trimmed"
+    } else trimmed
+    openAssistant(remember = true, initialDraft = seeded)
   }
 
   fun createConversation() {

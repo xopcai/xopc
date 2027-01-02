@@ -1503,7 +1503,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             streaming = connection.activeRunId != null && isLive,
             actionsEnabled = message.id in historyMessageIds ||
               message.text.isNotBlank() ||
-              (connection.activeRunId != null && message.role == "assistant" && message.turnId == connection.activeRunId),
+              (!isAssistantChat && connection.activeRunId != null && message.role == "assistant" && message.turnId == connection.activeRunId),
             onMore = {
               messageActionsId = message.id
             },
@@ -1513,7 +1513,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             menuContent = messageActionsId?.takeIf { it == message.id }
               ?.let { id -> displayMessages.firstOrNull { it.id == id } }?.let { actionsMessage ->
               {
-                val canStopThisRun = connection.activeRunId != null && actionsMessage.role == "assistant" &&
+                val canStopThisRun = !isAssistantChat && connection.activeRunId != null && actionsMessage.role == "assistant" &&
                   actionsMessage.turnId == connection.activeRunId
                 val isPersistedMessage = actionsMessage.id in historyMessageIds
                 val actionStreaming = !actionsMessage.answerConfirmed ||
@@ -1827,17 +1827,17 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             ) { if (trackMusicBounds) musicCardBounds = it }
           }
         }
-        if (showStagedProgress || showAssistantWaiting) {
+        if (showStagedProgress) {
           item(key = "assistant-waiting") {
             val activeAgent = connection.agents.firstOrNull { it.id == connection.selectedAgentId }
             val activeAgentId = activeAgent?.id ?: connection.selectedAgentId
             val activeAgentName = activeAgent?.let { agentDisplayName(it) } ?: activeAgentId
             val activeAssistantAppearance = connection.me.agent?.appearance ?: "loopi"
             LiveExecutionStatusBar(
-              isAssistantChat = isAssistantChat,
+              isAssistantChat = false,
               progress = connection.runProgress,
               connected = connection.realtimeStatus == "connected",
-              paused = !isAssistantChat && (connection.clarification != null || connection.activeSecretRequest != null),
+              paused = connection.clarification != null || connection.activeSecretRequest != null,
               assistantAvatar = connection.me.agentAvatar,
               assistantAppearance = activeAssistantAppearance,
               assistantAvatarLoading = connection.me.agentAvatarLoading,
@@ -1845,6 +1845,12 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               agentAvatarReference = activeAgent?.avatar.orEmpty(),
               agentId = activeAgentId,
               agentDisplayName = activeAgentName,
+            )
+          }
+        } else if (showAssistantWaiting) {
+          item(key = "assistant-waiting") {
+            AdaThinkingBubble(
+              connected = connection.realtimeStatus == "connected",
             )
           }
         }

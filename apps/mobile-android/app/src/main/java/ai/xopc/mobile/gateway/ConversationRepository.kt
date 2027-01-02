@@ -14,6 +14,13 @@ import org.json.JSONObject
 
 private const val MIN_SIDEBAR_PAGE_ROWS = 8
 
+internal fun sidebarChannelIconPath(sourceChannel: String?): String? = when (val channel = sourceChannel?.trim()?.lowercase()) {
+  "feishu", "lark", "telegram", "wechat", "weixin" -> "/channel-icons/$channel.svg"
+  "discord", "slack", "wecom" -> "/connector-icons/$channel.svg"
+  "dingtalk" -> "/connector-icons/dingtalk-mark.svg"
+  else -> null
+}
+
 sealed interface ConversationHistoryScope {
   data object Recent : ConversationHistoryScope
   data object Unassigned : ConversationHistoryScope
@@ -40,12 +47,19 @@ data class ConversationSummary(
   val isAutomationRun: Boolean = false,
   val isAutomationSetup: Boolean = false,
   val activeScheduleMode: String? = null,
+  val sessionType: String? = null,
+  val createdSurface: String? = null,
 ) {
+  internal val channelIconPath: String? get() =
+    if (isAutomationRun || isAutomationSetup || sessionType in setOf("cron", "heartbeat", "subagent") || createdSurface == "browser_extension") null
+    else sidebarChannelIconPath(sourceChannel)
+
   internal val isRecentSidebarCandidate: Boolean get() = !isLocalDraft && status != "archived" && messageCount > 0
 
   internal fun matchesSidebarFilter(filter: ai.xopc.mobile.ui.main.SidebarSessionFilter): Boolean = when (filter) {
     ai.xopc.mobile.ui.main.SidebarSessionFilter.All -> true
     ai.xopc.mobile.ui.main.SidebarSessionFilter.Chat -> !isAutomationRun && !isAutomationSetup
+    ai.xopc.mobile.ui.main.SidebarSessionFilter.Channel -> channelIconPath != null
     ai.xopc.mobile.ui.main.SidebarSessionFilter.Automation ->
       isAutomationRun || isAutomationSetup || !activeScheduleMode.isNullOrBlank()
   }
@@ -2354,7 +2368,9 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         sourceChannel = sourceChannel,
         isAutomationRun = isAutomationRun,
         isAutomationSetup = isAutomationSetup,
-        activeScheduleMode = activeScheduleMode)
+        activeScheduleMode = activeScheduleMode,
+        sessionType = item.optString("sessionType").takeIf(String::isNotBlank),
+        createdSurface = customData?.optString("createdSurface")?.takeIf(String::isNotBlank))
     }
 
     fun parseList(raw: String): ConversationPage {

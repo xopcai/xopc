@@ -640,13 +640,7 @@ extension AssistantView {
                   !state.hasActiveBrowserInteraction,
                   state.runProgress.runningTool != nil || !hasVisibleAssistantReplyAfterLastUser
         {
-            LiveExecutionStatusBar(
-                configuration: configuration,
-                isAssistantConversation: true,
-                assistantRecord: assistantRecord,
-                agent: currentAgent,
-                progress: state.runProgress,
-                paused: false,
+            AdaThinkingBubbleView(
                 connected: canSendOnChatConnection
             )
             .id("live-execution-assistant")
@@ -764,7 +758,7 @@ extension AssistantView {
             canAskInSideChat: canOpenSideChat,
             isHighlighted: highlightedMessageID == message.scrollID,
             canSwipeToReply: isActive && !sidebarOpen,
-            canStopRun: state.isRunActive && message.role == "assistant" && message.turnId == state.runID,
+            canStopRun: !isAssistantConversation && state.isRunActive && message.role == "assistant" && message.turnId == state.runID,
             isStoppingRun: state.isStopping,
             actions: readingHistory
         )

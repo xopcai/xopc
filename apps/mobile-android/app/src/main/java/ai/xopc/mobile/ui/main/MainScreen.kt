@@ -2186,32 +2186,14 @@ private class MainContentScope(
   }
 
   fun arrangeAutomation(projectId: String?, prompt: String) {
-    if (openingAutomation || gatewayId == null || topRoute is MobileRoute.AutomationSetupChat) return
-    openingAutomation = true
-    val sourceTab = activeTab
-    val sourceConversation = conversationId
-    voiceScope.launch {
-      try {
-        val id = onRequestAutomationConfiguration(projectId)
-        if (latestGateway != gatewayId || latestConversation != sourceConversation ||
-          projectId != null && latestProject != projectId) return@launch
-        onShowAutomationConfiguration(id, prompt)
-        navState.push(
-          MobileRoute.AutomationSetupChat(
-            returnConversationId = sourceConversation,
-            projectId = projectId,
-            prompt = prompt,
-            conversationId = id,
-          ),
-          tab = sourceTab,
-        )
-      } catch (error: kotlinx.coroutines.CancellationException) {
-        throw error
-      } catch (_: Exception) {
-        if (latestGateway == gatewayId && latestConversation == sourceConversation)
-          xopcShowToast(voiceContext, R.string.automation_create_error)
-      } finally { openingAutomation = false }
-    }
+    if (gatewayId == null) return
+    val base = prompt.trim().ifBlank { voiceContext.getString(R.string.assistant_overview_prefill_schedule) }
+    val cleanProjectId = projectId?.trim()?.takeIf(String::isNotBlank)
+    val isZh = voiceContext.resources.configuration.locales[0]?.language == "zh"
+    val seeded = if (cleanProjectId != null) {
+      if (isZh) "在项目「$cleanProjectId」下，$base" else "For project \"$cleanProjectId\", $base"
+    } else base
+    onCapabilitySetupChat(seeded, false)
   }
 
   var linkedMcp by remember(gatewayId, conversationId) { mutableStateOf<ConversationTarget?>(null) }
@@ -2324,12 +2306,6 @@ private class MainContentScope(
   var pendingIdeaFocusRevision by remember(conversationId) { mutableIntStateOf(0) }
   var activeIdeaSlotSession by remember(conversationId) {
     mutableStateOf<AssistantIdeaSlotSession?>(null)
-  }
-  val ideasPrefs = remember(voiceContext) {
-    voiceContext.getSharedPreferences("xopc_ada_ideas", Context.MODE_PRIVATE)
-  }
-  var compactIdeasCollar by remember(ideasPrefs) {
-    mutableStateOf(ideasPrefs.getBoolean("compact_collar", false))
   }
   var assistantComposerValue by remember(conversationId) {
     mutableStateOf(TextFieldValue(activeChatConnection.draftText, selection = TextRange(activeChatConnection.draftText.length)))
@@ -2493,8 +2469,10 @@ private class MainContentScope(
     }
   }
   LaunchedEffect(conversationId, activeChatConnection.draftText) {
-    if (assistantComposerValue.text != activeChatConnection.draftText) assistantComposerValue =
-      TextFieldValue(activeChatConnection.draftText, selection = TextRange(activeChatConnection.draftText.length))
+    if (assistantComposerValue.text != activeChatConnection.draftText) {
+      val cursor = ai.xopc.mobile.gateway.ProactivityRepository.prefillCursorOffset(activeChatConnection.draftText)
+      assistantComposerValue = TextFieldValue(activeChatConnection.draftText, selection = TextRange(cursor))
+    }
   }
   LaunchedEffect(conversationId, assistantFocusRevision, showBottomChrome, inputVoiceMode) {
     if (assistantFocusRevision > 0 && isChatRoute && showBottomChrome && !inputVoiceMode) {
@@ -2987,20 +2965,14 @@ private class MainContentScope(
                   AssistantIdeasCollarChips(
                     isZh = dockLocaleIsZh,
                     isColdStart = isAssistantColdStart,
-                    compactOnly = compactIdeasCollar,
                     activeSlotSession = if (hasActiveIdeaSlots) activeIdeaSlotSession else null,
                     onOpenSheet = {
                       closeKeyboard()
                       assistantActionsOpen = false
                       assistantIdeasSheetOpen = true
                     },
-                    onSelectQuickItem = { item -> applyAssistantIdea(item, sendImmediately = false) },
                     onSelectSlotOption = { option -> applyAssistantIdeaSlotOption(option) },
                     onExitSlotSession = { activeIdeaSlotSession = null },
-                    onToggleCompact = {
-                      compactIdeasCollar = !compactIdeasCollar
-                      ideasPrefs.edit().putBoolean("compact_collar", compactIdeasCollar).apply()
-                    },
                   )
                 }
                 if (!isTaskChatBottom) {
@@ -4441,6 +4413,10 @@ private class MainContentScope(
       }
       ChatSidebar(
         state = sidebar,
+        gatewayOrigin = connectAppsSummary.connectorsOrigin
+          ?: connection.profile?.let { profile ->
+            profile.routes.firstOrNull { it.id == profile.activeRouteId }?.url
+          },
         width = sidebarWidth,
         creatingConversation = connection.creatingConversation,
         recentConversations = sidebarRecents,

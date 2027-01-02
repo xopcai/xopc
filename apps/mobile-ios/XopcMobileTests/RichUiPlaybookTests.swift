@@ -284,6 +284,7 @@ extension RichUiPlaybookTests {
         )
         let html = ChatPreviewHTMLBuilder.buildDocument(revision: revision, isDark: true)
         #expect(html.contains("Content-Security-Policy"))
+        #expect(html.contains("html{max-width:100%;overflow-x:auto}"))
         #expect(html.contains("connect-src 'none'"))
         #expect(!html.contains("</style><script>alert(1)"))
         #expect(!html.contains("Authorization"))

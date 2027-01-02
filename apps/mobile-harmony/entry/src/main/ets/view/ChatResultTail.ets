@@ -29,6 +29,7 @@ export struct XopcChatResultTail {
   @Param draftSchedule: XopcChatSchedule | null = null;
   @Param scheduleLoaded: boolean = false;
   @Param scheduleBusy: boolean = false;
+  @Param excludeChatPreviews: boolean = false;
   @Param skillLabels: Map<string, string> = new Map<string, string>();
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
   @Event onFillDraft: (text: string) => void = (_text: string): void => {};
@@ -37,7 +38,7 @@ export struct XopcChatResultTail {
   @Event onCancelSchedule: (scheduleId: string) => void = (_scheduleId: string): void => {};
   @Computed get deliveries(): XopcProductDelivery[] { return chatDeliveries(this.row); }
   @Computed get surfaces(): XopcA2uiSurface[] { return chatA2uiSurfaces(this.row); }
-  @Computed get previews(): XopcChatPreviewSurface[] { return chatPreviewSurfaces(this.row); }
+  @Computed get previews(): XopcChatPreviewSurface[] { return this.excludeChatPreviews ? [] : chatPreviewSurfaces(this.row); }
   @Computed get mcpApps(): XopcMcpAppSurface[] { return chatMcpAppSurfaces(this.row); }
   @Computed get artifacts(): XopcArtifact[] { return this.row.outcome?.deliverables || []; }
   @Local expanded: boolean = false;
@@ -204,7 +205,7 @@ export struct XopcChatResultTail {
               .fontWeight(FontWeight.Medium).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
               .onClick((): void => { this.expanded = !this.expanded; })
           }
-      }.id('chat-result-tail-' + this.row.id).width('100%').constraintSize({ maxWidth: 420 })
+      }.id('chat-result-tail-' + this.row.id).width('100%').constraintSize({ maxWidth: 672 })
         .alignItems(HorizontalAlign.Start)
         .margin({ top: 8, bottom: 4 }).accessibilityText($r('app.string.chat_deliverables'))
     }

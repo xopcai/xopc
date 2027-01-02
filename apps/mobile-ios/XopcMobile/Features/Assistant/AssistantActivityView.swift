@@ -419,3 +419,77 @@ private struct LiveStatusMarqueeLine: View {
             .foregroundStyle(baseColor)
     }
 }
+
+/// Web-Ada-aligned calm breathing thought bubble shown while Ada is working
+/// (no thinking text, no tool execution steps, no expandable drawer).
+struct AdaThinkingBubbleView: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.locale) private var locale
+
+    var connected = true
+    private var motionActive: Bool { connected && !reduceMotion && scenePhase == .active }
+
+    var body: some View {
+        Group {
+            if motionActive {
+                TimelineView(.animation) { bubble(at: $0.date.timeIntervalSinceReferenceDate) }
+            } else {
+                bubble(at: nil)
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.top, 6)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(AppLocalization.string("正在思考", locale: locale))
+        .accessibilityIdentifier("assistant-waiting")
+    }
+
+    private func bubble(at time: TimeInterval?) -> some View {
+        let bodyWave = wave(time: time, period: 1.9)
+        let tailLgWave = wave(time: time, period: 0.9)
+        let tailSmWave = wave(time: time, period: 0.7)
+        let bodyScale: CGFloat = time == nil ? 1.0 : 1.0 + 0.035 * bodyWave
+
+        return ZStack(alignment: .bottomLeading) {
+            Circle().fill(mobileTheme.assistantBubble).frame(width: 7, height: 7)
+                .scaleEffect(time == nil ? 1.0 : 0.86 + 0.28 * tailSmWave)
+                .opacity(time == nil ? 0.9 : 0.72 + 0.28 * tailSmWave)
+                .offset(x: -10, y: 9)
+            Circle().fill(mobileTheme.assistantBubble).frame(width: 13, height: 13)
+                .scaleEffect(time == nil ? 1.0 : 0.92 + 0.16 * tailLgWave)
+                .opacity(time == nil ? 0.95 : 0.85 + 0.15 * tailLgWave)
+                .offset(x: -3, y: 4)
+            Capsule().fill(mobileTheme.assistantBubble).frame(width: 78, height: 46)
+                .overlay {
+                    HStack(spacing: 6) {
+                        ForEach(0 ..< 3, id: \.self) { index in
+                            let bounce = dotPhase(time: time, delay: Double(index) * 0.15)
+                            Circle().fill(mobileTheme.tertiary).frame(width: 9.5, height: 9.5)
+                                .scaleEffect(time == nil ? 1.0 : 0.96 + 0.10 * bounce)
+                                .opacity(time == nil ? 0.65 : 0.45 + 0.43 * bounce)
+                                .offset(y: time == nil ? 0 : -2.2 * bounce)
+                        }
+                    }
+                }
+        }
+        .scaleEffect(bodyScale, anchor: .bottomLeading)
+    }
+
+    private func wave(time: TimeInterval?, period: Double) -> Double {
+        guard let time else { return 0 }
+        let phase = time.truncatingRemainder(dividingBy: period) / period
+        return 0.5 - 0.5 * cos(phase * 2.0 * .pi)
+    }
+
+    private func dotPhase(time: TimeInterval?, delay: Double) -> Double {
+        guard let time else { return 0 }
+        let period = 1.2
+        let shifted = (time - delay).truncatingRemainder(dividingBy: period)
+        let normalized = (shifted < 0 ? shifted + period : shifted) / period
+        return normalized < 0.6 ? sin((normalized / 0.6) * .pi) : 0
+    }
+}

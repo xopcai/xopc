@@ -486,7 +486,7 @@ extension AssistantView {
             onStartVoiceCall: { startRealtimeVoice() },
             onInputFocusChanged: onInputFocusChanged,
             onSend: { send() },
-            onStop: { Task { await state.stop(using: GatewayClient(configuration: configuration)) } },
+            onStop: isAssistantConversation ? nil : { Task { await state.stop(using: GatewayClient(configuration: configuration)) } },
             onVoiceStart: prepareComposerVoiceInput,
             onVoiceAttachment: { send(voice: $0) },
             externalCaretRequest: externalCaretRequest,

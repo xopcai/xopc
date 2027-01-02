@@ -5,7 +5,6 @@ import {
   AssistantIdeaItem,
   AssistantIdeaPromptSegment,
   assistantIdeaPromptSegments,
-  assistantIdeaQuickItems,
   AssistantIdeaSlot,
   AssistantIdeaSlotSession,
   AssistantIdeaTone,
@@ -17,7 +16,6 @@ import {
   XOPC_RADIUS_MD,
   XOPC_SHEET_PADDING_X,
 } from '../common/designTokens';
-import { xopcContextMenuOptions } from '../common/dialogActions';
 import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcSheetHeader } from './ui/XopcOverlays';
@@ -44,13 +42,10 @@ function assistantIdeaSymbol(iconKind: string): Resource {
 export struct XopcAssistantIdeasCollar {
   @Param language: string = 'zh';
   @Param isColdStart: boolean = false;
-  @Param compactOnly: boolean = false;
   @Param activeSlotSession?: AssistantIdeaSlotSession = undefined;
   @Event onOpenSheet: () => void = (): void => {};
-  @Event onSelectQuickItem: (item: AssistantIdeaItem) => void = (_item: AssistantIdeaItem): void => {};
   @Event onSelectSlotOption: (option: string) => void = (_option: string): void => {};
   @Event onExitSlotSession: () => void = (): void => {};
-  @Event onToggleCompact: () => void = (): void => {};
 
   @Local colors: XopcThemeColors = appThemeColors;
 
@@ -70,18 +65,6 @@ export struct XopcAssistantIdeasCollar {
     const idx = Math.max(0, Math.min(session.slotIndex, total - 1));
     const suffix = total > 1 ? ` (${idx + 1}/${total})` : '';
     return this.isZh() ? `填入${slot.label}${suffix}` : `Fill ${slot.label}${suffix}`;
-  }
-
-  @Builder
-  compactToggleMenu() {
-    Menu() {
-      MenuItem({
-        content: this.compactOnly
-          ? (this.isZh() ? '显示快捷场景胶囊' : 'Show quick scenario pills')
-          : (this.isZh() ? '仅保留「灵感」胶囊' : 'Keep only Ideas pill'),
-      })
-        .onClick((): void => { this.onToggleCompact(); })
-    }
   }
 
   build() {
@@ -157,35 +140,7 @@ export struct XopcAssistantIdeasCollar {
           .backgroundColor(this.colors.panel)
           .clickEffect(xopcClickEffect())
           .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
-          .bindContextMenu(this.compactToggleMenu, ResponseType.LongPress, xopcContextMenuOptions())
           .onClick((): void => { this.onOpenSheet(); })
-
-        if (!this.compactOnly) {
-          ForEach(assistantIdeaQuickItems(this.isZh(), this.isColdStart), (item: AssistantIdeaItem) => {
-            Button({ type: ButtonType.Normal }) {
-              Row({ space: 5 }) {
-                SymbolGlyph(assistantIdeaSymbol(item.iconKind))
-                  .fontSize(12)
-                  .fontColor([this.colors.secondary])
-                  .accessibilityLevel('no')
-                Text(item.shortLabel)
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors.foreground)
-                  .maxLines(1)
-              }.alignItems(VerticalAlign.Center)
-            }
-              .id(`ada-ideas-quick-${item.id}`)
-              .constraintSize({ minHeight: 32 })
-              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
-              .borderRadius(16)
-              .clip(true)
-              .backgroundColor(this.colors.panel)
-              .clickEffect(xopcClickEffect())
-              .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
-              .onClick((): void => { this.onSelectQuickItem(item); })
-          }, (item: AssistantIdeaItem): string => item.id)
-        }
       }
     }
       .id('ada-ideas-collar')

@@ -9,6 +9,7 @@ import {
   orderSidebarProjectGroups,
   parseSidebarCollapseState,
   parseSidebarFilter,
+  sidebarChannelIconPath,
   parseSidebarGroupBy,
   parseSidebarSortBy,
   resolveSidebarGroupIndicatorStatus,
@@ -54,6 +55,16 @@ describe('sidebarPreferences', () => {
     expect(parseSidebarSortBy(undefined)).toBe('manual');
     expect(parseSidebarSortBy('recent')).toBe('recent');
     expect(parseSidebarSortBy('unknown')).toBe('manual');
+  });
+
+  it('shows channel chats together and resolves their brand paths', () => {
+    const row = makeSession('chat', '2026-12-07T08:00:00Z');
+    const feishu = { ...row, sourceChannel: ' Feishu ' };
+    const dingtalk = { ...row, sourceChannel: 'dingtalk' };
+    expect(sidebarChannelIconPath(feishu)).toBe('/channel-icons/feishu.svg');
+    expect(sidebarChannelIconPath(dingtalk)).toBe('/connector-icons/dingtalk-mark.svg');
+    expect([feishu, dingtalk, { ...row, sourceChannel: 'webchat' }, { ...dingtalk, customData: { origin: 'automation' } }]
+      .filter((item) => matchesSidebarFilter(item, 'channel'))).toEqual([feishu, dingtalk]);
   });
 
   it('round-trips collapse state and deduplicates conflicting ids', () => {
@@ -231,6 +242,7 @@ describe('sidebarPreferences', () => {
     expect(parseSidebarFilter('bogus')).toBe('all');
     expect(parseSidebarFilter('chat')).toBe('chat');
     expect(parseSidebarFilter('automation')).toBe('automation');
+    expect(parseSidebarFilter('channel')).toBe('channel');
 
     const ordinary: XopcSessionItem = { ...makeSession('ordinary', '2026-12-07T12:00:00Z'), sourceChannel: 'webchat' };
     const run: XopcSessionItem = { ...makeSession('run', '2026-12-07T12:00:00Z'), sourceChannel: 'automation', customData: { origin: 'automation' } };

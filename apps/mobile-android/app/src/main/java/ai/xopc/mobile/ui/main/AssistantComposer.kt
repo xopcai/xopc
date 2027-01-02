@@ -333,7 +333,9 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
     ComposerPaletteSuggestions(composerValue, composerFocused && !showVoicePad && !actionsOpen,
       connection.profile?.gatewayId, locale, onLoadComposerPalette, onComposerValueChange,
       skillsRevision = connection.skillsSyncRevision)
-    val assistant = connection.me.agent?.takeIf { it.conversationId == connection.selectedConversationId }
+    val assistant = connection.me.agent?.takeIf {
+      it.state == "ready" && it.conversationId == connection.selectedConversationId
+    }
     val composerScheme = MaterialTheme.colorScheme
     ChatComposerShell(
       expanded = expandedComposer,
@@ -403,7 +405,8 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
       trailingActions = {
         if (!rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
         else if (showRootVoiceToggle) VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
-        AssistantComposerButtons(connection, onSendMessage, onStopRun, voiceBusy || voiceHeld, showVoicePad)
+        AssistantComposerButtons(connection, onSendMessage, onStopRun, voiceBusy || voiceHeld, showVoicePad,
+          allowStop = assistant == null)
       },
     )
   }
@@ -865,10 +868,11 @@ internal fun ComposerStopButton(
 
 @Composable
 internal fun AssistantComposerButtons(connection: ConnectionUiState,
-  onSendMessage: () -> Unit, onStopRun: () -> Unit = {}, voiceBusy: Boolean, voiceMode: Boolean = false) {
+  onSendMessage: () -> Unit, onStopRun: () -> Unit = {}, voiceBusy: Boolean, voiceMode: Boolean = false,
+  allowStop: Boolean = true) {
   val hasPayload = connection.draftText.isNotBlank() || connection.draftRefs.isNotEmpty() ||
     connection.draftAttachments.isNotEmpty()
-  val showStop = !hasPayload && connection.activeRunId != null &&
+  val showStop = allowStop && !hasPayload && connection.activeRunId != null &&
     connection.clarification == null && connection.activeSecretRequest == null && !voiceMode && !voiceBusy
   val mode = when {
     hasPayload -> "send"

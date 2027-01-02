@@ -84,6 +84,31 @@ struct CloudCreditsSummary: Codable, Equatable, Sendable {
         return String(format: "%.2f", locale: Self.posixLocale, max(0, credits))
     }
 
+    static func formatDisplayCredits(microString: String?) -> String {
+        guard let microString,
+              let micro = Int64(microString.trimmingCharacters(in: .whitespacesAndNewlines))
+        else { return "0" }
+        let credits = max(0, Double(micro) / Self.microPerCredit)
+        let formatter = NumberFormatter()
+        formatter.locale = Self.posixLocale
+        formatter.numberStyle = .decimal
+        formatter.maximumFractionDigits = credits < 10 && credits.truncatingRemainder(dividingBy: 1) != 0 ? 2 : 0
+        formatter.minimumFractionDigits = 0
+        return formatter.string(from: NSNumber(value: credits)) ?? "0"
+    }
+
+    var availableDisplayFormatted: String {
+        Self.formatDisplayCredits(microString: availableCreditMicro)
+    }
+
+    var grantedDisplayFormatted: String {
+        Self.formatDisplayCredits(microString: grantedCreditMicro)
+    }
+
+    var purchasedDisplayFormatted: String {
+        Self.formatDisplayCredits(microString: purchasedCreditMicro)
+    }
+
     var availableFormatted: String {
         Self.formatCredits(microString: availableCreditMicro)
     }

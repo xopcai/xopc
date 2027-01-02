@@ -2,7 +2,7 @@ import { XopcSessionItem } from '../model/chat';
 
 export type XopcSidebarGroupBy = 'projects' | 'recent';
 export type XopcSidebarSortBy = 'manual' | 'recent';
-export type XopcSidebarSessionFilter = 'all' | 'chat' | 'automation';
+export type XopcSidebarSessionFilter = 'all' | 'chat' | 'automation' | 'channel';
 export type XopcSidebarRecentPeriod = 'today' | 'yesterday' | 'older';
 export type XopcSidebarIndicatorStatus = 'none' | 'running' | 'completed';
 
@@ -80,7 +80,7 @@ export function parseSidebarSortBy(raw: string | undefined): XopcSidebarSortBy {
 }
 
 export function parseSidebarFilter(raw: string | undefined): XopcSidebarSessionFilter {
-  if (raw === 'chat' || raw === 'automation') return raw;
+  if (raw === 'chat' || raw === 'automation' || raw === 'channel') return raw;
   return 'all';
 }
 
@@ -115,8 +115,21 @@ export function hasActiveScheduleSession(item: XopcSessionItem): boolean {
   return item.activeSchedule !== undefined && item.activeSchedule !== null;
 }
 
+export function sidebarChannelIconPath(item: XopcSessionItem): string {
+  if (isAutomationRunSession(item) || isAutomationSetupSession(item) || item.sessionType === 'cron'
+    || item.sessionType === 'heartbeat' || item.sessionType === 'subagent' || item.customData?.createdSurface === 'browser_extension') return '';
+  const channel: string = (item.sourceChannel ?? '').trim().toLowerCase();
+  switch (channel) {
+    case 'feishu': case 'lark': case 'telegram': case 'wechat': case 'weixin': return '/channel-icons/' + channel + '.svg';
+    case 'discord': case 'slack': case 'wecom': return '/connector-icons/' + channel + '.svg';
+    case 'dingtalk': return '/connector-icons/dingtalk-mark.svg';
+    default: return '';
+  }
+}
+
 export function matchesSidebarFilter(item: XopcSessionItem, filter: XopcSidebarSessionFilter): boolean {
   if (filter === 'all') return true;
+  if (filter === 'channel') return sidebarChannelIconPath(item).length > 0;
   if (filter === 'automation') {
     return isAutomationRunSession(item) || isAutomationSetupSession(item) || hasActiveScheduleSession(item);
   }

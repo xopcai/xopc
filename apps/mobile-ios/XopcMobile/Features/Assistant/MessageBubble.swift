@@ -169,87 +169,89 @@ struct MessageBubble: View {
                 .frame(maxWidth: bubbleWidth, alignment: .leading)
                 .padding(.bottom, 4)
             }
-            Group {
-                if hasUserImages {
-                    userImageBubbleBody
-                } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let replyTo = message.replyTo {
-                            quotedMessageBlock(replyTo)
+            if hasBubbleBody {
+                Group {
+                    if hasUserImages {
+                        userImageBubbleBody
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if let replyTo = message.replyTo {
+                                quotedMessageBlock(replyTo)
+                            }
+                            if let voiceCallSummary = message.voiceCallSummary {
+                                VoiceCallSummaryCard(summary: voiceCallSummary)
+                            } else {
+                                messageText
+                            }
+                            references
+                            attachments
+                            auxiliaryMessageBlocks
                         }
-                        if let voiceCallSummary = message.voiceCallSummary {
-                            VoiceCallSummaryCard(summary: voiceCallSummary)
-                        } else {
-                            messageText
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, isUserAudioBubble ? 4 : ChatAppearance.bubbleHorizontalPadding)
+                        .padding(.vertical, isUserAudioBubble ? 0 : message.role == "user" ? 11 : 13)
+                    }
+                }
+                .frame(width: isUserSingleStandalonePhoto ? nil : bubbleWidth, alignment: .leading)
+                .frame(maxWidth: isUserSingleStandalonePhoto ? bubbleWidth : nil, alignment: .trailing)
+                .foregroundStyle(mobileTheme.foreground)
+                .background(isUserImageOnlyBubble ? Color.clear : (message.role == "user" ? mobileTheme.bubble : mobileTheme.assistantBubble))
+                .overlay {
+                    RoundedRectangle(cornerRadius: mobileTheme.corner(message.role == "user" ? 18 : 20), style: .continuous)
+                        .fill(mobileTheme.action.opacity(isHighlighted ? (colorScheme == .dark ? 0.26 : 0.16) : 0))
+                        .allowsHitTesting(false)
+                        .animation(
+                            MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion),
+                            value: isHighlighted
+                        )
+                }
+                .clipShape(.rect(cornerRadius: mobileTheme.corner(message.role == "user" ? 18 : 20)))
+                .overlay(alignment: .topLeading) {
+                    if let reaction = message.agentReaction, !message.isPending {
+                        ZStack(alignment: .topLeading) {
+                            Text(verbatim: reaction.emoji)
+                                .font(.subheadline)
+                                .frame(width: 26, height: 26)
+                                .background(mobileTheme.reaction, in: Circle())
+                                .offset(x: 4)
+                                .accessibilityLabel(Text(verbatim: "\(reaction.actorName) \(reaction.emoji)"))
+                            Circle().fill(mobileTheme.reaction).frame(width: 5, height: 5)
+                                .offset(x: 3, y: 23).accessibilityHidden(true)
+                            Circle().fill(mobileTheme.reaction).frame(width: 3, height: 3)
+                                .offset(y: 28).accessibilityHidden(true)
                         }
-                        references
-                        attachments
-                        auxiliaryMessageBlocks
+                        .frame(width: 30, height: 31, alignment: .topLeading)
+                        .offset(x: -16, y: -16)
+                        .allowsHitTesting(false)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, isUserAudioBubble ? 4 : ChatAppearance.bubbleHorizontalPadding)
-                    .padding(.vertical, isUserAudioBubble ? 0 : message.role == "user" ? 11 : 13)
                 }
-            }
-            .frame(width: isUserSingleStandalonePhoto ? nil : bubbleWidth, alignment: .leading)
-            .frame(maxWidth: isUserSingleStandalonePhoto ? bubbleWidth : nil, alignment: .trailing)
-            .foregroundStyle(mobileTheme.foreground)
-            .background(isUserImageOnlyBubble ? Color.clear : (message.role == "user" ? mobileTheme.bubble : mobileTheme.assistantBubble))
-            .overlay {
-                RoundedRectangle(cornerRadius: mobileTheme.corner(message.role == "user" ? 18 : 20), style: .continuous)
-                    .fill(mobileTheme.action.opacity(isHighlighted ? (colorScheme == .dark ? 0.26 : 0.16) : 0))
-                    .allowsHitTesting(false)
-                    .animation(
-                        MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion),
-                        value: isHighlighted
-                    )
-            }
-            .clipShape(.rect(cornerRadius: mobileTheme.corner(message.role == "user" ? 18 : 20)))
-            .overlay(alignment: .topLeading) {
-                if let reaction = message.agentReaction, !message.isPending {
-                    ZStack(alignment: .topLeading) {
-                        Text(verbatim: reaction.emoji)
-                            .font(.subheadline)
-                            .frame(width: 26, height: 26)
-                            .background(mobileTheme.reaction, in: Circle())
-                            .offset(x: 4)
-                            .accessibilityLabel(Text(verbatim: "\(reaction.actorName) \(reaction.emoji)"))
-                        Circle().fill(mobileTheme.reaction).frame(width: 5, height: 5)
-                            .offset(x: 3, y: 23).accessibilityHidden(true)
-                        Circle().fill(mobileTheme.reaction).frame(width: 3, height: 3)
-                            .offset(y: 28).accessibilityHidden(true)
+                .environment(\.chatTextSelectionEnabled, false)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    if frame.width > 0, frame.height > 0 {
+                        frameBox.rect = frame
                     }
-                    .frame(width: 30, height: 31, alignment: .topLeading)
-                    .offset(x: -16, y: -16)
-                    .allowsHitTesting(false)
                 }
-            }
-            .environment(\.chatTextSelectionEnabled, false)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                if frame.width > 0, frame.height > 0 {
-                    frameBox.rect = frame
-                }
-            }
-            .scaleEffect(isActionsPresented && !reduceMotion ? 1.012 : 1.0)
-            .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: isActionsPresented)
-            .modifier(MessageBubbleTapAndPressModifier(
-                tapEnabled: hasMessageActions && !showsPreview && !hasInlineSelection,
-                longPressEnabled: hasMessageActions && !usesDirectInlineSelection && !hasInlineSelection,
-                onTap: { location in openMessageActions(triggeredByLongPress: false, tapPoint: location) },
-                onLongPress: { openMessageActions(triggeredByLongPress: true, tapPoint: nil) }
-            ))
-            .background {
-                if hasMessageActions {
-                    MessageActionPopoverPresenter(
-                        isPresented: $isActionsPresented,
-                        anchorRect: presentedAnchorRect,
-                        tapPoint: presentedTapPoint,
-                        visibleBounds: presentedViewportBounds,
-                        alignTrailing: message.role == "user",
-                        quickActions: popoverQuickActions,
-                        listActions: popoverListActions
-                    )
-                    .allowsHitTesting(false)
+                .scaleEffect(isActionsPresented && !reduceMotion ? 1.012 : 1.0)
+                .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: isActionsPresented)
+                .modifier(MessageBubbleTapAndPressModifier(
+                    tapEnabled: hasMessageActions && !showsPreview && !hasInlineSelection,
+                    longPressEnabled: hasMessageActions && !usesDirectInlineSelection && !hasInlineSelection,
+                    onTap: { location in openMessageActions(triggeredByLongPress: false, tapPoint: location) },
+                    onLongPress: { openMessageActions(triggeredByLongPress: true, tapPoint: nil) }
+                ))
+                .background {
+                    if hasMessageActions {
+                        MessageActionPopoverPresenter(
+                            isPresented: $isActionsPresented,
+                            anchorRect: presentedAnchorRect,
+                            tapPoint: presentedTapPoint,
+                            visibleBounds: presentedViewportBounds,
+                            alignTrailing: message.role == "user",
+                            quickActions: popoverQuickActions,
+                            listActions: popoverListActions
+                        )
+                        .allowsHitTesting(false)
+                    }
                 }
             }
             if showsInlineSelectionBar {
@@ -262,6 +264,16 @@ struct MessageBubble: View {
                     messageID: message.id,
                     onToggle: toggleReadAloud
                 )
+            }
+            if !detachedChatPreviews.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(detachedChatPreviews, id: \.uniqueKey) { preview in
+                        ChatPreviewPanel(preview: preview, configuration: configuration)
+                    }
+                }
+                .frame(maxWidth: 672, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, hasBubbleBody ? 8 : 0)
             }
         }
         .padding(.top, showsReaction ? ChatAppearance.reactionTopClearance : 0)
@@ -386,7 +398,7 @@ struct MessageBubble: View {
         if !message.attachments.isEmpty || !message.references.isEmpty || !message.taskReceipts.isEmpty
             || !message.resultLinks.isEmpty || !message.productResults.isEmpty
             || !message.scheduleProposals.isEmpty || !message.a2uiSurfaces.isEmpty
-            || !message.chatPreviews.isEmpty || !message.mcpAppSurfaces.isEmpty
+            || (message.role == "user" && !message.chatPreviews.isEmpty) || !message.mcpAppSurfaces.isEmpty
             || !message.unavailableOutputs.isEmpty || message.voiceCallSummary != nil || showsPreview
         {
             return maximumWidth
@@ -429,6 +441,22 @@ struct MessageBubble: View {
         }
         let width = (text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: assistantTextSize)]).width
         return min(availableWidth, max(44, ceil(width) + ChatAppearance.bubbleTextHorizontalAllowance))
+    }
+
+    private var detachedChatPreviews: [ChatPreviewSurface] {
+        message.role == "assistant" ? message.chatPreviews : []
+    }
+
+    private var hasBubbleBody: Bool {
+        if detachedChatPreviews.isEmpty {
+            return true
+        }
+        return !message.text.isEmpty || !message.references.isEmpty || !message.attachments.isEmpty
+            || !message.resultLinks.isEmpty || !message.unavailableOutputs.isEmpty
+            || !message.taskReceipts.isEmpty || !message.productResults.isEmpty
+            || !message.scheduleProposals.isEmpty || !message.a2uiSurfaces.isEmpty
+            || !message.mcpAppSurfaces.isEmpty || message.replyTo != nil
+            || message.voiceCallSummary != nil
     }
 
     private var hasMessageActions: Bool {
@@ -1117,8 +1145,10 @@ private extension MessageBubble {
         ForEach(message.a2uiSurfaces) { surface in
             ChatA2uiPanel(surface: surface, configuration: configuration)
         }
-        ForEach(message.chatPreviews, id: \.uniqueKey) { preview in
-            ChatPreviewPanel(preview: preview, configuration: configuration)
+        if message.role == "user" {
+            ForEach(message.chatPreviews, id: \.uniqueKey) { preview in
+                ChatPreviewPanel(preview: preview, configuration: configuration)
+            }
         }
         ForEach(message.mcpAppSurfaces) { app in
             ChatMcpAppPanel(surface: app, configuration: configuration, conversationID: conversationID)

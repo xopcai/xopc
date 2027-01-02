@@ -704,4 +704,22 @@ class UiArchitectureGuardTest {
       pullToRefresh.contains("LocalFloatingHeaderTopPadding.current"),
     )
   }
+
+  @Test
+  fun adaChatUsesThinkingBubbleWithoutAbortControls() {
+    val chatScreen = File(uiMainDir(), "AssistantChatScreen.kt").readText()
+    assertTrue(
+      "Ada chat must render AdaThinkingBubble instead of LiveExecutionStatusBar",
+      chatScreen.contains("AdaThinkingBubble(") && !chatScreen.contains("isAssistantChat = isAssistantChat"),
+    )
+    assertTrue(
+      "Ada chat message menu must not expose stop/abort action",
+      chatScreen.contains("val canStopThisRun = !isAssistantChat &&"),
+    )
+    val composer = File(uiMainDir(), "AssistantComposer.kt").readText()
+    assertTrue(
+      "Ada composer must disable ComposerStopButton while keeping stop for ordinary agents",
+      composer.contains("allowStop = assistant == null") && composer.contains("val showStop = allowStop &&"),
+    )
+  }
 }

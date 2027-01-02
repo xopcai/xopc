@@ -12,7 +12,8 @@ struct SidebarActiveFilterChip: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     if filter != .all {
-                        let label: LocalizedStringKey = filter == .automation ? "筛选：自动化" : "筛选：对话"
+                        let label: LocalizedStringKey = filter == .automation ? "筛选：自动化"
+                            : (filter == .channel ? "筛选：渠道对话" : "筛选：对话")
                         chip(label: label, clearLabel: "清除筛选", clearID: "chat-sidebar-filter-clear", action: onClearFilter)
                     }
                     if archivedOnly {
@@ -125,6 +126,7 @@ struct SidebarDisplayOptionsMenu: View {
         case .all: "全部"
         case .chat: "对话"
         case .automation: "自动化"
+        case .channel: "渠道对话"
         }
     }
 
@@ -208,6 +210,10 @@ struct SidebarDisplayOptionsMenu: View {
                     }
                     optionRow(title: "自动化", selected: filter == .automation, identifier: "chat-sidebar-filter-automation") {
                         onSelectFilter(.automation)
+                        expandedSection = nil
+                    }
+                    optionRow(title: "渠道对话", selected: filter == .channel, identifier: "chat-sidebar-filter-channel") {
+                        onSelectFilter(.channel)
                         expandedSection = nil
                     }
                 }

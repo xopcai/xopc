@@ -63,6 +63,8 @@ struct SidebarConversationRowLabel: View {
     var isAutomationRun = false
     var isAutomationSetup = false
     var activeScheduleMode: String?
+    var channelIconPath: String?
+    var gatewayOrigin: URL?
     var spotlight = false
 
     var body: some View {
@@ -70,6 +72,10 @@ struct SidebarConversationRowLabel: View {
         HStack(spacing: 8) {
             if indicator != .none {
                 SidebarStatusDot(indicator: indicator, animate: animateIndicator)
+            }
+            if let channelIconPath, let gatewayOrigin {
+                CapabilityLogo(reference: channelIconPath, origin: gatewayOrigin, label: "", symbol: "bubble.left",
+                               extent: 18, cornerRadius: 9, symbolSize: 11)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name)

@@ -15,6 +15,7 @@ enum SidebarSessionFilter: String, CaseIterable, Sendable {
     case all
     case chat
     case automation
+    case channel
 }
 
 enum SidebarConversationIndicator: Equatable, Sendable {
@@ -80,19 +81,22 @@ extension ConversationSummary {
         let triggerSource: String?
         let automationId: String?
         let automationSetup: AutomationSetup?
+        let createdSurface: String?
 
         init(
             agentSetup: Bool? = nil,
             origin: String? = nil,
             triggerSource: String? = nil,
             automationId: String? = nil,
-            automationSetup: AutomationSetup? = nil
+            automationSetup: AutomationSetup? = nil,
+            createdSurface: String? = nil
         ) {
             self.agentSetup = agentSetup
             self.origin = origin
             self.triggerSource = triggerSource
             self.automationId = automationId
             self.automationSetup = automationSetup
+            self.createdSurface = createdSurface
         }
     }
 
@@ -112,6 +116,19 @@ extension ConversationSummary {
         activeSchedule != nil
     }
 
+    var sidebarChannelIconPath: String? {
+        guard !isAutomationRun, !isAutomationSetup,
+              sessionType != "cron", sessionType != "heartbeat", sessionType != "subagent",
+              customData?.createdSurface != "browser_extension" else { return nil }
+        let channel = (sourceChannel ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch channel {
+        case "feishu", "lark", "telegram", "wechat", "weixin": return "/channel-icons/\(channel).svg"
+        case "discord", "slack", "wecom": return "/connector-icons/\(channel).svg"
+        case "dingtalk": return "/connector-icons/dingtalk-mark.svg"
+        default: return nil
+        }
+    }
+
     func matchesSidebarFilter(_ filter: SidebarSessionFilter) -> Bool {
         switch filter {
         case .all:
@@ -120,6 +137,8 @@ extension ConversationSummary {
             !isAutomationRun && !isAutomationSetup
         case .automation:
             isAutomationRun || isAutomationSetup || hasActiveSchedule
+        case .channel:
+            sidebarChannelIconPath != nil
         }
     }
 }

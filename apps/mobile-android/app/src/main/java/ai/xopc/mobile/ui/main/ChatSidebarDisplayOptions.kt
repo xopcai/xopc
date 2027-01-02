@@ -169,6 +169,7 @@ internal fun SidebarDisplayOptionsButton(
               SidebarSessionFilter.All -> R.string.sidebar_filter_all
               SidebarSessionFilter.Chat -> R.string.sidebar_filter_chat
               SidebarSessionFilter.Automation -> R.string.sidebar_filter_automation
+              SidebarSessionFilter.Channel -> R.string.sidebar_filter_channel
             },
           ),
           expanded = expandedSection == "filter",
@@ -200,6 +201,15 @@ internal fun SidebarDisplayOptionsButton(
               tag = "chat-sidebar-filter-automation",
               onClick = {
                 actions.onSelectFilter(SidebarSessionFilter.Automation)
+                expandedSection = null
+              },
+            )
+            OptionRadioRow(
+              title = stringResource(R.string.sidebar_filter_channel),
+              selected = display.filter == SidebarSessionFilter.Channel,
+              tag = "chat-sidebar-filter-channel",
+              onClick = {
+                actions.onSelectFilter(SidebarSessionFilter.Channel)
                 expandedSection = null
               },
             )

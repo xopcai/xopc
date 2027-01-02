@@ -385,7 +385,7 @@ internal fun GatewayViewModel.loadSidebarProjects() {
           val sessions = group.sessions.filter {
             it.id != assistantId && it.status != "archived" && it.matchesSidebarFilter(activeFilter)
           }
-          if (activeFilter == SidebarSessionFilter.Automation && sessions.isEmpty() && !group.sessionHasMore) {
+          if ((activeFilter == SidebarSessionFilter.Automation || activeFilter == SidebarSessionFilter.Channel) && sessions.isEmpty() && !group.sessionHasMore) {
             null
           } else {
             group.copy(sessions = sessions, sessionTotal = maxOf(group.sessionTotal, sessions.size))
@@ -443,7 +443,7 @@ internal fun GatewayViewModel.loadSidebarProjects() {
         }
         val fallbackGroups = projects.filter { it.status != "archived" }.mapNotNull { p ->
           val pSessions = sessionsByProject[p.id].orEmpty()
-          if (activeFilter == SidebarSessionFilter.Automation && pSessions.isEmpty()) {
+          if ((activeFilter == SidebarSessionFilter.Automation || activeFilter == SidebarSessionFilter.Channel) && pSessions.isEmpty()) {
             null
           } else {
             SidebarProjectGroup(

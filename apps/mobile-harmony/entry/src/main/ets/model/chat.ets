@@ -19,6 +19,7 @@ export interface XopcSessionItem {
   transcriptId?: string; unreadCount?: number; lastSeq?: number; hasActiveRun?: boolean;
   lastMessagePreview?: string;
   sourceChannel?: string;
+  sessionType?: string;
   activeSchedule?: XopcSessionActiveSchedule;
   customData?: XopcSessionCustomData;
 }
@@ -53,6 +54,7 @@ export interface XopcSessionHandoffResponse {
 }
 export interface XopcSessionCustomData {
   origin?: string;
+  createdSurface?: string;
   triggerSource?: string;
   automationId?: string;
   automationSetup?: XopcSessionAutomationSetup;

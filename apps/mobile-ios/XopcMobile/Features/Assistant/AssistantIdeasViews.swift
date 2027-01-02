@@ -6,13 +6,10 @@ struct AssistantIdeasCollarView: View {
     @Environment(\.locale) private var locale
 
     let isColdStart: Bool
-    let compactOnly: Bool
     let activeSlotSession: AssistantIdeaSlotSession?
     let onOpenSheet: () -> Void
-    let onSelectQuickItem: (AssistantIdeaItem) -> Void
     let onSelectSlotOption: (String) -> Void
     let onExitSlotSession: () -> Void
-    let onToggleCompact: () -> Void
 
     private var isZh: Bool {
         AssistantIdeasCatalog.isChinese(locale)
@@ -58,41 +55,7 @@ struct AssistantIdeasCollarView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(MobilePressStyle(radius: 16, restingBackground: mobileTheme.panel))
-        .contextMenu {
-            Button(action: onToggleCompact) {
-                Label(
-                    compactOnly
-                        ? (isZh ? "显示快捷场景胶囊" : "Show quick scenario pills")
-                        : (isZh ? "仅保留「灵感」胶囊" : "Keep only Ideas pill"),
-                    systemImage: compactOnly ? "rectangle.grid.1x2" : "minus.circle"
-                )
-            }
-        }
         .accessibilityIdentifier("ada-ideas-open-sheet")
-
-        if !compactOnly {
-            ForEach(AssistantIdeasCatalog.quickCollarItems(isZh: isZh, isColdStart: isColdStart)) { item in
-                Button {
-                    onSelectQuickItem(item)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: AssistantIdeasCatalog.symbolName(for: item.iconKind))
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(mobileTheme.secondary)
-                            .accessibilityHidden(true)
-                        Text(verbatim: item.shortLabel)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(mobileTheme.foreground)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 11)
-                    .frame(minHeight: 32)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(MobilePressStyle(radius: 16, restingBackground: mobileTheme.panel))
-                .accessibilityIdentifier("ada-ideas-quick-\(item.id)")
-            }
-        }
     }
 
     @ViewBuilder

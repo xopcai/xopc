@@ -1,6 +1,7 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
+import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.LocalStatusColors
 import ai.xopc.mobile.theme.themedCorners
 import android.graphics.Bitmap
@@ -11,11 +12,14 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -36,10 +40,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,6 +68,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -76,6 +86,162 @@ private const val LIVE_STATUS_CAROUSEL_MS = 3800L
 private const val LIVE_STATUS_ENTER_MS = 360
 private const val LIVE_STATUS_EXIT_MS = 240
 private val LIVE_STATUS_SOFT_EASING = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1.0f)
+
+/**
+ * Web-Ada-aligned calm breathing thought bubble shown while Ada is working
+ * (no thinking text, no tool execution steps, no expandable drawer).
+ */
+@Composable
+internal fun AdaThinkingBubble(
+  connected: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val motionAllowed = rememberMotionAllowed()
+  val animate = connected && motionAllowed
+  val chatColors = LocalChatColors.current
+  val bubbleFill = chatColors.assistant
+  val dotColor = chatColors.tertiary
+  val thinkingDescription = stringResource(R.string.agent_live_thinking)
+
+  val bodyScale: Float
+  val tailLargeScale: Float
+  val tailLargeAlpha: Float
+  val tailSmallScale: Float
+  val tailSmallAlpha: Float
+  val dotPhases: List<Float>
+
+  if (animate) {
+    val transition = rememberInfiniteTransition(label = "ada-thinking-bubble")
+    bodyScale = transition.animateFloat(
+      initialValue = 1f,
+      targetValue = 1.035f,
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = 950, easing = FastOutSlowInEasing),
+        repeatMode = RepeatMode.Reverse,
+      ),
+      label = "ada-body-scale",
+    ).value
+    val tailLgProgress = transition.animateFloat(
+      initialValue = 0f,
+      targetValue = 1f,
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+        repeatMode = RepeatMode.Reverse,
+      ),
+      label = "ada-tail-lg",
+    ).value
+    tailLargeScale = 0.92f + 0.16f * tailLgProgress
+    tailLargeAlpha = 0.85f + 0.15f * tailLgProgress
+
+    val tailSmProgress = transition.animateFloat(
+      initialValue = 0f,
+      targetValue = 1f,
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = 350, easing = FastOutSlowInEasing),
+        repeatMode = RepeatMode.Reverse,
+      ),
+      label = "ada-tail-sm",
+    ).value
+    tailSmallScale = 0.86f + 0.28f * tailSmProgress
+    tailSmallAlpha = 0.72f + 0.28f * tailSmProgress
+
+    dotPhases = List(3) { index ->
+      transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+          animation = keyframes {
+            durationMillis = 1200
+            0f at 0 using FastOutSlowInEasing
+            1f at 360 using FastOutSlowInEasing
+            0f at 720 using LinearEasing
+            0f at 1200
+          },
+          repeatMode = RepeatMode.Restart,
+          initialStartOffset = StartOffset(index * 150),
+        ),
+        label = "ada-dot-$index",
+      ).value
+    }
+  } else {
+    bodyScale = 1f
+    tailLargeScale = 1f
+    tailLargeAlpha = 0.95f
+    tailSmallScale = 1f
+    tailSmallAlpha = 0.9f
+    dotPhases = listOf(0f, 0f, 0f)
+  }
+
+  Box(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(start = 14.dp, top = 6.dp, bottom = 12.dp)
+      .semantics(mergeDescendants = true) { contentDescription = thinkingDescription }
+      .testTag("assistant-waiting"),
+    contentAlignment = Alignment.CenterStart,
+  ) {
+    Box(
+      modifier = Modifier.graphicsLayer {
+        scaleX = bodyScale
+        scaleY = bodyScale
+        transformOrigin = TransformOrigin(0f, 1f)
+      },
+      contentAlignment = Alignment.BottomStart,
+    ) {
+      Box(
+        modifier = Modifier
+          .offset(x = (-10).dp, y = 9.dp)
+          .size(7.dp)
+          .graphicsLayer {
+            scaleX = tailSmallScale
+            scaleY = tailSmallScale
+            alpha = tailSmallAlpha
+          }
+          .background(bubbleFill, CircleShape),
+      )
+      Box(
+        modifier = Modifier
+          .offset(x = (-3).dp, y = 4.dp)
+          .size(13.dp)
+          .graphicsLayer {
+            scaleX = tailLargeScale
+            scaleY = tailLargeScale
+            alpha = tailLargeAlpha
+          }
+          .background(bubbleFill, CircleShape),
+      )
+      Box(
+        modifier = Modifier
+          .width(78.dp)
+          .height(46.dp)
+          .background(bubbleFill, RoundedCornerShape(999.dp)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          dotPhases.forEach { phase ->
+            val dotScale = if (animate) 0.96f + 0.10f * phase else 1f
+            val dotAlpha = if (animate) 0.45f + 0.43f * phase else 0.65f
+            val dotLiftDp = if (animate) (-2.2f * phase).dp else 0.dp
+            Box(
+              modifier = Modifier
+                .offset(y = dotLiftDp)
+                .size(9.5.dp)
+                .graphicsLayer {
+                  scaleX = dotScale
+                  scaleY = dotScale
+                  alpha = dotAlpha
+                }
+                .background(dotColor, CircleShape),
+            )
+          }
+        }
+      }
+    }
+  }
+}
 
 @Composable
 internal fun LiveExecutionStatusBar(

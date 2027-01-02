@@ -381,3 +381,147 @@ export struct XopcChatStepsView {
     .accessibilityText(this.accessibilityStatusText)
   }
 }
+
+/**
+ * Web-Ada-aligned calm breathing thought bubble shown while Ada is working
+ * (no thinking text, no tool execution steps, no expandable drawer).
+ */
+@ComponentV2
+export struct XopcAdaThinkingBubble {
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Param rowId: string = '';
+  @Param animateDots: boolean = true;
+
+  @Local breathing: boolean = false;
+  @Local dot0Active: boolean = false;
+  @Local dot1Active: boolean = false;
+  @Local dot2Active: boolean = false;
+
+  private startTimer: number = -1;
+  private dot1Timer: number = -1;
+  private dot2Timer: number = -1;
+  private mounted: boolean = false;
+
+  @Computed get motionActive(): boolean {
+    return this.animateDots && !this.layout.reduceMotion;
+  }
+
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.syncMotion();
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.clearTimers();
+  }
+
+  @Monitor('motionActive')
+  onMotionActiveChange(): void {
+    this.syncMotion();
+  }
+
+  private clearTimers(): void {
+    if (this.startTimer !== -1) { clearTimeout(this.startTimer); this.startTimer = -1; }
+    if (this.dot1Timer !== -1) { clearTimeout(this.dot1Timer); this.dot1Timer = -1; }
+    if (this.dot2Timer !== -1) { clearTimeout(this.dot2Timer); this.dot2Timer = -1; }
+  }
+
+  private syncMotion(): void {
+    this.clearTimers();
+    this.breathing = false;
+    this.dot0Active = false;
+    this.dot1Active = false;
+    this.dot2Active = false;
+    if (!this.motionActive) {
+      return;
+    }
+    // Defer activation past the first mounted frame so ArkUI implicit `.animation(...)`
+    // observes a real false -> true transition and starts infinite alternating playback.
+    this.startTimer = setTimeout((): void => {
+      this.startTimer = -1;
+      if (!this.mounted || !this.motionActive) return;
+      this.breathing = true;
+      this.dot0Active = true;
+    }, 16);
+    this.dot1Timer = setTimeout((): void => {
+      this.dot1Timer = -1;
+      if (this.mounted && this.motionActive) this.dot1Active = true;
+    }, 166);
+    this.dot2Timer = setTimeout((): void => {
+      this.dot2Timer = -1;
+      if (this.mounted && this.motionActive) this.dot2Active = true;
+    }, 316);
+  }
+
+  @Builder
+  private dotView(active: boolean) {
+    Circle()
+      .width(9.5)
+      .height(9.5)
+      .fill(this.colors.tertiary)
+      .opacity(this.motionActive ? (active ? 0.88 : 0.45) : 0.65)
+      .scale(this.motionActive && active ? { x: 1.06, y: 1.06 } : { x: 0.96, y: 0.96 })
+      .translate({ y: this.motionActive && active ? -2.2 : 0 })
+      .animation(this.motionActive
+        ? { duration: 600, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }
+        : { duration: 0, curve: Curve.Linear })
+      .accessibilityLevel('no')
+  }
+
+  build() {
+    Row() {
+      Stack({ alignContent: Alignment.BottomStart }) {
+        Circle()
+          .width(7)
+          .height(7)
+          .fill(this.colors.assistantBubble)
+          .position({ x: -10, y: 48 })
+          .scale(this.motionActive && this.breathing ? { x: 1.14, y: 1.14 } : { x: 0.86, y: 0.86 })
+          .opacity(this.motionActive ? (this.breathing ? 1 : 0.72) : 0.9)
+          .animation(this.motionActive
+            ? { duration: 350, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }
+            : { duration: 0, curve: Curve.Linear })
+          .accessibilityLevel('no')
+
+        Circle()
+          .width(13)
+          .height(13)
+          .fill(this.colors.assistantBubble)
+          .position({ x: -3, y: 37 })
+          .scale(this.motionActive && this.breathing ? { x: 1.08, y: 1.08 } : { x: 0.92, y: 0.92 })
+          .opacity(this.motionActive ? (this.breathing ? 1 : 0.85) : 0.95)
+          .animation(this.motionActive
+            ? { duration: 450, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }
+            : { duration: 0, curve: Curve.Linear })
+          .accessibilityLevel('no')
+
+        Row({ space: 6 }) {
+          this.dotView(this.dot0Active)
+          this.dotView(this.dot1Active)
+          this.dotView(this.dot2Active)
+        }
+        .width(78)
+        .height(46)
+        .borderRadius(999)
+        .backgroundColor(this.colors.assistantBubble)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+      }
+      .width(78)
+      .height(46)
+      .scale(this.motionActive && this.breathing
+        ? { x: 1.035, y: 1.035, centerX: 0, centerY: 46 }
+        : { x: 1, y: 1, centerX: 0, centerY: 46 })
+      .animation(this.motionActive
+        ? { duration: 950, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }
+        : { duration: 0, curve: Curve.Linear })
+    }
+    .id('chat-waiting-' + this.rowId)
+    .width('100%')
+    .padding({ left: 14, top: 6, bottom: 12 })
+    .justifyContent(FlexAlign.Start)
+    .accessibilityText($r('app.string.agent_live_thinking'))
+  }
+}
