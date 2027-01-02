@@ -63,43 +63,11 @@ export interface XopcCompliancePolicySnapshot {
   inbound: XopcComplianceInboundPolicy;
 }
 
-export interface XopcComplianceProfileOption {
-  id: string;
-  label: string;
-  description: string;
-}
-
 export interface XopcComplianceConfigState {
   profile: string;
   effective: XopcCompliancePolicySnapshot;
   locked: boolean;
   source: string;
-  availableProfiles: XopcComplianceProfileOption[];
-}
-
-export function defaultComplianceProfiles(): XopcComplianceProfileOption[] {
-  return [
-    {
-      id: 'auto',
-      label: 'Auto',
-      description: 'Off by default for local installs; xopc Cloud deployments auto-select by region (GB 45438 in China, Minimal elsewhere).',
-    },
-    {
-      id: 'cn-gb45438',
-      label: 'China GB 45438',
-      description: 'Full explicit labels, implicit GB 45438 metadata, and lockscreen audio cues.',
-    },
-    {
-      id: 'minimal',
-      label: 'Minimal',
-      description: 'Subtle chat disclosure and preview badges without noisy notifications.',
-    },
-    {
-      id: 'off',
-      label: 'Off',
-      description: 'Disable compliance disclosures and implicit metadata embedding.',
-    },
-  ];
 }
 
 export function defaultCompliancePolicy(): XopcCompliancePolicySnapshot {
@@ -157,7 +125,6 @@ export function defaultComplianceConfigState(): XopcComplianceConfigState {
     effective: defaultCompliancePolicy(),
     locked: false,
     source: 'default',
-    availableProfiles: defaultComplianceProfiles(),
   };
 }
 
@@ -271,29 +238,11 @@ export function parseComplianceConfigResponse(rawJson: string): XopcComplianceCo
     },
   };
 
-  const available: XopcComplianceProfileOption[] = [];
-  const rawProfiles = comp['availableProfiles'];
-  if (Array.isArray(rawProfiles)) {
-    const items = rawProfiles as Array<Object | undefined>;
-    for (let i = 0; i < items.length; i++) {
-      const entry = asRec(items[i]);
-      if (!entry) continue;
-      const id = strVal(entry, 'id', '');
-      if (!id) continue;
-      available.push({
-        id,
-        label: strVal(entry, 'label', id),
-        description: strVal(entry, 'description', ''),
-      });
-    }
-  }
-
   return {
     profile: strVal(comp, 'profile', 'auto'),
     effective,
     locked: boolVal(comp, 'locked', effective.locked),
     source: strVal(comp, 'source', effective.source),
-    availableProfiles: available.length > 0 ? available : defaultComplianceProfiles(),
   };
 }
 

@@ -1,7 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { XopcComplianceProfileOption } from '../model/compliance';
 import { complianceStore, XopcComplianceStore } from '../service/complianceStore';
 import { appSettings } from '../service/settings';
 
@@ -10,7 +8,6 @@ export struct XopcComplianceSettingsView {
   @Local colors: XopcThemeColors = appThemeColors;
   @Local store: XopcComplianceStore = complianceStore;
   @Local metadataExpanded: boolean = false;
-  @Local permissionDetailExpanded: boolean = false;
   @Local disclosureExpanded: boolean = false;
   @Local reportOpen: boolean = false;
   @Local reportCategory: string = 'unlabeled';
@@ -23,10 +20,6 @@ export struct XopcComplianceSettingsView {
 
   private isZh(): boolean {
     return appSettings.effectiveLanguage().toLowerCase().startsWith('zh');
-  }
-
-  private isEditable(): boolean {
-    return !this.store.config.locked && !this.store.readOnly && !this.store.saving;
   }
 
   private effectiveTitle(): string {
@@ -90,34 +83,6 @@ export struct XopcComplianceSettingsView {
       : 'All explicit and implicit compliance labels are disabled for private local development.';
   }
 
-  private optionTitle(opt: XopcComplianceProfileOption): string {
-    const zh = this.isZh();
-    if (opt.id === 'auto') return zh ? '自动匹配' : 'Auto';
-    if (opt.id === 'cn-gb45438') return zh ? '中国国标合规' : 'China GB 45438';
-    if (opt.id === 'minimal') return zh ? '基础透明' : 'Minimal';
-    if (opt.id === 'off') return zh ? '关闭' : 'Off';
-    return opt.label;
-  }
-
-  private optionTag(id: string): string {
-    const zh = this.isZh();
-    if (id === 'auto') return zh ? '推荐' : 'Recommended';
-    if (id === 'cn-gb45438') return 'GB 45438';
-    if (id === 'minimal') return 'minimal';
-    if (id === 'off') return 'off';
-    return '';
-  }
-
-  private optionDescription(opt: XopcComplianceProfileOption): string {
-    const zh = this.isZh();
-    if (!zh) return opt.description;
-    if (opt.id === 'auto') return '本地安装默认关闭；xopc Cloud 按部署区域自动匹配国标或基础透明。';
-    if (opt.id === 'cn-gb45438') return '全场景显式标识、全量文件隐式元数据与锁屏 800Hz 语音提示音。';
-    if (opt.id === 'minimal') return '柔和对话提示与媒体预览徽章，不打扰推送与语音通话。';
-    if (opt.id === 'off') return '关闭全部显式与隐式合规标识（仅限私有开发自用）。';
-    return opt.description;
-  }
-
   private chatNoticeValue(): string {
     const zh = this.isZh();
     const mode = this.store.policy.chat.persistentNotice;
@@ -138,6 +103,7 @@ export struct XopcComplianceSettingsView {
     const zh = this.isZh();
     const mode = this.store.policy.media.embedImplicitMetadata;
     if (mode === 'all' || mode === 'full') return zh ? '全量嵌入' : 'Full Embed';
+    if (mode === 'cloud-only') return zh ? '云端嵌入' : 'Cloud Only';
     if (mode === 'generated' || mode === 'upstream-only') return zh ? '保留上游' : 'Preserve';
     return zh ? '关闭' : 'Off';
   }
@@ -174,39 +140,24 @@ export struct XopcComplianceSettingsView {
     Column({ space: 10 }) {
       // 1. Effective Policy Hero Card
       Column({ space: 10 }) {
-        Row({ space: 8 }) {
-          Column({ space: 4 }) {
-            Text(this.isZh() ? '当前生效策略' : 'Effective Policy')
+        Column({ space: 4 }) {
+          Text(this.isZh() ? '当前生效策略' : 'Effective Policy')
+            .fontSize(11)
+            .fontColor(this.colors.secondary)
+          Row({ space: 8 }) {
+            Text(this.effectiveTitle())
+              .fontSize(18)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.foreground)
+            Text(this.statusBadgeLabel())
               .fontSize(11)
-              .fontColor(this.colors.secondary)
-            Row({ space: 8 }) {
-              Text(this.effectiveTitle())
-                .fontSize(18)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.colors.foreground)
-              Text(this.statusBadgeLabel())
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.statusBadgeFg())
-                .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-                .borderRadius(99)
-                .backgroundColor(this.statusBadgeBg())
-            }
-          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-
-          Row({ space: 5 }) {
-            Row()
-              .width(6)
-              .height(6)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.statusBadgeFg())
+              .padding({ left: 8, right: 8, top: 2, bottom: 2 })
               .borderRadius(99)
-              .backgroundColor(this.store.saving ? this.colors.accent : (this.store.readOnly ? this.colors.tertiary : this.colors.success))
-            Text(this.store.saving
-              ? (this.isZh() ? '同步中…' : 'Syncing…')
-              : (this.store.readOnly ? (this.isZh() ? '只读' : 'Read-only') : (this.isZh() ? '已同步' : 'Synced')))
-              .fontSize(11)
-              .fontColor(this.colors.secondary)
+              .backgroundColor(this.statusBadgeBg())
           }
-        }.width('100%').alignItems(VerticalAlign.Top)
+        }.width('100%').alignItems(HorizontalAlign.Start)
 
         Text(this.effectiveSummary())
           .fontSize(12.5)
@@ -243,142 +194,21 @@ export struct XopcComplianceSettingsView {
             )
           }.width('100%')
         }.width('100%')
+
+        Text(this.isZh()
+          ? '合规策略由服务端统一管理，如需调整请前往 Web 控制台或 Gateway 配置。'
+          : 'Compliance policy is managed by your Gateway. Adjust it in the Web console or server config.')
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(this.colors.tertiary)
+          .width('100%')
       }
       .width('100%')
       .padding(16)
       .borderRadius(this.colors.corner(16))
       .backgroundColor(this.colors.panel)
 
-      // Permission / Locked Banner (replaces raw HTTP 403 error)
-      if (this.store.readOnly || this.store.config.locked) {
-        Column({ space: 6 }) {
-          Row({ space: 10 }) {
-            SymbolGlyph(this.store.config.locked ? $r('sys.symbol.lock_shield') : $r('sys.symbol.checkmark_shield_fill'))
-              .fontSize(17)
-              .fontColor([this.store.config.locked ? this.colors.attentionForeground : this.colors.secondary])
-            Column({ space: 3 }) {
-              Text(this.store.config.locked
-                ? (this.isZh() ? '合规档位已由环境变量锁定' : 'Locked by deployment policy')
-                : (this.isZh() ? '仅管理员可调整合规档位' : 'Admin access required to edit'))
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.store.config.locked ? this.colors.attentionForeground : this.colors.foreground)
-              Text(this.store.config.locked
-                ? (this.isZh() ? '部署环境已开启强制锁定，运行时无法降级或关闭合规标识。' : 'Runtime profile changes are disabled by XOPC_COMPLIANCE_LOCKED.')
-                : (this.isZh() ? '当前账号为只读权限，仍可查看当前策略、试听提示音或提交内容反馈。' : 'Your account has read-only access. You can still inspect the policy, preview cues, or report issues.'))
-                .fontSize(12)
-                .lineHeight(17)
-                .fontColor(this.store.config.locked ? this.colors.attentionForeground : this.colors.secondary)
-            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-          }.width('100%').alignItems(VerticalAlign.Top)
-
-          if (!this.store.config.locked && this.store.permissionDetail.length > 0) {
-            Button({ type: ButtonType.Normal }) {
-              Row({ space: 4 }) {
-                Text(this.isZh() ? '查看权限详情' : 'View permission details')
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors.accent)
-                SymbolGlyph(this.permissionDetailExpanded ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
-                  .fontSize(12)
-                  .fontColor([this.colors.accent])
-              }
-            }
-            .backgroundColor(Color.Transparent)
-            .padding({ left: 27, top: 2, bottom: 2 })
-            .alignSelf(ItemAlign.Start)
-            .onClick((): void => { this.permissionDetailExpanded = !this.permissionDetailExpanded; })
-
-            if (this.permissionDetailExpanded) {
-              Text(this.store.permissionDetail)
-                .fontSize(11)
-                .fontColor(this.colors.secondary)
-                .width('100%')
-                .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-                .margin({ left: 27 })
-                .borderRadius(this.colors.corner(10))
-                .backgroundColor(this.colors.panel)
-            }
-          }
-        }
-        .width('100%')
-        .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-        .borderRadius(this.colors.corner(14))
-        .backgroundColor(this.store.config.locked ? this.colors.attentionFill : this.colors.input)
-      }
-
-      // 2. Profile Picker
-      Row() {
-        Text(this.isZh() ? '合规档位' : 'Compliance Profile')
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.colors.secondary)
-          .layoutWeight(1)
-        Text(this.store.config.locked
-          ? (this.isZh() ? '已锁定' : 'Locked')
-          : (this.store.readOnly
-            ? (this.isZh() ? '只读' : 'Read-only')
-            : (this.isZh() ? '多端实时同步' : 'Synced across devices')))
-          .fontSize(11)
-          .fontColor(this.colors.tertiary)
-      }.width('100%').padding({ left: 6, right: 6, top: 6 })
-
-      Column() {
-        ForEach(this.store.config.availableProfiles, (opt: XopcComplianceProfileOption, index: number) => {
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 12 }) {
-              Column({ space: 3 }) {
-                Row({ space: 6 }) {
-                  Text(this.optionTitle(opt))
-                    .fontSize(15)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.colors.foreground)
-                  if (this.optionTag(opt.id).length > 0) {
-                    Text(this.optionTag(opt.id))
-                      .fontSize(10.5)
-                      .fontWeight(opt.id === 'auto' ? FontWeight.Medium : FontWeight.Normal)
-                      .fontColor(opt.id === 'auto' ? this.colors.accent : this.colors.secondary)
-                      .padding({ left: 6, right: 6, top: 1, bottom: 1 })
-                      .borderRadius(opt.id === 'auto' ? 99 : 6)
-                      .backgroundColor(opt.id === 'auto' ? this.colors.accentSoft : this.colors.input)
-                  }
-                }
-                Text(this.optionDescription(opt))
-                  .fontSize(12)
-                  .lineHeight(17)
-                  .fontColor(this.colors.secondary)
-                  .width('100%')
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-
-              SymbolGlyph(this.store.config.profile === opt.id
-                ? $r('sys.symbol.checkmark_circle_fill')
-                : $r('sys.symbol.circle'))
-                .fontSize(20)
-                .fontColor([this.store.config.profile === opt.id ? this.colors.accent : this.colors.tertiary])
-            }
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-          }
-          .id('compliance-profile-' + opt.id)
-          .width('100%')
-          .padding(0)
-          .opacity(!this.isEditable() && this.store.config.profile !== opt.id ? 0.5 : 1)
-          .backgroundColor(this.store.config.profile === opt.id ? this.colors.accentSoft : Color.Transparent)
-          .enabled(this.isEditable())
-          .clickEffect(xopcClickEffect())
-          .onClick((): void => { void this.store.updateProfile(opt.id); })
-
-          if (index < this.store.config.availableProfiles.length - 1) {
-            Blank().height(1)
-          }
-        }, (opt: XopcComplianceProfileOption): string => opt.id)
-      }
-      .width('100%')
-      .borderRadius(this.colors.corner(16))
-      .clipShape(this.colors.cornerClip(16))
-      .backgroundColor(this.colors.panel)
-
-      // 3. Audio Cue & Collapsible Technical Metadata
+      // 2. Audio Cue & Collapsible Technical Metadata
       Row() {
         Text(this.isZh() ? '标识参数与听觉提示' : 'Metadata & Audio Cue')
           .fontSize(12)

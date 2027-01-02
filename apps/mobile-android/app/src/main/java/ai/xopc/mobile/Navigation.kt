@@ -108,7 +108,6 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onSetDeviceCapability = gateway::setDeviceCapabilityAccess,
             onUseConnectedComputer = gateway::useConnectedComputer,
             onShareDeviceConnectionFile = gateway::useLocalConnectionFile,
-            onReselectConnectedComputer = gateway::reselectConnectedComputer,
             companionRequest = gateway::companionRequest,
             onCapabilitySetupChat = { prompt, agentSetup ->
               gateway.startCapabilityChat(prompt, if (agentSetup) if (catalogLocale.startsWith("zh")) "zh-CN" else "en" else null)

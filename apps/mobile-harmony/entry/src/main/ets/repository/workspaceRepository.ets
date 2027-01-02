@@ -35,11 +35,44 @@ export interface XopcTaskExternalAction {
 interface XopcExternalActionList { items: XopcTaskExternalAction[]; }
 interface XopcExternalActionDecision { decision: string; }
 
+export interface XopcAutomationThreadSnapshot {
+  item?: XopcWorkspaceItem;
+  runs: XopcAutomationRun[];
+  runsLoaded: boolean;
+  conversationId: string;
+  readOnly: boolean;
+}
+
 const workspaceLists: XopcListSnapshots<XopcWorkspacePage> = new XopcListSnapshots<XopcWorkspacePage>();
+const automationThreadSnapshots: XopcListSnapshots<XopcAutomationThreadSnapshot> =
+  new XopcListSnapshots<XopcAutomationThreadSnapshot>();
 
 export class XopcWorkspaceRepository {
   cachedList(section: XopcSection): XopcWorkspacePage | undefined {
     return workspaceLists.read(activeListScope(), section);
+  }
+  cachedAutomationThread(automationId: string): XopcAutomationThreadSnapshot | undefined {
+    const id = automationId.trim();
+    if (!id) return undefined;
+    return automationThreadSnapshots.read(activeListScope(), 'automation-thread:' + id);
+  }
+  writeAutomationThreadCache(automationId: string, snapshot: XopcAutomationThreadSnapshot): void {
+    const id = automationId.trim();
+    const scope = activeListScope();
+    if (!id || !scope) return;
+    automationThreadSnapshots.write(scope, 'automation-thread:' + id, snapshot, Date.now());
+  }
+  clearAutomationThreadCache(automationId: string): void {
+    const id = automationId.trim();
+    const scope = activeListScope();
+    if (!id || !scope) return;
+    automationThreadSnapshots.write(scope, 'automation-thread:' + id, {
+      item: undefined,
+      runs: [],
+      runsLoaded: false,
+      conversationId: '',
+      readOnly: false,
+    }, Date.now());
   }
   uuid(): string { return new XopcDeviceCrypto().uuid(); }
   async list(section: XopcSection, search: string, _offset: number = 0): Promise<XopcWorkspacePage> {

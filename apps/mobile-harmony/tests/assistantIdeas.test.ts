@@ -87,7 +87,8 @@ describe('Ada mobile ideas catalog & slot helpers (HarmonyOS)', () => {
     expect(chat).toContain('XopcAssistantIdeasCollar({');
     expect(chat).toContain('XopcAssistantIdeasSheet({');
     expect(chat).toContain("xopcSheetOptions('medium',");
-    expect(views).toContain('XopcSheetHeader({');
+    expect(views).toContain(".id('ada-ideas-elevator-bar')");
+    expect(views).toContain(".id('ada-ideas-sheet-close')");
     expect(views).toContain('.onScrollIndex(');
   });
 });

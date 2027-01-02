@@ -142,6 +142,9 @@
     <string name="gateways_empty">暂未添加本地电脑。</string>
     <string name="gateways_failed">操作未完成，请重试。</string>
     <string name="gateways_switch_failed">暂时无法连接该目标，请点右侧 ⓘ 检查网络或重新配对。</string>
+    <string name="gateways_switch_cloud_auth_expired">XOPC Cloud 登录已过期，请重新登录。</string>
+    <string name="cloud_session_expired">登录已过期</string>
+    <string name="cloud_sign_in_again">重新登录</string>
     <string name="pairing_title">连接电脑</string>
     <string name="pairing_hint">在电脑上打开 xopc。\n生成配对二维码，用手机扫码连接。</string>
     <string name="pairing_manual_title">通过链接连接</string>
@@ -1258,10 +1261,6 @@
     <string name="session_share_revoke_help">撤销后，持有此链接的人将无法打开分享。</string>
     <string name="session_share_error">暂时无法完成分享操作。</string>
     <string name="assistant_send_suggestion">发送建议：%1$s</string>
-    <string name="device_execution_target">执行设备 · %1$s</string>
-    <string name="device_execution_offline">离线</string>
-    <string name="device_execution_authorization">需授权</string>
-    <string name="device_execution_reselect">重新选择</string>
     <string name="notes_reading_tools">在笔记中查找</string>
     <string name="notes_outline">目录</string>
     <string name="notes_find_results">查找结果</string>

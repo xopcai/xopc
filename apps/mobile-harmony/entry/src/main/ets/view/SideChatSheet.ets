@@ -235,6 +235,7 @@ export struct XopcSideChatSheet {
   @Monitor('sideChatId')
   onSideChatSwitched(): void {
     this.followBottom = true;
+    this.openMenuRowId = '';
   }
 
   private activeAgent(): XopcChatAgent | undefined {
@@ -417,26 +418,40 @@ export struct XopcSideChatSheet {
   }
 
   @Builder
-  private sidePopoverListItem(label: ResourceStr, symbol: Resource, destructive: boolean, enabled: boolean, onSelect: () => void) {
+  private sidePopoverListItem(label: ResourceStr, symbol: Resource, destructive: boolean, onSelect: () => void) {
     Row({ space: 12 }) {
       Text(label).fontSize(14).fontColor(destructive ? this.colors.danger : this.colors.foreground)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
       SymbolGlyph(symbol).fontSize(16).fontColor([destructive ? this.colors.danger : this.colors.secondary])
     }
       .width('100%').constraintSize({ minHeight: 42 }).padding({ left: 14, right: 14, top: 9, bottom: 9 })
-      .alignItems(VerticalAlign.Center).opacity(enabled ? 1 : 0.4).enabled(enabled)
+      .alignItems(VerticalAlign.Center)
       .onClick((): void => {
         this.openMenuRowId = '';
         onSelect();
       })
   }
 
+  private canOpenSideRowMenu(row: XopcChatRow): boolean {
+    if (row.role === 'user') return !!row.text;
+    return !!chatAnswerText(row) || (this.isRunning && !this.store.isStopping(this.sideChatId) && !!row.live);
+  }
+
   @Computed get activeMenuRow(): XopcChatRow | undefined {
     if (!this.openMenuRowId) return undefined;
     for (let i = 0; i < this.rows.length; i++) {
-      if (this.rows[i].id === this.openMenuRowId) return this.rows[i];
+      if (this.rows[i].id === this.openMenuRowId) {
+        return this.canOpenSideRowMenu(this.rows[i]) ? this.rows[i] : undefined;
+      }
     }
     return undefined;
+  }
+
+  @Monitor('activeMenuRow')
+  onActiveMenuRowChanged(): void {
+    if (this.openMenuRowId && !this.activeMenuRow) {
+      this.openMenuRowId = '';
+    }
   }
 
   private recordSideMenuTouch(rowId: string, event: TouchEvent): void {
@@ -459,10 +474,12 @@ export struct XopcSideChatSheet {
 
   private estimatedSideMenuHeight(row: XopcChatRow): number {
     if (row.role === 'user') return row.text ? 116 : 64;
-    let listCount = 2;
-    if (extractMarkdownCodeBlocks(chatAnswerText(row))) listCount += 1;
-    if (this.isRunning && row.live) listCount += 1;
-    return 62 + listCount * 42 + 12;
+    const answer = chatAnswerText(row);
+    const hasQuick = !!answer;
+    let listCount = answer ? 2 : 0;
+    if (extractMarkdownCodeBlocks(answer)) listCount += 1;
+    if (this.isRunning && !this.store.isStopping(this.sideChatId) && row.live) listCount += 1;
+    return (hasQuick ? 62 : 0) + listCount * 42 + 12;
   }
 
   private openSideRowMenu(row: XopcChatRow, fromLongPress: boolean): void {
@@ -471,7 +488,7 @@ export struct XopcSideChatSheet {
       this.getUIContext().getFocusController().clearFocus();
       if (!fromLongPress) return;
     }
-    if (row.role === 'user' && !row.text) return;
+    if (!this.canOpenSideRowMenu(row)) return;
     const ui = this.getUIContext();
     const components = ui.getComponentUtils();
     const root = components.getRectangleById('side-chat-root');
@@ -542,7 +559,7 @@ export struct XopcSideChatSheet {
           })
         }.width('100%').padding({ left: 6, right: 6, top: 6, bottom: 6 })
         Column().width('calc(100% - 20vp)').height(0.5).backgroundColor(this.colors.border).opacity(0.6)
-        this.sidePopoverListItem($r('app.string.chat_select_text'), $r('sys.symbol.doc_text'), false, true, (): void => {
+        this.sidePopoverListItem($r('app.string.chat_select_text'), $r('sys.symbol.doc_text'), false, (): void => {
           this.textSelectionSource = row.text;
           this.textSelectionOpen = true;
         })
@@ -553,46 +570,50 @@ export struct XopcSideChatSheet {
   @Builder
   private assistantRowMenu(row: XopcChatRow) {
     Column() {
-      Row({ space: 2 }) {
-        this.sidePopoverQuickBtn($r('app.string.chat_copy'), $r('sys.symbol.doc_plaintext'), (): void => {
-          const text = chatAnswerText(row);
-          if (text) void copyChatMessage(text).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
-        })
-        this.sidePopoverQuickBtn($r('app.string.side_chat_quote_to_main'), $r('sys.symbol.arrowshape_turn_up_left'), (): void => {
+      if (chatAnswerText(row)) {
+        Row({ space: 2 }) {
+          this.sidePopoverQuickBtn($r('app.string.chat_copy'), $r('sys.symbol.doc_plaintext'), (): void => {
+            const text = chatAnswerText(row);
+            if (text) void copyChatMessage(text).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
+          })
+          this.sidePopoverQuickBtn($r('app.string.side_chat_quote_to_main'), $r('sys.symbol.arrowshape_turn_up_left'), (): void => {
+            const text = chatAnswerText(row);
+            if (text) {
+              this.onQuoteToMainChat(text);
+              this.onCollapse();
+            }
+          })
+        }.width('100%').padding({ left: 6, right: 6, top: 6, bottom: 6 })
+        Column().width('calc(100% - 20vp)').height(0.5).backgroundColor(this.colors.border).opacity(0.6)
+        this.sidePopoverListItem($r('app.string.chat_select_text'), $r('sys.symbol.doc_text'), false, (): void => {
           const text = chatAnswerText(row);
           if (text) {
-            this.onQuoteToMainChat(text);
-            this.onCollapse();
+            this.textSelectionSource = text;
+            this.textSelectionOpen = true;
           }
         })
-      }.width('100%').padding({ left: 6, right: 6, top: 6, bottom: 6 })
-      Column().width('calc(100% - 20vp)').height(0.5).backgroundColor(this.colors.border).opacity(0.6)
-      this.sidePopoverListItem($r('app.string.chat_select_text'), $r('sys.symbol.doc_text'), false, true, (): void => {
-        const text = chatAnswerText(row);
-        if (text) {
-          this.textSelectionSource = text;
-          this.textSelectionOpen = true;
-        }
-      })
-      this.sidePopoverListItem($r('app.string.chat_save_note'), $r('sys.symbol.bookmark'), false, true, (): void => {
-        const text = chatAnswerText(row);
-        if (text) {
-          void saveChatMessage(text).then((): void => {
-            xopcToast(this.getUIContext(), $r('app.string.chat_saved_note'));
-          }).catch((error: Error): void => {
-            xopcToast(this.getUIContext(), userErrorMessage(error.message, 'save'));
-          });
-        }
-      })
-      if (extractMarkdownCodeBlocks(chatAnswerText(row))) {
-        this.sidePopoverListItem($r('app.string.chat_copy_code'), $r('sys.symbol.doc_plaintext'), false, true, (): void => {
-          const code = extractMarkdownCodeBlocks(chatAnswerText(row));
-          if (code) void copyChatMessage(code).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
+        this.sidePopoverListItem($r('app.string.chat_save_note'), $r('sys.symbol.bookmark'), false, (): void => {
+          const text = chatAnswerText(row);
+          if (text) {
+            void saveChatMessage(text).then((): void => {
+              xopcToast(this.getUIContext(), $r('app.string.chat_saved_note'));
+            }).catch((error: Error): void => {
+              xopcToast(this.getUIContext(), userErrorMessage(error.message, 'save'));
+            });
+          }
         })
+        if (extractMarkdownCodeBlocks(chatAnswerText(row))) {
+          this.sidePopoverListItem($r('app.string.chat_copy_code'), $r('sys.symbol.doc_plaintext'), false, (): void => {
+            const code = extractMarkdownCodeBlocks(chatAnswerText(row));
+            if (code) void copyChatMessage(code).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
+          })
+        }
       }
-      if (this.isRunning && row.live) {
-        Column().width('calc(100% - 20vp)').height(0.5).backgroundColor(this.colors.border).opacity(0.6)
-        this.sidePopoverListItem($r('app.string.stop'), $r('sys.symbol.xmark_circle'), true, !this.store.isStopping(this.sideChatId), (): void => {
+      if (this.isRunning && !this.store.isStopping(this.sideChatId) && row.live) {
+        if (chatAnswerText(row)) {
+          Column().width('calc(100% - 20vp)').height(0.5).backgroundColor(this.colors.border).opacity(0.6)
+        }
+        this.sidePopoverListItem($r('app.string.stop'), $r('sys.symbol.xmark_circle'), true, (): void => {
           void this.store.abortRun(this.sideChatId);
         })
       }

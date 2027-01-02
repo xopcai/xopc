@@ -222,6 +222,25 @@ export function canTransitionExecutionJobStatus(
   return ALLOWED_JOB_TRANSITIONS[from].has(to);
 }
 
+const EXECUTABLE_DESKTOP_CAPABILITIES: ReadonlySet<ExecutionCapability> = new Set([
+  'read',
+  'edit',
+  'exec',
+  'coding_agent',
+]);
+
+/**
+ * Returns true when a desktop endpoint exposes remote execution capabilities
+ * (project mounts or coding agents) rather than local-only shell utilities.
+ */
+export function isExecutableDesktopDevice(
+  device: Pick<ExecutionDevice, 'kind' | 'capabilities' | 'workspaces'>,
+): boolean {
+  return device.kind === 'desktop'
+    && (device.workspaces.length > 0
+      || device.capabilities.some((cap) => EXECUTABLE_DESKTOP_CAPABILITIES.has(cap)));
+}
+
 export function supportsExecutionPlane(raw: unknown): boolean {
   const parsed = executionPlaneCompatibilitySchema.safeParse(raw);
   return parsed.success && parsed.data.version >= EXECUTION_PLANE_MIN_PROTOCOL_VERSION

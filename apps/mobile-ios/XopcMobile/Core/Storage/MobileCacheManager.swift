@@ -150,11 +150,14 @@ actor MobileCacheManager {
             await MainActor.run {
                 MobileListCache.shared.removeAll()
                 ChatModelOptionsCache.shared.removeAll()
+                AutomationConversationCache.shared.clear()
             }
         },
         hasMainActorChatMemoryEntries: @escaping @Sendable () async -> Bool = {
             await MainActor.run {
-                MobileListCache.shared.hasEntries || ChatModelOptionsCache.shared.hasMemoryEntries
+                MobileListCache.shared.hasEntries
+                    || ChatModelOptionsCache.shared.hasMemoryEntries
+                    || AutomationConversationCache.shared.hasEntries
             }
         },
         nowProvider: @escaping @Sendable () -> Date = { Date() },

@@ -265,6 +265,9 @@ struct AppRootView: View {
                         storageError: appState.connectionStorageError,
                         onPair: appState.pairGateway,
                         onRefresh: appState.refreshGatewayProfile,
+                        onForceRefreshCloud: { id, failedToken in
+                            try await appState.refreshCloudProfile(id: id, force: true, failedToken: failedToken)
+                        },
                         onActivate: appState.activateGatewayProfile,
                         onRoutes: appState.gatewayRoutes,
                         onSelectRoute: appState.selectGatewayRoute,
@@ -1655,7 +1658,9 @@ struct AppRootView: View {
     }
 
     private var automationsRoot: some View {
-        let automationsHasTabBar = appState.path(for: .automations).isEmpty && !automationsSearchOpen
+        // Keep tabBarClearance anchored while a pushed destination slides over the root list
+        // so the floating search/+New dock does not snap downward mid-transition.
+        let automationsHasTabBar = !automationsSearchOpen
         return AutomationsView(
             configuration: appState.gatewayConfiguration,
             onOpenConversation: appState.openConversation,

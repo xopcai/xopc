@@ -334,61 +334,6 @@ internal fun RenameConversationDialog(
 }
 
 @Composable
-internal fun DesktopTargetCollarChip(
-  target: ai.xopc.mobile.gateway.DesktopChatTarget,
-  enabled: Boolean,
-  onReselect: () -> Unit,
-) {
-  val label = stringResource(R.string.device_execution_target, target.name)
-  val status = when (target.state) {
-    "offline" -> stringResource(R.string.device_execution_offline)
-    "authorization_required" -> stringResource(R.string.device_execution_authorization)
-    "reselect" -> stringResource(R.string.device_execution_reselect)
-    else -> ""
-  }
-  val needsAttention = status.isNotBlank()
-  val attentionColors = LocalAttentionColors.current
-  val text = if (status.isBlank()) label else "$label · $status"
-  if (target.reselectEndpointId != null) {
-    Surface(
-      onClick = onReselect,
-      enabled = enabled,
-      shape = CircleShape,
-      color = if (needsAttention) attentionColors.fill else MaterialTheme.colorScheme.surface,
-      modifier = Modifier.heightIn(min = 32.dp).testTag("chat-execution-device"),
-    ) {
-      Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-        Text(
-          text,
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.Medium,
-          color = if (needsAttention) attentionColors.foreground else LocalChatColors.current.action,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-    }
-  } else {
-    Surface(
-      shape = CircleShape,
-      color = if (needsAttention) attentionColors.fill else MaterialTheme.colorScheme.surface,
-      modifier = Modifier.heightIn(min = 32.dp).testTag("chat-execution-device"),
-    ) {
-      Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-        Text(
-          text,
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.Medium,
-          color = if (needsAttention) attentionColors.foreground else MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-    }
-  }
-}
-
-@Composable
 private fun voiceCallErrorStringRes(errorCode: String, phase: String): Int = when (errorCode) {
   "VOICE_DISABLED" -> R.string.voice_error_disabled
   "PROVIDER_UNAVAILABLE" -> R.string.voice_error_provider_unavailable

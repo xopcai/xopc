@@ -297,6 +297,11 @@ struct MessageBubble: View {
             isActionsPresented = false
             resetInlineSelectionState()
         }
+        .onChange(of: hasMessageActions) { _, available in
+            if !available, isActionsPresented {
+                isActionsPresented = false
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active, isActionsPresented {
                 isActionsPresented = false
@@ -460,7 +465,7 @@ struct MessageBubble: View {
     }
 
     private var hasMessageActions: Bool {
-        (message.role == "assistant" && (!message.isPending || !message.text.isEmpty || (canStopRun && onStopRun != nil)))
+        (message.role == "assistant" && (!message.isPending || !message.text.isEmpty || (canStopRun && !isStoppingRun && onStopRun != nil)))
             || (message.role == "user" && (!message.text.isEmpty || (onReply != nil && message.canQuote)))
     }
 
@@ -709,7 +714,7 @@ struct MessageBubble: View {
                     triggerCopyFeedback()
                 })
 
-                if canReadAloudThisMessage {
+                if canReadAloudThisMessage, canReadAloud, readAloud.state != .loading {
                     let isPlaying = readAloud.sourceID == message.id && readAloud.state == .playing
                     let isPaused = readAloud.sourceID == message.id && readAloud.state == .paused
                     items.append(MessagePopoverQuickAction(
@@ -717,7 +722,6 @@ struct MessageBubble: View {
                         title: isPlaying ? (isZh ? "暂停" : "Pause") : isPaused ? (isZh ? "继续" : "Resume") : (isZh ? "朗读" : "Read"),
                         systemImage: isPlaying ? "pause" : "speaker.wave.2",
                         isActive: isPlaying || isPaused,
-                        isDisabled: !canReadAloud || readAloud.state == .loading,
                         accessibilityIdentifier: "chat-read-aloud-\(message.id)",
                         action: toggleReadAloud
                     ))
@@ -810,15 +814,16 @@ struct MessageBubble: View {
                     ) {
                         presentTextSelection()
                     })
-                    items.append(MessagePopoverListAction(
-                        id: "save-note",
-                        title: isZh ? "保存到笔记" : "Save to Notes",
-                        systemImage: "bookmark",
-                        isDisabled: isSavingNote,
-                        accessibilityIdentifier: "chat-save-note-\(message.id)"
-                    ) {
-                        Task { await saveAsNote() }
-                    })
+                    if !isSavingNote {
+                        items.append(MessagePopoverListAction(
+                            id: "save-note",
+                            title: isZh ? "保存到笔记" : "Save to Notes",
+                            systemImage: "bookmark",
+                            accessibilityIdentifier: "chat-save-note-\(message.id)"
+                        ) {
+                            Task { await saveAsNote() }
+                        })
+                    }
                     items.append(MessagePopoverListAction(
                         id: "share",
                         title: isZh ? "分享" : "Share",
@@ -857,13 +862,12 @@ struct MessageBubble: View {
                     })
                 }
             }
-            if canStopRun, let onStopRun {
+            if canStopRun, !isStoppingRun, let onStopRun {
                 items.append(MessagePopoverListAction(
                     id: "stop-run",
-                    title: AppLocalization.string(isStoppingRun ? "正在停止" : "停止回答", locale: locale),
+                    title: AppLocalization.string("停止回答", locale: locale),
                     systemImage: "stop.circle",
                     isDestructive: true,
-                    isDisabled: isStoppingRun,
                     accessibilityIdentifier: "chat-stop-run-\(message.id)",
                     action: onStopRun
                 ))

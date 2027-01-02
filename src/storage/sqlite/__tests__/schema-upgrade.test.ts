@@ -765,3 +765,28 @@ it('upgrades v345 to v346 retiring write-only knowledge_chunks_fts while preserv
       .toEqual({ chunk_id: 'chunk-1', text: 'Preserved chunk text' });
   } finally { db.close(); }
 });
+
+it('upgrades v352 to v353 granting gateway.admin to active paired mobile devices only', () => {
+  const db = historicalDatabase(352);
+  try {
+    db.exec(`
+      INSERT INTO devices(device_id, display_name, platform, extension_id, public_key_jwk, scopes_json, created_at, revoked_at)
+      VALUES
+        ('mobile-active', 'Phone', 'android', NULL, '{}', '["device.self","sessions.write"]', 100, NULL),
+        ('mobile-revoked', 'Old Phone', 'ios', NULL, '{}', '["device.self"]', 100, 200),
+        ('chrome-ext', 'Chrome', 'chrome', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '{}', '["device.self"]', 100, NULL),
+        ('desktop-host', 'Mac', 'desktop', NULL, '{}', '["gateway.status","device.self"]', 100, NULL);
+    `);
+
+    ensureXopcDatabaseSchema(db);
+    expectPreserved(db);
+
+    const scopesFor = (id: string) => JSON.parse(
+      String((db.prepare('SELECT scopes_json FROM devices WHERE device_id = ?').get(id) as { scopes_json: string }).scopes_json),
+    ) as string[];
+    expect(scopesFor('mobile-active')).toContain('gateway.admin');
+    expect(scopesFor('mobile-revoked')).not.toContain('gateway.admin');
+    expect(scopesFor('chrome-ext')).not.toContain('gateway.admin');
+    expect(scopesFor('desktop-host')).not.toContain('gateway.admin');
+  } finally { db.close(); }
+});

@@ -89,6 +89,8 @@ export interface WelcomeIdeaItem {
   navigateTo?: string;
   /** Present when derived from a WelcomeRecommendation so existing handlers keep working. */
   suggestionId?: string;
+  /** Present when backed by /api/chat/starters so dismissals sync cross-device via /api/chat/starters/feedback. */
+  serverCardId?: string;
 }
 
 export interface WelcomeConfigReadiness {

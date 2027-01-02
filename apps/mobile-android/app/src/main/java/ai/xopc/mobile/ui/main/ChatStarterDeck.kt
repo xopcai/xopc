@@ -214,6 +214,7 @@ internal class ChatStartersController(
             locale = locale,
             projectId = cleanProject,
             sessionDismissedIds = dismissed,
+            forceRefresh = forceRefresh,
           )
         }
         if (currentScopeKey != scopeKey) return@launch

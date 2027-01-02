@@ -27,6 +27,7 @@ export * from './browser-activity.js';
 export * from './browser-interactions.js';
 export * from './browser-vault.js';
 export * from './automations.js';
+export * from './automation-ideas.js';
 export * from './user-message-display.js';
 export * from './user-message-text.js';
 export * from './assistant-output-sanitize.js';

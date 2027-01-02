@@ -1,6 +1,5 @@
-import { CompanionJobsButton } from './CompanionJobs';
+import { CompanionJobsButton, CompanionJobsState } from './CompanionJobs';
 import { capabilityText, capabilityDisplayOffset, capabilityWireOffset, editCapabilityText, XopcCapabilityText } from '../common/capabilityText';
-import { loadDesktopChatTarget, reselectDesktopChatTarget, XopcDesktopChatTarget } from '../repository/deviceConnectionsRepository';
 import { XopcConversationShare } from './ConversationShare';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { vibrator } from '@kit.SensorServiceKit';
@@ -172,7 +171,6 @@ import { XopcChatComplianceNotice } from './ComplianceDisclosure';
 import { complianceStore } from '../service/complianceStore';
 import {
   XopcChatContextStripBar,
-  XopcDesktopTargetCollarChip,
   XopcDraftQuickSetupCollarChips,
   XopcTaskDetailsCollarChip,
 } from './ChatCollarChips';
@@ -412,7 +410,9 @@ export struct XopcChatView {
     if (this.chat.connection !== 'connected' && !forceRefresh) return;
     if (forceRefresh) this.starterRefreshing = true;
     try {
-      const fresh = await chatStartersService.load(language, projectId);
+      const fresh = forceRefresh
+        ? await chatStartersService.refresh(language, projectId)
+        : await chatStartersService.load(language, projectId);
       if (generation !== this.starterLoadGeneration || this.disposed) return;
       this.starterGreeting = fresh.greeting;
       this.starterCards = fresh.cards;
@@ -693,9 +693,22 @@ export struct XopcChatView {
   @Computed get activeMenuRow(): XopcChatRow | undefined {
     if (!this.inlineMoreMenuRowId) return undefined;
     for (let i = 0; i < this.presentationRows.length; i++) {
-      if (this.presentationRows[i].id === this.inlineMoreMenuRowId) return this.presentationRows[i];
+      const row = this.presentationRows[i];
+      if (row.id === this.inlineMoreMenuRowId) {
+        const hasActions = row.role === 'user'
+          ? (!!row.text || isQuotableChatRow(row))
+          : ((!row.live || !!this.chat.runId) && this.assistantMenuActions(row).length > 0);
+        return hasActions ? row : undefined;
+      }
     }
     return undefined;
+  }
+
+  @Monitor('activeMenuRow')
+  onActiveMenuRowChanged(): void {
+    if (this.inlineMoreMenuRowId && !this.activeMenuRow) {
+      this.inlineMoreMenuRowId = '';
+    }
   }
   @Computed get canOpenSideChat(): boolean {
     return !this.embedded && !this.assistantConversation && !!this.chat.selectedId && !this.chat.localDraft;
@@ -834,23 +847,29 @@ export struct XopcChatView {
     })
   }
 
+  private hasRegenerateSource(row: XopcChatRow): boolean {
+    let index = this.chat.rows.findIndex((item: XopcChatRow): boolean => item.id === row.id) - 1;
+    while (index >= 0 && this.chat.rows[index].role !== 'user') index--;
+    return index >= 0;
+  }
+
   private assistantMenuActions(row: XopcChatRow): XopcChatMessageMenuAction[] {
     const actions: XopcChatMessageMenuAction[] = [];
     const answer = chatAnswerText(row);
     if (this.chat.runId && row.live) {
-      if (!this.assistantConversation) {
+      if (!this.assistantConversation && !this.chat.stopping) {
         actions.push({
           id: 'stop',
           label: $r('app.string.stop'),
           symbol: $r('sys.symbol.xmark_circle'),
-          enabled: !this.chat.stopping,
+          enabled: true,
         });
       }
       if (answer) {
         actions.push({ id: 'copy', label: $r('app.string.chat_copy'), symbol: $r('sys.symbol.doc_plaintext'), enabled: true });
         actions.push({ id: 'select', label: $r('app.string.chat_select_text'), symbol: $r('sys.symbol.doc_text'), enabled: true });
       }
-      return actions;
+      return actions.filter((item: XopcChatMessageMenuAction): boolean => item.enabled);
     }
     if (isQuotableChatRow(row)) {
       actions.push({ id: 'reply', label: $r('app.string.chat_reply'), symbol: $r('sys.symbol.arrowshape_turn_up_left'), enabled: true });
@@ -858,29 +877,32 @@ export struct XopcChatView {
     if (answer) {
       actions.push({ id: 'copy', label: $r('app.string.chat_copy'), symbol: $r('sys.symbol.doc_plaintext'), enabled: true });
       actions.push({ id: 'select', label: $r('app.string.chat_select_text'), symbol: $r('sys.symbol.doc_text'), enabled: true });
-      if (this.canOpenSideChat) {
-        actions.push({ id: 'side-chat', label: $r('app.string.side_chat_ask_action'), symbol: $r('sys.symbol.ellipsis_bubble'), enabled: !this.sideChats.creating });
+      if (this.canOpenSideChat && !this.sideChats.creating) {
+        actions.push({ id: 'side-chat', label: $r('app.string.side_chat_ask_action'), symbol: $r('sys.symbol.ellipsis_bubble'), enabled: true });
       }
     }
-    if (!this.chat.runId && !this.chat.sending) {
+    if (!this.chat.runId && !this.chat.sending && this.hasRegenerateSource(row)) {
       actions.push({ id: 'regenerate', label: $r('app.string.chat_regenerate'), symbol: $r('sys.symbol.arrow_clockwise'), enabled: true });
     }
     if (answer) {
-      if (!(row.media || []).some((file: XopcHistoryMedia): boolean => file.mimeType.startsWith('audio/'))) {
+      if (!(row.media || []).some((file: XopcHistoryMedia): boolean => file.mimeType.startsWith('audio/'))
+        && this.reader.state !== 'loading') {
         actions.push({ id: 'read', label: this.reader.sourceId === row.id && this.reader.state === 'playing'
           ? $r('app.string.pause') : this.reader.sourceId === row.id && this.reader.state === 'paused'
           ? $r('app.string.resume') : $r('app.string.chat_read_aloud'), symbol: $r('sys.symbol.speaker_wave_2'),
-          enabled: this.reader.state !== 'loading' });
+          enabled: true });
       }
       actions.push({ id: 'share', label: $r('app.string.chat_share'), symbol: $r('sys.symbol.share'), enabled: true });
-      actions.push({ id: 'save', label: $r('app.string.chat_save_note'), symbol: $r('sys.symbol.bookmark'), enabled: !this.savingNote });
+      if (!this.savingNote) {
+        actions.push({ id: 'save', label: $r('app.string.chat_save_note'), symbol: $r('sys.symbol.bookmark'), enabled: true });
+      }
     }
     actions.push({ id: 'detail', label: $r('app.string.chat_message_detail'), symbol: $r('sys.symbol.doc_text'), enabled: true });
     if (!row.live && row.turnId) {
       actions.push({ id: 'memory-refs', label: $r('app.string.chat_memory_references'), symbol: $r('sys.symbol.doc_plaintext'), enabled: true });
     }
     if (extractMarkdownCodeBlocks(answer)) actions.push({ id: 'copy-code', label: $r('app.string.chat_copy_code'), symbol: $r('sys.symbol.doc_plaintext'), enabled: true });
-    return actions;
+    return actions.filter((item: XopcChatMessageMenuAction): boolean => item.enabled);
   }
 
   private openMemoryReferences(turnId: string): void {
@@ -1976,6 +1998,7 @@ export struct XopcChatView {
       this.scheduleVm.start(this.requestedId);
     }
     this.syncBrowserLiveObservation();
+    this.syncCompanionJobs();
     this.removeTakeoverLifecycleListener?.();
     this.removeTakeoverLifecycleListener = this.browserLive.addTakeoverLifecycleListener(
       (
@@ -2133,68 +2156,25 @@ export struct XopcChatView {
   }
   private openSheet(mode: string): void { this.palette.close(); this.editor.stopEditing(); this.composerFocused = false; this.setPanel(false); this.sheetMode = mode; this.sheetOpen = true; }
   @Local composerFocused: boolean = false;
-  @Local desktopChatTarget?: XopcDesktopChatTarget;
-  @Local desktopReselecting: boolean = false;
-  private desktopTargetTimer: number = -1;
-  private desktopTargetEpoch: number = 0;
-  private desktopTargetConversationId: string = '';
+  private companionJobs: CompanionJobsState = new CompanionJobsState();
 
-  private observeDesktopTarget(): void {
-    clearTimeout(this.desktopTargetTimer);
-    const id = this.chat.selectedId;
-    if (!id || this.embedded || this.taskId) {
-      this.desktopTargetConversationId = '';
-      this.desktopChatTarget = undefined;
-      this.desktopTargetEpoch++;
-      return;
-    }
-    if (this.desktopTargetConversationId !== id) {
-      this.desktopTargetConversationId = id;
-      this.desktopChatTarget = undefined;
-    }
-    const epoch = ++this.desktopTargetEpoch;
-    if (this.activePage) {
-      void this.refreshDesktopTarget(id, epoch);
-    }
-  }
-
-  private async refreshDesktopTarget(id: string, epoch: number): Promise<void> {
-    try {
-      const target = await loadDesktopChatTarget(id);
-      if (epoch !== this.desktopTargetEpoch || !this.activePage) return;
-      this.desktopChatTarget = target;
-      if (target) this.desktopTargetTimer = setTimeout((): void => { void this.refreshDesktopTarget(id, epoch); }, 5000);
-    } catch (_error) {}
-  }
-
-  private async selectDesktopAgain(): Promise<void> {
-    const endpoint = this.desktopChatTarget?.reselectEndpointId;
-    if (!endpoint || this.desktopReselecting) return;
-    const id = this.chat.selectedId;
-    const epoch = this.desktopTargetEpoch;
-    this.desktopReselecting = true;
-    try { await reselectDesktopChatTarget(id, endpoint); }
-    catch (_error) {}
-    finally {
-      this.desktopReselecting = false;
-      if (epoch === this.desktopTargetEpoch) this.observeDesktopTarget();
-    }
-  }
-
-  private desktopTargetLabel(): Resource {
-    const target = this.desktopChatTarget;
-    const name = target?.deviceName ?? '';
-    if (target?.deviceState === 'reselect') return $r('app.string.device_execution_reselect', name);
-    if (target?.deviceState === 'offline') return $r('app.string.device_execution_offline', name);
-    if (target?.deviceState === 'authorization_required') return $r('app.string.device_execution_authorization', name);
-    return $r('app.string.device_execution_target', name);
+  private syncCompanionJobs(): void {
+    const id = !this.assistantConversation && !this.chat.localDraft && !this.embedded && !this.taskId
+      ? this.chat.selectedId
+      : '';
+    this.companionJobs.sync(id, this.activePage, this.nextTurnLocale === 'zh');
   }
 
   @Monitor('selectedConversationId', 'activePage')
   onSelectedConversation(): void {
-    this.observeDesktopTarget();
+    this.syncCompanionJobs();
     if (this.activePage && this.chat.selectedId) this.onConversationChange(this.chat.selectedId);
     this.rememberLastPersistedConversationIfEligible();
+  }
+
+  @Monitor('chat.selectedId', 'chat.localDraft', 'chat.runId')
+  onCompanionJobsContextChange(): void {
+    this.syncCompanionJobs();
   }
 
   @Monitor('chat.selectedId', 'chat.localDraft', 'chat.transcriptId', 'chat.title', 'chat.agentId', 'chat.projectId')
@@ -2301,6 +2281,7 @@ export struct XopcChatView {
     this.connectionWait.start(this.chat.selectedId);
     this.scheduleVm.start(this.chat.selectedId);
     this.syncBrowserLiveObservation();
+    this.syncCompanionJobs();
     if (!this.visible || !this.layout.foreground) {
       this.connectionWait.pause();
       this.scheduleVm.pause();
@@ -2312,6 +2293,7 @@ export struct XopcChatView {
       void this.connectionWait.refresh();
     }
     this.syncBrowserLiveObservation();
+    this.syncCompanionJobs();
     if (this.visible && !this.chat.loading && this.chat.connection === 'connected' && this.chat.selectedId
       && !this.options.loading && (!!this.options.error || !this.options.modelId.trim())) {
       void this.options.load(this.chat.selectedId, this.chat.agentId, appSettings.effectiveLanguage());
@@ -2324,6 +2306,7 @@ export struct XopcChatView {
     if (this.layout.foreground && this.activePage) { this.chat.resume(); this.connectionWait.onReturn(); this.scheduleVm.resume(); if (this.taskId) this.startTaskRefresh(); }
     else { this.chat.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); this.stopTaskRefresh(); }
     this.syncBrowserLiveObservation();
+    this.syncCompanionJobs();
     if (this.activePage && this.layout.foreground) {
       void this.sideChats.syncAll();
       this.onStarterScopeChange();
@@ -2337,6 +2320,7 @@ export struct XopcChatView {
     if (!this.activePage) { clearTimeout(this.composerFocusTimer); this.focusComposerOnMount = false; this.saveDraft(); this.palette.close(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.setPanel(false); this.sheetOpen = false; this.scheduleSheetOpen = false; this.options.pause(); this.prompt.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); this.stopTaskRefresh(); this.chat.deactivate(); }
     else { this.bindBack(); this.chat.activate(); this.onHistoryReady(); this.onMessageChange(); this.options.resume(); this.prompt.resume(); if (this.layout.foreground) { this.connectionWait.onReturn(); this.scheduleVm.resume(); void this.sideChats.syncAll(); if (this.taskId) this.startTaskRefresh(); } }
     this.syncBrowserLiveObservation();
+    this.syncCompanionJobs();
   }
   @Monitor('requestRevision', 'chat.sending', 'activePage')
   onTargetChange(): void {
@@ -2366,7 +2350,7 @@ export struct XopcChatView {
     this.focusComposerOnMount = true;
     this.focusMountedComposer();
   }
-  aboutToDisappear(): void { this.removeTakeoverLifecycleListener?.(); this.removeTakeoverLifecycleListener = undefined; this.stopTaskRefresh(); this.resetSwipeReplyImmediate(); this.clearJumpHighlightTimers(); if (this.copiedMessageTimer !== -1) { clearTimeout(this.copiedMessageTimer); this.copiedMessageTimer = -1; } if (this.sideChatSheetVisible) this.sideChats.collapseSheet(); if (this.sideChatQuotaVisible) this.sideChats.closeQuotaSheet(); clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.visible = false; this.disposed = true; this.browserLive.setObservedConversation('', false, false); clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.scheduleVm.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
+  aboutToDisappear(): void { this.removeTakeoverLifecycleListener?.(); this.removeTakeoverLifecycleListener = undefined; this.stopTaskRefresh(); this.resetSwipeReplyImmediate(); this.clearJumpHighlightTimers(); if (this.copiedMessageTimer !== -1) { clearTimeout(this.copiedMessageTimer); this.copiedMessageTimer = -1; } if (this.sideChatSheetVisible) this.sideChats.collapseSheet(); if (this.sideChatQuotaVisible) this.sideChats.closeQuotaSheet(); this.companionJobs.dispose(); this.generatedMedia.stop(); this.composerNotice.clear(); this.visible = false; this.disposed = true; this.browserLive.setObservedConversation('', false, false); clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.scheduleVm.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
 
   private openScheduleSheet(tab: string = 'config', prefill?: XopcChatSchedulePrefill): void {
     if (!this.canManageSchedule) return;
@@ -3236,8 +3220,6 @@ export struct XopcChatView {
       .padding({ top: 8, bottom: 7, left: 4, right: 4 })
       .borderRadius(this.colors.corner(10))
       .backgroundColor(active ? this.colors.accentSoft : Color.Transparent)
-      .opacity(action.enabled ? 1 : 0.4)
-      .enabled(action.enabled)
       .alignItems(HorizontalAlign.Center)
       .onClick(onSelect)
   }
@@ -3260,8 +3242,6 @@ export struct XopcChatView {
       .constraintSize({ minHeight: 42 })
       .padding({ left: 14, right: 14, top: 9, bottom: 9 })
       .alignItems(VerticalAlign.Center)
-      .opacity(action.enabled ? 1 : 0.4)
-      .enabled(action.enabled)
       .onClick(onSelect)
   }
 
@@ -4209,9 +4189,6 @@ export struct XopcChatView {
       if (this.taskId) {
         Column({ space: 6 }) {
           this.taskDetailsCollarChip()
-          if (this.desktopChatTarget?.deviceName) {
-            Row() { this.desktopTargetCollarChip() }.width('100%').justifyContent(FlexAlign.Start)
-          }
         }.id('chat-context-collar').width(`calc(100% - ${ROOT_DOCK_HORIZONTAL_PADDING_VP * 2}vp)`)
           .padding({ top: ROOT_DOCK_TOP_PADDING_VP, bottom: ROOT_DOCK_TOP_PADDING_VP })
       } else {
@@ -4231,11 +4208,9 @@ export struct XopcChatView {
           ForEach(this.sessionSideChats, (entry: XopcSideChatView, index: number) => {
             this.sideChatCollarChip(entry, index)
           }, (entry: XopcSideChatView): string => entry.id)
-          if (!this.assistantConversation && !this.chat.localDraft && this.chat.selectedId) {
-            CompanionJobsButton({ conversationId: this.chat.selectedId, active: this.activePage,
-              running: !!this.chat.runId, zh: this.nextTurnLocale === 'zh' })
+          if (this.companionJobs.visible) {
+            CompanionJobsButton({ state: this.companionJobs, running: !!this.chat.runId, zh: this.nextTurnLocale === 'zh' })
           }
-          if (this.desktopChatTarget?.deviceName) { this.desktopTargetCollarChip() }
         }.padding({ top: ROOT_DOCK_TOP_PADDING_VP, bottom: ROOT_DOCK_TOP_PADDING_VP }).alignItems(VerticalAlign.Center)
       }.id('chat-context-collar').width(`calc(100% - ${ROOT_DOCK_HORIZONTAL_PADDING_VP * 2}vp)`)
         .align(Alignment.TopStart).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
@@ -4628,11 +4603,6 @@ export struct XopcChatView {
       && !this.headerContextStrip && this.chat.localDraft && !this.chat.rows.length;
   }
 
-  private desktopTargetNeedsAttention(): boolean {
-    const state = this.desktopChatTarget?.deviceState ?? '';
-    return state === 'offline' || state === 'authorization_required' || state === 'reselect';
-  }
-
   private taskContextNeedsAttention(): boolean {
     const lower = (this.taskDetailItem?.displayStatus ?? this.taskDetailItem?.status ?? this.context.summary?.work.task?.status ?? '').trim().toLowerCase();
     return lower === 'waiting_user' || lower === 'failed';
@@ -4751,11 +4721,11 @@ export struct XopcChatView {
     }
     if (this.embedded) return false;
     const hasSideChats = this.sessionSideChats.length > 0;
-    const hasContent = (!!this.chat.selectedId && !this.chat.localDraft) || !!this.taskId || !!this.headerContextStrip || hasSideChats
-      || !!this.desktopChatTarget?.deviceName || this.showsDraftQuickSetupCollar();
+    const hasContent = this.companionJobs.visible || !!this.taskId || !!this.headerContextStrip || hasSideChats
+      || this.showsDraftQuickSetupCollar();
     if (!hasContent) return false;
     const hasAttention = !!this.headerContextStrip?.needsAttention
-      || this.desktopTargetNeedsAttention()
+      || this.companionJobs.needsAttention
       || (!!this.taskId && this.taskContextNeedsAttention())
       || (hasSideChats && this.sideChats.hasAttentionForParent(this.chat.selectedId));
     return !this.composerFocused || hasAttention;
@@ -4859,17 +4829,6 @@ export struct XopcChatView {
       scopedProjectName: this.scopedProjectName,
       onOpenAgent: (): void => { this.dismissComposer(); this.openSheet('agent'); },
       onOpenProject: (): void => { this.dismissComposer(); this.openSheet('project'); },
-    })
-  }
-
-  @Builder
-  desktopTargetCollarChip() {
-    XopcDesktopTargetCollarChip({
-      target: this.desktopChatTarget,
-      label: this.desktopTargetLabel(),
-      needsAttention: this.desktopTargetNeedsAttention(),
-      enabledAction: !this.desktopReselecting && !this.chat.sending && !this.chat.runId,
-      onReselect: (): void => { void this.selectDesktopAgain(); },
     })
   }
 

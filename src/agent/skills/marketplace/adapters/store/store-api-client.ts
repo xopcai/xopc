@@ -541,6 +541,112 @@ export async function listRecommendedStoreConnections(config: Config, locale: st
   }));
 }
 
+const storeAutomationIdeaEntry = z.object({
+  id: z.string().trim().min(1).max(160),
+  intentKey: z.string().trim().min(1).max(120),
+  category: z.enum(['daily', 'project', 'review', 'tracking', 'learning', 'personal']),
+  icon: z.enum(['sun', 'clock', 'list', 'book', 'folder', 'bell', 'sparkles', 'radar', 'shield', 'calendar', 'mail', 'code']).default('sparkles'),
+  scope: z.enum(['workspace', 'project', 'both']).default('workspace'),
+  title: z.string().trim().min(1).max(160),
+  summary: z.string().trim().min(1).max(320),
+  cadenceLabel: z.string().trim().min(1).max(80),
+  prompt: z.string().trim().min(1).max(4_000),
+  activationMode: z.enum(['quick_create', 'chat_setup']).default('chat_setup'),
+  draft: z.object({
+    name: z.string().trim().min(1).max(160),
+    description: z.string().trim().max(500).optional(),
+    cron: z.string().trim().min(1).max(120),
+    cadenceLabel: z.string().trim().min(1).max(80),
+    instruction: z.string().trim().min(1).max(4_000),
+  }).optional(),
+  requiredCapabilities: z.array(z.string().trim().min(1).max(80)).default([]),
+  audienceTags: z.array(z.string().trim().min(1).max(80)).default([]),
+  dedupKeywords: z.array(z.string().trim().min(1).max(80)).default([]),
+  priority: z.number().min(0).max(100).default(50),
+});
+
+const storeAutomationIdeasCatalog = z.object({
+  version: z.string().trim().min(1).max(80).optional(),
+  items: z.array(storeAutomationIdeaEntry).max(100),
+});
+
+export type StoreAutomationIdeaEntry = z.infer<typeof storeAutomationIdeaEntry>;
+export type StoreAutomationIdeasCatalog = z.infer<typeof storeAutomationIdeasCatalog>;
+
+export async function listStoreAutomationIdeas(
+  config: Config,
+  locale: string,
+  options?: { signal?: AbortSignal },
+): Promise<StoreAutomationIdeasCatalog> {
+  const base = resolveSkillsStoreBaseUrl(config);
+  const query = new URLSearchParams({ locale: locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en' });
+  return storeAutomationIdeasCatalog.parse(
+    await fetchJson<unknown>(`${base}/api/v1/catalog/automation-ideas?${query}`, {
+      signal: options?.signal ?? AbortSignal.timeout(4000),
+    }),
+  );
+}
+
+const storeChatStarterEntry = z.object({
+  id: z.string().trim().min(1).max(200),
+  intentKey: z.string().trim().min(1).max(120),
+  tier: z.enum(['cold_start', 'explore']).default('explore'),
+  deploymentMode: z.enum(['all', 'cloud', 'local']).default('all'),
+  iconKind: z.enum([
+    'integration',
+    'code_change',
+    'mail',
+    'calendar',
+    'risk',
+    'research',
+    'digest',
+    'project',
+    'setup',
+  ]).default('research'),
+  title: z.string().trim().min(1).max(180),
+  teaser: z.string().trim().min(1).max(240),
+  summary: z.string().trim().min(1).max(800),
+  ctaLabel: z.string().trim().min(1).max(60),
+  prefillPrompt: z.string().trim().min(1).max(4_000),
+  navigateHref: z.string().trim().regex(/^\/[a-zA-Z0-9/_-]{1,200}$/, 'navigateHref must be a safe internal route').optional(),
+  requiredCapabilities: z.array(z.string().trim().min(1).max(80)).default([]),
+  graduateWhen: z.array(z.enum([
+    'hasConnectedTools',
+    'hasWebSearch',
+    'hasAutomations',
+    'hasProjects',
+    'hasNotes',
+    'hasChannels',
+    'hasBrowser',
+    'hasVoice',
+    'hasUserProfile',
+  ])).default([]),
+  audienceTags: z.array(z.string().trim().min(1).max(80)).default([]),
+  priority: z.number().min(0).max(100).default(50),
+});
+
+const storeChatStartersCatalog = z.object({
+  version: z.string().trim().min(1).max(80).optional(),
+  items: z.array(storeChatStarterEntry).max(100),
+});
+
+export type StoreChatStarterEntry = z.infer<typeof storeChatStarterEntry>;
+export type StoreChatStartersCatalog = z.infer<typeof storeChatStartersCatalog>;
+
+export async function listStoreChatStarters(
+  config: Config,
+  locale: string,
+  options?: { signal?: AbortSignal },
+): Promise<StoreChatStartersCatalog> {
+  const base = resolveSkillsStoreBaseUrl(config);
+  const query = new URLSearchParams({ locale: locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en' });
+  return storeChatStartersCatalog.parse(
+    await fetchJson<unknown>(`${base}/api/v1/catalog/chat-starters?${query}`, {
+      signal: options?.signal ?? AbortSignal.timeout(4000),
+    }),
+  );
+}
+
 export async function listConnectorCategories(storeBaseUrl: string, locale: string): Promise<MarketplaceCategoryOption[]> {
   const query = new URLSearchParams({ type: 'connector', locale });
   const response = await fetchJson<{ items: MarketplaceCategoryOption[] }>(

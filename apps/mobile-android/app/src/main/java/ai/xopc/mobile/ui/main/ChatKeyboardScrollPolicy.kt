@@ -1,5 +1,7 @@
 package ai.xopc.mobile.ui.main
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
 /**
@@ -132,3 +134,37 @@ internal fun computeRootDockImeSpacerHeightPx(
   if (safeImePx == 0 && !imeAnimating) return baseHeightPx
   return maxOf(baseHeightPx, (tabDockHeightPx - safeImePx).coerceAtLeast(0))
 }
+
+/**
+ * Resolves the initial top clearance before the floating chat header finishes its first measure pass.
+ * Matching [XOPC_PAGE_HEADER_HEIGHT] for automation conversation headers avoids a frame-2 12dp jump.
+ */
+internal fun resolveChatHeaderClearance(
+  measuredHeightDp: Dp?,
+  chatTopInset: Dp,
+  isAdaChat: Boolean,
+  hasAutomationHeader: Boolean,
+): Dp = measuredHeightDp ?: (chatTopInset + when {
+  isAdaChat -> 110.dp
+  hasAutomationHeader -> XOPC_PAGE_HEADER_HEIGHT
+  else -> 72.dp
+})
+
+/**
+ * Keeps the shared chat skeleton mounted while an automation conversation is still completing its
+ * cold initial fetch (history or runs), preventing a partial runs-only flash before messages arrive.
+ */
+internal fun shouldShowAutomationColdLoading(
+  isAutomationConversationRoute: Boolean,
+  historyLoading: Boolean,
+  automationRunsLoading: Boolean,
+): Boolean = isAutomationConversationRoute && (historyLoading || automationRunsLoading)
+
+/**
+ * Delays timeline reveal until the initial scroll to latest commits whenever any timeline entry
+ * (chat message or automation run) is present, preventing a frame-1 flash of the oldest run.
+ */
+internal fun shouldRevealChatTimeline(
+  positionedAtLatest: Boolean,
+  timelineEmpty: Boolean,
+): Boolean = positionedAtLatest || timelineEmpty

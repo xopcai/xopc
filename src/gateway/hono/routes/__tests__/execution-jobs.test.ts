@@ -205,6 +205,39 @@ describe('Gateway /api/execution/* routes', () => {
     expect(finalizeJson.payload.job.delivery.state).toBe('branch_kept');
   });
 
+  it('allows admin mobile devices to list desktop environments and control cross-device jobs', async () => {
+    const mobileAdmin: GatewayPrincipal = {
+      kind: 'device',
+      principalId: 'phone-admin',
+      deviceId: 'phone-admin',
+      scopes: ['gateway.admin'],
+    };
+    const { app, jobs } = createApp({ principal: mobileAdmin });
+    const envRes = await app.request('/api/execution/environments');
+    expect(envRes.status).toBe(200);
+    const envJson = await envRes.json() as { payload: { devices: Array<{ displayName: string }> } };
+    expect(envJson.payload.devices[0]?.displayName).toBe('MacBook Pro');
+
+    jobs.create({
+      jobId: 'job-mobile-admin',
+      kind: 'coding_agent',
+      driver: 'claude',
+      title: 'Desktop job',
+      deviceId: 'mac-1',
+      deviceName: 'MacBook Pro',
+      endpointId: 'mac-1:ep',
+      initialStatus: 'running',
+    });
+    const getRes = await app.request('/api/execution/jobs/job-mobile-admin');
+    expect(getRes.status).toBe(200);
+    const cancelRes = await app.request('/api/execution/jobs/job-mobile-admin/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(cancelRes.status).toBe(200);
+  });
+
   it('rejects non-admin device principals on mutating execution routes and isolates read scope', async () => {
     const { app, jobs } = createApp({ principal: RESTRICTED_DEVICE_PRINCIPAL });
     jobs.create({

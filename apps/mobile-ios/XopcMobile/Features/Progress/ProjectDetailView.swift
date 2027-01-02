@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import SwiftUI
 
 // swiftlint:disable:next type_body_length
@@ -302,7 +303,13 @@ struct ProjectDetailView: View {
             if shown.isEmpty {
                 emptyCard("暂无定时任务")
                 if section == .automations {
-                    AutomationStarterSection(scope: .project(projectID), compact: true) { setupPrompt = $0 }
+                    AutomationStarterSection(
+                        scope: .project(projectID),
+                        configuration: configuration,
+                        compact: true,
+                        onSelectPrompt: { setupPrompt = $0 },
+                        onActivated: { _ in Task { await load() } }
+                    )
                 }
             } else {
                 ForEach(shown) { automation in

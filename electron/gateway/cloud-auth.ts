@@ -56,6 +56,16 @@ function resolveBaseUrl(baseUrl?: string): string {
   return normalizeGatewayOrigin(baseUrl?.trim() || DEFAULT_CLOUD_APP_URL);
 }
 
+export class CloudAuthHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'CloudAuthHttpError';
+    this.status = status;
+  }
+}
+
 async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
   const body = (await res.json().catch(() => null)) as {
     error?: { message?: string; code?: string } | string;
@@ -162,7 +172,7 @@ export async function refreshCloudSession(input: {
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
-    throw new Error(await parseErrorMessage(res, 'Cloud session expired'));
+    throw new CloudAuthHttpError(res.status, await parseErrorMessage(res, 'Cloud session expired'));
   }
   const data = (await res.json()) as Partial<CloudMobileTokenBundle>;
   if (!data.accessToken || !data.refreshToken) {
@@ -220,7 +230,7 @@ export async function fetchCloudBootstrap(input: {
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
-    throw new Error(await parseErrorMessage(res, 'Failed to verify XOPC Cloud session'));
+    throw new CloudAuthHttpError(res.status, await parseErrorMessage(res, 'Failed to verify XOPC Cloud session'));
   }
   return (await res.json()) as CloudBootstrapSummary;
 }

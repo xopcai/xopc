@@ -175,7 +175,7 @@ describe('chat message layout parity', () => {
     expect(chat).toContain('XopcMessageMenuOverlay({');
     expect(chat).toContain('this.assistantMessageMenu(this.activeMenuRow)');
     expect(assistantCard).toContain('this.assistantStatusStrip(item.item)');
-    expect(chat).toMatch(/if \(this\.chat\.runId && row\.live\) \{\s*if \(!this\.assistantConversation\) \{\s*actions\.push\(\{\s*id: 'stop',/);
+    expect(chat).toMatch(/if \(this\.chat\.runId && row\.live\) \{\s*if \(!this\.assistantConversation && !this\.chat\.stopping\) \{\s*actions\.push\(\{\s*id: 'stop',/);
     expect(chat).toContain("this.messagePopoverQuickButton(");
     expect(chat).toContain("this.messagePopoverListItem(");
   });

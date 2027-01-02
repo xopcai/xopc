@@ -196,23 +196,28 @@ private struct MessageActionPopoverContent: View {
     @State private var isDismissing = false
     @State private var measuredHeight: CGFloat?
 
+    private var visibleQuickActions: [MessagePopoverQuickAction] {
+        quickActions.filter { !$0.isDisabled }
+    }
+
+    private var regularListActions: [MessagePopoverListAction] {
+        listActions.filter { !$0.isDisabled && !$0.isDestructive }
+    }
+
+    private var destructiveListActions: [MessagePopoverListAction] {
+        listActions.filter { !$0.isDisabled && $0.isDestructive }
+    }
+
     private var estimatedHeight: CGFloat {
-        let quickHeight: CGFloat = quickActions.isEmpty ? 0 : 62
-        let listHeight = CGFloat(listActions.count) * 42
-        let separatorHeight: CGFloat = (!quickActions.isEmpty && !listActions.isEmpty) ? 8 : 0
+        let quickHeight: CGFloat = visibleQuickActions.isEmpty ? 0 : 62
+        let visibleListCount = regularListActions.count + destructiveListActions.count
+        let listHeight = CGFloat(visibleListCount) * 42
+        let separatorHeight: CGFloat = (!visibleQuickActions.isEmpty && visibleListCount > 0) ? 8 : 0
         return max(60, quickHeight + separatorHeight + listHeight + 12)
     }
 
     private var effectiveMeasuredHeight: CGFloat {
         measuredHeight ?? estimatedHeight
-    }
-
-    private var regularListActions: [MessagePopoverListAction] {
-        listActions.filter { !$0.isDestructive }
-    }
-
-    private var destructiveListActions: [MessagePopoverListAction] {
-        listActions.filter(\.isDestructive)
     }
 
     var body: some View {
@@ -291,9 +296,9 @@ private struct MessageActionPopoverContent: View {
     // swiftlint:disable:next function_body_length
     private func popoverCard(width: CGFloat, maxHeight: CGFloat) -> some View {
         let cardInner = VStack(spacing: 0) {
-            if !quickActions.isEmpty {
+            if !visibleQuickActions.isEmpty {
                 HStack(spacing: 2) {
-                    ForEach(quickActions) { item in
+                    ForEach(visibleQuickActions) { item in
                         Button {
                             dismissAnimated(then: item.action)
                         } label: {
@@ -315,8 +320,6 @@ private struct MessageActionPopoverContent: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(item.isDisabled)
-                        .opacity(item.isDisabled ? 0.4 : 1)
                         .accessibilityIdentifier(item.accessibilityIdentifier ?? "chat-popover-quick-\(item.id)")
                     }
                 }
@@ -324,7 +327,7 @@ private struct MessageActionPopoverContent: View {
                 .padding(.vertical, 6)
             }
 
-            if !quickActions.isEmpty, !regularListActions.isEmpty || !destructiveListActions.isEmpty {
+            if !visibleQuickActions.isEmpty, !regularListActions.isEmpty || !destructiveListActions.isEmpty {
                 Divider()
                     .overlay(mobileTheme.border)
                     .padding(.horizontal, 10)
@@ -345,7 +348,7 @@ private struct MessageActionPopoverContent: View {
             }
 
             if !destructiveListActions.isEmpty {
-                if !regularListActions.isEmpty || !quickActions.isEmpty {
+                if !regularListActions.isEmpty || !visibleQuickActions.isEmpty {
                     MobileFloatingMenuDangerDivider()
                 }
                 VStack(spacing: 0) {
@@ -392,8 +395,6 @@ private struct MessageActionPopoverContent: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(item.isDisabled)
-        .opacity(item.isDisabled ? 0.4 : 1)
         .accessibilityIdentifier(item.accessibilityIdentifier ?? "chat-popover-item-\(item.id)")
     }
 }
@@ -423,22 +424,26 @@ struct MessageActionPopoverPresenter: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ host: UIViewController, context: Context) {
-        let rootView = MessageActionPopoverContent(
-            anchorRect: anchorRect,
-            tapPoint: tapPoint,
-            visibleBounds: visibleBounds,
-            alignTrailing: alignTrailing,
-            quickActions: quickActions,
-            listActions: listActions,
-            onDismiss: {
-                isPresented = false
-            }
-        )
-        .environment(\.mobileTheme, mobileTheme)
-        .environment(\.colorScheme, colorScheme)
-        .environment(\.locale, locale)
+        let visibleQuick = quickActions.filter { !$0.isDisabled }
+        let visibleList = listActions.filter { !$0.isDisabled }
+        let shouldPresent = isPresented && (!visibleQuick.isEmpty || !visibleList.isEmpty)
 
-        if isPresented {
+        if shouldPresent {
+            let rootView = MessageActionPopoverContent(
+                anchorRect: anchorRect,
+                tapPoint: tapPoint,
+                visibleBounds: visibleBounds,
+                alignTrailing: alignTrailing,
+                quickActions: visibleQuick,
+                listActions: visibleList,
+                onDismiss: {
+                    isPresented = false
+                }
+            )
+            .environment(\.mobileTheme, mobileTheme)
+            .environment(\.colorScheme, colorScheme)
+            .environment(\.locale, locale)
+
             if let presented = context.coordinator.presentedController {
                 presented.rootView = AnyView(rootView)
             } else {
@@ -452,10 +457,17 @@ struct MessageActionPopoverPresenter: UIViewControllerRepresentable {
                 context.coordinator.presentedController = hosting
                 presenter.present(hosting, animated: false)
             }
-        } else if let presented = context.coordinator.presentedController {
-            context.coordinator.presentedController = nil
-            if presented.presentingViewController != nil {
-                presented.dismiss(animated: false)
+        } else {
+            if let presented = context.coordinator.presentedController {
+                context.coordinator.presentedController = nil
+                if presented.presentingViewController != nil {
+                    presented.dismiss(animated: false)
+                }
+            }
+            if isPresented {
+                DispatchQueue.main.async {
+                    isPresented = false
+                }
             }
         }
     }

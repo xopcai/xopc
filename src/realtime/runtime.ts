@@ -269,7 +269,6 @@ export class RealtimeRuntime {
     if (token.startsWith('xopc_at_')) {
       const identity = authenticateDeviceAccessToken(token);
       if (!identity) return undefined;
-      if (tunnelIngress && identity.scopes.includes('gateway.admin')) return undefined;
       const proofHeader = typeof request.headers['x-xopc-proof'] === 'string'
         ? request.headers['x-xopc-proof']
         : connectionProof;
@@ -563,7 +562,7 @@ export class RealtimeRuntime {
           const pendingClaim = this.tickets.peek(message.payload.ticket);
           const tunnelBrowser = pendingClaim?.principalId.startsWith(TUNNEL_BROWSER_PREFIX);
           if (!pendingClaim || (tunnelBrowser && !verifyTunnelBrowserUpgrade(request, pendingClaim.principalId))
-            || (tunnelIngress && !tunnelBrowser && (!pendingClaim.deviceId || pendingClaim.scopes.includes('gateway.admin')))
+            || (tunnelIngress && !tunnelBrowser && !pendingClaim.deviceId)
             || (pendingClaim.deviceId && !verifyDeviceConnectionProof(pendingClaim.deviceId, message.payload.ticket,
               new URL(request.url!, 'http://localhost').pathname + new URL(request.url!, 'http://localhost').search,
               typeof request.headers['x-xopc-proof'] === 'string' ? request.headers['x-xopc-proof'] : message.payload.connectionProof, tunnelIngress))) {

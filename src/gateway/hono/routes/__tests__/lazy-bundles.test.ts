@@ -682,6 +682,7 @@ describe('lazy route bundles', () => {
       '/api/chat/welcome-readiness',
       '/api/chat/starters',
       '/api/chat/starters/feedback',
+      '/api/chat/starters/refresh',
     ]) expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('chat-starters');
     for (const path of [
       '/api/chat/other',
@@ -711,11 +712,11 @@ describe('lazy route bundles', () => {
     }
   });
   it('keeps draft and preview adapters in their authenticated domain bundles', () => {
-    for (const path of ['/api/automation-runs', '/api/automation-runs/product-events', '/api/automation-runs/run-1', '/api/automation-runs/run-1/read', '/api/automations/draft', '/api/automations/simulate', '/api/automation-runs/run/repair-draft', '/api/automation-events', '/api/automation-events/event-1/replay', '/api/automation-deliveries', '/api/automation-deliveries/run-1/gateway_event/retry']) {
+    for (const path of ['/api/automation-runs', '/api/automation-runs/product-events', '/api/automation-runs/run-1', '/api/automation-runs/run-1/read', '/api/automations/draft', '/api/automations/simulate', '/api/automations/ideas', '/api/automations/ideas/feedback', '/api/automations/ideas/activate', '/api/automations/ideas/refresh', '/api/automation-runs/run/repair-draft', '/api/automation-events', '/api/automation-events/event-1/replay', '/api/automation-deliveries', '/api/automation-deliveries/run-1/gateway_event/retry']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('automations');
     }
     expect(findAuthenticatedLazyRouteBundle('/api/notes/note/chat')?.id).toBe('notes');
-    for (const path of ['/api/automations-other/draft', '/api/automation-runs-other', '/api/notes-other/note/chat']) {
+    for (const path of ['/api/automations-other/draft', '/api/automations-other/ideas', '/api/automation-runs-other', '/api/notes-other/note/chat']) {
       expect(findAuthenticatedLazyRouteBundle(path)).toBeUndefined();
     }
   });

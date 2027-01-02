@@ -10,6 +10,9 @@ import ai.xopc.mobile.gateway.ConversationAgent
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.theme.LocalStatusColors
 import ai.xopc.mobile.theme.themedCorners
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -558,6 +562,12 @@ internal fun AutomationRunTimelineEntry(
   }
 }
 
+internal fun shouldShowAutomationReadOnlyLoading(
+  state: AutomationUiState,
+  hasSortedRuns: Boolean,
+): Boolean =
+  state.conversationLoading || ((state.detailLoading || state.runsLoading) && !hasSortedRuns)
+
 @Composable
 internal fun AutomationReadOnlyConversationScreen(
   state: AutomationUiState,
@@ -583,14 +593,16 @@ internal fun AutomationReadOnlyConversationScreen(
       sortedRuns.indexOfFirst { it.id == target }.takeIf { it >= 0 }
     }
     if (!initialScrolledFor) {
-      initialScrolledFor = true
       lastRunCount = sortedRuns.size
       val targetIndex = focusedIndex ?: sortedRuns.lastIndex
       val bannerCount = (if (state.conversationReadOnly) 1 else 0) +
         (if (state.conversationError) 1 else 0) +
         (if (state.runsError) 1 else 0) +
         (if (state.actionError || state.runActionError) 1 else 0)
-      listState.scrollToItem(bannerCount + targetIndex)
+      if (bannerCount + targetIndex > 0) {
+        listState.scrollToItem(bannerCount + targetIndex)
+      }
+      initialScrolledFor = true
     } else if (sortedRuns.size > lastRunCount) {
       lastRunCount = sortedRuns.size
       val bannerCount = (if (state.conversationReadOnly) 1 else 0) +
@@ -602,6 +614,20 @@ internal fun AutomationReadOnlyConversationScreen(
       lastRunCount = sortedRuns.size
     }
   }
+  val motionAllowed = rememberMotionAllowed()
+  val timelineRevealed = initialScrolledFor || sortedRuns.size <= 1
+  val timelineAlpha by animateFloatAsState(
+    targetValue = if (timelineRevealed) 1f else 0f,
+    animationSpec = if (timelineRevealed) {
+      tween(
+        durationMillis = xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed),
+        easing = XopcMotionTokens.StandardEasing,
+      )
+    } else {
+      snap()
+    },
+    label = "automation-readonly-timeline-reveal",
+  )
   XopcFloatingHeaderScaffold(
     modifier = Modifier
       .fillMaxSize()
@@ -619,13 +645,14 @@ internal fun AutomationReadOnlyConversationScreen(
     },
   ) { headerTopPadding ->
     when {
-      (state.detailLoading || state.conversationLoading) && sortedRuns.isEmpty() -> {
+      shouldShowAutomationReadOnlyLoading(state, sortedRuns.isNotEmpty()) -> {
         Box(
           modifier = Modifier
             .fillMaxSize()
-            .padding(top = headerTopPadding, start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX),
+            .padding(top = headerTopPadding, start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX)
+            .testTag("automation-conversation-loading"),
         ) {
-          XopcListSkeleton(modifier = Modifier.testTag("automation-conversation-loading"), rows = 3)
+          AssistantHistorySkeleton()
         }
       }
       state.detailError && item == null -> {
@@ -647,6 +674,7 @@ internal fun AutomationReadOnlyConversationScreen(
           state = listState,
           modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer { alpha = timelineAlpha }
             .padding(horizontal = XopcDesignTokens.PagePaddingX)
             .testTag("automation-readonly-timeline"),
           contentPadding = PaddingValues(top = headerTopPadding + 4.dp, bottom = 28.dp),
@@ -1389,6 +1417,7 @@ internal fun AutomationConversationHost(
   connection: ConnectionUiState,
   state: AutomationUiState,
   insets: PaddingValues,
+  isActiveRoute: Boolean = true,
   onBack: () -> Unit,
   onRetryOpen: () -> Unit,
   onRefreshAutomation: () -> Unit,
@@ -1401,6 +1430,8 @@ internal fun AutomationConversationHost(
   onCopyText: (String) -> Unit,
   onSendRepairPrompt: (String) -> Unit,
   renderChat: @Composable (
+    chatConn: ConnectionUiState,
+    frozenState: AutomationUiState,
     automationHeader: @Composable () -> Unit,
     onOpenSheet: (String?) -> Unit,
     onRepairRun: (AutomationRunSummary) -> Unit,
@@ -1410,12 +1441,30 @@ internal fun AutomationConversationHost(
   val matchesRoute = route.automationId == null ||
     state.selectedId == route.automationId ||
     (state.selectedId == null && state.detail?.id == route.automationId)
-  val effectiveState = if (matchesRoute) state else AutomationUiState(
+  val liveEffectiveState = if (matchesRoute) state else AutomationUiState(
     selectedId = route.automationId,
     detailLoading = true,
+    runsLoading = true,
     conversationLoading = true,
     focusedRunId = route.runId,
   )
+  val liveChatReady = !liveEffectiveState.conversationReadOnly &&
+    liveEffectiveState.conversationId != null &&
+    connection.selectedConversationId == liveEffectiveState.conversationId
+  var lastActiveState by remember(route.routeKey) { mutableStateOf(liveEffectiveState) }
+  var lastBoundChatConnection by remember(route.routeKey) { mutableStateOf<ConnectionUiState?>(null) }
+  if (isActiveRoute) {
+    lastActiveState = liveEffectiveState
+    if (liveChatReady) {
+      lastBoundChatConnection = connection
+    }
+  }
+  val effectiveState = if (isActiveRoute) liveEffectiveState else lastActiveState
+  val displayChatConnection = when {
+    liveChatReady -> connection
+    !isActiveRoute -> lastBoundChatConnection
+    else -> null
+  }
   val item = effectiveState.detail?.takeIf { effectiveState.selectedId == null || it.id == effectiveState.selectedId }
   val activeAutomationId = item?.id ?: route.automationId
   var controlSheetOpen by rememberSaveable(route.routeKey) { mutableStateOf(route.openControlSheet) }
@@ -1428,8 +1477,8 @@ internal fun AutomationConversationHost(
   val latestOnRefreshAfterChatTurn by rememberUpdatedState(onRefreshAfterChatTurn)
 
   // Auto-pop when this scheduled task is deleted.
-  LaunchedEffect(effectiveState.deletedId, activeAutomationId) {
-    if (activeAutomationId != null && effectiveState.deletedId == activeAutomationId) {
+  LaunchedEffect(isActiveRoute, effectiveState.deletedId, activeAutomationId) {
+    if (isActiveRoute && activeAutomationId != null && effectiveState.deletedId == activeAutomationId) {
       controlSheetOpen = false
       openEditorInitially = false
       latestOnBack()
@@ -1437,21 +1486,21 @@ internal fun AutomationConversationHost(
   }
 
   // Surface action/run-action failures when the control sheet is closed.
-  LaunchedEffect(effectiveState.actionError) {
-    if (effectiveState.actionError && !controlSheetOpen) {
+  LaunchedEffect(isActiveRoute, effectiveState.actionError) {
+    if (isActiveRoute && effectiveState.actionError && !controlSheetOpen) {
       xopcShowToast(context, R.string.automation_action_error)
     }
   }
-  LaunchedEffect(effectiveState.runActionError) {
-    if (effectiveState.runActionError && !controlSheetOpen) {
+  LaunchedEffect(isActiveRoute, effectiveState.runActionError) {
+    if (isActiveRoute && effectiveState.runActionError && !controlSheetOpen) {
       xopcShowToast(context, R.string.automation_run_action_error)
     }
   }
 
   // Poll every 4 seconds while any run is active.
   val hasActiveRun = effectiveState.runs.any { isAutomationRunActive(it.status) } || !item?.runningRunId.isNullOrBlank()
-  LaunchedEffect(hasActiveRun, activeAutomationId) {
-    if (hasActiveRun && activeAutomationId != null) {
+  LaunchedEffect(isActiveRoute, hasActiveRun, activeAutomationId) {
+    if (isActiveRoute && hasActiveRun && activeAutomationId != null) {
       while (true) {
         delay(4_000)
         latestOnRefreshAutomation()
@@ -1461,7 +1510,8 @@ internal fun AutomationConversationHost(
 
   // Refresh automation detail, runs & list when Ada finishes a turn in this conversation.
   var hadActiveChatRun by remember(route.routeKey) { mutableStateOf(false) }
-  val chatRunActive = (connection.activeRunId != null || connection.sending) &&
+  val chatRunActive = isActiveRoute &&
+    (connection.activeRunId != null || connection.sending) &&
     effectiveState.conversationId != null &&
     connection.selectedConversationId == effectiveState.conversationId
   LaunchedEffect(chatRunActive) {
@@ -1499,12 +1549,8 @@ internal fun AutomationConversationHost(
     onSendRepairPrompt(prompt)
   }
 
-  val chatReady = !effectiveState.conversationReadOnly &&
-    effectiveState.conversationId != null &&
-    connection.selectedConversationId == effectiveState.conversationId
-
-  if (chatReady) {
-    renderChat(headerSlot, openSheet, onRepairRun)
+  if (displayChatConnection != null) {
+    renderChat(displayChatConnection, effectiveState, headerSlot, openSheet, onRepairRun)
   } else {
     AutomationReadOnlyConversationScreen(
       state = effectiveState,

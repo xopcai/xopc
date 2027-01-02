@@ -29,7 +29,6 @@ import {
   assistantIdeasShortcutLabel,
   getAssistantIdeaFloors,
   isAssistantIdeasShortcut,
-  splitPromptTokens,
   type ActiveIdeaSlotSession,
   type AssistantIdeaFloorId,
   type AssistantIdeaIcon,
@@ -351,20 +350,9 @@ export function AssistantIdeasTray({
           }}
           className="z-50 flex h-[min(29.25rem,64dvh)] max-h-[var(--radix-popover-content-available-height)] min-h-0 w-[min(var(--radix-popover-trigger-width,46rem),calc(100vw-1.5rem))] min-w-[min(20rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-float outline-none"
         >
-          {/* Fixed Header */}
-          <div className="flex shrink-0 items-center gap-3 border-b border-edge-subtle px-4 py-3">
-            <div className="min-w-0">
-              <div className="text-sm font-semibold text-fg">
-                {zh ? '灵感与场景' : 'Ideas & Scenarios'}
-              </div>
-              <div className="truncate text-xs text-fg-subtle">
-                {zh
-                  ? '左侧直达楼层，右侧连续浏览 · 点击填入，悬停可直发'
-                  : 'Jump by floor on the left, scroll continuously on the right'}
-              </div>
-            </div>
-
-            <label className="ml-auto flex h-8 w-44 shrink-0 items-center gap-1.5 rounded-lg border border-edge bg-surface-grouped px-2.5 text-fg-subtle transition-colors focus-within:border-accent sm:w-56">
+          {/* Compact Header: Search + Close */}
+          <div className="flex shrink-0 items-center gap-2 border-b border-edge-subtle px-3 py-2.5">
+            <label className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-edge bg-surface-grouped px-2.5 text-fg-subtle transition-colors focus-within:border-accent">
               <Search className="size-3.5 shrink-0" aria-hidden />
               <input
                 ref={searchInputRef}
@@ -429,7 +417,7 @@ export function AssistantIdeasTray({
                     aria-current={isActive ? 'location' : undefined}
                     onClick={() => jumpToFloor(floor.id)}
                     className={cn(
-                      'inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                      'inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
                       isActive
                         ? 'bg-accent-soft font-semibold text-accent-fg'
                         : 'font-medium text-fg-muted hover:bg-surface-hover hover:text-fg',
@@ -491,28 +479,13 @@ export function AssistantIdeasTray({
                 </div>
               )}
 
-              <div className="mt-auto px-2 pt-3 text-[11px] leading-relaxed text-fg-subtle">
-                {zh ? (
-                  <>
-                    悬停卡片可一键直发
-                    <br />
-                    点击卡片填入编辑
-                  </>
-                ) : (
-                  <>
-                    Hover card to send directly
-                    <br />
-                    Click card to fill & edit
-                  </>
-                )}
-              </div>
             </nav>
 
             <div
               ref={scrollContainerRef}
               onScroll={handleScroll}
               data-elevator-scroll
-              className="relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-3.5 pb-6"
+              className="relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain bg-surface-base p-3 pb-5"
             >
               {floors.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center px-6 text-center text-xs text-fg-subtle">
@@ -521,120 +494,83 @@ export function AssistantIdeasTray({
                     : `No scenarios match "${searchQuery}". Press Esc to tell Ada directly.`}
                 </div>
               ) : (
-                <div className="flex flex-col gap-5">
-                  {floors.map((floor) => {
-                    const isActive = floor.id === resolvedActiveFloorId;
-                    return (
-                      <section
-                        key={floor.id}
-                        data-idea-floor={floor.id}
-                        className="flex flex-col gap-2.5"
-                      >
-                        <div className="flex items-baseline justify-between gap-2 px-0.5">
-                          <h3
-                            className={cn(
-                              'flex items-center gap-1.5 text-xs font-semibold',
-                              isActive ? 'text-accent-fg' : 'text-fg',
-                            )}
+                <div className="flex flex-col gap-4">
+                  {floors.map((floor) => (
+                    <section
+                      key={floor.id}
+                      data-idea-floor={floor.id}
+                      className="flex flex-col gap-1.5"
+                    >
+                      <div className="flex items-baseline justify-between gap-2 px-1">
+                        <h3 className="text-[11px] font-semibold text-fg-muted">
+                          {floor.label}
+                        </h3>
+                        <span className="truncate text-[11px] text-fg-subtle">
+                          {floor.subtitle}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        {floor.items.map((item) => (
+                          <div
+                            key={item.id}
+                            role="button"
+                            tabIndex={0}
+                            data-idea-card={item.id}
+                            onClick={() => handleSelectIdea(item, false)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault();
+                                handleSelectIdea(item, false);
+                              }
+                            }}
+                            className="group flex cursor-pointer items-center gap-2.5 rounded-xl border border-edge-subtle bg-surface-panel px-2.5 py-2.5 text-left transition-colors hover:border-accent/50 hover:bg-surface-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                           >
-                            <span
+                            <div
                               className={cn(
-                                'size-1.5 rounded-full',
-                                isActive ? 'bg-accent' : 'bg-fg-subtle/50',
+                                'flex size-7 shrink-0 items-center justify-center rounded-lg',
+                                cardIconToneClass(item.tone),
                               )}
-                              aria-hidden
-                            />
-                            {floor.label}
-                          </h3>
-                          <span className="truncate text-[11px] text-fg-subtle">
-                            {floor.subtitle}
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                          {floor.items.map((item) => {
-                            const tokens = splitPromptTokens(item.prompt, language);
-                            return (
-                              <div
-                                key={item.id}
-                                role="button"
-                                tabIndex={0}
-                                data-idea-card={item.id}
-                                onClick={() => handleSelectIdea(item, false)}
-                                onKeyDown={(event) => {
-                                  if (event.key === 'Enter' || event.key === ' ') {
-                                    event.preventDefault();
-                                    handleSelectIdea(item, false);
-                                  }
-                                }}
-                                className="group flex cursor-pointer flex-col gap-2 rounded-xl border border-edge bg-surface-grouped p-3 text-left transition-colors hover:border-accent/60 hover:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                              >
-                                <div className="flex items-start gap-2.5">
-                                  <div
-                                    className={cn(
-                                      'flex size-7 shrink-0 items-center justify-center rounded-lg',
-                                      cardIconToneClass(item.tone),
-                                    )}
-                                  >
-                                    <IdeaIcon name={item.icon} />
-                                  </div>
-                                  <div className="min-w-0 flex-1">
-                                    <div className="text-xs font-semibold leading-snug text-fg">
-                                      {item.title}
-                                    </div>
-                                    <div className="mt-0.5 text-[11px] leading-relaxed text-fg-muted">
-                                      {item.desc}
-                                    </div>
-                                  </div>
-                                  {item.directSend && canDirectSend ? (
-                                    <button
-                                      type="button"
-                                      data-idea-direct-send={item.id}
-                                      aria-label={zh ? `直接发送：${item.title}` : `Send directly: ${item.title}`}
-                                      title={zh ? '直接发送' : 'Send now'}
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        handleSelectIdea(item, true);
-                                      }}
-                                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-edge bg-surface-panel text-accent-fg opacity-0 transition-[opacity,border-color,background-color,color,box-shadow] hover:border-accent hover:bg-accent hover:text-on-accent focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent group-hover:opacity-100"
-                                    >
-                                      <ArrowUp className="size-3.5" strokeWidth={2.2} aria-hidden />
-                                    </button>
-                                  ) : item.navigateHref ? (
-                                    <span className="inline-flex size-6 shrink-0 items-center justify-center text-fg-subtle">
-                                      <ArrowUpRight className="size-3.5" aria-hidden />
-                                    </span>
-                                  ) : null}
-                                </div>
-
-                                {!item.navigateHref ? (
-                                  <div className="line-clamp-2 rounded-lg border border-edge-subtle bg-surface-panel px-2.5 py-1.5 text-[11px] leading-relaxed text-fg-subtle">
-                                    {tokens.map((part, index) => (
-                                      part.isSlot ? (
-                                        <span
-                                          key={index}
-                                          className="mx-0.5 rounded bg-accent-soft px-1 font-semibold text-accent-fg"
-                                        >
-                                          {part.text}
-                                        </span>
-                                      ) : (
-                                        <span key={index}>{part.text}</span>
-                                      )
-                                    ))}
-                                  </div>
-                                ) : null}
+                            >
+                              <IdeaIcon name={item.icon} />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="line-clamp-2 text-xs font-medium leading-snug text-fg">
+                                {item.title}
                               </div>
-                            );
-                          })}
-                        </div>
-                      </section>
-                    );
-                  })}
+                              <div className="mt-0.5 truncate text-[11px] leading-snug text-fg-muted">
+                                {item.desc}
+                              </div>
+                            </div>
+                            {item.directSend && canDirectSend ? (
+                              <button
+                                type="button"
+                                data-idea-direct-send={item.id}
+                                aria-label={zh ? `直接发送：${item.title}` : `Send directly: ${item.title}`}
+                                title={zh ? '直接发送' : 'Send now'}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  handleSelectIdea(item, true);
+                                }}
+                                className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-accent/20 bg-accent-soft text-accent-fg opacity-0 transition-[opacity,border-color,background-color,color] hover:border-accent hover:bg-accent hover:text-on-accent focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent group-hover:opacity-100 pointer-coarse:opacity-100"
+                              >
+                                <ArrowUp className="size-3.5" strokeWidth={2.2} aria-hidden />
+                              </button>
+                            ) : item.navigateHref ? (
+                              <span className="inline-flex size-5 shrink-0 items-center justify-center text-fg-subtle">
+                                <ArrowUpRight className="size-3.5" aria-hidden />
+                              </span>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  ))}
 
                   <div className="pt-1 text-center text-[11px] text-fg-subtle">
                     {zh
-                      ? `已展示全部 ${totalScenarioCount} 个场景 · 也可以直接输入告诉 Ada`
-                      : `Showing all ${totalScenarioCount} scenarios · or just type directly to Ada`}
+                      ? `共 ${totalScenarioCount} 个场景 · 也可直接输入告诉 Ada`
+                      : `${totalScenarioCount} scenarios · or just type directly to Ada`}
                   </div>
                 </div>
               )}

@@ -68,7 +68,7 @@ describe('computer-approved device pairing', () => {
     decideDevicePairingRequest(pending.requestId, 'approve', pending.revision, now);
     expect(operateDevicePairingRequest('complete', complete, now).request.status).toBe('completed');
     expect(listDevices()[0]).toMatchObject({ platform: 'harmonyos' });
-    expect(listDevices()[0].scopes).not.toContain('gateway.admin');
+    expect(listDevices()[0].scopes).toContain('gateway.admin');
   });
 
   it('requires approval and recovers a lost completion response without creating another device', () => {
@@ -83,7 +83,7 @@ describe('computer-approved device pairing', () => {
     expect(result.request.status).toBe('completed');
     expect(operateDevicePairingRequest('complete', complete, now)).toEqual(result);
     expect(listDevices()).toHaveLength(1);
-    expect(listDevices()[0].scopes).not.toContain('gateway.admin');
+    expect(listDevices()[0].scopes).toContain('gateway.admin');
     const nextRefreshToken = refreshToken();
     const refresh = { refreshToken: initialRefreshToken, nextRefreshToken, requestId: crypto.randomUUID(), timestamp: now,
       nonce: crypto.randomBytes(24).toString('base64url') };

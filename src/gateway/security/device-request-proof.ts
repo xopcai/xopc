@@ -85,7 +85,6 @@ export function verifyDeviceConnectionProof(principalId: string, ticket: string,
   let device: DeviceRecord | undefined;
   try { device = getDevice(principalId); } catch { return false; }
   if (!device) return !requireScopedDevice && !header;
-  if (requireScopedDevice && device.scopes.includes('gateway.admin')) return false;
   if (device.revokedAt !== undefined) return false;
   if (device.requestProofVersion !== 1) return false;
   const proof = parseRequestProof(header);

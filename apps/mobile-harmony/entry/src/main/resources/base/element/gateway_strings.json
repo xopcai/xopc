@@ -38,5 +38,8 @@
   {"name":"gateways_empty","value":"No local computers yet."},
   {"name":"gateways_working","value":"Updating connection…"},
   {"name":"gateways_switch_failed","value":"Could not reach target. Tap ⓘ to check routes or pair again."},
+  {"name":"gateways_switch_cloud_auth_expired","value":"Your XOPC Cloud session has expired. Please sign in again."},
+  {"name":"cloud_session_expired","value":"Session expired"},
+  {"name":"cloud_sign_in_again","value":"Sign in again"},
   {"name":"gateways_failed","value":"Action failed. Please try again."}
 ]}

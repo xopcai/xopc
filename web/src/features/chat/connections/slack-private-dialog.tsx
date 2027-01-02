@@ -23,7 +23,9 @@ export async function slackPrivateAvailable(conversationId: string) {
 export function SlackPrivateDialog({ conversationId, zh, onClose }: {
   conversationId: string; zh: boolean; onClose: () => void;
 }) {
-  const frame = useId();
+  const frameId = useId();
+  const [navigation, setNavigation] = useState(0);
+  const frame = frameId + '-' + navigation;
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [id, setId] = useState('');
   const account = accounts.find(a => a.connectionId === id);
@@ -133,6 +135,8 @@ export function SlackPrivateDialog({ conversationId, zh, onClose }: {
     if (!pending) return;
     gesture.current = null;
     window.clearTimeout(pending.timer);
+    // Chrome can omit Sec-Fetch-User when reusing a previously navigated frame.
+    setNavigation(n => n + 1);
     void run({ ...binding, action: pending.action, nonce: pending.nonce,
       ...(pending.action === 'confirm' ? { attemptId: attempt?.id } : pending.action === 'render' ? { query } : {}) });
   };
@@ -150,7 +154,7 @@ export function SlackPrivateDialog({ conversationId, zh, onClose }: {
           options={accounts.map(a => ({ value: a.connectionId, label: [a.label, a.teamId, a.userId].join(' · ') }))}
           onChange={value => { clear(); setAttempt(undefined); setId(value); }} />}
         {/* A native form navigation carries user activation. The query is sent only in the separate no-store request. */}
-        <iframe name={frame} hidden title="Slack interaction" onLoad={finishGesture} />
+        <iframe key={frame} name={frame} hidden title="Slack interaction" onLoad={finishGesture} />
         {account?.access === 'restricted' ? <p>{errors.distribution_restricted}</p> : account && <>
           {account.access === 'scope' && <p className="text-sm">{t('需要读取公开频道搜索结果的权限。确认后将更新此连接，已有 MCP 授权需重新确认。', 'Public search permission is required. Updating this connection requires renewed MCP consent.')}</p>}
           {attempt && !attempt.confirm ? <div className="flex items-center gap-4">

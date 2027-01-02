@@ -2,9 +2,11 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.AutomationRepository
+import ai.xopc.mobile.gateway.AutomationRunEvent
 import ai.xopc.mobile.gateway.AutomationRunSummary
 import ai.xopc.mobile.gateway.AutomationSummary
 import ai.xopc.mobile.gateway.ConversationMessage
+import androidx.compose.ui.unit.dp
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
@@ -325,5 +327,98 @@ class AutomationPreviewAndTimelineTest {
       !allSources.contains("R.plurals.$key") && !allSources.contains("@plurals/$key")
     }
     assertEquals("Dead automation plurals must be removed", emptyList<String>(), deadPlurals)
+  }
+
+  @Test
+  fun beginOpenAutomationConversationSeedsWarmCacheWithoutLoadingFlicker() {
+    val itemA = sampleAutomation(id = "auto-a")
+    val itemB = sampleAutomation(id = "auto-b")
+    val runB = AutomationRunSummary("run-b1", "auto-b", "Morning brief", "succeeded", "Summary", null, null, 1000L, 1000L, 2000L)
+    val eventB = AutomationRunEvent("ev-1", "Done", 1001L)
+    val cachedB = AutomationDetailSnapshot(
+      detail = itemB,
+      runs = listOf(runB),
+      runsLoaded = true,
+      conversationId = "conv-b",
+      conversationReadOnly = false,
+      runEventsByRunId = mapOf("run-b1" to listOf(eventB)),
+    )
+    val previousViewingA = AutomationUiState(
+      items = listOf(itemA, itemB),
+      selectedId = "auto-a",
+      detail = itemA,
+      runs = emptyList(),
+      conversationId = "conv-a",
+    )
+
+    val warmOpen = beginOpenAutomationConversationState(
+      previous = previousViewingA,
+      automationId = "auto-b",
+      runId = null,
+      cached = cachedB,
+    )
+    assertEquals("auto-b", warmOpen.selectedId)
+    assertEquals(itemB, warmOpen.detail)
+    assertEquals(listOf(runB), warmOpen.runs)
+    assertEquals("conv-b", warmOpen.conversationId)
+    assertEquals(mapOf("run-b1" to listOf(eventB)), warmOpen.runEventsByRunId)
+    assertFalse("Warm cache open must not flash detail skeleton", warmOpen.detailLoading)
+    assertFalse("Warm cache open must not flash runs skeleton", warmOpen.runsLoading)
+    assertFalse("Warm cache open must not flash conversation loading", warmOpen.conversationLoading)
+
+    val coldOpen = beginOpenAutomationConversationState(
+      previous = previousViewingA,
+      automationId = "auto-b",
+      runId = null,
+      cached = null,
+    )
+    assertEquals(itemB, coldOpen.detail)
+    assertFalse("Detail seeded from list is already available", coldOpen.detailLoading)
+    assertTrue("Cold open waits for runs before revealing timeline", coldOpen.runsLoading)
+    assertTrue("Cold open waits for conversation resolution", coldOpen.conversationLoading)
+    assertNull(coldOpen.conversationId)
+    assertEquals(emptyList<AutomationRunSummary>(), coldOpen.runs)
+  }
+
+  @Test
+  fun automationHeaderClearanceColdLoadingAndRevealPreventFirstFrameJumps() {
+    assertEquals(
+      36.dp + XOPC_PAGE_HEADER_HEIGHT,
+      resolveChatHeaderClearance(
+        measuredHeightDp = null,
+        chatTopInset = 36.dp,
+        isAdaChat = false,
+        hasAutomationHeader = true,
+      ),
+    )
+    assertEquals(
+      98.dp,
+      resolveChatHeaderClearance(
+        measuredHeightDp = 98.dp,
+        chatTopInset = 36.dp,
+        isAdaChat = false,
+        hasAutomationHeader = true,
+      ),
+    )
+
+    assertTrue(shouldShowAutomationColdLoading(isAutomationConversationRoute = true, historyLoading = true, automationRunsLoading = false))
+    assertTrue(shouldShowAutomationColdLoading(isAutomationConversationRoute = true, historyLoading = false, automationRunsLoading = true))
+    assertFalse(shouldShowAutomationColdLoading(isAutomationConversationRoute = true, historyLoading = false, automationRunsLoading = false))
+    assertFalse(shouldShowAutomationColdLoading(isAutomationConversationRoute = false, historyLoading = true, automationRunsLoading = true))
+
+    assertFalse(
+      "Must wait for initial scroll commit when runs exist even if chat messages are empty",
+      shouldRevealChatTimeline(positionedAtLatest = false, timelineEmpty = false),
+    )
+    assertTrue(shouldRevealChatTimeline(positionedAtLatest = true, timelineEmpty = false))
+    assertTrue(shouldRevealChatTimeline(positionedAtLatest = false, timelineEmpty = true))
+
+    val loadingWithRuns = AutomationUiState(conversationLoading = true, runsLoading = false)
+    assertTrue(
+      "Read-only screen must not flash runs while configuration chat is still resolving",
+      shouldShowAutomationReadOnlyLoading(loadingWithRuns, hasSortedRuns = true),
+    )
+    val settledReadOnly = AutomationUiState(conversationLoading = false, conversationReadOnly = true, runsLoading = false)
+    assertFalse(shouldShowAutomationReadOnlyLoading(settledReadOnly, hasSortedRuns = true))
   }
 }

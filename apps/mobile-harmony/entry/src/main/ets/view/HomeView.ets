@@ -432,7 +432,9 @@ export struct XopcHomeView {
   }
 
   @Computed get automationsTabBottomInset(): number {
-    const tabBarVisible = this.automationsDepth === 0 && !this.automationsSearchOpen && !this.layout.keyboardVisible
+    // Keep the root list dock anchored during push/pop transitions so the floating search/+New
+    // bar does not snap downward while the Automations list slides underneath the detail page.
+    const tabBarVisible = !this.automationsSearchOpen && !this.layout.keyboardVisible
       && !this.fullScreenOverlayActive;
     return bottomChromeInsetFor(tabBarVisible);
   }

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 
 import { listAgentEntries } from '../../../agent/agent-scope.js';
@@ -36,6 +36,11 @@ import {
   type StarterTaskSnapshot,
   type WelcomeReadinessSnapshot,
 } from '../../chat-starters.js';
+import {
+  getPersistedPersonalizedChatStarters,
+  loadChatStarterCatalog,
+  synthesizePersonalizedChatStarters,
+} from '../../chat-starters/index.js';
 import { getAssistantOwnerId } from '../../security/gateway-principal.js';
 import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -47,6 +52,7 @@ const Feedback = z.object({
 }).strict();
 
 const starterFeedback = new DurableState<Array<{ id: string; until: number }>>('chat.starter-feedback');
+const starterRotationByOwner = new Map<string, number>();
 
 /** Register chat welcome-readiness and new-chat starter endpoints. */
 export function registerChatStarterRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
@@ -267,7 +273,43 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
     }
   });
 
-  authenticated.get('/api/chat/starters', async (c) => {
+  function collectConnectedCapabilities(config: Config, ownerId: string): Set<string> {
+    const connected = new Set<string>();
+    const register = (raw: string | undefined) => {
+      const lower = raw?.trim().toLocaleLowerCase() ?? '';
+      if (!lower) return;
+      if (lower.includes('github')) connected.add('github');
+      if (lower.includes('calendar') || lower.includes('gcal')) connected.add('calendar');
+      if (lower.includes('mail') || lower.includes('gmail') || lower.includes('outlook')) connected.add('mail');
+      if (lower.includes('dingtalk') || lower.includes('feishu') || lower.includes('slack') || lower.includes('linear')) {
+        connected.add('communication');
+      }
+    };
+    try {
+      for (const key of Object.keys(normalizeConfiguredMcpServers(config.mcp?.servers))) register(key);
+    } catch { /* ignore */ }
+    try {
+      for (const instance of listConnectorInstances(config)) {
+        if (instance.enabled === false) continue;
+        register(instance.connectorId);
+        register((instance as { instanceId?: string }).instanceId);
+        register((instance as { displayName?: string }).displayName);
+      }
+    } catch { /* ignore */ }
+    try {
+      for (const conn of listConnectorConnections({ principalId: ownerId })) {
+        if (conn.status !== 'active') continue;
+        register(conn.connectorId);
+        register(conn.provider);
+      }
+    } catch { /* ignore */ }
+    return connected;
+  }
+
+  async function handleChatStartersRequest(
+    c: Context,
+    options: { forceRefresh: boolean },
+  ) {
     const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
     const rawLocale = c.req.query('locale');
     const locale: 'zh' | 'en' = rawLocale?.toLowerCase().startsWith('zh') ? 'zh' : 'en';
@@ -277,14 +319,17 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
     const limit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 5 ? rawLimit : 5;
     const now = Date.now();
 
-    const greeting = (() => {
+    const profileSnapshot = (() => {
       try {
-        const profile = getUserProfileSnapshot();
-        return { callName: profile.callName, timezone: profile.timezone };
+        return getUserProfileSnapshot();
       } catch {
         return {};
       }
     })();
+    const greeting = {
+      ...(profileSnapshot.callName ? { callName: profileSnapshot.callName } : {}),
+      ...(profileSnapshot.timezone ? { timezone: profileSnapshot.timezone } : {}),
+    };
 
     const projectNameLookup = (projectId: string): string | undefined => {
       try {
@@ -383,11 +428,63 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       projectNameLookup,
     });
 
-    if (rawTaskId || rawProjectId || preliminary.cards.length > 0) {
+    if (rawTaskId || rawProjectId || (!options.forceRefresh && preliminary.cards.length > 0)) {
       return c.json({ ok: true, payload: preliminary });
     }
 
-    const readiness = await collectWelcomeReadiness(ownerId).catch(() => undefined);
+    const config = service.currentConfig as Config;
+    const [readiness, loadedCatalog] = await Promise.all([
+      collectWelcomeReadiness(ownerId).catch(() => undefined),
+      loadChatStarterCatalog({
+        config,
+        locale,
+        forceRefresh: options.forceRefresh,
+        now,
+      }),
+    ]);
+
+    const connectedCapabilities = collectConnectedCapabilities(config, ownerId);
+    if (readiness?.hasWebSearch) connectedCapabilities.add('web_search');
+    if (readiness?.hasBrowser) connectedCapabilities.add('browser');
+    if (readiness?.hasNotes) connectedCapabilities.add('notes');
+    if (readiness?.hasProjects) connectedCapabilities.add('projects');
+    if (readiness?.hasChannels) connectedCapabilities.add('channels');
+
+    let personalizedRecord = options.forceRefresh
+      ? undefined
+      : getPersistedPersonalizedChatStarters(ownerId, now);
+    if (!personalizedRecord) {
+      const projectsList = (() => {
+        try {
+          const raw = service.projects?.list?.({ status: 'active' });
+          return Array.isArray(raw) ? raw : (raw?.items ?? []);
+        } catch {
+          return [];
+        }
+      })();
+      personalizedRecord = synthesizePersonalizedChatStarters({
+        ownerId,
+        mode: 'heuristic',
+        now,
+        projects: projectsList,
+        role: profileSnapshot.role,
+      });
+    }
+
+    const rawOffset = c.req.query('offset');
+    let exploreOffset = 0;
+    if (rawOffset !== undefined) {
+      const parsedOffset = Number(rawOffset);
+      if (Number.isInteger(parsedOffset) && parsedOffset >= 0 && parsedOffset <= 50) {
+        exploreOffset = parsedOffset;
+      }
+    } else if (options.forceRefresh) {
+      exploreOffset = (starterRotationByOwner.get(ownerId) ?? 0) + 1;
+      starterRotationByOwner.set(ownerId, exploreOffset);
+    } else {
+      exploreOffset = starterRotationByOwner.get(ownerId) ?? 0;
+    }
+
     const payload = buildMobileChatStarters({
       consumedKeys,
       locale,
@@ -400,7 +497,18 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       pendingPromotions,
       readiness,
       projectNameLookup,
+      catalogSource: loadedCatalog.catalogSource,
+      storeCatalog: loadedCatalog.entries,
+      personalizedStarters: personalizedRecord.items,
+      connectedCapabilities,
+      userRole: profileSnapshot.role,
+      exploreOffset,
     });
     return c.json({ ok: true, payload });
-  });
+  }
+
+  authenticated.get('/api/chat/starters', (c) => handleChatStartersRequest(c, { forceRefresh: false }));
+
+  authenticated.post('/api/chat/starters/refresh', deps.strictRateLimitMiddleware, (c) =>
+    handleChatStartersRequest(c, { forceRefresh: true }));
 }

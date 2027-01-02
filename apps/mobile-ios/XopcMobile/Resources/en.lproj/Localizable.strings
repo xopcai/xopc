@@ -947,10 +947,6 @@
 "device_connection_contact_prompt" = "Let me select a contact from this phone.";
 "device_connection_calendar_prompt" = "Check today's events on this phone.";
 "device_connection_location_prompt" = "Get my current location.";
-"device_execution_target" = "Execution device";
-"device_execution_offline" = "Offline";
-"device_execution_authorization" = "Needs authorization";
-"device_execution_reselect" = "Select again";
 
 "预览" = "Preview";
 "未完成" = "Incomplete";
@@ -1705,6 +1701,9 @@
 "connections_self_hosted_empty_title" = "No local computers yet";
 "connections_self_hosted_empty_subtitle" = "Tap + above to scan a QR code or paste a pairing link.";
 "connections_switch_failed" = "Could not reach \"%@\". Tap ⓘ to check routes or pair again.";
+"connections_switch_cloud_auth_expired" = "Your XOPC Cloud session has expired. Please sign in again.";
+"cloud_session_expired" = "Session expired";
+"cloud_sign_in_again" = "Sign in again";
 "connections_remove_title" = "Remove local computer?";
 "connections_remove_message" = "Remove this computer's credentials from this device.";
 "connections_rename_title" = "Rename computer";

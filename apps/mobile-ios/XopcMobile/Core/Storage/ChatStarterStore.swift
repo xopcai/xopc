@@ -137,11 +137,32 @@ final class ChatStarterDeckController {
         isRefreshing = true
         defer { isRefreshing = false }
         do {
-            let fresh = try await GatewayClient(configuration: configuration).fetchChatStarters(
-                locale: locale,
-                projectID: normalizedProject,
-                limit: ChatStarterPresentation.maxVisibleCards
-            )
+            let client = GatewayClient(configuration: configuration)
+            let fresh: MobileChatStartersResponse
+            if manual {
+                do {
+                    fresh = try await client.refreshChatStarters(
+                        locale: locale,
+                        projectID: normalizedProject,
+                        limit: ChatStarterPresentation.maxVisibleCards
+                    )
+                } catch {
+                    if Task.isCancelled {
+                        throw error
+                    }
+                    fresh = try await client.fetchChatStarters(
+                        locale: locale,
+                        projectID: normalizedProject,
+                        limit: ChatStarterPresentation.maxVisibleCards
+                    )
+                }
+            } else {
+                fresh = try await client.fetchChatStarters(
+                    locale: locale,
+                    projectID: normalizedProject,
+                    limit: ChatStarterPresentation.maxVisibleCards
+                )
+            }
             guard !Task.isCancelled,
                   currentAccountScope == accountScope,
                   currentProjectID == normalizedProject,

@@ -92,4 +92,47 @@ describe('ComposerExecutionPicker', () => {
     });
     expect(container.textContent).toContain('MacBook Pro / xopc');
   });
+
+  it('stays hidden when only local non-executable desktop endpoints exist', () => {
+    const localOnlyDesktop: ExecutionDevice[] = [
+      {
+        deviceId: 'local-mac',
+        endpointId: 'local-mac:ep',
+        principalId: 'local-mac',
+        kind: 'desktop',
+        displayName: 'xopc Desktop',
+        platform: 'darwin',
+        lifecycle: 'online',
+        attached: true,
+        paused: false,
+        screenLocked: false,
+        unattendedMode: 'locked_block',
+        chromeConnected: false,
+        chromeTabsCount: 0,
+        codingAgents: [],
+        capabilities: [],
+        workspaces: [],
+      },
+    ];
+
+    vi.spyOn(executionApi, 'useExecutionEnvironments').mockReturnValue({
+      data: localOnlyDesktop,
+      isLoading: false,
+      error: undefined,
+      mutate: vi.fn(),
+      isValidating: false,
+    });
+    vi.spyOn(devicePicker, 'useExecutionTarget').mockReturnValue({
+      data: null,
+      isLoading: false,
+      error: undefined,
+      mutate: vi.fn(),
+      isValidating: false,
+    });
+
+    act(() => {
+      root.render(<ComposerExecutionPicker conversationId={CONV_ID} />);
+    });
+    expect(container.innerHTML).toBe('');
+  });
 });

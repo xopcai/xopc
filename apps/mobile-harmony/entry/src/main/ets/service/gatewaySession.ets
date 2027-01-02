@@ -561,31 +561,61 @@ export class XopcGatewaySession {
     return this.profiles.list().find((item: XopcProfile): boolean => isCloudProfile(item));
   }
 
-  private async cloudBearerFor(target: XopcProfile, forceRefresh: boolean = false): Promise<string> {
+  private async cloudBearerFor(
+    target: XopcProfile,
+    forceRefresh: boolean = false,
+    failedBearer: string = ''
+  ): Promise<string> {
     const isActive = this.profile?.gatewayId === target.gatewayId;
     if (isActive) {
       if (forceRefresh) {
-        this.tokens = undefined;
-        await this.store.remove(gatewayCredentialKey(target.gatewayId, 'access'));
-        await this.store.remove(gatewayCredentialKey(target.gatewayId, 'access-exp'));
+        await withRefreshLock(target.gatewayId, async (): Promise<void> => {
+          const accessKey = gatewayCredentialKey(target.gatewayId, 'access');
+          const storedAccess = await this.store.read(accessKey);
+          if (!failedBearer || this.tokens?.accessToken === failedBearer) {
+            this.tokens = undefined;
+          }
+          if (!failedBearer || storedAccess === failedBearer) {
+            await this.store.remove(accessKey);
+            await this.store.remove(gatewayCredentialKey(target.gatewayId, 'access-exp'));
+          }
+        });
       }
       return this.accessToken();
     }
     const origin = this.cloudOriginFor(target);
+    const accessKey = gatewayCredentialKey(target.gatewayId, 'access');
+    const accessExpKey = gatewayCredentialKey(target.gatewayId, 'access-exp');
     if (!forceRefresh) {
-      const savedAccess = await this.store.read(gatewayCredentialKey(target.gatewayId, 'access'));
-      const savedExp = Number(await this.store.read(gatewayCredentialKey(target.gatewayId, 'access-exp')) ?? '0');
+      const savedAccess = await this.store.read(accessKey);
+      const savedExp = Number(await this.store.read(accessExpKey) ?? '0');
       if (savedAccess && (savedExp === 0 || savedExp > Date.now() + 60000)) {
         return savedAccess;
       }
     }
-    const savedRefresh = await this.store.read(gatewayCredentialKey(target.gatewayId, 'refresh'));
-    if (!savedRefresh) throw new Error('DEVICE_CREDENTIALS_MISSING');
-    const refreshed = await this.cloudAuth.refresh(savedRefresh, origin);
-    await this.store.write(gatewayCredentialKey(target.gatewayId, 'access'), refreshed.accessToken);
-    await this.store.write(gatewayCredentialKey(target.gatewayId, 'access-exp'), refreshed.accessTokenExpiresAt.toString());
-    await this.store.write(gatewayCredentialKey(target.gatewayId, 'refresh'), refreshed.refreshToken);
-    return refreshed.accessToken;
+    return withRefreshLock(target.gatewayId, async (): Promise<string> => {
+      const savedAccess = await this.store.read(accessKey);
+      const savedExp = Number(await this.store.read(accessExpKey) ?? '0');
+      const freshEnough = !!savedAccess && (savedExp === 0 || savedExp > Date.now() + 30000);
+      if (freshEnough && (!forceRefresh || (failedBearer !== '' && savedAccess !== failedBearer))) {
+        return savedAccess;
+      }
+      const refreshKey = gatewayCredentialKey(target.gatewayId, 'refresh');
+      const savedRefresh = await this.store.read(refreshKey);
+      if (!savedRefresh) throw new Error('DEVICE_CREDENTIALS_MISSING');
+      try {
+        const refreshed = await this.cloudAuth.refresh(savedRefresh, origin);
+        await this.store.write(accessKey, refreshed.accessToken);
+        await this.store.write(accessExpKey, refreshed.accessTokenExpiresAt.toString());
+        await this.store.write(refreshKey, refreshed.refreshToken);
+        return refreshed.accessToken;
+      } catch (error) {
+        if (error instanceof XopcCloudAuthError && [401, 403].includes(error.status)) {
+          throw new Error('DEVICE_AUTH_DENIED');
+        }
+        throw error as Error;
+      }
+    });
   }
 
   private async withStoredCloudBearer<T>(target: XopcProfile, run: (origin: string, bearer: string) => Promise<T>): Promise<T> {
@@ -595,8 +625,15 @@ export class XopcGatewaySession {
       return await run(origin, bearer);
     } catch (error) {
       if (!(error instanceof XopcCloudAuthError) || error.status !== 401) throw error as Error;
-      const refreshed = await this.cloudBearerFor(target, true);
-      return await run(origin, refreshed);
+      const refreshed = await this.cloudBearerFor(target, true, bearer);
+      try {
+        return await run(origin, refreshed);
+      } catch (retryError) {
+        if (retryError instanceof XopcCloudAuthError && [401, 403].includes(retryError.status)) {
+          throw new Error('DEVICE_AUTH_DENIED');
+        }
+        throw retryError as Error;
+      }
     }
   }
 
@@ -657,21 +694,9 @@ export class XopcGatewaySession {
     const target = this.profiles.list().find((item: XopcProfile): boolean => item.gatewayId === gatewayId);
     if (!target) throw new Error('NOT_PAIRED');
     if (!isCloudProfile(target)) throw new Error('NOT_CLOUD_PROFILE');
-    const origin = this.cloudOriginFor(target);
-    let bearer: string;
-    if (this.profile?.gatewayId === gatewayId) {
-      bearer = await this.accessToken();
-    } else {
-      const storedAccess = await this.store.read(gatewayCredentialKey(gatewayId, 'access'));
-      if (storedAccess) {
-        bearer = storedAccess;
-      } else {
-        const storedRefresh = await this.store.read(gatewayCredentialKey(gatewayId, 'refresh'));
-        if (!storedRefresh) throw new Error('DEVICE_CREDENTIALS_MISSING');
-        bearer = (await this.cloudAuth.refresh(storedRefresh, origin)).accessToken;
-      }
-    }
-    await this.cloudAuth.deleteAccount(bearer, origin);
+    await this.withStoredCloudBearer(target, async (origin: string, bearer: string): Promise<void> => {
+      await this.cloudAuth.deleteAccount(bearer, origin);
+    });
     await this.removeProfile(gatewayId, true);
   }
 

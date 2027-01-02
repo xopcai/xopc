@@ -29,7 +29,7 @@ export function createDeviceUseTool(deps: { runtime: EndpointToolRuntime; conver
       if (['select', 'release'].includes(input.op) && getDeviceInteractionForRun(conversationId, runId)) {
         throw new Error('The resumed device interaction is bound to the device selected by the user');
       }
-      const managed = actor.kind !== 'device' && actor.scopes.includes('gateway.admin');
+      const managed = actor.scopes.includes('gateway.admin');
       const claims = runtime.providers.list(managed ? undefined : actor.deviceId ?? actor.principalId);
       if (input.op === 'wait') {
         const target = runtime.targets.get(conversationId);

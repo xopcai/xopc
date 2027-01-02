@@ -39,6 +39,17 @@ export class XopcConnectionViewModel {
     this.probes = this.probes.filter((item: XopcGatewayProbeState): boolean => item.gatewayId !== state.gatewayId).concat([state]);
   }
 
+  private isCloudAuthFailure(error: Object): boolean {
+    const status = (error as Record<string, Object>)['status'];
+    if (status === 401 || status === 403) return true;
+    const message = (error as Error).message;
+    return message === 'DEVICE_AUTH_DENIED'
+      || message === 'DEVICE_CREDENTIALS_MISSING'
+      || message === 'NOT_PAIRED'
+      || message === 'HTTP_401'
+      || message === 'HTTP_403';
+  }
+
   async probeOne(gatewayId: string): Promise<void> {
     if (!this.profiles.some((item: XopcProfile): boolean => item.gatewayId === gatewayId)
       || this.probeState(gatewayId)?.phase === 'checking') return;
@@ -51,7 +62,8 @@ export class XopcConnectionViewModel {
         this.setProbe({ gatewayId, phase, result, error: '' });
       }
     } catch (error) {
-      if (generation === this.probeGeneration) this.setProbe({ gatewayId, phase: 'offline', error: (error as Error).message });
+      const code = this.isCloudAuthFailure(error as Object) ? 'DEVICE_AUTH_DENIED' : (error as Error).message;
+      if (generation === this.probeGeneration) this.setProbe({ gatewayId, phase: 'offline', error: code });
     }
   }
 
@@ -124,9 +136,11 @@ export class XopcConnectionViewModel {
       this.syncProfiles(); this.gatewayPage = 'hidden';
       if (!this.activeIsCloud || !gatewaySession.isCloudInviteRequired()) realtimeClient.start();
     } catch (error) {
-      const code = (error as Error).message || 'SWITCH_FAILED';
-      this.errorMessage = code;
-      this.setProbe({ gatewayId, phase: 'offline', error: code });
+      const target = this.profiles.find((item: XopcProfile): boolean => item.gatewayId === gatewayId);
+      const authExpired = target?.kind === 'cloud' && this.isCloudAuthFailure(error as Object);
+      const probeCode = authExpired ? 'DEVICE_AUTH_DENIED' : ((error as Error).message || 'SWITCH_FAILED');
+      this.errorMessage = authExpired ? 'CLOUD_AUTH_EXPIRED' : probeCode;
+      this.setProbe({ gatewayId, phase: 'offline', error: probeCode });
     }
     finally { this.switchingGatewayId = ''; this.busy = false; }
   }

@@ -21,7 +21,7 @@ struct PlatformAccountView: View {
     @State private var togglingCompanionID: String?
     @State private var actionError: String?
 
-    private static let billingConsoleURL = URL(string: "https://console.xopc.ai/billing")!
+    private static let billingConsoleURL = URL(string: "https://console.xopc.ai/models/billing")!
 
     private var cloudStatus: CloudRuntimeStatus {
         CloudRuntimeStatus.shared

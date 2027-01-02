@@ -160,6 +160,25 @@ export class XopcChatStartersService {
     return this.withVisibleCards(parsed, projectId, Date.now());
   }
 
+  async refresh(language: string, projectId: string = ''): Promise<XopcChatStartersResponse> {
+    const scope = activeListScope();
+    const cachePath = buildChatStartersPath(language, projectId, MAX_STARTER_CARDS, '', false);
+    const refreshPath = buildChatStartersPath(language, projectId, MAX_STARTER_CARDS, '', true);
+    const requestedAt = Date.now();
+    let raw: string;
+    try {
+      raw = await gatewaySession.request(refreshPath, 'POST', '{}');
+    } catch (_) {
+      raw = await gatewaySession.request(cachePath, 'GET');
+    }
+    const parsed = parseChatStartersResponse(raw);
+    if (scope && activeListScope() === scope) {
+      this.snapshots.write(scope, cachePath, parsed, requestedAt);
+      this.writePersistedSnapshot(scope, cachePath, parsed, requestedAt);
+    }
+    return this.withVisibleCards(parsed, projectId, Date.now());
+  }
+
   removeCardFromCache(cardId: string, language: string, projectId: string = ''): void {
     const scope = activeListScope();
     if (!scope || !cardId) return;

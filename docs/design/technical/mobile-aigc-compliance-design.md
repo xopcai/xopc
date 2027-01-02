@@ -21,10 +21,9 @@
 
 ### 2.1 复用现有 Gateway API（无需新建端点）
 
-三端通过现有接口读写合规配置，与 Web [compliance-api.ts](../../../web/src/features/compliance/compliance-api.ts) 字段完全对齐：
+三端通过现有接口只读拉取合规策略，与 Web [compliance-api.ts](../../../web/src/features/compliance/compliance-api.ts) 字段完全对齐（合规档位调整收敛至 Web 控制台 / Gateway 服务端）：
 
 - **读取**：`GET /api/config` → `payload.config.compliance`
-- **更新**：`PATCH /api/config` → `{ compliance: { profile?, identity?, overrides? } }`（`locked === true` 时前端置灰只读）
 - **热同步**：监听三端已接入的 Realtime 事件 `topic = "gateway", event = "config.reload"`，触发重新拉取并刷新本地缓存。
 
 ```json
@@ -97,8 +96,8 @@
 
 | 平台 | 新增 / 修改文件 | 职责 |
 |---|---|---|
-| **iOS** | 新增 `Core/Models/CompliancePolicy.swift`<br>新增 `Core/Networking/GatewayClient+Compliance.swift`<br>新增 `Core/State/ComplianceStore.swift`<br>修改 `Core/Networking/RealtimeRunSocket.swift` | 定义 `ComplianceConfigState` / `CompliancePolicySnapshot`（`Codable`）；实现 `fetchComplianceConfig()` 与 `patchComplianceConfig()`；`@Observable` 单例/环境对象监听 `config.reload`（已在 L184 派发）并按 Gateway 缓存到 `UserDefaults`。 |
-| **Android** | 新增 `gateway/CompliancePolicy.kt`<br>修改 `gateway/GatewaySession.kt`<br>修改 `ui/main/GatewayViewModel.kt`（L744 `config.reload` 分支） | 定义 `@Immutable data class CompliancePolicySnapshot`；在 `GatewaySession` 封装 `GET/PATCH /api/config`；在 `GatewayViewModel` 暴露 `complianceState: StateFlow<ComplianceConfigState>`，收到 `gateway / config.reload` 自动刷新并缓存至 `SharedPreferences`。 |
+| **iOS** | 新增 `Core/Models/CompliancePolicy.swift`<br>新增 `Core/Networking/GatewayClient+Compliance.swift`<br>新增 `Core/State/ComplianceStore.swift`<br>修改 `Core/Networking/RealtimeRunSocket.swift` | 定义 `ComplianceConfigState` / `CompliancePolicySnapshot`（`Codable`）；实现只读 `fetchComplianceConfig()`；`@Observable` 单例/环境对象监听 `config.reload`（已在 L184 派发）并按 Gateway 缓存到 `UserDefaults`。 |
+| **Android** | 新增 `gateway/CompliancePolicy.kt`<br>修改 `gateway/GatewaySession.kt`<br>修改 `ui/main/GatewayViewModel.kt`（L744 `config.reload` 分支） | 定义 `@Immutable data class CompliancePolicySnapshot`；在 `ComplianceStore` 封装只读 `GET /api/config`；在 `GatewayViewModel` 监听 `gateway / config.reload` 自动刷新并缓存至 `SharedPreferences`。 |
 | **HarmonyOS** | 新增 `model/compliance.ets`<br>新增 `service/complianceStore.ets`<br>修改 `viewmodel/chatPaletteViewModel.ets` 或全局 Realtime 分发器 | 定义 `XopcComplianceConfigState` / `@ObservedV2 ComplianceStore`；复用 `gateway / config.reload` 事件热更新并缓存到 `Preferences`。 |
 
 ---

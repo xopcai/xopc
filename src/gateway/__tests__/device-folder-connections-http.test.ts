@@ -321,7 +321,7 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
     expect(chat.status).toBe(201);
     const { conversationId } = (await chat.json()).payload;
     const targetPath = '/api/endpoint-tools/targets/' + conversationId;
-    expect(await (await second.request(targetPath)).json()).toMatchObject({ payload: { deviceName: 'Test Mac', deviceState: 'ready' } });
+    expect(await (await second.request(targetPath)).json()).toMatchObject({ payload: { displayName: 'Test Mac', kind: 'desktop', lifecycle: 'online' } });
     expect((await first.request(targetPath)).status).toBe(403);
     insertSessionInput({ id: crypto.randomUUID(), conversationId, clientMessageId: 'find-quote', requestedDelivery: 'next',
       effectiveDelivery: 'next', status: 'queued', content: 'Find quote', origin: second.origin });
@@ -347,24 +347,24 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
     client.disconnect();
     await vi.waitFor(() => expect(endpointTools.registry.get(endpointId)).toBeUndefined());
     expect(await provider.describe(search.toolRef)).toBeUndefined();
-    expect(await (await second.request(targetPath)).json()).toMatchObject({ payload: { deviceState: 'offline' } });
+    expect(await (await second.request(targetPath)).json()).toMatchObject({ payload: { displayName: 'Test Mac', lifecycle: 'offline' } });
     client.connect();
     await vi.waitFor(() => expect(origin!.token).not.toBe(previousToken));
-    expect(await (await second.request(targetPath)).json()).toMatchObject({ payload: { deviceState: 'reselect', reselectEndpointId: endpointId } });
+    expect(await (await second.request(targetPath)).json()).toMatchObject({ payload: { displayName: 'Test Mac', lifecycle: 'online' } });
     expect(await provider.describe(search.toolRef)).toBeUndefined();
     expect((await second.request(targetPath, { endpointId }, 'PUT')).status).toBe(200);
-    expect(await (await second.request(targetPath)).json()).toMatchObject({ payload: { deviceState: 'ready' } });
+    expect(await (await second.request(targetPath)).json()).toMatchObject({ payload: { displayName: 'Test Mac', lifecycle: 'online' } });
     expect(await provider.describe(search.toolRef)).toBeDefined();
     await store.change({ id: folderId, revoke: true }, publish);
     expect(await provider.describe(search.toolRef)).toBeUndefined();
     expect((await first.request(path + '/chat', { endpointId })).status).toBe(403);
     expect((await second.request(path + '/chat', { endpointId })).status).toBe(403);
-    expect(await (await second.request(targetPath)).json()).toMatchObject({ payload: { deviceState: 'authorization_required' } });
+    expect(await (await second.request(targetPath)).json()).toMatchObject({ payload: { displayName: 'Test Mac', lifecycle: 'online' } });
     expect((await owner(path + '/folders', publication(snapshot))).status).toBe(409);
     client.disconnect();
     await vi.waitFor(() => expect(endpointTools.registry.get(endpointId)).toBeUndefined());
     expect((await first.request(path + '/chat', { endpointId })).status).toBe(409);
-    expect(await (await second.request(targetPath)).json()).toMatchObject({ payload: { deviceState: 'offline' } });
+    expect(await (await second.request(targetPath)).json()).toMatchObject({ payload: { displayName: 'Test Mac', lifecycle: 'offline' } });
 
     const revokePath = '/api/endpoint-tools/devices/revoke';
     const removeDevices = (ids: string[]) => fetch(base + revokePath, {

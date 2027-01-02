@@ -1,5 +1,72 @@
 import SwiftUI
 
+@MainActor
+final class AutomationConversationCache {
+    struct Snapshot {
+        var automation: AutomationRecord?
+        var runs: [AutomationRunRecord] = []
+        var runsLoaded = false
+        var conversation: ConversationSelection?
+        var isReadOnlySystemTask = false
+        var agentDisplayName: String?
+    }
+
+    static let shared = AutomationConversationCache()
+
+    private let maxEntries = 24
+    private var entries: [String: Snapshot] = [:]
+    private var order: [String] = []
+
+    private func cacheKey(configuration: GatewayConfiguration, automationID: String) -> String {
+        "\(ComposerDraftStore.accountScope(configuration))|\(configuration.baseURL.absoluteString)|\(automationID)"
+    }
+
+    func snapshot(configuration: GatewayConfiguration, automationID: String) -> Snapshot? {
+        entries[cacheKey(configuration: configuration, automationID: automationID)]
+    }
+
+    func seedAutomation(configuration: GatewayConfiguration, automationID: String) -> AutomationRecord? {
+        if let cached = snapshot(configuration: configuration, automationID: automationID)?.automation {
+            return cached
+        }
+        let scope = ComposerDraftStore.accountScope(configuration)
+        let cachedList: [AutomationRecord]? = MobileListCache.shared.read(.automations, scope: scope)
+        return cachedList?.first(where: { $0.id == automationID })
+    }
+
+    func update(
+        configuration: GatewayConfiguration,
+        automationID: String,
+        _ mutate: (inout Snapshot) -> Void
+    ) {
+        let key = cacheKey(configuration: configuration, automationID: automationID)
+        var snapshot = entries[key] ?? Snapshot()
+        mutate(&snapshot)
+        entries[key] = snapshot
+        order.removeAll { $0 == key }
+        order.append(key)
+        while order.count > maxEntries {
+            let evicted = order.removeFirst()
+            entries.removeValue(forKey: evicted)
+        }
+    }
+
+    func remove(configuration: GatewayConfiguration, automationID: String) {
+        let key = cacheKey(configuration: configuration, automationID: automationID)
+        entries.removeValue(forKey: key)
+        order.removeAll { $0 == key }
+    }
+
+    var hasEntries: Bool {
+        !entries.isEmpty
+    }
+
+    func clear() {
+        entries.removeAll()
+        order.removeAll()
+    }
+}
+
 struct AutomationConversationView: View {
     @Environment(\.mobileTheme) var mobileTheme
     @Environment(\.locale) var locale
@@ -47,7 +114,17 @@ struct AutomationConversationView: View {
         openControlSheetOnAppear = openControlSheet
         self.onDismiss = onDismiss
         self.onChanged = onChanged
+        let cached = AutomationConversationCache.shared.snapshot(configuration: configuration, automationID: automationID)
+        let seededAutomation = cached?.automation
+            ?? AutomationConversationCache.shared.seedAutomation(configuration: configuration, automationID: automationID)
+        let warmReady = cached?.runsLoaded == true && (cached?.conversation != nil || cached?.isReadOnlySystemTask == true)
         _resolvedAutomationID = State(initialValue: automationID)
+        _automation = State(initialValue: seededAutomation)
+        _runs = State(initialValue: cached?.runsLoaded == true ? (cached?.runs ?? []) : [])
+        _conversation = State(initialValue: cached?.conversation)
+        _agentDisplayName = State(initialValue: cached?.agentDisplayName)
+        _isReadOnlySystemTask = State(initialValue: cached?.isReadOnlySystemTask ?? false)
+        _isLoading = State(initialValue: !warmReady)
     }
 
     init(
@@ -171,8 +248,8 @@ struct AutomationConversationView: View {
                 onRetry: { Task { await initialLoad() } }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if isLoading, automation == nil, conversation == nil {
-            ChatTimelineSkeletonView(topClearance: 64)
+        } else if isLoading, (conversation == nil && !isReadOnlySystemTask) || (automation == nil && runs.isEmpty) {
+            ChatTimelineSkeletonView(topClearance: 60)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if isReadOnlySystemTask, runs.isEmpty {
             VStack(spacing: 12) {

@@ -667,6 +667,7 @@ export function ChatPage({
     language,
     surface: 'chat',
     recommendation: welcomeSpotlight.recommendation,
+    projectId: scopedProject?.id ?? null,
     projectName: scopedProject?.name ?? null,
     workspaceName: welcomeWorkspaceName,
     canPickWorkspace: canPickWelcomeWorkspace,
@@ -1497,6 +1498,8 @@ export function ChatPage({
                       });
                     }}
                     onDismiss={showCustomWelcomeIdeas ? handleDismissCustomWelcomeIdea : welcomeIdeas.dismiss}
+                    onRefresh={!showCustomWelcomeIdeas && welcomeIdeas.canRefresh ? () => { void welcomeIdeas.refresh(); } : undefined}
+                    refreshing={welcomeIdeas.refreshing}
                   />
                 ) : null,
                 welcomeSuggestion: compactWelcomeLayout ? welcomeSelection : null,

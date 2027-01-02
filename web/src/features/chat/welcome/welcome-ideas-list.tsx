@@ -15,6 +15,7 @@ import {
   MessageCircle,
   Monitor,
   Plug,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Terminal,
@@ -76,6 +77,8 @@ export interface WelcomeIdeasListProps {
   className?: string;
   onSelect: (item: WelcomeIdeaItem) => void;
   onDismiss: (item: WelcomeIdeaItem) => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 }
 
 export const WelcomeIdeasList = memo(function WelcomeIdeasList({
@@ -85,6 +88,8 @@ export const WelcomeIdeasList = memo(function WelcomeIdeasList({
   className,
   onSelect,
   onDismiss,
+  onRefresh,
+  refreshing = false,
 }: WelcomeIdeasListProps) {
   if (items.length === 0) return null;
 
@@ -98,6 +103,20 @@ export const WelcomeIdeasList = memo(function WelcomeIdeasList({
       data-welcome-ideas=""
       className={cn('flex w-full flex-col gap-0.5 text-left', className)}
     >
+      {onRefresh ? (
+        <div className="mb-0.5 flex items-center justify-between px-3">
+          <span className="text-[11px] font-medium text-fg-subtle">{regionLabel}</span>
+          <button
+            type="button"
+            disabled={disabled || refreshing}
+            onClick={onRefresh}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+          >
+            <RefreshCw className={cn('size-3', refreshing && 'animate-spin')} aria-hidden />
+            {zh ? '换一批' : 'Refresh'}
+          </button>
+        </div>
+      ) : null}
       {items.map((item) => {
         const Icon = IDEA_ICON_MAP[item.icon];
         const dismissLabel = zh ? `隐藏建议：${item.title}` : `Dismiss idea: ${item.title}`;

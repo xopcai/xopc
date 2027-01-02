@@ -241,9 +241,17 @@ internal fun GatewayProfilesScreen(
                 val probe = state.gatewayProbes[cloudProfile.gatewayId]
 
                 val cloudOffline = probe?.phase == "offline"
+                val cloudAuthExpired = cloudOffline && probe.error in setOf(
+                  "DEVICE_AUTH_DENIED",
+                  "NOT_PAIRED",
+                  "DEVICE_CREDENTIALS_MISSING",
+                  "HTTP_401",
+                  "HTTP_403",
+                )
                 val cloudOnline = !cloudOffline && (cloudRuntime.bootstrap?.cellReady == true || probe?.phase == "online")
                 val statusLabel = stringResource(
                   when {
+                    cloudAuthExpired -> R.string.cloud_session_expired
                     cloudOffline -> R.string.gateways_offline
                     cloudOnline -> R.string.cloud_instance_online
                     else -> R.string.cloud_instance_standby
@@ -256,7 +264,11 @@ internal fun GatewayProfilesScreen(
                     .fillMaxWidth()
                     .heightIn(min = 64.dp)
                     .clickable(enabled = !state.gatewayBusy && !active) {
-                      onActivate(cloudProfile.gatewayId)
+                      if (cloudAuthExpired) {
+                        onAddCloud()
+                      } else {
+                        onActivate(cloudProfile.gatewayId)
+                      }
                     }
                     .padding(start = 15.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)
                     .testTag("gateway-select-${cloudProfile.gatewayId}"),
@@ -314,6 +326,12 @@ internal fun GatewayProfilesScreen(
                     CircularProgressIndicator(
                       modifier = Modifier.size(18.dp),
                       strokeWidth = 2.dp,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  } else if (!active && cloudAuthExpired) {
+                    Text(
+                      text = stringResource(R.string.cloud_sign_in_again),
+                      style = MaterialTheme.typography.labelMedium,
                       color = MaterialTheme.colorScheme.primary,
                     )
                   } else {
@@ -533,18 +551,30 @@ internal fun GatewayProfilesScreen(
 
         if (state.gatewayError != null) {
           item(key = "connections-error") {
-            Text(
-              text = stringResource(
-                when (state.gatewayError) {
-                  "ROUTE_SWITCH_FAILED" -> R.string.gateways_route_failed
-                  "SWITCH_FAILED" -> R.string.gateways_switch_failed
-                  "GATEWAY_OPERATION_BUSY" -> R.string.pairing_error_busy
-                  else -> R.string.gateways_failed
-                },
-              ),
-              color = MaterialTheme.colorScheme.error,
-              modifier = Modifier.padding(horizontal = 4.dp).testTag("gateways-error"),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                text = stringResource(
+                  when (state.gatewayError) {
+                    "ROUTE_SWITCH_FAILED" -> R.string.gateways_route_failed
+                    "CLOUD_AUTH_EXPIRED" -> R.string.gateways_switch_cloud_auth_expired
+                    "SWITCH_FAILED" -> R.string.gateways_switch_failed
+                    "GATEWAY_OPERATION_BUSY" -> R.string.pairing_error_busy
+                    else -> R.string.gateways_failed
+                  },
+                ),
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 4.dp).testTag("gateways-error"),
+              )
+              if (state.gatewayError == "CLOUD_AUTH_EXPIRED") {
+                TextButton(
+                  onClick = onAddCloud,
+                  enabled = !state.gatewayBusy,
+                  modifier = Modifier.testTag("gateways-cloud-reauth"),
+                ) {
+                  Text(stringResource(R.string.cloud_sign_in_again))
+                }
+              }
+            }
           }
         }
       }

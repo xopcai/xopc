@@ -816,7 +816,7 @@ private fun ProgressProjectDetail(project: ProgressProject, section: String, tas
           Text(stringResource(R.string.progress_project_automations_error))
         }
       }
-      else if (section == "automations" && automations.isEmpty()) item { AutomationStarterSection(projectScoped = true, onSelect = onSchedule) }
+      else if (section == "automations" && automations.isEmpty()) item { AutomationStarterSection(projectScoped = true, projectId = project.id, onSelect = onSchedule) }
       items(if (section == "overview") automations.take(3) else automations,
         key = { "automation-${it.id}" }) { automation ->
         Card(onClick = { onOpenAutomation(automation.id) },

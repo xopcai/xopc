@@ -5,7 +5,10 @@ import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { getDevice, isDeviceAccessSessionActive } from '../storage/sqlite/device-access-repository.js';
 
 export function deviceExecutionPrincipalId(principal: GatewayPrincipal): string {
-  return principal.kind === 'owner' && principal.browserSessionId ? 'gateway-owner' : principal.principalId;
+  return (principal.kind === 'owner' && principal.browserSessionId)
+    || (principal.kind === 'device' && principal.scopes.includes('gateway.admin'))
+    ? 'gateway-owner'
+    : principal.principalId;
 }
 
 interface AcceptedActor { principal: GatewayPrincipal; acceptedAt: number }

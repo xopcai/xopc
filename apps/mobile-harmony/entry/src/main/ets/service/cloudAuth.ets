@@ -5,7 +5,7 @@ import { rawHttpRequest } from './transport';
 
 export const DEFAULT_CLOUD_ORIGIN: string = 'https://app.xopc.ai';
 export const CLOUD_CLIENT_KIND: string = XOPC_CLIENT_KIND;
-export const CLOUD_CONSOLE_BILLING_URL: string = 'https://console.xopc.ai/billing';
+export const CLOUD_CONSOLE_BILLING_URL: string = 'https://console.xopc.ai/models/billing';
 export const CLOUD_MOBILE_OAUTH_REDIRECT_URI: string = 'xopc://auth/callback';
 export const CLOUD_MICRO_PER_CREDIT: number = 10_000;
 

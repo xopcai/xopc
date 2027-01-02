@@ -3,7 +3,7 @@ import { formatChatTimeSeparator } from '../common/chatTime';
 import { ROOT_DOCK_CONTROL_HEIGHT_VP } from '../common/composerLayout';
 import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, XOPC_RADIUS_COMPOSER, xopcBackIcon, xopcCloseIcon } from '../common/designTokens';
 import { xopcConfirmDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
-import { xopcClickEffect } from '../common/motionTokens';
+import { XOPC_MOTION_MICRO_MS, xopcClickEffect, xopcMotionDuration, xopcStandardCurve } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { userErrorMessage } from '../common/userError';
 import {
@@ -24,7 +24,7 @@ import {
 import { XopcChatRow } from '../model/chat';
 import { XopcMobileRoute } from '../model/home';
 import { XopcAutomationRun, XopcAutomationRunEvent, XopcWorkspaceItem } from '../model/workspace';
-import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
+import { XopcAutomationThreadSnapshot, XopcWorkspaceRepository } from '../repository/workspaceRepository';
 import { copyChatMessage } from '../service/chatMessageActions';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { appSettings } from '../service/settings';
@@ -75,6 +75,7 @@ export struct XopcAutomationThreadView {
   @Local runEventsRevision: number = 0;
   @Local loadingEventsRunId: string = '';
   @Local atBottom: boolean = true;
+  @Local timelineRevealed: boolean = false;
 
   private repository: XopcWorkspaceRepository = new XopcWorkspaceRepository();
   private scroller: Scroller = new Scroller();
@@ -102,6 +103,7 @@ export struct XopcAutomationThreadView {
   aboutToAppear(): void {
     this.disposed = false;
     this.bootstrapped = true;
+    this.seedFromCache();
     void this.bootstrap();
   }
 
@@ -117,7 +119,48 @@ export struct XopcAutomationThreadView {
   onTargetParamsChange(): void {
     if (!this.bootstrapped || this.disposed) return;
     this.resetForTargetChange();
+    this.seedFromCache();
     void this.bootstrap();
+  }
+
+  private seedFromCache(): void {
+    const targetId = this.automationId.trim();
+    if (!targetId) return;
+    const cached = this.repository.cachedAutomationThread(targetId);
+    const listItem = this.repository.cachedList('automations')?.items
+      .find((entry: XopcWorkspaceItem): boolean => entry.id === targetId);
+    const seededItem = cached?.item ?? listItem;
+    if (seededItem) {
+      this.resolvedAutomationId = targetId;
+      this.item = seededItem;
+      this.syncEditFields(seededItem);
+    }
+    if (cached && cached.runsLoaded && (cached.conversationId || cached.readOnly)) {
+      this.resolvedAutomationId = targetId;
+      this.runs = cached.runs;
+      this.conversationId = cached.conversationId;
+      this.readOnly = cached.readOnly;
+      this.loading = false;
+      this.timelineRevealed = cached.runs.length <= 1;
+      if (cached.conversationId && !cached.readOnly) {
+        this.chat.start(cached.conversationId, undefined, this.activePage);
+      }
+      if (!this.timelineRevealed) {
+        this.scrollToBottomAndReveal();
+      }
+    }
+  }
+
+  private persistCache(targetId: string): void {
+    if (!targetId) return;
+    const snapshot: XopcAutomationThreadSnapshot = {
+      item: this.item,
+      runs: this.runs,
+      runsLoaded: true,
+      conversationId: this.conversationId,
+      readOnly: this.readOnly,
+    };
+    this.repository.writeAutomationThreadCache(targetId, snapshot);
   }
 
   private resetForTargetChange(): void {
@@ -145,6 +188,7 @@ export struct XopcAutomationThreadView {
     this.wasChatBusy = false;
     this.pendingExitAfterDelete = false;
     this.atBottom = true;
+    this.timelineRevealed = false;
   }
 
   private hasActiveRun(): boolean {
@@ -226,36 +270,60 @@ export struct XopcAutomationThreadView {
     this.wasChatBusy = busyNow;
   }
 
-  @Monitor('runs', 'chat.rows', 'chat.liveRow', 'chat.streaming')
+  @Monitor('runs', 'chat.rows', 'chat.liveRow', 'chat.streaming', 'chat.loading')
   onTimelineContentChange(): void {
-    if (this.atBottom && this.activePage && !this.disposed && !this.loading) {
+    if (this.disposed || this.loading) return;
+    if (!this.timelineRevealed) {
+      if (!this.chat.loading) {
+        if (this.timelineItems.length <= 1) {
+          this.timelineRevealed = true;
+        } else {
+          this.scrollToBottomAndReveal();
+        }
+      }
+      return;
+    }
+    if (this.atBottom && this.activePage) {
       this.scrollToBottomSoon();
     }
   }
 
+  private async resolveConfigurationConversation(targetId: string): Promise<string> {
+    return this.repository.openAutomationConfiguration('', targetId, this.initialRunId.trim());
+  }
+
   private async openConfigurationConversation(targetId: string, generation: number): Promise<void> {
     try {
-      const convId = await this.repository.openAutomationConfiguration('', targetId, this.initialRunId.trim());
+      const convId = await this.resolveConfigurationConversation(targetId);
       if (generation !== this.generation || this.disposed) return;
+      const changed = this.conversationId !== convId || this.readOnly;
       this.conversationId = convId;
       this.readOnly = false;
-      this.chat.start(convId, undefined, this.activePage);
+      if (changed) {
+        this.chat.start(convId, undefined, this.activePage);
+      }
     } catch (convError) {
       if (generation !== this.generation || this.disposed) return;
       const status = convError instanceof XopcHttpError ? convError.status : 0;
       const msg = (convError as Error).message ?? '';
       if (isAutomationConfigForbiddenError(status, msg)) {
         this.readOnly = true;
+        this.conversationId = '';
       } else {
         this.readOnly = false;
-        this.error = msg || 'CONVERSATION_UNAVAILABLE';
+        if (!this.conversationId) {
+          this.error = msg || 'CONVERSATION_UNAVAILABLE';
+        }
       }
     }
   }
 
   private async bootstrap(): Promise<void> {
     const generation = ++this.generation;
-    this.loading = true;
+    const warmStart = !this.loading && (!!this.conversationId || this.readOnly);
+    if (!warmStart) {
+      this.loading = true;
+    }
     this.error = '';
     try {
       let targetId = this.automationId.trim();
@@ -269,6 +337,7 @@ export struct XopcAutomationThreadView {
           this.expandedRunId = initialRun.id;
           this.readOnly = true;
           this.loading = false;
+          this.timelineRevealed = true;
           void this.loadRunEvents(initialRun.id);
           return;
         }
@@ -280,24 +349,59 @@ export struct XopcAutomationThreadView {
       }
       this.resolvedAutomationId = targetId;
 
-      const results = await Promise.all([
-        this.repository.detail('automations', targetId),
-        this.repository.runs(targetId),
-      ]);
-      if (generation !== this.generation || this.disposed) return;
-      this.item = results[0];
-      const loadedRuns = results[1];
-      if (initialRun && !loadedRuns.some((run: XopcAutomationRun): boolean => run.id === initialRun!.id)) {
-        this.runs = loadedRuns.concat([initialRun]);
-      } else {
-        this.runs = loadedRuns;
-      }
-      this.syncEditFields(results[0]);
+      // Run detail, runs, and configuration conversation concurrently so cold opens settle
+      // in ~1 RTT and commit atomically without flashing a composer-less timeline first.
+      const detailPromise = this.repository.detail('automations', targetId);
+      const runsPromise = this.repository.runs(targetId);
+      let convIdResult: string = '';
+      let convForbidden: boolean = false;
+      let convErrorMsg: string = '';
+      const configPromise: Promise<void> = this.resolveConfigurationConversation(targetId)
+        .then((cid: string): void => {
+          convIdResult = cid;
+        })
+        .catch((convError: Error): void => {
+          const status = convError instanceof XopcHttpError ? convError.status : 0;
+          const msg = convError.message ?? '';
+          if (isAutomationConfigForbiddenError(status, msg)) {
+            convForbidden = true;
+          } else {
+            convErrorMsg = msg || 'CONVERSATION_UNAVAILABLE';
+          }
+        });
 
-      await this.openConfigurationConversation(targetId, generation);
+      const results = await Promise.all([detailPromise, runsPromise, configPromise]);
       if (generation !== this.generation || this.disposed) return;
+
+      const loadedItem = results[0];
+      const loadedRuns = results[1];
+      const mergedRuns = initialRun && !loadedRuns.some((run: XopcAutomationRun): boolean => run.id === initialRun!.id)
+        ? loadedRuns.concat([initialRun])
+        : loadedRuns;
+
+      this.item = loadedItem;
+      this.runs = mergedRuns;
+      if (!this.editingRule) {
+        this.syncEditFields(loadedItem);
+      }
+
+      if (convIdResult) {
+        const shouldStartChat = this.conversationId !== convIdResult || this.readOnly;
+        this.conversationId = convIdResult;
+        this.readOnly = false;
+        if (shouldStartChat) {
+          this.chat.start(convIdResult, undefined, this.activePage);
+        }
+      } else if (convForbidden) {
+        this.conversationId = '';
+        this.readOnly = true;
+      } else if (convErrorMsg && !this.conversationId) {
+        this.readOnly = false;
+        this.error = convErrorMsg;
+      }
 
       this.loading = false;
+      this.persistCache(targetId);
       this.syncPollTimer();
       if (this.openControlSheetOnAppear) {
         this.controlSheetOpen = true;
@@ -305,11 +409,19 @@ export struct XopcAutomationThreadView {
         this.expandedRunId = initialRun.id;
         void this.loadRunEvents(initialRun.id);
       }
-      this.scrollToBottomSoon();
+      if (!this.chat.loading) {
+        if (this.timelineItems.length <= 1) {
+          this.timelineRevealed = true;
+        } else {
+          this.scrollToBottomAndReveal();
+        }
+      }
     } catch (err) {
       if (generation === this.generation && !this.disposed) {
-        this.error = (err as Error).message;
-        this.loading = false;
+        if (!warmStart) {
+          this.error = (err as Error).message;
+          this.loading = false;
+        }
       }
     }
   }
@@ -334,6 +446,7 @@ export struct XopcAutomationThreadView {
         await this.openConfigurationConversation(targetId, generation);
         if (generation !== this.generation || this.disposed) return;
       }
+      this.persistCache(targetId);
       const hasActiveNow = this.hasActiveRun();
       this.syncPollTimer();
       if (hadActiveRun && !hasActiveNow) {
@@ -367,7 +480,17 @@ export struct XopcAutomationThreadView {
     this.scrollTimer = setTimeout((): void => {
       this.scrollTimer = -1;
       if (!this.disposed) this.scroller.scrollEdge(Edge.Bottom);
-    }, 60);
+    }, 16);
+  }
+
+  private scrollToBottomAndReveal(): void {
+    this.clearScrollTimer();
+    this.scrollTimer = setTimeout((): void => {
+      this.scrollTimer = -1;
+      if (this.disposed) return;
+      this.scroller.scrollEdge(Edge.Bottom);
+      this.timelineRevealed = true;
+    }, 16);
   }
 
   private openControlSheet(focusRunId: string = ''): void {
@@ -556,6 +679,7 @@ export struct XopcAutomationThreadView {
     this.error = '';
     try {
       await this.repository.action('automations', item, 'delete', '', this.repository.uuid());
+      this.repository.clearAutomationThreadCache(item.id);
       if (this.disposed) return;
       this.onChanged();
       if (this.controlSheetOpen) {
@@ -1414,7 +1538,7 @@ export struct XopcAutomationThreadView {
             }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: XOPC_PAGE_HEADER_HEIGHT_VP, bottom: 8 })
           }
 
-          if (this.loading && !this.item && !this.runs.length) {
+          if (this.loading || (!this.timelineRevealed && !!this.conversationId && !this.readOnly && this.chat.loading && this.chat.rows.length === 0)) {
             Column() {
               XopcListSkeleton()
             }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8 })
@@ -1454,6 +1578,11 @@ export struct XopcAutomationThreadView {
                 .id('automation-thread-list')
                 .width('100%')
                 .height('100%')
+                .opacity(this.timelineRevealed ? 1 : 0)
+                .animation({
+                  duration: this.timelineRevealed ? xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion) : 0,
+                  curve: xopcStandardCurve(),
+                })
                 .padding({ left: 18, right: 18 })
                 .contentStartOffset(this.bannerError && (this.item || this.runs.length > 0) ? 6 : XOPC_PAGE_HEADER_HEIGHT_VP + 6)
                 .contentEndOffset(this.readOnly ? 52 : (this.conversationId ? ROOT_DOCK_CONTROL_HEIGHT_VP + 32 : 28))

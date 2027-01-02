@@ -36,8 +36,16 @@ extension AssistantView {
         return nil
     }
 
-    var desktopTargetObservationKey: String {
-        "\(ComposerDraftStore.accountScope(configuration))|\(conversation?.id ?? "")|\(isActive && scenePhase == .active)|\(desktopTargetRetry)"
+    var companionJobsObservationKey: String {
+        [
+            ComposerDraftStore.accountScope(configuration),
+            conversation?.id ?? "",
+            String(conversation?.isDraft == true),
+            String(isActive && scenePhase == .active),
+            String(state.isRunActive),
+            String(companionJobs.open),
+            String(companionJobs.generation)
+        ].joined(separator: "|")
     }
 
     var browserLiveObservationKey: String {
@@ -58,86 +66,15 @@ extension AssistantView {
         }
     }
 
-    func observeDesktopTarget() async {
-        guard let conversation, !conversation.isDraft else {
-            desktopChatTarget = nil
+    func observeCompanionJobs() async {
+        guard !isAssistantConversation, let conversation, !conversation.isDraft else {
+            companionJobs.reset()
             return
         }
-        // Keep the last known desktop target cached across tab switches so returning
-        // to the chat tab does not flash the execution-target collar off and back on.
         guard isActive, scenePhase == .active else { return }
         let client = GatewayClient(configuration: configuration)
-        while !Task.isCancelled {
-            do {
-                let response: GatewayEnvelope<DesktopChatTarget> = try await client
-                    .request(path: "/api/endpoint-tools/targets/\(conversation.id)")
-                guard !Task.isCancelled else { return }
-                guard let target = response.payload, target.deviceName != nil else {
-                    desktopChatTarget = nil
-                    return
-                }
-                desktopChatTarget = target
-                try await Task.sleep(for: .seconds(5))
-            } catch { return }
-        }
-    }
-
-    func reselectDesktopTarget(_ endpointID: String) async {
-        guard let conversation, !reselectingDesktop else { return }
-        reselectingDesktop = true
-        defer { reselectingDesktop = false }
-        do {
-            let _: IgnoredResponse = try await GatewayClient(configuration: configuration)
-                .request(path: "/api/endpoint-tools/targets/\(conversation.id)", method: "PUT",
-                         body: JSONEncoder().encode(DesktopChatTargetSelection(endpointId: endpointID)))
-        } catch {}
-        desktopTargetRetry += 1
-    }
-
-    var desktopTargetNeedsAttention: Bool {
-        guard let state = desktopChatTarget?.deviceState else { return false }
-        return state == "offline" || state == "authorization_required" || state == "reselect"
-    }
-
-    @ViewBuilder
-    func desktopTargetBadge(_ target: DesktopChatTarget, name: String) -> some View {
-        let label = AppLocalization.string("device_execution_target", locale: locale)
-        let statusKey = switch target.deviceState {
-        case "offline": "device_execution_offline"
-        case "authorization_required": "device_execution_authorization"
-        case "reselect": "device_execution_reselect"
-        default: ""
-        }
-        let needsAttention = !statusKey.isEmpty
-        let suffix = statusKey.isEmpty ? "" : " · " + AppLocalization.string(statusKey, locale: locale)
-        let title = label + " · " + name + suffix
-        Group {
-            if let endpointID = target.reselectEndpointId {
-                Button { Task { await reselectDesktopTarget(endpointID) } } label: {
-                    Label(title, systemImage: "laptopcomputer")
-                        .lineLimit(1)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(needsAttention ? mobileTheme.onAttention : mobileTheme.actionFg)
-                        .padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: 32)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(MobilePressStyle(
-                    radius: 16,
-                    restingBackground: needsAttention ? mobileTheme.attention : mobileTheme.panel
-                ))
-                .disabled(reselectingDesktop || state.isRunActive || state.isSending)
-                .accessibilityLabel(Text(verbatim: title)).accessibilityIdentifier("chat-execution-device")
-            } else {
-                Label(title, systemImage: "laptopcomputer")
-                    .lineLimit(1)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(needsAttention ? mobileTheme.onAttention : mobileTheme.foreground)
-                    .padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: 32)
-                    .background(needsAttention ? mobileTheme.attention : mobileTheme.panel, in: Capsule())
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: title)).accessibilityIdentifier("chat-execution-device")
-            }
-        }
+        let isChinese = locale.language.languageCode?.identifier == "zh"
+        await companionJobs.observe(client: client, conversationID: conversation.id, isChinese: isChinese)
     }
 
     var showsDraftQuickSetup: Bool {
@@ -180,14 +117,14 @@ extension AssistantView {
         }
         let hasStarterContext = activeStarterContextBinding != nil
         let hasSideChats = !sessionSideChats.isEmpty
-        let hasContent = conversation?.isDraft == false || chatContextStrip != nil
+        let hasContent = chatContextStrip != nil
             || hasStarterContext
             || hasSideChats
-            || desktopChatTarget?.deviceName != nil
+            || companionJobs.visible
             || showsDraftQuickSetup
         guard hasContent else { return false }
         let hasAttention = chatContextStrip?.needsAttention == true
-            || desktopTargetNeedsAttention
+            || companionJobs.needsAttention
             || (hasSideChats && sideChats.hasAttention(for: conversation?.id))
         return !composerFocused || hasAttention || hasStarterContext
     }
@@ -246,14 +183,10 @@ extension AssistantView {
             ForEach(Array(sessionSideChats.enumerated()), id: \.element.id) { index, entry in
                 sideChatCollarChip(entry, index: index)
             }
-            if let conversation, !conversation.isDraft {
-                CompanionJobsButton(client: GatewayClient(configuration: configuration), conversationID: conversation.id,
-                                    isChinese: locale.language.languageCode?.identifier == "zh", running: state.isRunActive,
-                                    active: isActive && scenePhase == .active)
-                    .id(configuration.baseURL.absoluteString + conversation.id)
-            }
-            if let target = desktopChatTarget, let name = target.deviceName {
-                desktopTargetBadge(target, name: name)
+            if companionJobs.visible, let conversation, !conversation.isDraft {
+                CompanionJobsButton(controller: companionJobs, client: GatewayClient(configuration: configuration),
+                                    conversationID: conversation.id,
+                                    isChinese: locale.language.languageCode?.identifier == "zh", running: state.isRunActive)
             }
         }
     }
@@ -987,7 +920,9 @@ extension AssistantView {
     }
 }
 
-private struct CompanionJobsButton: View {
+@Observable
+@MainActor
+final class CompanionJobsController {
     struct Plane: Decodable {
         let version, minVersion: Int
         let capabilities: [String]
@@ -1005,6 +940,7 @@ private struct CompanionJobsButton: View {
     struct Device: Decodable {
         let endpointId: String?
         let displayName, kind, lifecycle: String
+        let capabilities: [String]?
         let workspaces: [Workspace]
     }
 
@@ -1014,7 +950,7 @@ private struct CompanionJobsButton: View {
 
     struct Selection: Codable {
         let endpointId: String
-        let workspaceId, workspaceLabel: String?
+        let displayName, workspaceId, workspaceLabel: String?
     }
 
     struct Approval: Decodable {
@@ -1039,18 +975,110 @@ private struct CompanionJobsButton: View {
         let jobs: [Job]
     }
 
+    private static let executableCapabilities: Set<String> = ["read", "edit", "exec", "coding_agent"]
+
+    static func isExecutableDesktop(_ device: Device) -> Bool {
+        guard device.kind == "desktop" else { return false }
+        if !device.workspaces.isEmpty {
+            return true
+        }
+        return (device.capabilities ?? []).contains { executableCapabilities.contains($0) }
+    }
+
+    var open = false
+    var devices: [Device] = []
+    var jobs: [Job] = []
+    var selected: Selection?
+    var busy = false
+    var issue: String?
+    var compatible = false
+    var generation = 0
+    var discard: String?
+    private var observedScope = ""
+
+    var visible: Bool {
+        compatible && (open || devices.contains(where: Self.isExecutableDesktop) || selected != nil || !jobs.isEmpty)
+    }
+
+    var needsAttention: Bool {
+        visible && jobs.contains { $0.status == "awaiting_approval" }
+    }
+
+    func reset() {
+        open = false
+        devices = []
+        jobs = []
+        selected = nil
+        busy = false
+        issue = nil
+        compatible = false
+        discard = nil
+        observedScope = ""
+    }
+
+    // swiftlint:disable:next function_body_length
+    func observe(client: GatewayClient, conversationID: String, isChinese: Bool) async {
+        let scope = client.configuration.baseURL.absoluteString + "|" + conversationID
+        if observedScope != scope {
+            observedScope = scope
+            compatible = false
+            devices = []
+            jobs = []
+            selected = nil
+            issue = nil
+        }
+        do {
+            if !compatible || open {
+                let info: GatewayEnvelope<Compatibility> = try await client.request(path: "/api/endpoint-tools/compatibility")
+                try Task.checkCancellation()
+                let protocolOk = info.payload?.executionPlane.map {
+                    $0.minVersion <= 1 && $0.version >= 1 && $0.capabilities.contains("execution.plane.v1")
+                } ?? false
+                guard protocolOk, info.payload?.executionPlane?.control == true else {
+                    compatible = false
+                    devices = []
+                    jobs = []
+                    selected = nil
+                    if open {
+                        issue = !protocolOk
+                            ? (isChinese ? "请更新客户端和网关" : "Update the app and gateway")
+                            : (isChinese ? "当前账号没有执行控制权限" : "This account cannot control execution")
+                    }
+                    return
+                }
+                compatible = true
+                issue = nil
+            }
+            let target: GatewayEnvelope<Selection> = try await client.request(path: "/api/endpoint-tools/targets/\(conversationID)",
+                                                                              queryItems: [URLQueryItem(name: "optional", value: "1")])
+            try Task.checkCancellation()
+            selected = target.payload
+            let envResponse: GatewayEnvelope<Targets> = try await client.request(path: "/api/execution/environments")
+            try Task.checkCancellation()
+            devices = (envResponse.payload?.devices ?? []).filter { $0.kind == "sandbox" || Self.isExecutableDesktop($0) }
+            repeat {
+                let response: GatewayEnvelope<Jobs> = try await client.request(path: "/api/execution/jobs",
+                                                                               queryItems: [URLQueryItem(name: "conversationId", value: conversationID)])
+                try Task.checkCancellation()
+                jobs = response.payload?.jobs ?? []
+                if !open, jobs.allSatisfy({ ["succeeded", "failed", "cancelled", "unknown"].contains($0.status) }) {
+                    return
+                }
+                try await Task.sleep(for: .seconds(open ? 3 : 8))
+            } while !Task.isCancelled
+        } catch {
+            if !Task.isCancelled, open {
+                issue = error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct CompanionJobsButton: View {
+    @Bindable var controller: CompanionJobsController
     let client: GatewayClient
     let conversationID: String
-    let isChinese, running, active: Bool
-    @State private var open = false
-    @State private var devices: [Device] = []
-    @State private var jobs: [Job] = []
-    @State private var selected: Selection?
-    @State private var busy = false
-    @State private var issue: String?
-    @State private var compatible = false
-    @State private var generation = 0
-    @State private var discard: String?
+    let isChinese, running: Bool
 
     private func label(_ status: String) -> String {
         let labels = ["created": "准备中", "waiting_device": "等待设备", "awaiting_approval": "等待授权",
@@ -1059,70 +1087,37 @@ private struct CompanionJobsButton: View {
         return isChinese ? labels[status] ?? status : status.replacingOccurrences(of: "_", with: " ")
     }
 
+    private var triggerTitle: String {
+        if controller.jobs.contains(where: { $0.status == "awaiting_approval" }) {
+            return label("awaiting_approval")
+        }
+        if let workspaceLabel = controller.selected?.workspaceLabel, !workspaceLabel.isEmpty {
+            return workspaceLabel
+        }
+        if let displayName = controller.selected?.displayName, !displayName.isEmpty {
+            return displayName
+        }
+        return isChinese ? "执行环境" : "Execution"
+    }
+
     var body: some View {
-        Button { open = true } label: {
-            Label(jobs.contains { $0.status == "awaiting_approval" } ? label("awaiting_approval")
-                : selected?.workspaceLabel ?? (isChinese ? "执行环境" : "Execution"), systemImage: "desktopcomputer")
+        Button { controller.open = true } label: {
+            Label(triggerTitle, systemImage: "desktopcomputer")
                 .font(.caption).lineLimit(1)
         }
         .buttonStyle(.bordered)
-        .task(id: "\(open)-\(active)-\(running)-\(generation)") {
-            guard active else { return }
-            do {
-                if !compatible || open {
-                    let info: GatewayEnvelope<Compatibility> = try await client.request(path: "/api/endpoint-tools/compatibility")
-                    try Task.checkCancellation()
-                    guard let plane = info.payload?.executionPlane, plane.minVersion <= 1, plane.version >= 1,
-                          plane.capabilities.contains("execution.plane.v1")
-                    else {
-                        compatible = false
-                        issue = isChinese ? "请更新客户端和网关" : "Update the app and gateway"
-                        return
-                    }
-                    guard plane.control == true else {
-                        compatible = false
-                        issue = isChinese ? "当前账号没有执行控制权限" : "This account cannot control execution"
-                        return
-                    }
-                    compatible = true
-                    issue = nil
-                }
-                let target: GatewayEnvelope<Selection> = try await client.request(path: "/api/endpoint-tools/targets/\(conversationID)",
-                                                                                  queryItems: [URLQueryItem(name: "optional", value: "1")])
-                try Task.checkCancellation()
-                selected = target.payload
-                if open {
-                    let response: GatewayEnvelope<Targets> = try await client.request(path: "/api/execution/environments")
-                    try Task.checkCancellation()
-                    devices = response.payload?.devices.filter { ["desktop", "sandbox"].contains($0.kind) } ?? []
-                }
-                repeat {
-                    let response: GatewayEnvelope<Jobs> = try await client.request(path: "/api/execution/jobs",
-                                                                                   queryItems: [URLQueryItem(name: "conversationId", value: conversationID)])
-                    try Task.checkCancellation()
-                    jobs = response.payload?.jobs ?? []
-                    if !open, jobs.allSatisfy({ ["succeeded", "failed", "cancelled", "unknown"].contains($0.status) }) {
-                        return
-                    }
-                    try await Task.sleep(for: .seconds(open ? 3 : 8))
-                } while !Task.isCancelled
-            } catch {
-                if !Task.isCancelled {
-                    issue = error.localizedDescription
-                }
-            }
-        }
-        .sheet(isPresented: $open) {
+        .accessibilityIdentifier("chat-execution-device")
+        .sheet(isPresented: $controller.open) {
             NavigationStack {
                 List {
-                    if let issue {
+                    if let issue = controller.issue {
                         Text(issue).foregroundStyle(.red)
-                        Button(isChinese ? "重试" : "Retry") { self.issue = nil; generation += 1 }
+                        Button(isChinese ? "重试" : "Retry") { controller.issue = nil; controller.generation += 1 }
                     }
-                    if compatible {
+                    if controller.compatible {
                         Section(isChinese ? "本次会话" : "This conversation") {
-                            ForEach(devices.indices, id: \.self) { index in
-                                let device = devices[index]
+                            ForEach(controller.devices.indices, id: \.self) { index in
+                                let device = controller.devices[index]
                                 if let endpoint = device.endpointId, device.lifecycle == "online" {
                                     if device.workspaces.isEmpty {
                                         selectButton(device, endpoint, nil)
@@ -1132,35 +1127,35 @@ private struct CompanionJobsButton: View {
                                     Text(device.displayName + " · " + device.lifecycle).foregroundStyle(.secondary)
                                 }
                             }
-                            if selected != nil {
+                            if controller.selected != nil {
                                 Button(isChinese ? "取消固定" : "Unpin") { send("/api/endpoint-tools/targets/" + conversationID, "DELETE") }
                                     .disabled(running)
                             }
                         }
                         Section(isChinese ? "执行任务" : "Jobs") {
-                            if jobs.isEmpty {
+                            if controller.jobs.isEmpty {
                                 Text(isChinese ? "暂无任务" : "No jobs")
                             }
-                            ForEach(jobs, id: \.jobId) { job in jobRow(job) }
+                            ForEach(controller.jobs, id: \.jobId) { job in jobRow(job) }
                         }
                     }
                 }
-                .disabled(busy)
+                .disabled(controller.busy)
                 .navigationTitle(isChinese ? "执行环境" : "Execution")
-                .toolbar { Button(isChinese ? "完成" : "Done") { open = false } }
+                .toolbar { Button(isChinese ? "完成" : "Done") { controller.open = false } }
                 .confirmationDialog(isChinese ? "丢弃工作区中的所有更改？" : "Discard all worktree changes?",
-                                    isPresented: Binding(get: { discard != nil }, set: {
+                                    isPresented: Binding(get: { controller.discard != nil }, set: {
                                         if !$0 {
-                                            discard = nil
+                                            controller.discard = nil
                                         }
-                                    }), presenting: discard) { path in
+                                    }), presenting: controller.discard) { path in
                     Button(isChinese ? "丢弃" : "Discard", role: .destructive) { send(path, "POST", ["action": "discard"]) }
                 }
             }
         }
     }
 
-    private func selectButton(_ device: Device, _ endpoint: String, _ workspace: Workspace?) -> some View {
+    private func selectButton(_ device: CompanionJobsController.Device, _ endpoint: String, _ workspace: CompanionJobsController.Workspace?) -> some View {
         Button {
             var fields = ["endpointId": endpoint]
             fields["workspaceId"] = workspace?.workspaceId
@@ -1169,14 +1164,14 @@ private struct CompanionJobsButton: View {
         } label: {
             HStack {
                 Text(device.displayName + (workspace.map { " · " + $0.label + " · " + String($0.workspaceId.prefix(8)) } ?? ""))
-                if selected?.endpointId == endpoint, selected?.workspaceId == workspace?.workspaceId {
+                if controller.selected?.endpointId == endpoint, controller.selected?.workspaceId == workspace?.workspaceId {
                     Image(systemName: "checkmark")
                 }
             }
         }.disabled(running)
     }
 
-    private func jobRow(_ job: Job) -> some View {
+    private func jobRow(_ job: CompanionJobsController.Job) -> some View {
         let path = "/api/execution/jobs/" + job.jobId
         return VStack(alignment: .leading, spacing: 8) {
             Text(job.title).font(.headline)
@@ -1207,25 +1202,22 @@ private struct CompanionJobsButton: View {
                         Button(isChinese ? "合并到当前分支" : "Merge into current branch") { send(path + "/finalize", "POST", ["action": "merge_to_current"]) }
                     }
                     Button(isChinese ? "保留分支" : "Keep branch") { send(path + "/finalize", "POST", ["action": "keep_branch"]) }
-                    Button(isChinese ? "丢弃" : "Discard", role: .destructive) { discard = path + "/finalize" }
+                    Button(isChinese ? "丢弃" : "Discard", role: .destructive) { controller.discard = path + "/finalize" }
                 }
             }
         }.buttonStyle(.borderless)
     }
 
     private func send(_ path: String, _ method: String, _ fields: [String: String] = [:]) {
-        guard compatible, !busy else { return }
-        busy = true
-        issue = nil
+        guard controller.compatible, !controller.busy else { return }
+        controller.busy = true
+        controller.issue = nil
         Task {
-            defer {
-                busy = false
-                generation += 1
-            }
+            defer { controller.busy = false; controller.generation += 1 }
             do {
                 let _: IgnoredResponse = try await client.request(path: path, method: method,
                                                                   body: method == "DELETE" ? nil : JSONEncoder().encode(fields))
-            } catch { issue = error.localizedDescription }
+            } catch { controller.issue = error.localizedDescription }
         }
     }
 }

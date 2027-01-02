@@ -1,4 +1,3 @@
-// swiftlint:disable file_length
 import SwiftUI
 
 // swiftlint:disable:next type_body_length
@@ -6,12 +5,10 @@ struct ComplianceSettingsView: View {
     let configuration: GatewayConfiguration
 
     @Environment(\.mobileTheme) private var mobileTheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
     @State private var showDisclosureSheet = false
     @State private var showReportSheet = false
     @State private var metadataExpanded = false
-    @State private var permissionDetailExpanded = false
     @State private var reportCategory = "unlabeled"
     @State private var reportDetail = ""
     @State private var reportSubmitted = false
@@ -27,39 +24,26 @@ struct ComplianceSettingsView: View {
     var body: some View {
         let config = store.config
         let policy = store.policy
-        let isEditable = !config.locked && !store.readOnly && !store.saving
 
         List {
             // 1. Effective Policy Hero Card
             Section {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .top, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(isChinese ? "当前生效策略" : "Effective Policy")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            HStack(spacing: 8) {
-                                Text(verbatim: effectiveTitle(policy.profile))
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundStyle(mobileTheme.foreground)
-                                Text(verbatim: statusBadgeTitle(config: config, policy: policy))
-                                    .font(.caption2.weight(.medium))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(statusBadgeFill(config: config, policy: policy), in: Capsule())
-                                    .foregroundStyle(statusBadgeForeground(config: config, policy: policy))
-                            }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(isChinese ? "当前生效策略" : "Effective Policy")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            Text(verbatim: effectiveTitle(policy.profile))
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(mobileTheme.foreground)
+                            Text(verbatim: statusBadgeTitle(config: config, policy: policy))
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(statusBadgeFill(config: config, policy: policy), in: Capsule())
+                                .foregroundStyle(statusBadgeForeground(config: config, policy: policy))
                         }
-                        Spacer(minLength: 8)
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(store.saving ? mobileTheme.action : (store.readOnly ? mobileTheme.tertiary : mobileTheme.success))
-                                .frame(width: 6, height: 6)
-                            Text(syncLabel)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.top, 2)
                     }
 
                     Text(verbatim: effectiveSummary(config: config, policy: policy))
@@ -92,125 +76,19 @@ struct ComplianceSettingsView: View {
                             enabled: policy.voice.audioOnlyCue != "off"
                         )
                     }
+
+                    Text(
+                        isChinese
+                            ? "合规策略由服务端统一管理，如需调整请前往 Web 控制台或 Gateway 配置。"
+                            : "Compliance policy is managed by your Gateway. Adjust it in the Web console or server config."
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
                 }
                 .padding(.vertical, 4)
             }
 
-            // Permission / Locked Banner (replaces raw HTTP 403 error)
-            if store.readOnly || config.locked {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: config.locked ? "lock.shield.fill" : "shield.lefthalf.filled")
-                                .foregroundStyle(config.locked ? mobileTheme.onAttention : mobileTheme.secondary)
-                                .padding(.top, 2)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(config.locked
-                                    ? (isChinese ? "合规档位已由环境变量锁定" : "Locked by deployment policy")
-                                    : (isChinese ? "仅管理员可调整合规档位" : "Admin access required to edit"))
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(config.locked ? mobileTheme.onAttention : mobileTheme.foreground)
-                                Text(config.locked
-                                    ? (isChinese ? "部署环境已开启强制锁定，运行时无法降级或关闭合规标识。" : "Runtime changes are disabled by XOPC_COMPLIANCE_LOCKED.")
-                                    : (isChinese ? "当前账号为只读权限，仍可查看当前策略、试听提示音或提交内容反馈。" : "Your account has read-only access. You can still inspect policy, preview cues, or report issues."))
-                                    .font(.caption)
-                                    .foregroundStyle(config.locked ? mobileTheme.onAttention.opacity(0.9) : .secondary)
-                            }
-                        }
-
-                        if !config.locked, let detail = store.permissionDetail, !detail.isEmpty {
-                            Button {
-                                MobileMotion.perform(0.18, reduceMotion: reduceMotion) {
-                                    permissionDetailExpanded.toggle()
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text(isChinese ? "查看权限详情" : "View permission details")
-                                    Image(systemName: permissionDetailExpanded ? "chevron.up" : "chevron.down")
-                                        .font(.caption2)
-                                }
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(mobileTheme.actionFg)
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.leading, 28)
-
-                            if permissionDetailExpanded {
-                                Text(verbatim: detail)
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .padding(8)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 8))
-                                    .padding(.leading, 28)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .listRowBackground(config.locked ? mobileTheme.attention : mobileTheme.input)
-                }
-            }
-
-            // 2. Profile Selector
-            Section {
-                ForEach(config.availableProfiles) { option in
-                    let selected = config.profile == option.id
-                    Button {
-                        Task { await store.updateProfile(option.id, configuration: configuration) }
-                    } label: {
-                        HStack(alignment: .center, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(verbatim: profileOptionTitle(option))
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(mobileTheme.foreground)
-                                    if let tag = profileOptionTag(option.id) {
-                                        Text(verbatim: tag)
-                                            .font(option.id == "auto" ? .caption2.weight(.medium) : .caption2.monospaced())
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 1)
-                                            .background(
-                                                option.id == "auto" ? mobileTheme.accentSoft : mobileTheme.input,
-                                                in: Capsule()
-                                            )
-                                            .foregroundStyle(option.id == "auto" ? mobileTheme.actionFg : .secondary)
-                                    }
-                                }
-                                Text(verbatim: profileOptionDescription(option))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 8)
-                            if selected {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(mobileTheme.action)
-                            } else {
-                                Image(systemName: "circle")
-                                    .foregroundStyle(.tertiary)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                        .opacity(!isEditable && !selected ? 0.5 : 1)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!isEditable)
-                    .accessibilityIdentifier("compliance-profile-\(option.id)")
-                }
-            } header: {
-                HStack {
-                    Text(isChinese ? "合规档位" : "Compliance Profile")
-                    Spacer()
-                    Text(config.locked
-                        ? (isChinese ? "已锁定" : "Locked")
-                        : (store.readOnly
-                            ? (isChinese ? "只读" : "Read-only")
-                            : (isChinese ? "多端实时同步" : "Synced across devices")))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            // 3. Audio Cue & Collapsible Technical Metadata
+            // 2. Audio Cue & Collapsible Technical Metadata
             Section {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 5) {
@@ -440,16 +318,6 @@ private extension ComplianceSettingsView {
         ].joined(separator: " ")
     }
 
-    private var syncLabel: String {
-        if store.saving {
-            return isChinese ? "同步中…" : "Syncing…"
-        }
-        if store.readOnly {
-            return isChinese ? "只读" : "Read-only"
-        }
-        return isChinese ? "已同步" : "Synced"
-    }
-
     private func capabilityTile(label: String, value: String, enabled: Bool) -> some View {
         HStack(spacing: 8) {
             Circle()
@@ -565,7 +433,7 @@ private extension ComplianceSettingsView {
     }
 
     func mediaLabelValue(_ media: ComplianceMediaPolicy) -> String {
-        if media.explicitPreviewBadge, media.explicitDownloadWatermark {
+        if media.explicitPreviewBadge && media.explicitDownloadWatermark {
             return isChinese ? "预览 + 水印" : "Badge + Mark"
         }
         if media.explicitPreviewBadge {
@@ -577,43 +445,9 @@ private extension ComplianceSettingsView {
     func implicitMetaValue(_ mode: String) -> String {
         switch mode {
         case "all", "full": isChinese ? "全量嵌入" : "Full Embed"
+        case "cloud-only": isChinese ? "云端嵌入" : "Cloud Only"
         case "generated", "upstream-only": isChinese ? "保留上游" : "Preserve"
         default: isChinese ? "关闭" : "Off"
-        }
-    }
-
-    func profileOptionTitle(_ option: ComplianceProfileOption) -> String {
-        switch option.id {
-        case "auto": isChinese ? "自动匹配" : "Auto"
-        case "cn-gb45438": isChinese ? "中国国标合规" : "China GB 45438"
-        case "minimal": isChinese ? "基础透明" : "Minimal"
-        case "off": isChinese ? "关闭" : "Off"
-        default: option.label
-        }
-    }
-
-    func profileOptionTag(_ id: String) -> String? {
-        switch id {
-        case "auto": isChinese ? "推荐" : "Recommended"
-        case "cn-gb45438": "GB 45438"
-        case "minimal": "minimal"
-        case "off": "off"
-        default: nil
-        }
-    }
-
-    func profileOptionDescription(_ option: ComplianceProfileOption) -> String {
-        switch option.id {
-        case "auto":
-            isChinese ? "本地安装默认关闭；xopc Cloud 按部署区域自动匹配国标或基础透明。" : option.description
-        case "cn-gb45438":
-            isChinese ? "全场景显式标识、全量文件隐式元数据与锁屏 800Hz 语音提示音。" : option.description
-        case "minimal":
-            isChinese ? "柔和对话提示与媒体预览徽章，不打扰推送与语音通话。" : option.description
-        case "off":
-            isChinese ? "关闭全部显式与隐式合规标识（仅限私有开发自用）。" : option.description
-        default:
-            option.description
         }
     }
 }

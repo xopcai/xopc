@@ -144,9 +144,8 @@ struct AssistantView<Dock: View>: View {
     @State var pendingSearchJumpID: String?
     @State var highlightClearTask: Task<Void, Never>?
 
-    @State var desktopChatTarget: DesktopChatTarget?
     @State var sideChats = SideChatStore.shared
-    @State var desktopTargetRetry = 0
+    @State var companionJobs = CompanionJobsController()
     @State var transportPhase: TransportPhase = .available
     @State var chatConnectionNoticeStage = 0
     @State var chatConnectionRetry = 0
@@ -180,7 +179,6 @@ struct AssistantView<Dock: View>: View {
         )
     }
 
-    @State var reselectingDesktop = false
     @State var backgroundPauseTask: Task<Void, Never>?
     @State var conversationSuspendedInBackground = false
     @State var timestampReferenceDate = Date()
@@ -196,8 +194,8 @@ struct AssistantView<Dock: View>: View {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
                 timestampReferenceDate = Date()
             }
-            .task(id: desktopTargetObservationKey) { await observeDesktopTarget() }
-            .onChange(of: conversation?.id) { _, _ in desktopChatTarget = nil }
+            .task(id: companionJobsObservationKey) { await observeCompanionJobs() }
+            .onChange(of: conversation?.id) { _, _ in companionJobs.reset() }
             .task(id: browserLiveObservationKey) {
                 if isActive, scenePhase == .active, let conversation, !conversation.isDraft {
                     browserLive?.observeConversation(conversation.id, activeRun: state.isRunActive)
@@ -467,8 +465,13 @@ struct AssistantView<Dock: View>: View {
             } else if conversation == nil, !automationRuns.isEmpty {
                 messageTimeline(cards: cards)
             } else if state.isLoading, state.agents.isEmpty, automationRuns.isEmpty {
-                ProgressView("正在连接助手…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if automationSetup {
+                    ChatTimelineSkeletonView(topClearance: chatHeaderClearance)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ProgressView("正在连接助手…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else if let errorMessage = state.errorMessage, state.agents.isEmpty, automationRuns.isEmpty {
                 VStack(spacing: 16) {
                     Image(systemName: "network.slash")
@@ -495,8 +498,13 @@ struct AssistantView<Dock: View>: View {
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if isAwaitingConversationHistory, cards.isEmpty || !isLoadedCurrentConversation {
-                ProgressView("正在读取消息…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if automationSetup {
+                    ChatTimelineSkeletonView(topClearance: chatHeaderClearance)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ProgressView("正在读取消息…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else if state.messages.isEmpty, automationRuns.isEmpty, cards.isEmpty, state.answeredSecretRequests.isEmpty, !state.hasBrowserInteractions, !showsStagedProgress {
                 GeometryReader { viewport in
                     ScrollView {

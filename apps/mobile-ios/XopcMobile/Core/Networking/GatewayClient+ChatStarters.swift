@@ -47,6 +47,24 @@ extension GatewayClient {
         return payload
     }
 
+    func refreshChatStarters(
+        locale: String,
+        projectID: String? = nil,
+        taskID: String? = nil,
+        limit: Int = 5
+    ) async throws -> MobileChatStartersResponse {
+        let queryItems = Self.chatStartersQueryItems(locale: locale, projectID: projectID, taskID: taskID, limit: limit)
+        let envelope: GatewayEnvelope<MobileChatStartersResponse> = try await request(
+            path: "/api/chat/starters/refresh",
+            queryItems: queryItems,
+            method: "POST"
+        )
+        guard envelope.isSuccessful, let payload = envelope.payload else {
+            throw GatewayClientError.server(envelope.error?.message ?? "无法刷新推荐线索")
+        }
+        return payload
+    }
+
     func submitChatStarterFeedback(card: MobileChatStarterCard, action: ChatStarterFeedbackAction) async throws {
         let body = try encoder.encode(StarterFeedbackRequest(
             cardId: card.id,

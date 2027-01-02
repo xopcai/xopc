@@ -804,12 +804,17 @@ class GatewaySession internal constructor(
     XopcClientMetadata.headers() + headers
 
   private fun invalidateAccessTokenLocked(current: GatewayProfile, failedBearer: String) {
-    val matchesMemory = accessToken == failedBearer
-    if (matchesMemory) accessToken = null
-    if (current.isCloud && (matchesMemory ||
-        (accessToken == null && store.read("access.${current.gatewayId}") == failedBearer))) {
-      store.remove("access.${current.gatewayId}")
-      store.remove("access-exp.${current.gatewayId}")
+    if (accessToken == failedBearer) {
+      accessToken = null
+      accessExpiresAt = 0L
+    }
+    if (current.isCloud) {
+      synchronized(refreshLockFor(current.gatewayId)) {
+        if (store.read("access.${current.gatewayId}") == failedBearer) {
+          store.remove("access.${current.gatewayId}")
+          store.remove("access-exp.${current.gatewayId}")
+        }
+      }
     }
   }
 
@@ -1064,13 +1069,17 @@ class GatewaySession internal constructor(
     profile?.takeIf { it.isCloud } ?: readCatalog().profiles.firstOrNull { it.isCloud }
   }
 
-  private fun cloudBearerFor(target: GatewayProfile, forceRefresh: Boolean = false): String {
+  private fun cloudBearerFor(
+    target: GatewayProfile,
+    forceRefresh: Boolean = false,
+    failedBearer: String? = null,
+  ): String {
     val isActive = synchronized(this) { profile?.gatewayId == target.gatewayId }
     if (isActive) {
       if (forceRefresh) {
-        val currentToken = synchronized(tokenLock) { accessToken }
         return synchronized(tokenLock) {
-          if (currentToken != null) invalidateAccessTokenLocked(target, currentToken)
+          val toInvalidate = failedBearer ?: accessToken
+          if (toInvalidate != null) invalidateAccessTokenLocked(target, toInvalidate)
           token()
         }
       }
@@ -1084,13 +1093,26 @@ class GatewaySession internal constructor(
         return cached
       }
     }
-    val refreshToken = store.read("refresh.${target.gatewayId}")?.takeIf(String::isNotBlank)
-      ?: throw IllegalStateException("NOT_PAIRED")
-    val refreshed = cloudAuth.refresh(origin, refreshToken)
-    store.write("access.${target.gatewayId}", refreshed.accessToken)
-    store.write("access-exp.${target.gatewayId}", refreshed.accessTokenExpiresAt.toString())
-    store.write("refresh.${target.gatewayId}", refreshed.refreshToken)
-    return refreshed.accessToken
+    return synchronized(refreshLockFor(target.gatewayId)) {
+      val cached = store.read("access.${target.gatewayId}")?.takeIf(String::isNotBlank)
+      val expiresAt = store.read("access-exp.${target.gatewayId}")?.toLongOrNull() ?: 0L
+      if (cached != null && (expiresAt == 0L || expiresAt - System.currentTimeMillis() > 30_000L) &&
+          (!forceRefresh || (failedBearer != null && cached != failedBearer))) {
+        return@synchronized cached
+      }
+      val refreshToken = store.read("refresh.${target.gatewayId}")?.takeIf(String::isNotBlank)
+        ?: throw IllegalStateException("NOT_PAIRED")
+      try {
+        val refreshed = cloudAuth.refresh(origin, refreshToken)
+        store.write("access.${target.gatewayId}", refreshed.accessToken)
+        store.write("access-exp.${target.gatewayId}", refreshed.accessTokenExpiresAt.toString())
+        store.write("refresh.${target.gatewayId}", refreshed.refreshToken)
+        refreshed.accessToken
+      } catch (error: CloudAuthException) {
+        if (error.status in setOf(401, 403)) throw IllegalStateException("DEVICE_AUTH_DENIED", error)
+        throw error
+      }
+    }
   }
 
   private fun <T> withStoredCloudBearer(target: GatewayProfile, block: (origin: String, bearer: String) -> T): T {
@@ -1100,8 +1122,13 @@ class GatewaySession internal constructor(
       block(origin, bearer)
     } catch (error: CloudAuthException) {
       if (error.status != 401) throw error
-      val refreshed = cloudBearerFor(target, forceRefresh = true)
-      block(origin, refreshed)
+      val refreshed = cloudBearerFor(target, forceRefresh = true, failedBearer = bearer)
+      try {
+        block(origin, refreshed)
+      } catch (retryError: CloudAuthException) {
+        if (retryError.status in setOf(401, 403)) throw IllegalStateException("DEVICE_AUTH_DENIED", retryError)
+        throw retryError
+      }
     }
   }
 
@@ -1155,15 +1182,9 @@ class GatewaySession internal constructor(
         ?: throw IllegalStateException("NOT_PAIRED")
     }
     require(target.isCloud) { "NOT_CLOUD_PROFILE" }
-    val origin = cloudOriginFor(target)
-    val bearer = if (profile?.gatewayId == gatewayId) {
-      token()
-    } else {
-      store.read("access.$gatewayId")?.takeIf(String::isNotBlank)
-        ?: store.read("refresh.$gatewayId")?.let { cloudAuth.refresh(origin, it).accessToken }
-        ?: throw IllegalStateException("NOT_PAIRED")
+    withStoredCloudBearer(target) { origin, bearer ->
+      cloudAuth.deleteAccount(origin, bearer)
     }
-    cloudAuth.deleteAccount(origin, bearer)
     return removeProfile(gatewayId, skipCloudLogout = true)
   }
 
@@ -1769,7 +1790,12 @@ class GatewaySession internal constructor(
           invalidateAccessTokenLocked(current, bearer)
           token()
         }
-        cloudAuth.bootstrap(origin, refreshed)
+        try {
+          cloudAuth.bootstrap(origin, refreshed)
+        } catch (retryError: CloudAuthException) {
+          if (retryError.status in setOf(401, 403)) throw IllegalStateException("DEVICE_AUTH_DENIED", retryError)
+          throw retryError
+        }
       }
       CloudRuntimeStatus.updateBootstrap(boot)
       return GatewayProbe(

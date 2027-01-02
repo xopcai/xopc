@@ -3,8 +3,6 @@ import {
   assistantIdeaFloors,
   assistantIdeaHeroColdStart,
   AssistantIdeaItem,
-  AssistantIdeaPromptSegment,
-  assistantIdeaPromptSegments,
   AssistantIdeaSlot,
   AssistantIdeaSlotSession,
   AssistantIdeaTone,
@@ -14,11 +12,10 @@ import {
   XOPC_BUTTON_HEIGHT_SM,
   XOPC_CARD_PADDING_COMPACT,
   XOPC_RADIUS_MD,
-  XOPC_SHEET_PADDING_X,
+  xopcCloseIcon,
 } from '../common/designTokens';
 import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { XopcSheetHeader } from './ui/XopcOverlays';
 
 function assistantIdeaSymbol(iconKind: string): Resource {
   switch (iconKind) {
@@ -258,8 +255,8 @@ export struct XopcAssistantIdeasSheet {
     const list = this.floors();
     if (list.length === 0) return;
     if (Date.now() < this.jumpLockUntilMs) return;
-    // Footer item sits at index === list.length
-    const isAtBottom = end >= list.length;
+    // Footer item sits at index === list.length; only snap to last floor after user scrolls past top
+    const isAtBottom = start > 0 && end >= list.length;
     const clampedIndex = isAtBottom ? list.length - 1 : Math.max(0, Math.min(start, list.length - 1));
     const nextFloorId = list[clampedIndex].id;
     if (nextFloorId !== this.activeFloorId) {
@@ -272,7 +269,7 @@ export struct XopcAssistantIdeasSheet {
     if (tone === 'accent') return this.colors.accentSoft;
     if (tone === 'warning') return this.colors.warningFill;
     if (tone === 'success') return this.colors.successSoft;
-    return this.colors.input;
+    return this.colors.grouped;
   }
 
   private badgeForeground(tone: AssistantIdeaTone): Resource {
@@ -292,85 +289,66 @@ export struct XopcAssistantIdeasSheet {
   }
 
   @Builder
-  scenarioCard(item: AssistantIdeaItem) {
-    Column({ space: 9 }) {
-      Row({ space: 10 }) {
-        Column() {
-          SymbolGlyph(assistantIdeaSymbol(item.iconKind))
-            .fontSize(16)
-            .fontColor([this.badgeForeground(item.tone)])
-            .accessibilityLevel('no')
-        }
-          .width(34)
-          .height(34)
-          .borderRadius(this.colors.corner(10))
-          .backgroundColor(this.badgeBackground(item.tone))
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
+  scenarioRow(item: AssistantIdeaItem) {
+    Row({ space: 10 }) {
+      Column() {
+        SymbolGlyph(assistantIdeaSymbol(item.iconKind))
+          .fontSize(15)
+          .fontColor([this.badgeForeground(item.tone)])
+          .accessibilityLevel('no')
+      }
+        .width(30)
+        .height(30)
+        .borderRadius(this.colors.corner(9))
+        .backgroundColor(this.badgeBackground(item.tone))
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
 
-        Column({ space: 2 }) {
-          Text(item.title)
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.foreground)
-            .width('100%')
-          Text(item.subtitle)
-            .fontSize(12)
-            .fontColor(this.colors.secondary)
-            .width('100%')
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-
-        if (item.directSend) {
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.arrow_up'))
-              .fontSize(13)
-              .fontColor([this.colors.chat.action])
-              .accessibilityLevel('no')
-          }
-            .id(`ada-ideas-direct-${item.id}`)
-            .width(32)
-            .height(32)
-            .padding(0)
-            .backgroundColor(this.colors.panel)
-            .clickEffect(xopcClickEffect())
-            .accessibilityText(this.isZh() ? '直接发送' : 'Send now')
-            .onClick((): void => {
-              this.onClose();
-              this.onDirectSend(item);
-            })
-        } else if (item.navigateHref) {
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(14)
-            .fontColor([this.colors.tertiary])
-            .accessibilityLevel('no')
-        }
-      }.width('100%').alignItems(VerticalAlign.Center)
-
-      if (!item.navigateHref) {
-        Text() {
-          ForEach(
-            assistantIdeaPromptSegments(item.prompt, this.isZh() ? '待填入' : 'fill in'),
-            (seg: AssistantIdeaPromptSegment, idx: number) => {
-              Span(seg.text)
-                .fontSize(12)
-                .fontWeight(seg.isSlot ? FontWeight.Medium : FontWeight.Normal)
-                .fontColor(seg.isSlot ? this.colors.chat.action : this.colors.secondary)
-            },
-            (seg: AssistantIdeaPromptSegment, idx: number): string => `${idx}-${seg.text}`,
-          )
-        }
-          .lineHeight(18)
+      Column({ space: 2 }) {
+        Text(item.title)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.foreground)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
-          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-          .borderRadius(this.colors.corner(10))
-          .backgroundColor(this.colors.panel)
+        Text(item.subtitle)
+          .fontSize(12)
+          .fontColor(this.colors.secondary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+
+      if (item.directSend) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.arrow_up'))
+            .fontSize(13)
+            .fontColor([this.colors.chat.action])
+            .accessibilityLevel('no')
+        }
+          .id(`ada-ideas-direct-${item.id}`)
+          .width(30)
+          .height(30)
+          .padding(0)
+          .backgroundColor(this.colors.accentSoft)
+          .clickEffect(xopcClickEffect())
+          .accessibilityText(this.isZh() ? '直接发送' : 'Send now')
+          .onClick((): void => {
+            this.onClose();
+            this.onDirectSend(item);
+          })
+      } else if (item.navigateHref) {
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([this.colors.tertiary])
+          .accessibilityLevel('no')
       }
     }
       .id(`ada-ideas-card-${item.id}`)
       .width('100%')
-      .padding(XOPC_CARD_PADDING_COMPACT)
-      .borderRadius(this.colors.corner(XOPC_RADIUS_MD))
-      .backgroundColor(this.colors.grouped)
+      .padding({ left: 12, right: 12, top: 11, bottom: 11 })
+      .alignItems(VerticalAlign.Center)
       .clickEffect(xopcClickEffect())
       .onClick((): void => {
         this.onClose();
@@ -384,71 +362,88 @@ export struct XopcAssistantIdeasSheet {
 
   build() {
     Column({ space: 0 }) {
-      XopcSheetHeader({
-        heading: this.isZh() ? '灵感与场景' : 'Ideas & Scenarios',
-        subtitle: this.isZh() ? '下滑浏览全部分类，点选快速填入' : 'Scroll all categories, tap to fill composer',
-        closeId: 'ada-ideas-sheet-close',
-        onClose: (): void => { this.onClose(); },
-      })
-
-      // Sticky Horizontal Elevator Tab Bar
-      List({ space: 6, scroller: this.tabScroller }) {
-        ForEach(this.floors(), (floor: AssistantIdeaFloor, idx: number) => {
-          ListItem() {
-            Button({ type: ButtonType.Normal }) {
-              Text(floor.label)
-                .fontSize(12)
-                .fontWeight(this.resolvedActiveFloorId() === floor.id ? FontWeight.Medium : FontWeight.Normal)
-                .fontColor(this.resolvedActiveFloorId() === floor.id ? this.colors.chat.action : this.colors.secondary)
-                .maxLines(1)
-            }
-              .id(`ada-ideas-tab-${floor.id}`)
-              .constraintSize({ minHeight: 32 })
-              .padding({ left: 13, right: 13, top: 6, bottom: 6 })
-              .borderRadius(16)
-              .clip(true)
-              .backgroundColor(this.resolvedActiveFloorId() === floor.id ? this.colors.accentSoft : this.colors.grouped)
-              .clickEffect(xopcClickEffect())
-              .onClick((): void => { this.jumpToFloor(floor.id, idx); })
-          }
-        }, (floor: AssistantIdeaFloor): string => floor.id)
-      }
-        .id('ada-ideas-elevator-bar')
-        .listDirection(Axis.Horizontal)
-        .scrollBar(BarState.Off)
-        .width('100%')
-        .height(44)
-        .padding({ left: XOPC_SHEET_PADDING_X, right: XOPC_SHEET_PADDING_X, top: 4, bottom: 8 })
-
-      // All-floors Continuous Elevator List
-      List({ space: 18, scroller: this.floorScroller }) {
-        ForEach(this.floors(), (floor: AssistantIdeaFloor) => {
-          ListItem() {
-            Column({ space: 9 }) {
-              Row({ space: 6 }) {
-                Column()
-                  .width(6)
-                  .height(6)
-                  .borderRadius(3)
-                  .backgroundColor(this.resolvedActiveFloorId() === floor.id ? this.colors.accent : this.colors.tertiary)
-                  .opacity(this.resolvedActiveFloorId() === floor.id ? 1 : 0.35)
+      // Compact inline header: horizontal category tabs + close button
+      Row({ space: 6 }) {
+        List({ space: 4, scroller: this.tabScroller }) {
+          ForEach(this.floors(), (floor: AssistantIdeaFloor, idx: number) => {
+            ListItem() {
+              Button({ type: ButtonType.Normal }) {
                 Text(floor.label)
                   .fontSize(13)
+                  .fontWeight(this.resolvedActiveFloorId() === floor.id ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(this.resolvedActiveFloorId() === floor.id ? this.colors.chat.action : this.colors.secondary)
+                  .maxLines(1)
+              }
+                .id(`ada-ideas-tab-${floor.id}`)
+                .constraintSize({ minHeight: 32 })
+                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                .borderRadius(16)
+                .clip(true)
+                .backgroundColor(this.resolvedActiveFloorId() === floor.id ? this.colors.accentSoft : Color.Transparent)
+                .clickEffect(xopcClickEffect())
+                .onClick((): void => { this.jumpToFloor(floor.id, idx); })
+            }
+          }, (floor: AssistantIdeaFloor): string => floor.id)
+        }
+          .id('ada-ideas-elevator-bar')
+          .listDirection(Axis.Horizontal)
+          .scrollBar(BarState.Off)
+          .layoutWeight(1)
+          .height(36)
+
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(xopcCloseIcon())
+            .fontSize(15)
+            .fontColor([this.colors.secondary])
+            .accessibilityLevel('no')
+        }
+          .id('ada-ideas-sheet-close')
+          .width(XOPC_BUTTON_HEIGHT_SM)
+          .height(XOPC_BUTTON_HEIGHT_SM)
+          .padding(0)
+          .backgroundColor(this.colors.input)
+          .clickEffect(xopcClickEffect())
+          .accessibilityText($r('app.string.close'))
+          .onClick((): void => { this.onClose(); })
+      }
+        .width('100%')
+        .padding({ left: 14, right: 12, top: 8, bottom: 8 })
+        .alignItems(VerticalAlign.Center)
+        .backgroundColor(this.colors.panel)
+
+      Blank().height(1)
+
+      // Grouped inset list across all categories
+      List({ space: 14, scroller: this.floorScroller }) {
+        ForEach(this.floors(), (floor: AssistantIdeaFloor) => {
+          ListItem() {
+            Column({ space: 6 }) {
+              Row({ space: 8 }) {
+                Text(floor.label)
+                  .fontSize(12)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors.foreground)
+                  .fontColor(this.colors.secondary)
+                  .maxLines(1)
                 Blank()
                 Text(floor.subtitle)
                   .fontSize(11)
                   .fontColor(this.colors.tertiary)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }.width('100%').padding({ left: 2, right: 2 }).alignItems(VerticalAlign.Center)
+              }.width('100%').padding({ left: 4, right: 4 }).alignItems(VerticalAlign.Center)
 
-              Column({ space: 9 }) {
-                ForEach(floor.items, (item: AssistantIdeaItem) => {
-                  this.scenarioCard(item)
+              Column({ space: 0 }) {
+                ForEach(floor.items, (item: AssistantIdeaItem, itemIdx: number) => {
+                  if (itemIdx > 0) {
+                    Blank().height(1)
+                  }
+                  this.scenarioRow(item)
                 }, (item: AssistantIdeaItem): string => `${floor.id}-${item.id}`)
-              }.width('100%')
+              }
+                .width('100%')
+                .borderRadius(this.colors.corner(XOPC_RADIUS_MD))
+                .clipShape(this.colors.cornerClip(XOPC_RADIUS_MD))
+                .backgroundColor(this.colors.panel)
             }
               .id(`ada-ideas-floor-${floor.id}`)
               .width('100%')
@@ -458,8 +453,8 @@ export struct XopcAssistantIdeasSheet {
         ListItem() {
           Column({ space: 10 }) {
             Text(this.isZh()
-              ? `已浏览全部 ${this.totalScenarioCount()} 个场景 · 也可以直接告诉 Ada 你想做什么`
-              : `Browsed all ${this.totalScenarioCount()} scenarios · or just tell Ada what you need`)
+              ? `共 ${this.totalScenarioCount()} 个场景 · 也可直接告诉 Ada 你想做什么`
+              : `${this.totalScenarioCount()} scenarios · or just tell Ada what you need`)
               .fontSize(12)
               .fontColor(this.colors.tertiary)
               .textAlign(TextAlign.Center)
@@ -474,7 +469,7 @@ export struct XopcAssistantIdeasSheet {
               .padding({ left: 14, right: 14 })
               .borderRadius(18)
               .clip(true)
-              .backgroundColor(this.colors.grouped)
+              .backgroundColor(this.colors.panel)
               .clickEffect(xopcClickEffect())
               .onClick((): void => {
                 const list = this.floors();
@@ -482,7 +477,7 @@ export struct XopcAssistantIdeasSheet {
               })
           }
             .width('100%')
-            .padding({ top: 10, bottom: 96 })
+            .padding({ top: 6, bottom: 72 })
             .alignItems(HorizontalAlign.Center)
         }
       }
@@ -490,13 +485,14 @@ export struct XopcAssistantIdeasSheet {
         .width('100%')
         .layoutWeight(1)
         .scrollBar(BarState.Off)
-        .padding({ left: XOPC_SHEET_PADDING_X, right: XOPC_SHEET_PADDING_X, top: 8, bottom: 16 })
+        .backgroundColor(this.colors.surface)
+        .padding({ left: 14, right: 14, top: 12, bottom: 16 })
         .onScrollIndex((start: number, end: number): void => {
           this.onFloorScrollIndex(start, end);
         })
     }
       .width('100%')
       .height('100%')
-      .backgroundColor(this.colors.panel)
+      .backgroundColor(this.colors.surface)
   }
 }

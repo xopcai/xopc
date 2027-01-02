@@ -83,6 +83,8 @@ export const MobileChatStartersResponseSchema = z.strictObject({
   }),
   cards: z.array(MobileChatStarterCardSchema).max(5),
   isColdStart: z.boolean(),
+  catalogSource: z.enum(['store', 'cache', 'builtin']).optional(),
+  personalizedCount: z.number().int().nonnegative().optional(),
   generatedAt: z.number().int().nonnegative(),
 });
 

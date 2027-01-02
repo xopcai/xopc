@@ -298,10 +298,16 @@ private extension AutomationsView {
     var starterListRow: some View {
         AutomationStarterSection(
             scope: .workspace,
+            configuration: configuration,
+            refreshToken: refreshToken,
+            automationsSignature: items.filter(\.enabled).map(\.id).sorted().joined(separator: ","),
             disabled: setupPrompt != nil,
             onSelectPrompt: { prompt in
                 collapseSearchKeepingFilter()
                 setupPrompt = prompt
+            },
+            onActivated: { _ in
+                Task { await load() }
             }
         )
         .padding(.top, items.isEmpty ? 4 : 10)

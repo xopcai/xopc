@@ -10,6 +10,7 @@ import { getEndpointPrincipal } from '../../../storage/sqlite/endpoint-principal
 import { getSessionMetadata } from '../../../storage/sqlite/session-repository.js';
 
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
+import { hasGatewayScope } from '../../security/gateway-scopes.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 export function registerDeviceTargetRoutes(app: Hono, deps: AuthenticatedRouteDeps): void {
@@ -24,7 +25,8 @@ export function registerDeviceTargetRoutes(app: Hono, deps: AuthenticatedRouteDe
     try {
       const target = deps.service.endpointTools.targets.get(c.req.param('conversationId'));
       const actor = getGatewayPrincipal(c);
-      if (target && actor.kind === 'device' && target.actorPrincipalId !== actor.principalId) {
+      const isAdmin = hasGatewayScope(actor.scopes, 'gateway.admin');
+      if (target && !isAdmin && target.actorPrincipalId !== deviceExecutionPrincipalId(actor)) {
         return c.json({ ok: false, error: { code: 'FORBIDDEN' } }, 403);
       }
       if (!target && c.req.query('optional') === '1') return c.json({ ok: true, payload: null });
@@ -32,34 +34,21 @@ export function registerDeviceTargetRoutes(app: Hono, deps: AuthenticatedRouteDe
       const principal = getEndpointPrincipal(target.principalId);
       const liveEndpoint = deps.service.endpointTools.registry.get(target.endpointId);
       const wakeableEndpoint = liveEndpoint ? undefined : deps.service.endpointTools.wakeProvider?.getWakeable(target.endpointId);
-      if (actor.kind !== 'device') {
-        const displayName = (principal ? getEndpointDeviceSettings(target.principalId)?.nickname : undefined)
-          ?? principal?.displayName
-          ?? liveEndpoint?.displayName
-          ?? wakeableEndpoint?.displayName;
-        const kind = principal?.kind ?? liveEndpoint?.kind ?? wakeableEndpoint?.kind;
-        const lifecycle = liveEndpoint ? (liveEndpoint.lifecycle ?? 'online') : wakeableEndpoint ? 'wakeable' : 'offline';
-        return c.json({
-          ok: true,
-          payload: {
-            ...target,
-            ...(displayName ? { displayName } : {}),
-            ...(kind ? { kind } : {}),
-            lifecycle,
-          },
-        });
-      }
-      if (principal?.kind !== 'desktop') return c.json({ ok: true, payload: target });
-      const endpoint = liveEndpoint;
-      const candidates = deps.service.endpointTools.registry.list().filter(item => item.principalId === target.principalId);
-      const ready = endpoint && endpoint.connectionId === target.connectionId && target.expiresAt > Date.now()
-        && deviceFoldersFor(endpoint, actor).length > 0;
-      const replacement = !ready && candidates.find(item => deviceFoldersFor(item, actor).length > 0);
-      return c.json({ ok: true, payload: {
-        ...target, deviceName: getEndpointDeviceSettings(target.principalId)?.nickname ?? principal.displayName,
-        deviceState: ready ? 'ready' : replacement ? 'reselect' : candidates.length ? 'authorization_required' : 'offline',
-        ...(replacement && { reselectEndpointId: replacement.endpointId }),
-      } });
+      const displayName = (principal ? getEndpointDeviceSettings(target.principalId)?.nickname : undefined)
+        ?? principal?.displayName
+        ?? liveEndpoint?.displayName
+        ?? wakeableEndpoint?.displayName;
+      const kind = principal?.kind ?? liveEndpoint?.kind ?? wakeableEndpoint?.kind;
+      const lifecycle = liveEndpoint ? (liveEndpoint.lifecycle ?? 'online') : wakeableEndpoint ? 'wakeable' : 'offline';
+      return c.json({
+        ok: true,
+        payload: {
+          ...target,
+          ...(displayName ? { displayName } : {}),
+          ...(kind ? { kind } : {}),
+          lifecycle,
+        },
+      });
     } catch {
       return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid session key' } }, 400);
     }
@@ -71,14 +60,15 @@ export function registerDeviceTargetRoutes(app: Hono, deps: AuthenticatedRouteDe
       return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid endpoint target' } }, 400);
     }
     const gatewayPrincipal = getGatewayPrincipal(c);
+    const isAdmin = hasGatewayScope(gatewayPrincipal.scopes, 'gateway.admin');
     const endpoint = deps.service.endpointTools.registry.get(parsed.data.endpointId);
-    if (gatewayPrincipal.kind === 'device'
+    if (!isAdmin && gatewayPrincipal.kind === 'device'
       && (!endpoint || !gatewayPrincipal.deviceId || endpoint.principalId !== gatewayPrincipal.deviceId
         && !deviceFoldersFor(endpoint, gatewayPrincipal).length)) {
       return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Endpoint does not belong to this device' } }, 403);
     }
     const existing = deps.service.endpointTools.targets.get(c.req.param('conversationId'));
-    if (existing && gatewayPrincipal.kind === 'device' && existing.actorPrincipalId !== gatewayPrincipal.principalId) {
+    if (existing && !isAdmin && existing.actorPrincipalId !== deviceExecutionPrincipalId(gatewayPrincipal)) {
       return c.json({ ok: false, error: { code: 'FORBIDDEN' } }, 403);
     }
     try {
@@ -103,7 +93,9 @@ export function registerDeviceTargetRoutes(app: Hono, deps: AuthenticatedRouteDe
   app.delete('/api/endpoint-tools/targets/:conversationId', (c) => {
     try {
       const target = deps.service.endpointTools.targets.get(c.req.param('conversationId')), actor = getGatewayPrincipal(c);
-      if (target && actor.kind === 'device' && target.actorPrincipalId !== actor.principalId) return c.json({ ok: false, error: { code: 'FORBIDDEN' } }, 403);
+      if (target && !hasGatewayScope(actor.scopes, 'gateway.admin') && target.actorPrincipalId !== deviceExecutionPrincipalId(actor)) {
+        return c.json({ ok: false, error: { code: 'FORBIDDEN' } }, 403);
+      }
       const removed = deps.service.endpointTools.targets.clear(c.req.param('conversationId'));
       return c.json({ ok: true, payload: { removed } });
     } catch (error) {
