@@ -49,17 +49,11 @@ describe('AssistantIdeasTray', () => {
     container.remove();
   });
 
-  it('renders the nested tray with primary trigger and 4 quick pills, and supports minimal collapse', async () => {
+  it('renders only the single primary Ideas trigger pill in the nested tray', async () => {
     await renderTray();
 
     expect(container.querySelector('[data-assistant-ideas-trigger]')?.textContent).toContain('灵感');
-    expect(container.querySelectorAll('[data-assistant-quick-idea]')).toHaveLength(4);
-
-    const collapseBtn = container.querySelector<HTMLButtonElement>('[aria-label="收起快捷场景胶囊"]')!;
-    await act(async () => collapseBtn.click());
-
     expect(container.querySelectorAll('[data-assistant-quick-idea]')).toHaveLength(0);
-    expect(window.localStorage.getItem('xopc.assistant.ideasTrayCompact')).toBe('1');
   });
 
   it('opens anchored elevator popover, filters via live search, jumps floors, and applies or direct-sends scenarios', async () => {

@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { CalendarClock, RefreshCw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
-
-import { openAutomationConfigurationChat } from './automation-create-navigation';
+import {
+  assistantAutomationCreatePrompt,
+  navigateToAssistantCreation,
+} from '@/features/chat/composer/assistant-chat-handoff';
 
 const ideas = [
   ['☀️', '晨间简报', '每天开始工作前，整理今天值得关注的任务与进展。', 'Morning briefing', 'Start each day with your tasks and project updates.', '每天早上帮我整理当天到期、逾期的任务和项目进展，给出今天的重点。', 'Each morning, summarize my due and overdue tasks and project progress, and suggest priorities.'],
@@ -25,17 +27,16 @@ export function pickAutomationIdeas(random = Math.random) {
   return shuffled.slice(0, 6);
 }
 
-export function AutomationDiscovery({ language, projectId, onOpenConversation }: { language: 'zh' | 'en'; projectId?: string; onOpenConversation?: (href: string) => void }) {
+export function AutomationDiscovery({ language, projectId, projectName }: { language: 'zh' | 'en'; projectId?: string; projectName?: string }) {
   const navigate = useNavigate();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const open = async (prompt?: string) => {
-    setBusy(true); setError('');
-    try { const href = await openAutomationConfigurationChat({ projectId, prompt }); if (onOpenConversation) onOpenConversation(href); else navigate(href); }
-    catch (err) { setError(err instanceof Error ? err.message : String(err)); }
-    finally { setBusy(false); }
-  };
   const zh = language === 'zh';
+  const open = (prompt?: string) => {
+    const hasIdeaPrompt = Boolean(prompt?.trim());
+    navigateToAssistantCreation(navigate, {
+      text: assistantAutomationCreatePrompt({ prompt, projectId, projectName, zh }),
+      autoSend: hasIdeaPrompt,
+    });
+  };
   const [suggestions, setSuggestions] = useState(pickAutomationIdeas);
   const content = <div className="mx-auto w-full max-w-3xl px-4 py-8 @[34rem]/discovery:px-6 @[40rem]/discovery:py-16">
     <div className="text-center">
@@ -48,13 +49,12 @@ export function AutomationDiscovery({ language, projectId, onOpenConversation }:
       <button type="button" onClick={() => setSuggestions(pickAutomationIdeas())} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent"><RefreshCw className="size-3.5 shrink-0" aria-hidden />{zh ? '换一组' : 'More ideas'}</button>
     </div>
     <div className="grid grid-cols-1 gap-3 @[34rem]/discovery:grid-cols-2">
-      {suggestions.map(idea => <button type="button" key={idea[1]} disabled={busy} onClick={() => void open(zh ? idea[5] : idea[6])} className="flex min-h-24 items-center gap-3.5 rounded-xl border border-dashed border-edge bg-surface-panel px-4 py-3.5 text-left transition-colors hover:border-edge-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent @[34rem]/discovery:min-h-28 @[34rem]/discovery:gap-4 @[34rem]/discovery:px-5 @[34rem]/discovery:py-4">
+      {suggestions.map(idea => <button type="button" key={idea[1]} onClick={() => open(zh ? idea[5] : idea[6])} className="flex min-h-24 items-center gap-3.5 rounded-xl border border-dashed border-edge bg-surface-panel px-4 py-3.5 text-left transition-colors hover:border-edge-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent @[34rem]/discovery:min-h-28 @[34rem]/discovery:gap-4 @[34rem]/discovery:px-5 @[34rem]/discovery:py-4">
         <span className="shrink-0 text-2xl" aria-hidden>{idea[0]}</span>
         <span className="min-w-0"><span className="block text-sm font-medium text-fg">{zh ? idea[1] : idea[3]}</span><span className="mt-1 block text-sm leading-5 text-fg-muted">{zh ? idea[2] : idea[4]}</span></span>
       </button>)}
     </div>
-    <div className="mt-6 text-center"><button type="button" disabled={busy} onClick={() => void open()} className="rounded-md px-3 py-2 text-sm text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-accent">{zh ? '说说你想安排的其他任务' : 'Describe another task'}</button></div>
-    {error ? <p role="alert" className="mt-3 text-center text-sm text-danger">{error}</p> : null}
+    <div className="mt-6 text-center"><button type="button" onClick={() => open()} className="rounded-md px-3 py-2 text-sm text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-accent">{zh ? '说说你想安排的其他任务' : 'Describe another task'}</button></div>
   </div>;
   return <section aria-label={zh ? '安排任务' : 'Schedule a task'} className="@container/discovery w-full min-w-0">{content}</section>;
 }

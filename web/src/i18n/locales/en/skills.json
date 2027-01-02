@@ -131,20 +131,8 @@
     "hubKindArchive": "archive",
     "findCta": "Find skills for me",
     "findHint": "Describe what you want to do. AI will help find and install skills.",
-    "findTitle": "Find and install skills",
-    "findWelcome": "What would you like AI to help with?",
-    "findDescription": "Describe your needs to find suitable skills and install them. You can also provide a skill name or link.",
-    "findPlaceholder": "Describe your needs or paste a skill link…",
-    "findExamples": [
-      "Find a skill for organizing meeting notes",
-      "Find a skill for making presentations",
-      "Help me install a skill from a link"
-    ],
-    "findQuery": "Find skills related to “{{query}}”.",
-    "findUnavailable": "Skill discovery is unavailable for the default agent. Check whether the skill is enabled and allowed for the agent, or install manually.",
+    "findUnavailable": "Skill discovery is unavailable for Ada. Check whether the skill is enabled and allowed, or install manually.",
     "findFailed": "Could not open skill discovery. Retry or install manually.",
-    "findBack": "View installed skills",
-    "findCapability": "Find skills",
     "marketplaceRetry": "Retry",
     "marketplaceEnd": "All skills loaded",
     "marketplaceSearchEnd": "All current search results shown"

@@ -6,8 +6,13 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Skeleton } from '@/components/ui/skeleton';
 import { fetchConfiguredModelsCached } from '@/features/chat/api/registry-api';
 import { ChatPage } from '@/features/chat/chat-page';
+import {
+  resolveAssistantCreationSeed,
+  type AssistantCreationHandoff,
+} from '@/features/chat/composer/assistant-chat-handoff';
 import type { ComposerContextRef } from '@/features/chat/composer/composer.types';
 import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
+import type { ComposerDraftSeed } from '@/features/chat/composer/use-composer-editor';
 import { useVoiceCall } from '@/features/voice/realtime/voice-call-context';
 import { isElectron } from '@/lib/electron-env';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -136,6 +141,7 @@ export function AssistantPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [avatarUploadFailed, setAvatarUploadFailed] = useState(false);
+  const [initialDraftSeed, setInitialDraftSeed] = useState<ComposerDraftSeed | null>(null);
   const [initialAutoSendSeed, setInitialAutoSendSeed] = useState<{ id: number; text: string } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const settingsButtonRef = useRef<HTMLButtonElement>(null!);
@@ -258,7 +264,36 @@ export function AssistantPage() {
 
   useEffect(() => {
     if (record?.state !== 'ready') return;
-    const state = routerLocation.state as { attachTaskContext?: ComposerContextRef } | null;
+    const state = routerLocation.state as {
+      attachTaskContext?: ComposerContextRef;
+      assistantHandoff?: AssistantCreationHandoff;
+    } | null;
+    const handoff = state?.assistantHandoff;
+    if (handoff) {
+      const seed = resolveAssistantCreationSeed(handoff);
+      const seedId = Date.now();
+      if (handoff.autoSend && seed.text.trim()) {
+        setInitialAutoSendSeed({ id: seedId, text: seed.text });
+      } else {
+        setInitialDraftSeed({
+          id: seedId,
+          text: seed.text,
+          ...(seed.caretOffset !== undefined ? { caretOffset: seed.caretOffset } : {}),
+        });
+      }
+      const contextRefs = handoff.contextRefs;
+      if (contextRefs && contextRefs.length > 0) {
+        window.requestAnimationFrame(() => {
+          dispatchFillChatComposer(seed.text, undefined, contextRefs, {
+            conversationId: record.conversationId,
+            replace: true,
+            ...(seed.caretOffset !== undefined ? { caretOffset: seed.caretOffset } : {}),
+          });
+        });
+      }
+      navigate(`${routerLocation.pathname}${routerLocation.search}${routerLocation.hash}`, { replace: true, state: null });
+      return;
+    }
     const taskRef = state?.attachTaskContext;
     if (!taskRef || taskRef.kind !== 'task' || !taskRef.sourceId) return;
     const frame = window.requestAnimationFrame(() => {
@@ -266,7 +301,7 @@ export function AssistantPage() {
       navigate(`${routerLocation.pathname}${routerLocation.search}${routerLocation.hash}`, { replace: true, state: null });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [navigate, record?.state, routerLocation.hash, routerLocation.pathname, routerLocation.search, routerLocation.state]);
+  }, [navigate, record?.conversationId, record?.state, routerLocation.hash, routerLocation.pathname, routerLocation.search, routerLocation.state]);
 
   // Clear the shell header only when leaving AssistantPage; clearing inside the
   // update effect transiently resets header state on every status change.
@@ -327,7 +362,7 @@ export function AssistantPage() {
         <button type="button" onClick={() => { setAvatarUploadFailed(false); openSettings(); }} className="shrink-0 text-accent hover:underline">{zh ? '打开设置' : 'Open settings'}</button>
       </div>}
       <div className="flex min-h-0 flex-1">
-        <div className="min-w-0 flex-1"><ChatPage embedded personal autoSendSeed={initialAutoSendSeed} personalWelcome={{ name: record.displayName, addressAs: record.userCallName ?? undefined, opening: zh ? '有什么想讨论或推进的事？直接告诉我就好。' : 'What would you like to discuss or move forward? Just tell me what is on your mind.' }} conversationId={record.conversationId} /></div>
+        <div className="min-w-0 flex-1"><ChatPage embedded personal draftSeed={initialDraftSeed} autoSendSeed={initialAutoSendSeed} personalWelcome={{ name: record.displayName, addressAs: record.userCallName ?? undefined, opening: zh ? '有什么想讨论或推进的事？直接告诉我就好。' : 'What would you like to discuss or move forward? Just tell me what is on your mind.' }} conversationId={record.conversationId} /></div>
       </div>
       <Popover.Root open={showSettings} onOpenChange={setShowSettings}>
         <Popover.Anchor virtualRef={headerActionsRef} />

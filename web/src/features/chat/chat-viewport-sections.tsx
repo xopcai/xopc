@@ -11,10 +11,7 @@ import {
   SessionHandoffIncomingBanner,
   SessionHandoffWelcomeCard,
 } from '@/features/chat/agent-selection/session-handoff-banner';
-import { AgentSetupWelcome } from '@/features/chat/agent-setup-welcome';
-import { buildComposerDraftSeed } from '@/features/chat/session/composer-handoff-params';
 import { agentsAppDetailPath } from '@/features/agents/agents-app-path';
-import { SkillDiscoveryWelcome } from '@/features/skills/skill-discovery-welcome';
 import type { MessageBundle } from '@/i18n/messages';
 import type { StoredLanguage } from '@/lib/storage';
 
@@ -100,16 +97,12 @@ export function buildChatWelcomeOverlay({
   automationSetup,
   automationSetupBound,
   automationWorkspace,
-  agentSetup,
-  skillDiscovery,
   embedded,
   handoffFrom,
-  agentName,
   displayAgentId,
   selectableAgents,
   disabled,
   language,
-  m,
   onSeedDraft,
   onSendStarter,
 }: {
@@ -118,16 +111,12 @@ export function buildChatWelcomeOverlay({
   automationSetup: boolean;
   automationSetupBound: boolean;
   automationWorkspace: boolean;
-  agentSetup: boolean;
-  skillDiscovery: boolean;
   embedded: boolean;
   handoffFrom?: ComponentProps<typeof SessionHandoffWelcomeCard>['handoffFrom'] | null;
-  agentName: string;
   displayAgentId: string;
   selectableAgents: ComponentProps<typeof SessionHandoffWelcomeCard>['agents'];
   disabled: boolean;
   language: StoredLanguage;
-  m: MessageBundle;
   onSeedDraft: (text: string) => void;
   onSendStarter?: (text: string) => void;
 }) {
@@ -195,25 +184,6 @@ export function buildChatWelcomeOverlay({
           </Link>
         ) : null}
       </div>
-    );
-  }
-  if (agentSetup) {
-    return (
-      <AgentSetupWelcome
-        agentName={agentName}
-        messages={m.agentsSettings}
-        disabled={disabled}
-        onPick={onSeedDraft}
-      />
-    );
-  }
-  if (skillDiscovery) {
-    return (
-      <SkillDiscoveryWelcome
-        sk={m.skills}
-        disabled={disabled}
-        onPick={(text) => onSeedDraft(buildComposerDraftSeed('find-skills', text)!)}
-      />
     );
   }
   if (!embedded && handoffFrom) {

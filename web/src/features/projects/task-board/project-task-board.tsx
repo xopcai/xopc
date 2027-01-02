@@ -22,9 +22,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
 import { Select, SelectOption } from '@/components/ui/popover-select';
+import { navigateToAssistantCreation } from '@/features/chat/composer/assistant-chat-handoff';
 import { ComposerAttachmentChips } from '@/features/chat/composer/composer-attachment-chips';
 import { useComposerAttachments } from '@/features/chat/composer/use-composer-attachments';
-import { buildDefineTaskChatHref } from '@/features/tasks/create-task-dialog';
+import { buildDefineTaskAssistantHandoff } from '@/features/tasks/create-task-dialog';
 import { taskDetailModalHref } from '@/features/tasks/task-detail-route';
 import { formatTaskStatus } from '@/features/tasks/task-status';
 import { messages } from '@/i18n/messages';
@@ -533,7 +534,7 @@ export function ProjectTaskBoard({ projectId, tasks, returnTo, copy, onAction, o
                     type="button"
                     disabled={creating}
                     onClick={() => {
-                      const href = buildDefineTaskChatHref(
+                      const handoff = buildDefineTaskAssistantHandoff(
                         {
                           title: '',
                           body: objective.trim(),
@@ -543,7 +544,7 @@ export function ProjectTaskBoard({ projectId, tasks, returnTo, copy, onAction, o
                         language,
                       );
                       setCreateOpen(false);
-                      navigate(href, { state: { forceNewChat: true } });
+                      navigateToAssistantCreation(navigate, handoff);
                     }}
                     className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-accent-fg transition-colors hover:bg-surface-hover disabled:opacity-50"
                   >

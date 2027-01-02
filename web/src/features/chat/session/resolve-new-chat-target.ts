@@ -1,5 +1,5 @@
 import type { SessionInfo } from '@/features/chat/chat.types';
-import type { LocalSessionOptions, SessionCreation, SessionInitialAgentConfig } from '@xopcai/gateway-contract';
+import type { LocalSessionOptions, SessionInitialAgentConfig } from '@xopcai/gateway-contract';
 import { findReusableLocalSessionDraft } from './local-session-drafts';
 import type { SessionManager } from './session-manager';
 
@@ -12,8 +12,6 @@ export async function resolveNewChatTarget(opts: {
   currentConversationId?: string | null;
   forceNew?: boolean;
   temporary?: boolean;
-  agentSetup?: true;
-  agentSetupLanguage?: SessionCreation['agentSetupLanguage'];
   initialAgentConfig?: SessionInitialAgentConfig;
   executionMode?: LocalSessionOptions['executionMode'];
   reuseLocalDraft?: boolean;
@@ -21,7 +19,6 @@ export async function resolveNewChatTarget(opts: {
   if (
     opts.reuseLocalDraft
     && !opts.temporary
-    && !opts.agentSetup
     && !opts.executionMode
   ) {
     const existing = await findReusableLocalSessionDraft({

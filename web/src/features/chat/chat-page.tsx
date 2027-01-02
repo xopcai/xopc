@@ -140,7 +140,7 @@ export function ChatPage({
   onRunningChange?: (running: boolean) => void;
   composerPlaceholder?: string;
   embeddedAttachmentHandoffId?: string;
-  draftSeed?: { id: number; text: string } | null;
+  draftSeed?: ComposerDraftSeed | null;
   autoSendSeed?: { id: number; text: string } | null;
   welcomeIdeas?: readonly WelcomeIdeaItem[];
   sourceNoteInView?: boolean;
@@ -167,7 +167,7 @@ export function ChatPage({
 
   const welcomeDraftSeq = useRef(0);
   const [welcomeDraftSeed, setWelcomeDraftSeed] = useState<ComposerDraftSeed | null>(null);
-  const [injectedDraftSeed, setInjectedDraftSeed] = useState<{ id: number; text: string } | null>(null);
+  const [injectedDraftSeed, setInjectedDraftSeed] = useState<ComposerDraftSeed | null>(null);
   useEffect(() => {
     setInjectedDraftSeed(draftSeed ?? null);
   }, [draftSeed]);
@@ -219,9 +219,7 @@ export function ChatPage({
     };
   }, [automationWorkspace, automationExecution, session.conversationId]);
 
-  const skillDiscovery = !embedded && !taskId && searchParams.get('scene') === 'find-skills';
   const automationSetupRequested = automationWorkspace || searchParams.get('setup') === 'automation';
-  const agentSetup = !embedded && !taskId && searchParams.get('agentSetup') === '1';
   const chatConversationId = session.decodedKey ?? session.conversationId;
   useConversationBrowserInteractions(chatConversationId, !readOnly);
 
@@ -281,7 +279,7 @@ export function ChatPage({
     return () => cancelAnimationFrame(frame);
   }, [chatConversationId, readableHistoryReady]);
   const showHistoryExtras = readableHistoryReady && (paintedSession === chatConversationId || !msgSlice.items.length);
-  const videoAvailable = (!embedded || personal) && !taskId && !agentSetup && !automationSetup;
+  const videoAvailable = (!embedded || personal) && !taskId && !automationSetup;
   const videoConversationId = videoAvailable && (showHistoryExtras || Boolean(mediaSourceId)) ? chatConversationId : null;
   const adjustVideoDraft = useCallback(() => {
     pushWelcomeDraftSeed(
@@ -350,7 +348,7 @@ export function ChatPage({
     m,
   });
 
-  const showComposerAgentSelector = !embedded && !personal && !automationWorkspace && !agentSetup && !taskId && agents.showChatAgentSelector;
+  const showComposerAgentSelector = !embedded && !personal && !automationWorkspace && !taskId && agents.showChatAgentSelector;
   const { installedKinds: installedExternalKinds } = useExternalRuntimesFast(showComposerAgentSelector);
   const {
     connectingKind: connectingExternalKind,
@@ -587,7 +585,6 @@ export function ChatPage({
     enabled:
       auth.hasToken
       && Boolean(chatConversationId || scopedProject)
-      && !agentSetup
       && msgSlice.items.length === 0
       && !session.showSessionLoading
       && !session.sessionRoutePending,
@@ -633,8 +630,6 @@ export function ChatPage({
   const hasCustomWelcomeOverlay = Boolean(
     (personal && personalWelcome)
     || automationSetup
-    || agentSetup
-    || skillDiscovery
     || (!embedded && sessionMetadata?.handoffFrom),
   );
   const hasCustomWelcomeIdeas = Boolean(customWelcomeIdeas?.length);
@@ -664,7 +659,6 @@ export function ChatPage({
     !scopedProject
     && !welcomeWorkspaceName
     && canChangeWorkingDirectory
-    && !agentSetup
     && !embedded
     && !taskId,
   );
@@ -990,16 +984,12 @@ export function ChatPage({
       automationSetup,
       automationSetupBound,
       automationWorkspace,
-      agentSetup,
-      skillDiscovery,
       embedded,
       handoffFrom: sessionMetadata?.handoffFrom,
-      agentName: welcomeAgent.name?.trim() || agents.displayAgentId,
       displayAgentId: agents.displayAgentId,
       selectableAgents: agents.selectableAgents,
       disabled: session.sessionRoutePending || session.showSessionLoading,
       language,
-      m,
       onSeedDraft: (text) => pushWelcomeDraftSeed(text),
       onSendStarter: canSendWelcomeIdeaNow ? (text) => { void projectComposer.send(text, []); } : undefined,
     });
@@ -1010,17 +1000,13 @@ export function ChatPage({
     automationSetup,
     automationSetupBound,
     automationWorkspace,
-    agentSetup,
-    skillDiscovery,
     embedded,
     sessionMetadata?.handoffFrom,
-    welcomeAgent.name,
     agents.displayAgentId,
     agents.selectableAgents,
     session.sessionRoutePending,
     session.showSessionLoading,
     language,
-    m,
     pushWelcomeDraftSeed,
     canSendWelcomeIdeaNow,
     projectComposer.send,
@@ -1107,8 +1093,8 @@ export function ChatPage({
             inline={automationWorkspace}
             personal={personal}
             originatedFromAssistant={sessionMetadata?.originatedFromAssistant === true}
-            avatarState={!personal && !automationWorkspace && !agentSetup && !isSessionTransitioning ? avatarState : undefined}
-            chatHeadline={agentSetup ? m.agentsSettings.setupTitle : skillDiscovery && msgSlice.items.length === 0 ? m.skills.findTitle : chatHeadline}
+            avatarState={!personal && !automationWorkspace && !isSessionTransitioning ? avatarState : undefined}
+            chatHeadline={chatHeadline}
             chatAgents={agents.selectableAgents}
             showChatAgentSelector={false}
             chatAgentId={agents.displayAgentId}
@@ -1119,7 +1105,7 @@ export function ChatPage({
             hasMessages={!isSessionTransitioning && msgSlice.items.length > 0}
             pinned={!readOnly && session.conversationId === chatConversationId ? sessionMetadata?.pinned : undefined}
             archived={sessionMetadata?.archived === true}
-            canMoveToProject={Boolean(!readOnly && !personal && !automationWorkspace && !agentSetup && sessionMetadata && !sessionMetadata.archived)}
+            canMoveToProject={Boolean(!readOnly && !personal && !automationWorkspace && sessionMetadata && !sessionMetadata.archived)}
             agentRunActive={stream.sending || stream.streaming}
             workspacePath={session.effectiveWorkspacePath}
             userContextMode={session.userContextMode}
@@ -1132,7 +1118,7 @@ export function ChatPage({
             terminalDisabled={Boolean(session.projectPreparation && (
               projectComposer.busy || !projectComposer.allowed || projectComposer.checking
             ))}
-            showContextControls={!agentSetup}
+            showContextControls
             onFindOpen={chatFind.show}
           />
         ) : null}
@@ -1344,8 +1330,6 @@ export function ChatPage({
               automationWorkspace={automationWorkspace}
               compactWelcomeLayout={compactWelcomeLayout}
               readOnly={readOnly}
-              skillDiscovery={skillDiscovery}
-              hasMessages={msgSlice.items.length > 0}
               messageCount={msgSlice.items.length}
               latestMessageKey={
                 latestMessage?.renderKey
@@ -1424,12 +1408,8 @@ export function ChatPage({
                     : language === 'zh'
                       ? `发消息给「${personalWelcome?.name || 'Ada'}」…`
                       : `Message ${personalWelcome?.name || 'Ada'}…`
-                  : agentSetup
-                    ? m.agentsSettings.setupComposerPlaceholder
-                    : skillDiscovery
-                      ? m.skills.findPlaceholder
-                      : undefined),
-                composerContext: !agentSetup && !embedded && !taskId && !editingUserTurn && !showConversationLoading && msgSlice.items.length === 0 ? {
+                  : undefined),
+                composerContext: !embedded && !taskId && !editingUserTurn && !showConversationLoading && msgSlice.items.length === 0 ? {
                   project: scopedProject,
                   disabled: updatingContext || projectComposer.busy || (isSessionTransitioning && !session.projectPreparation),
                   directoryStatus: (session.projectPreparation || Boolean(session.localDraft && scopedProject?.workspaceRoot?.trim())) ? (
@@ -1519,7 +1499,7 @@ export function ChatPage({
                     onDismiss={showCustomWelcomeIdeas ? handleDismissCustomWelcomeIdea : welcomeIdeas.dismiss}
                   />
                 ) : null,
-                welcomeSuggestion: !skillDiscovery && compactWelcomeLayout ? welcomeSelection : null,
+                welcomeSuggestion: compactWelcomeLayout ? welcomeSelection : null,
                 onAcceptWelcomeSuggestion: onPickWelcomePrompt,
                 thinkingLevel: session.thinkingLevel,
                 modelSupportsThinking: session.modelSupportsThinking,
@@ -1599,7 +1579,7 @@ export function ChatPage({
                 modelDisabled:
                   (isSessionTransitioning && !session.projectPreparation) || projectComposer.busy || session.modelConfigSaving,
                 onChatAgentChange:
-                  !personal && !agentSetup && !taskId && agents.showChatAgentSelector ? handleChatAgentSelect : undefined,
+                  !personal && !taskId && agents.showChatAgentSelector ? handleChatAgentSelect : undefined,
                 currentAgentId: agents.displayAgentId,
                 voiceAgentName: personal && personalWelcome ? personalWelcome.name : welcomeAgent.name,
                 voiceTaskId: taskId ?? undefined,

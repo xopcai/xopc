@@ -9,10 +9,11 @@ import { Button } from '@/components/ui/button';
 import { PageTabs, type PageTabItem } from '@/components/ui/page-tabs';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { navigateToAssistantCreation } from '@/features/chat/composer/assistant-chat-handoff';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { fetchProjects } from '@/features/projects/api';
 import {
-  buildDefineTaskChatHref,
+  buildDefineTaskAssistantHandoff,
   CreateTaskDialog,
 } from '@/features/tasks/create-task-dialog';
 import { cancelTask, listTasks, resumeTask, type TaskListItem } from '@/features/tasks/home-api';
@@ -536,7 +537,7 @@ export function TasksPage() {
           await mutate();
         }}
         onDefineInChat={(draft) => {
-          navigate(buildDefineTaskChatHref(draft, language), { state: { forceNewChat: true } });
+          navigateToAssistantCreation(navigate, buildDefineTaskAssistantHandoff(draft, language));
         }}
       />
     </div>

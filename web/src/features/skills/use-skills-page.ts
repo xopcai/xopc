@@ -41,7 +41,12 @@ import {
   type SourceFilter,
 } from '@/features/skills/skills-page.constants';
 import { normalizeCatalogEntry, safeHttpUrl } from '@/features/skills/skills-page.utils';
+import { fetchAssistant } from '@/features/assistant/assistant-api';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
+import {
+  assistantFindSkillsPrompt,
+  navigateToAssistantCreation,
+} from '@/features/chat/composer/assistant-chat-handoff';
 import { getChatSkillsCached } from '@/features/chat/palette/command-palette-api';
 import { useMarketplaceFeed } from '@/features/skills/use-marketplace-feed';
 import { messages } from '@/i18n/messages';
@@ -728,25 +733,30 @@ export function useSkillsPage() {
     setFindingSkills(true);
     setActionFeedback(null);
     try {
-      const { defaultId } = await fetchChatAgents();
-      const { skills } = await getChatSkillsCached(defaultId, undefined, true);
-      if (!skills.some((skill) => skill.name === 'find-skills' && skill.availableForCurrentAgent)) {
-        throw new Error(sk.findUnavailable);
+      const [assistant, agents] = await Promise.all([
+        fetchAssistant().catch(() => null),
+        fetchChatAgents().catch(() => null),
+      ]);
+      const targetAgentId = assistant?.payload?.agentId ?? agents?.defaultId;
+      if (targetAgentId) {
+        const { skills } = await getChatSkillsCached(targetAgentId, undefined, true);
+        if (!skills.some((skill) => skill.name === 'find-skills' && skill.availableForCurrentAgent)) {
+          throw new Error(sk.findUnavailable);
+        }
       }
-      const params = new URLSearchParams({
-        projectScope: 'none',
-        scene: 'find-skills',
+      const trimmedQuery = searchQuery.trim();
+      navigateToAssistantCreation(navigate, {
         skill: 'find-skills',
+        text: assistantFindSkillsPrompt(trimmedQuery, language === 'zh'),
+        autoSend: Boolean(trimmedQuery),
       });
-      if (searchQuery.trim()) params.set('draft', sk.findQuery.replace('{{query}}', searchQuery.trim()));
-      navigate(`/chat/new?${params}`, { state: { forceNewChat: true, agentId: defaultId } });
     } catch (error) {
       showFeedback('error', error instanceof Error ? error.message : sk.findFailed);
     } finally {
       findingSkillsRef.current = false;
       setFindingSkills(false);
     }
-  }, [navigate, searchQuery, showFeedback, sk.findUnavailable, sk.findFailed, sk.findQuery]);
+  }, [language, navigate, searchQuery, showFeedback, sk.findUnavailable, sk.findFailed]);
 
   const onUseSkillInChat = useCallback(
     async (opts?: {

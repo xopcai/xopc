@@ -1,6 +1,6 @@
 import { CircleAlert, Clock, MessageSquare, Plus, Search, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { RefreshButton } from '@/components/ui/refresh-button';
 import { formatScheduleTimeShort } from '@/features/chat/schedules/chat-schedule-api';
@@ -16,8 +16,11 @@ import {
   type AutomationRepairDraft,
   type AutomationRun,
 } from './automation-api';
+import {
+  assistantAutomationCreatePrompt,
+  navigateToAssistantCreation,
+} from '@/features/chat/composer/assistant-chat-handoff';
 import { AutomationConversation } from './automation-conversation';
-import { openAutomationConfigurationChat } from './automation-create-navigation';
 import { AutomationDetails } from './automation-details-panel';
 import { AutomationDiscovery } from './automation-discovery';
 import { automationIntervalMs } from './automation-display';
@@ -74,6 +77,7 @@ export function AutomationsWorkspace({
   const setPageHeader = usePageHeaderStore((s) => s.setPageHeader);
   const clearPageHeader = usePageHeaderStore((s) => s.clearPageHeader);
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const activityView = !embedded && searchParams.get('view') === 'activity';
   const runParam = searchParams.get('run')?.trim() ?? '';
   const executionView = searchParams.get('view') === 'execution' && Boolean(runParam);
@@ -306,42 +310,21 @@ export function AutomationsWorkspace({
       : { ...previous, projectId: projectIdParam });
   }, [projectIdParam, projectLocked]);
 
-  const openConversationalCreate = useCallback(async (prompt?: string) => {
+  const openConversationalCreate = useCallback((prompt?: string, autoSend = false) => {
     setError(null);
-    setBusyAction('automation:setup-chat');
-    try {
-      const href = await openAutomationConfigurationChat({
+    const projectName = projectIdParam
+      ? projects.find((project) => project.id === projectIdParam)?.name
+      : undefined;
+    navigateToAssistantCreation(navigate, {
+      text: assistantAutomationCreatePrompt({
+        prompt,
         projectId: projectIdParam || undefined,
-        prompt: prompt?.trim() || undefined,
-      });
-      const target = new URL(href, window.location.origin);
-      const id = target.searchParams.get('setupChat');
-      setSelectedAutomationId(null);
-      setSearchParams((previous) => {
-        const next = new URLSearchParams(previous);
-        next.set('new', '1');
-        next.delete('automation');
-        next.delete('kind');
-        next.delete('chatSchedule');
-        next.delete('run');
-        next.delete('view');
-        next.delete('action');
-        next.delete('taskId');
-        next.delete('draft');
-        next.delete('autogenerate');
-        if (id) next.set('setupChat', id);
-        else next.delete('setupChat');
-        const chatDraft = target.searchParams.get('chatDraft');
-        if (chatDraft) next.set('chatDraft', chatDraft);
-        else next.delete('chatDraft');
-        return next;
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyAction(null);
-    }
-  }, [projectIdParam, setSearchParams]);
+        projectName,
+        zh: language === 'zh',
+      }),
+      autoSend,
+    });
+  }, [language, navigate, projectIdParam, projects]);
 
   const openAutomationEditor = useCallback((automation: Automation) => {
     if (automation.action.kind === 'agent' && !automation.management) { setSimpleEditing(automation); return; }
@@ -383,7 +366,8 @@ export function AutomationsWorkspace({
         ? `帮我为任务 ${taskIdParam} 安排一个定时执行计划。先和我确认运行时间和频率。`
         : `Help me set up a recurring schedule for task ${taskIdParam}. Confirm the timing and cadence with me first.`)
       : undefined;
-    void openConversationalCreate(draftParam || taskPrompt);
+    const initialPrompt = draftParam || taskPrompt;
+    openConversationalCreate(initialPrompt, Boolean(initialPrompt?.trim()));
   }, [actionParam, draftParam, language, openConversationalCreate, taskIdParam]);
 
   const markRunRead = useCallback((runId: string) => {
@@ -654,8 +638,7 @@ export function AutomationsWorkspace({
                         />
                         <button
                           type="button"
-                          disabled={busyAction === 'automation:setup-chat'}
-                          onClick={() => void openConversationalCreate()}
+                          onClick={() => openConversationalCreate()}
                           className="mt-2 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm text-fg hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
                         >
                           <Plus className="size-4" aria-hidden />{language === 'zh' ? '对话新建定时' : 'New via chat'}
@@ -852,8 +835,6 @@ export function AutomationsWorkspace({
                   />
                 ) : !newTaskView && selectedAutomation && !selectedAutomation.management && selectedAutomation.action.kind !== 'system' ? (
                   <AutomationConversation key={selectedAutomation.id} automation={selectedAutomation} conversationId={setupChat} runs={selectedAutomationRuns} language={language} onSelectRun={selectRun} />
-                ) : setupChat ? (
-                  <AutomationConversation key={setupChat} conversationId={setupChat} runs={[]} language={language} onSelectRun={selectRun} onConfigured={openAutomationDetails} />
                 ) : !newTaskView && selectedAutomation ? (
                   <AutomationDetails
                     key={selectedAutomation.id}
@@ -878,20 +859,7 @@ export function AutomationsWorkspace({
                       key={projectIdParam}
                       language={language}
                       projectId={projectIdParam}
-                      onOpenConversation={(href) => {
-                        const target = new URL(href, window.location.origin);
-                        const id = target.searchParams.get('setupChat')!;
-                        setSearchParams((previous) => {
-                          const next = new URLSearchParams(previous);
-                          next.set('new', '1');
-                          next.delete('automation');
-                          next.set('setupChat', id);
-                          const prompt = target.searchParams.get('chatDraft');
-                          if (prompt) next.set('chatDraft', prompt);
-                          else next.delete('chatDraft');
-                          return next;
-                        });
-                      }}
+                      projectName={projects.find((project) => project.id === projectIdParam)?.name}
                     />
                   </div>
                 )}

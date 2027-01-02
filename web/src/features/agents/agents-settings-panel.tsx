@@ -12,7 +12,12 @@ import {
   type CapabilityHeaderActionChange,
 } from '@/features/capabilities/capability-header-actions';
 import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
-import { newAgentSetupHref } from '@/features/chat/session/composer-handoff-params';
+import {
+  assistantAgentCreatePrompt,
+  assistantAgentFromBaselinePrompt,
+  assistantAgentTunePrompt,
+  navigateToAssistantCreation,
+} from '@/features/chat/composer/assistant-chat-handoff';
 import { navigateToNewChat } from '@/features/chat/session/new-chat-navigation';
 import { rememberSelectedAgent } from '@/features/chat/session/new-session-preferences';
 import { useAssistantProfile } from '@/features/assistant/use-assistant-profile';
@@ -172,13 +177,12 @@ export function AgentsSettingsPanel({
 
   const selected = data?.agents.find((agent) => agent.id === agentId);
   const startAgentCreation = useCallback(() => {
-    if (!data) return;
     setActionError(null);
-    rememberSelectedAgent(data.defaultId);
-    navigate(newAgentSetupHref(), {
-      state: { forceNewChat: true, agentId: data.defaultId },
+    navigateToAssistantCreation(navigate, {
+      skill: 'design-agent',
+      text: assistantAgentCreatePrompt(zh),
     });
-  }, [data, navigate]);
+  }, [navigate, zh]);
 
   const createAgentManually = useCallback(async () => {
     if (busy || !manualDraft.name.trim()) return;
@@ -415,36 +419,18 @@ export function AgentsSettingsPanel({
   };
 
   const tuneAgentInChat = (agent: GatewayAgentRow) => {
-    if (!data) return;
     const displayName = agentListDisplayName(agent, agentsMessages);
-    const draft = zh
-      ? `帮我微调助手「${displayName}」（ID: ${agent.id}）的定位、风格或能力边界：`
-      : `Help me refine the agent "${displayName}" (ID: ${agent.id}) — its role, style, or capability boundaries: `;
-    const params = new URLSearchParams({
-      projectScope: 'none',
+    navigateToAssistantCreation(navigate, {
       skill: 'design-agent',
-      draft,
-    });
-    rememberSelectedAgent(data.defaultId);
-    navigateToNewChat(navigate, `/chat/new?${params.toString()}`, {
-      state: { forceNewChat: true, agentId: data.defaultId, fromAgentEditor: true },
+      text: assistantAgentTunePrompt(displayName, agent.id, zh),
     });
   };
 
   const createAgentFromBaseline = (agent: GatewayAgentRow) => {
-    if (!data) return;
     const displayName = agentListDisplayName(agent, agentsMessages);
-    const draft = zh
-      ? `基于内置「${displayName}」（ID: ${agent.id}）的定位，帮我新建一个专属智能体，我希望它：`
-      : `Based on the built-in "${displayName}" (ID: ${agent.id}) baseline, help me create a new custom agent that: `;
-    const params = new URLSearchParams({
-      projectScope: 'none',
+    navigateToAssistantCreation(navigate, {
       skill: 'design-agent',
-      draft,
-    });
-    rememberSelectedAgent(data.defaultId);
-    navigateToNewChat(navigate, `/chat/new?${params.toString()}`, {
-      state: { forceNewChat: true, agentId: data.defaultId, fromAgentEditor: true },
+      text: assistantAgentFromBaselinePrompt(displayName, agent.id, zh),
     });
   };
 

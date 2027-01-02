@@ -6,8 +6,6 @@ import {
   Calendar,
   ChevronDown,
   ChevronLeft,
-  ChevronsLeft,
-  ChevronsRight,
   Clock,
   Eye,
   FileText,
@@ -30,7 +28,6 @@ import type { StoredLanguage } from '@/lib/storage';
 import {
   assistantIdeasShortcutLabel,
   getAssistantIdeaFloors,
-  getQuickCollarIdeaItems,
   isAssistantIdeasShortcut,
   splitPromptTokens,
   type ActiveIdeaSlotSession,
@@ -40,24 +37,7 @@ import {
   type AssistantIdeaTone,
 } from './assistant-ideas';
 
-const COMPACT_STORAGE_KEY = 'xopc.assistant.ideasTrayCompact';
 const ELEVATOR_JUMP_LOCK_MS = 450;
-
-function readInitialCompact(): boolean {
-  try {
-    return window.localStorage.getItem(COMPACT_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function writeCompactPreference(compact: boolean): void {
-  try {
-    window.localStorage.setItem(COMPACT_STORAGE_KEY, compact ? '1' : '0');
-  } catch {
-    // Ignore storage quota / privacy mode failures.
-  }
-}
 
 function IdeaIcon({ name, className }: { name: AssistantIdeaIcon; className?: string }) {
   const props = { className: cn('size-3.5 shrink-0', className), strokeWidth: 1.9, 'aria-hidden': true as const };
@@ -134,7 +114,6 @@ export function AssistantIdeasTray({
   const zh = language === 'zh';
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [compact, setCompact] = useState<boolean>(readInitialCompact);
   const [activeFloorId, setActiveFloorId] = useState<AssistantIdeaFloorId>(
     isColdStart ? 'onboarding' : 'delegate',
   );
@@ -155,10 +134,6 @@ export function AssistantIdeasTray({
   const floors = useMemo(
     () => getAssistantIdeaFloors(language, isColdStart, searchQuery),
     [language, isColdStart, searchQuery],
-  );
-  const quickItems = useMemo(
-    () => (compact ? [] : getQuickCollarIdeaItems(language, isColdStart)),
-    [compact, language, isColdStart],
   );
   const totalScenarioCount = useMemo(
     () => floors.reduce((sum, floor) => sum + floor.items.length, 0),
@@ -270,14 +245,6 @@ export function AssistantIdeasTray({
     onApplyIdea(item, directSend);
   }, [closePopover, onApplyIdea]);
 
-  const toggleCompact = useCallback(() => {
-    setCompact((prev) => {
-      const next = !prev;
-      writeCompactPreference(next);
-      return next;
-    });
-  }, []);
-
   const activeSlot = activeSlotSession?.item.slots?.[activeSlotSession.slotIndex] ?? null;
   const totalSlots = activeSlotSession?.item.slots?.length ?? 0;
 
@@ -355,46 +322,6 @@ export function AssistantIdeasTray({
                   />
                 </button>
               </Popover.Trigger>
-
-              {quickItems.length > 0 ? (
-                <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-                  {quickItems.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      disabled={disabled}
-                      title={item.prompt}
-                      data-assistant-quick-idea={item.id}
-                      onClick={() => handleSelectIdea(item, false)}
-                      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-45"
-                    >
-                      <IdeaIcon name={item.icon} className="size-3.5 text-fg-subtle" />
-                      <span>{item.shortLabel}</span>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="flex-1" />
-              )}
-
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={toggleCompact}
-                aria-label={compact
-                  ? (zh ? '展开快捷场景胶囊' : 'Expand quick scenario pills')
-                  : (zh ? '收起快捷场景胶囊' : 'Collapse quick scenario pills')}
-                title={compact
-                  ? (zh ? '展开快捷场景胶囊' : 'Expand quick scenario pills')
-                  : (zh ? '收起为极简单胶囊' : 'Collapse to minimal pill')}
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-45"
-              >
-                {compact ? (
-                  <ChevronsRight className="size-3.5" aria-hidden />
-                ) : (
-                  <ChevronsLeft className="size-3.5" aria-hidden />
-                )}
-              </button>
             </>
           )}
         </div>

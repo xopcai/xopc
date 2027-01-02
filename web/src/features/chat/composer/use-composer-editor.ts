@@ -92,7 +92,7 @@ export interface UseComposerEditorOptions {
   resolveContextRef?: ComposerContextRefResolver;
 }
 
-export type ComposerDraftSeed = { id: number; text: string; preserveDraft?: boolean };
+export type ComposerDraftSeed = { id: number; text: string; preserveDraft?: boolean; caretOffset?: number };
 
 export interface UseComposerEditorReturn {
   value: string;
@@ -309,15 +309,16 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
     adjustHeight();
   }, [value, adjustHeight]);
 
-  const trackedWelcomeRef = useRef(welcomeDraftSeed?.id ?? 0);
+  const trackedWelcomeRef = useRef(0);
   useLayoutEffect(() => {
     if (!welcomeDraftSeed || welcomeDraftSeed.id === trackedWelcomeRef.current) return;
     trackedWelcomeRef.current = welcomeDraftSeed.id;
     lastWelcomeDraftIdRef.current = welcomeDraftSeed.id;
     if (!welcomeDraftSeed.preserveDraft) onExternalTextReplace?.();
+    const keepExisting = Boolean(welcomeDraftSeed.preserveDraft && valueRef.current.trim());
     resetEditor({
-      nextText: welcomeDraftSeed.preserveDraft && valueRef.current.trim()
-        ? valueRef.current : welcomeDraftSeed.text,
+      nextText: keepExisting ? valueRef.current : welcomeDraftSeed.text,
+      ...(!keepExisting && welcomeDraftSeed.caretOffset !== undefined ? { caretOffset: welcomeDraftSeed.caretOffset } : {}),
       focus: typeof globalThis.matchMedia === 'function'
         && globalThis.matchMedia('(hover: hover) and (pointer: fine)').matches,
     });

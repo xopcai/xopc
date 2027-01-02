@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button';
 import { AutosaveStatus } from '@/components/ui/autosave-status';
 import { SettingsPageSkeleton } from '@/features/settings/settings-loading-skeleton';
 import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/settings-page-layout';
-import type { SettingsAiSetupTarget } from '@/features/settings/settings-ai-setup-action';
 import { messages } from '@/i18n/messages';
 import type { SettingsSectionId } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -16,16 +15,15 @@ export function BrowserSettingsRouteLayout(props: {
   sectionId: SettingsSectionId;
   vm: UseBrowserSettingsFormResult;
   children: ReactNode;
-  aiSetup?: SettingsAiSetupTarget;
 }) {
-  const { sectionId, vm, children, aiSetup } = props;
+  const { sectionId, vm, children } = props;
   const language = useLocaleStore((s) => s.language);
   const zh = language === 'zh';
   const m = messages(language);
 
   const pageTitle = m.settingsSections[sectionId] ?? sectionId;
 
-  const header = <SettingsPageHeader title={pageTitle} aiSetup={aiSetup}
+  const header = <SettingsPageHeader title={pageTitle}
     meta={vm.hasToken && vm.form ? <AutosaveStatus className="mt-2 max-w-full" status={vm.autosaveStatus} error={vm.error} /> : undefined} />;
 
   if (!vm.hasToken) {

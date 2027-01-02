@@ -18,28 +18,26 @@ describe('composer handoff params', () => {
     expect(buildComposerDraftSeed('invalid skill', 'Keep this request')).toBe('Keep this request');
   });
 
-  it('keeps the skill discovery scene without enabling automatic sending', () => {
+  it('drops retired setup scene and agentSetup params while resolving a new chat route', () => {
     const search = searchParamsForComposerHandoff('?scene=find-skills&skill=find-skills&draft=Meeting+notes&projectScope=none');
     const params = new URLSearchParams(search);
-    expect(params.get('scene')).toBe('find-skills');
+    expect(params.has('scene')).toBe(false);
     expect(params.get('skill')).toBe('find-skills');
     expect(params.get('draft')).toBe('Meeting notes');
     expect(params.has('autoSend')).toBe(false);
     expect(params.has('projectScope')).toBe(false);
     expect(searchParamsForComposerHandoff('?scene=unknown')).toBe('');
-    expect(searchParamsForComposerHandoff('?scene=find-skills')).toBe('?scene=find-skills');
+    expect(searchParamsForComposerHandoff('?scene=find-skills')).toBe('');
+
+    const legacyAgentSetup = '?agentSetup=1&projectScope=none&draft=Help+me+create+a+new+agent%3A+';
+    expect(searchParamsForComposerHandoff(legacyAgentSetup))
+      .toBe('?draft=Help+me+create+a+new+agent%3A+');
+    expect(projectIntentForNewChatHandoff(legacyAgentSetup)).toEqual({ kind: 'none' });
   });
 
   it('preserves both params while resolving a new chat route', () => {
     expect(searchParamsForComposerHandoff('?skill=build-xopc-local-app&draft=Add+filters&autoSend=1&agent=coder'))
       .toBe('?skill=build-xopc-local-app&draft=Add+filters&autoSend=1');
-  });
-
-  it('preserves the new-agent setup experience while resolving the created session', () => {
-    const source = '?agentSetup=1&projectScope=none&draft=Help+me+create+a+new+agent%3A+';
-    expect(searchParamsForComposerHandoff(source))
-      .toBe('?draft=Help+me+create+a+new+agent%3A+&agentSetup=1');
-    expect(projectIntentForNewChatHandoff(source)).toEqual({ kind: 'none' });
   });
 
   it('preserves the attachment handoff but consumes project scope at session creation', () => {

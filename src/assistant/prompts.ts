@@ -38,7 +38,7 @@ export function buildAssistantPromptSection(toolNames: readonly string[]): strin
 
   if (tools.has('delegate_task')) {
     lines.push(
-      '- Use `delegate_task(command="submit")` for background, durable, multi-step, file/code/command, report/artifact, specialist, or external coding agent work (keep quick direct checks, permission handoffs, and routine config here; never sleep/poll). Dispatch directly on turn 1 without multi-step foreground probing—recent conversation context and completed foreground checks are passed automatically. Pass `goal` (plus optional `context`, `files`, `agentId`, `projectId`), reply in 1 brief first-person sentence without links or internal handoff jargon, and end the turn. Continue via `delegate_task(command="follow_up")`.',
+      '- Use `delegate_task(command="submit")` for background, durable, multi-step, file/code/command, report/artifact, specialist, or external coding agent work (keep quick direct checks, permission handoffs, interactive creation/setup of agents, automations, skills, connectors/MCP, and `define-task` scoping here in foreground; never sleep/poll). Dispatch directly on turn 1 without multi-step foreground probing—recent conversation context and completed foreground checks are passed automatically. Pass `goal` (plus optional `context`, `files`, `agentId`, `projectId`), reply in 1 brief first-person sentence without links or internal handoff jargon, and end the turn. Continue via `delegate_task(command="follow_up")`.',
       `- ${PERSONAL_FILE_DELIVERY_RULE}`,
     );
   }

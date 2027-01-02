@@ -39,6 +39,10 @@ import { useDebounce } from 'use-debounce';
 import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
+import {
+  assistantRefreshMemoryPrompt,
+  navigateToAssistantCreation,
+} from '@/features/chat/composer/assistant-chat-handoff';
 import { WORKSPACE_BRIEF_SKILL_NAME } from '@/features/chat/welcome/welcome-ideas';
 import { cn } from '@/lib/cn';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
@@ -259,15 +263,11 @@ export function MemoryCenterPage() {
   }, [consolidating, mutateDoc, mutateRevisions, mutateTree, zh]);
 
   const handleRefreshUnderstanding = useCallback(() => {
-    const draft = zh
-      ? '帮我重新深入了解一下我当前的工作重点、常用工具和协作偏好，更新我的核心记忆。'
-      : 'Help refresh your understanding of my current work priorities, tools, and collaboration preferences, and update my core memory.';
-    const params = new URLSearchParams({
-      projectScope: 'none',
+    navigateToAssistantCreation(navigate, {
       skill: WORKSPACE_BRIEF_SKILL_NAME,
-      draft,
+      text: assistantRefreshMemoryPrompt(zh),
+      autoSend: false,
     });
-    navigate(`/chat/new?${params.toString()}`, { state: { forceNewChat: true } });
   }, [navigate, zh]);
 
   useLayoutEffect(() => {

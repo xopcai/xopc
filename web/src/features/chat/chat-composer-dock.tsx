@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
-import { Link } from 'react-router-dom';
 
 import { ChatComplianceNotice } from '@/features/compliance/aigc-disclosure';
 import { ChatComposer } from '@/features/chat/composer/chat-composer';
@@ -31,8 +30,6 @@ export function ChatComposerDock({
   automationWorkspace,
   compactWelcomeLayout,
   readOnly,
-  skillDiscovery,
-  hasMessages,
   messageCount = 0,
   latestMessageKey = null,
   showSessionLoading,
@@ -59,8 +56,6 @@ export function ChatComposerDock({
   automationWorkspace: boolean;
   compactWelcomeLayout: boolean;
   readOnly: boolean;
-  skillDiscovery: boolean;
-  hasMessages: boolean;
   messageCount?: number;
   latestMessageKey?: string | null;
   showSessionLoading: boolean;
@@ -215,13 +210,6 @@ export function ChatComposerDock({
                 filesChangedOther: m.chat.planFilesChanged_other,
               }}
             />
-          ) : null}
-          {skillDiscovery && hasMessages ? (
-            <div className="mb-2 text-right">
-              <Link to="/capabilities/skills" className="text-xs text-accent-fg hover:underline">
-                {m.skills.findBack}
-              </Link>
-            </div>
           ) : null}
           <ReadAloudDock />
           <DeviceInteractionPanel conversationId={conversationId} />

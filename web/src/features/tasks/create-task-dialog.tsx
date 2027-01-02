@@ -19,6 +19,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import { Button } from '@/components/ui/button';
 import { PopoverSelect, type PopoverSelectOption } from '@/components/ui/popover-select';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
+import type { AssistantCreationHandoff } from '@/features/chat/composer/assistant-chat-handoff';
 import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import { createTask } from '@/features/tasks/home-api';
 import { taskCopy } from '@/features/tasks/task-copy';
@@ -52,17 +53,16 @@ export function deriveTaskTitleFromGoal(goal: string): string {
     : firstClause;
 }
 
-export function buildDefineTaskChatHref(draft: DefineTaskChatDraft, language: 'zh' | 'en'): string {
+export function buildDefineTaskAssistantHandoff(
+  draft: DefineTaskChatDraft,
+  language: 'zh' | 'en',
+): AssistantCreationHandoff {
   const zh = language === 'zh';
-  const params = new URLSearchParams();
-  if (draft.projectId?.trim()) {
-    params.set('projectId', draft.projectId.trim());
-  } else {
-    params.set('projectScope', 'none');
-  }
-  params.set('skill', DEFINE_TASK_SKILL_NAME);
-
   const parts: string[] = [];
+  const projectLabel = draft.projectName?.trim() || draft.projectId?.trim();
+  if (projectLabel) {
+    parts.push(zh ? `所属项目：${projectLabel}` : `Project: ${projectLabel}`);
+  }
   if (draft.title.trim()) {
     parts.push(zh ? `标题：${draft.title.trim()}` : `Title: ${draft.title.trim()}`);
   }
@@ -73,7 +73,7 @@ export function buildDefineTaskChatHref(draft: DefineTaskChatDraft, language: 'z
     parts.push(zh ? `优先级：${draft.priority}` : `Priority: ${draft.priority}`);
   }
 
-  const prompt = parts.length > 0
+  const text = parts.length > 0
     ? (zh
       ? `帮我把这个想法完善成一个清晰可执行的任务再创建：${parts.join('｜')}`
       : `Help refine this into a clear executable task before creating it: ${parts.join(' | ')}`)
@@ -81,7 +81,23 @@ export function buildDefineTaskChatHref(draft: DefineTaskChatDraft, language: 'z
       ? '帮我通过对话梳理一个新任务的目标和上下文，确认后再创建。'
       : 'Help me define a new task in chat with a clear goal and context before creating it.');
 
-  params.set('draft', prompt);
+  return {
+    skill: DEFINE_TASK_SKILL_NAME,
+    text,
+    autoSend: false,
+  };
+}
+
+export function buildDefineTaskChatHref(draft: DefineTaskChatDraft, language: 'zh' | 'en'): string {
+  const handoff = buildDefineTaskAssistantHandoff(draft, language);
+  const params = new URLSearchParams();
+  if (draft.projectId?.trim()) {
+    params.set('projectId', draft.projectId.trim());
+  } else {
+    params.set('projectScope', 'none');
+  }
+  params.set('skill', DEFINE_TASK_SKILL_NAME);
+  params.set('draft', handoff.text);
   return `/chat/new?${params.toString()}`;
 }
 

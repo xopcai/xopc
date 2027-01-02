@@ -4,15 +4,16 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { fetchAssistant } from '@/features/assistant/assistant-api';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
+import type { AssistantCreationHandoff } from '@/features/chat/composer/assistant-chat-handoff';
 import { getChatSkillsCached, type ChatSkillsPayload } from '@/features/chat/palette/command-palette-api';
 import { getSkills } from '@/features/skills/skill-api';
-import { SkillDiscoveryWelcome } from '@/features/skills/skill-discovery-welcome';
 import type { SkillCatalogEntry, SkillsPayload } from '@/features/skills/skill.types';
 import { useSkillsPage, type SkillsPageVm } from '@/features/skills/use-skills-page';
-import { messages } from '@/i18n/messages';
 import { useGatewayStore } from '@/stores/gateway-store';
 
+vi.mock('@/features/assistant/assistant-api', () => ({ fetchAssistant: vi.fn() }));
 vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({ fetchChatAgents: vi.fn() }));
 vi.mock('@/features/chat/palette/command-palette-api', () => ({ getChatSkillsCached: vi.fn() }));
 vi.mock('@/features/skills/skill-api', () => ({
@@ -52,7 +53,10 @@ describe('skill discovery', () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     vi.clearAllMocks();
     useGatewayStore.setState({ conversationId: 'test-token' });
-    vi.mocked(fetchChatAgents).mockResolvedValue({ defaultId: 'assistant', items: [{ id: 'assistant' }] });
+    vi.mocked(fetchAssistant).mockResolvedValue({
+      payload: { agentId: 'assistant', conversationId: 'conv-ada', state: 'ready' },
+    } as never);
+    vi.mocked(fetchChatAgents).mockResolvedValue({ defaultId: 'main', items: [{ id: 'main' }] });
     vi.mocked(getChatSkillsCached).mockResolvedValue(available);
     vi.mocked(getSkills).mockResolvedValue(skillsPayload());
     container = document.createElement('div');
@@ -69,22 +73,28 @@ describe('skill discovery', () => {
       <MemoryRouter initialEntries={[initialEntry]}>
         <Routes>
           <Route path="/capabilities/skills" element={<SkillsHarness />} />
-          <Route path="/chat/new" element={<Destination />} />
+          <Route path="/assistant" element={<Destination />} />
         </Routes>
       </MemoryRouter>,
     ));
   }
-  it('opens a fresh default-agent chat with the search draft and no project or automatic send', async () => {
+  it('hands off non-empty search queries directly to Ada with autoSend enabled', async () => {
     await renderPage();
     await act(async () => { await vm.onFindSkills(); });
-    expect(destination.state).toEqual({ forceNewChat: true, agentId: 'assistant' });
-    const params = new URLSearchParams(destination.search);
-    expect(params.get('scene')).toBe('find-skills');
-    expect(params.get('skill')).toBe('find-skills');
-    expect(params.get('projectScope')).toBe('none');
-    expect(params.get('draft')).toContain('meeting & notes');
-    expect(params.has('autoSend')).toBe(false);
+    expect(destination.pathname).toBe('/assistant');
+    const handoff = (destination.state as { assistantHandoff?: AssistantCreationHandoff } | null)?.assistantHandoff;
+    expect(handoff?.skill).toBe('find-skills');
+    expect(handoff?.text).toContain('meeting & notes');
+    expect(handoff?.autoSend).toBe(true);
     expect(getChatSkillsCached).toHaveBeenCalledWith('assistant', undefined, true);
+  });
+  it('hands off empty search queries to Ada as an editable composer draft without autoSend', async () => {
+    await renderPage('/capabilities/skills');
+    await act(async () => { await vm.onFindSkills(); });
+    expect(destination.pathname).toBe('/assistant');
+    const handoff = (destination.state as { assistantHandoff?: AssistantCreationHandoff } | null)?.assistantHandoff;
+    expect(handoff?.skill).toBe('find-skills');
+    expect(handoff?.autoSend).toBe(false);
   });
   it('coalesces repeated clicks while capability checking is pending', async () => {
     let resolve!: (value: ChatSkillsPayload) => void;
@@ -93,7 +103,7 @@ describe('skill discovery', () => {
     let first!: Promise<void>;
     await act(async () => { first = vm.onFindSkills(); await vm.onFindSkills(); });
     expect(vm.findingSkills).toBe(true);
-    expect(fetchChatAgents).toHaveBeenCalledTimes(1);
+    expect(fetchAssistant).toHaveBeenCalledTimes(1);
     await act(async () => { resolve(available); await first; });
   });
   it('stays on the skills page with an actionable error when discovery is unavailable', async () => {
@@ -102,15 +112,6 @@ describe('skill discovery', () => {
     await act(async () => { await vm.onFindSkills(); });
     expect(vm.actionFeedback).toEqual({ kind: 'error', message: vm.sk.findUnavailable });
     expect(vm.findingSkills).toBe(false);
-  });
-  it('only fills the selected example and offers a return link', async () => {
-    const onPick = vi.fn();
-    const sk = messages('zh').skills;
-    await act(async () => root.render(<MemoryRouter><SkillDiscoveryWelcome sk={sk} disabled={false} onPick={onPick} /></MemoryRouter>));
-    expect(onPick).not.toHaveBeenCalled();
-    act(() => container.querySelector('button')!.click());
-    expect(onPick).toHaveBeenCalledExactlyOnceWith(sk.findExamples[0]);
-    expect(container.querySelector('a')?.getAttribute('href')).toBe('/capabilities/skills');
   });
 
   it('clears installed-only filters when switching to Discover', async () => {

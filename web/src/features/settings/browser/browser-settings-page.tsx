@@ -87,7 +87,6 @@ export function AgentBrowserSettingsPage() {
   return (
     <BrowserSettingsRouteLayout
       sectionId="agent-browser"
-      aiSetup="browser"
       vm={vm}
     >
       {form ? (
