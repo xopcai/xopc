@@ -253,7 +253,7 @@ export struct XopcComplianceSettingsView {
       if (this.store.readOnly || this.store.config.locked) {
         Column({ space: 6 }) {
           Row({ space: 10 }) {
-            SymbolGlyph(this.store.config.locked ? $r('sys.symbol.lock_shield') : $r('sys.symbol.shield'))
+            SymbolGlyph(this.store.config.locked ? $r('sys.symbol.lock_shield') : $r('sys.symbol.checkmark_shield_fill'))
               .fontSize(17)
               .fontColor([this.store.config.locked ? this.colors.attentionForeground : this.colors.secondary])
             Column({ space: 3 }) {
@@ -369,7 +369,7 @@ export struct XopcComplianceSettingsView {
           .onClick((): void => { void this.store.updateProfile(opt.id); })
 
           if (index < this.store.config.availableProfiles.length - 1) {
-            Divider().color(this.colors.border).margin({ left: 16, right: 16 })
+            Blank().height(1)
           }
         }, (opt: XopcComplianceProfileOption): string => opt.id)
       }
@@ -433,7 +433,7 @@ export struct XopcComplianceSettingsView {
         .width('100%')
         .padding({ left: 16, right: 16, top: 13, bottom: 13 })
 
-        Divider().color(this.colors.border).margin({ left: 16, right: 16 })
+        Blank().height(1)
 
         Button({ type: ButtonType.Normal }) {
           Row() {
@@ -533,12 +533,12 @@ export struct XopcComplianceSettingsView {
             .padding({ left: 16, right: 16, bottom: 12 })
         }
 
-        Divider().color(this.colors.border).margin({ left: 60, right: 16 })
+        Blank().height(1)
 
         Button({ type: ButtonType.Normal }) {
           Row({ space: 12 }) {
             Row() {
-              SymbolGlyph($r('sys.symbol.exclamationmark_shield'))
+              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
                 .fontSize(16)
                 .fontColor([this.colors.attentionForeground])
             }

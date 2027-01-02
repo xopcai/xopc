@@ -71,6 +71,7 @@ extension SpaceContainerView {
         loading = false
     }
 
+    // swiftlint:disable:next function_body_length
     func makeNativeBridge() -> SpaceNativeBridge {
         let activeBridge = SpaceNativeBridge(
             space: space,

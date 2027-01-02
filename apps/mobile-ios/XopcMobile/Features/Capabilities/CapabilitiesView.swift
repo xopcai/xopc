@@ -554,7 +554,7 @@ struct CapabilitiesView: View {
             defaultGroupedCatalogView(groups)
         }
         if category == .agents, !agentStore, !loading,
-           (!query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || groups.isEmpty)
+           !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || groups.isEmpty
         {
             Button("agent_search_store") {
                 selectAgentStore(true, keepQuery: true)

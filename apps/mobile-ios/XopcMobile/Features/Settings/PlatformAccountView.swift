@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import OSLog
 import SwiftUI
 
@@ -245,7 +246,7 @@ private extension PlatformAccountView {
                         Text(localized("cloud_credits_available"))
                             .font(.caption)
                             .foregroundStyle(mobileTheme.secondary)
-                        if refreshCreditsBusy && credits == nil {
+                        if refreshCreditsBusy, credits == nil {
                             RoundedRectangle(cornerRadius: mobileTheme.corner(7))
                                 .fill(mobileTheme.input)
                                 .frame(width: 128, height: 28)
@@ -333,7 +334,7 @@ private extension PlatformAccountView {
             )
 
             VStack(spacing: 0) {
-                if companionBusy && !companionsLoadedOnce {
+                if companionBusy, !companionsLoadedOnce {
                     VStack(alignment: .leading, spacing: 10) {
                         RoundedRectangle(cornerRadius: mobileTheme.corner(12))
                             .fill(mobileTheme.input)
@@ -446,6 +447,7 @@ private extension PlatformAccountView {
         }
     }
 
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func companionDeviceRow(_ device: CloudCompanionDeviceSummary) -> some View {
         let isLocked = device.screenLocked == true && device.unattendedMode != "locked_projects_only"
         let isRunning = !device.paused && !isLocked && !(device.activeToolLabel?.isEmpty ?? true)

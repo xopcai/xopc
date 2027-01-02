@@ -1,5 +1,7 @@
+// swiftlint:disable file_length
 import SwiftUI
 
+// swiftlint:disable:next type_body_length
 struct ComplianceSettingsView: View {
     let configuration: GatewayConfiguration
 
@@ -438,8 +440,12 @@ private extension ComplianceSettingsView {
     }
 
     private var syncLabel: String {
-        if store.saving { return isChinese ? "同步中…" : "Syncing…" }
-        if store.readOnly { return isChinese ? "只读" : "Read-only" }
+        if store.saving {
+            return isChinese ? "同步中…" : "Syncing…"
+        }
+        if store.readOnly {
+            return isChinese ? "只读" : "Read-only"
+        }
         return isChinese ? "已同步" : "Synced"
     }
 
@@ -475,26 +481,50 @@ private extension ComplianceSettingsView {
     }
 
     func statusBadgeTitle(config: ComplianceConfigState, policy: CompliancePolicySnapshot) -> String {
-        if config.locked { return isChinese ? "已锁定" : "Locked" }
-        if config.source == "platform_region" { return isChinese ? "云端区域匹配" : "Cloud Region" }
-        if config.source == "env" { return isChinese ? "环境变量" : "Env Override" }
-        if policy.profile == "cn-gb45438" { return isChinese ? "GB 45438 全量" : "Full GB 45438" }
-        if policy.profile == "minimal" { return isChinese ? "轻量提示" : "Subtle" }
-        if config.profile == "off" { return isChinese ? "私有开发" : "Local Dev" }
+        if config.locked {
+            return isChinese ? "已锁定" : "Locked"
+        }
+        if config.source == "platform_region" {
+            return isChinese ? "云端区域匹配" : "Cloud Region"
+        }
+        if config.source == "env" {
+            return isChinese ? "环境变量" : "Env Override"
+        }
+        if policy.profile == "cn-gb45438" {
+            return isChinese ? "GB 45438 全量" : "Full GB 45438"
+        }
+        if policy.profile == "minimal" {
+            return isChinese ? "轻量提示" : "Subtle"
+        }
+        if config.profile == "off" {
+            return isChinese ? "私有开发" : "Local Dev"
+        }
         return isChinese ? "本地默认" : "Local Default"
     }
 
     func statusBadgeFill(config: ComplianceConfigState, policy: CompliancePolicySnapshot) -> Color {
-        if config.locked || policy.profile == "cn-gb45438" { return mobileTheme.accentSoft }
-        if policy.profile == "minimal" { return mobileTheme.successSoft }
-        if policy.profile == "off", config.profile == "off" { return mobileTheme.attention }
+        if config.locked || policy.profile == "cn-gb45438" {
+            return mobileTheme.accentSoft
+        }
+        if policy.profile == "minimal" {
+            return mobileTheme.successSoft
+        }
+        if policy.profile == "off", config.profile == "off" {
+            return mobileTheme.attention
+        }
         return mobileTheme.input
     }
 
     func statusBadgeForeground(config: ComplianceConfigState, policy: CompliancePolicySnapshot) -> Color {
-        if config.locked || policy.profile == "cn-gb45438" { return mobileTheme.actionFg }
-        if policy.profile == "minimal" { return mobileTheme.success }
-        if policy.profile == "off", config.profile == "off" { return mobileTheme.onAttention }
+        if config.locked || policy.profile == "cn-gb45438" {
+            return mobileTheme.actionFg
+        }
+        if policy.profile == "minimal" {
+            return mobileTheme.success
+        }
+        if policy.profile == "off", config.profile == "off" {
+            return mobileTheme.onAttention
+        }
         return mobileTheme.secondary
     }
 
@@ -534,7 +564,7 @@ private extension ComplianceSettingsView {
     }
 
     func mediaLabelValue(_ media: ComplianceMediaPolicy) -> String {
-        if media.explicitPreviewBadge && media.explicitDownloadWatermark {
+        if media.explicitPreviewBadge, media.explicitDownloadWatermark {
             return isChinese ? "预览 + 水印" : "Badge + Mark"
         }
         if media.explicitPreviewBadge {

@@ -99,7 +99,7 @@ export struct XopcAgentStoreSheet {
   @Builder
   private avatar(item: StoreAgentCatalogItem) {
     if (item.iconUrl.length > 0) {
-      XopcCapabilityLogo({ reference: item.iconUrl, label: item.title, kind: 'agents', extent: 48 })
+      XopcCapabilityLogo({ category: 'agents', iconUrl: item.iconUrl ?? '', label: item.title, extent: 48 })
     } else {
       Column() {
         Text(item.emoji || '🤖').fontSize(22)
@@ -135,7 +135,6 @@ export struct XopcAgentStoreSheet {
           }.id('agent-store-detail-close').width(32).height(32).backgroundColor(this.colors.grouped)
             .clickEffect(xopcClickEffect()).onClick((): void => { this.onClose(); })
         }.width('100%').padding({ left: 18, right: 18, top: 14, bottom: 12 })
-          .border({ width: { bottom: 1 }, color: this.colors.border })
 
         Scroll() {
           Column({ space: 12 }) {
@@ -224,7 +223,7 @@ export struct XopcAgentStoreSheet {
               Button($r('app.string.agent_store_start_chat'))
                 .id('agent-store-start-chat')
                 .layoutWeight(1).height(44).borderRadius(14)
-                .backgroundColor(this.colors.chat.action).fontColor(Color.White)
+                .backgroundColor(this.colors.chat.action).fontColor(this.colors.onAccent)
                 .fontSize(14).fontWeight(FontWeight.Medium)
                 .clickEffect(xopcClickEffect())
                 .onClick((): void => { this.onStartChat(this.installedAgentId); })
@@ -233,7 +232,7 @@ export struct XopcAgentStoreSheet {
             Button(this.installing ? $r('app.string.agent_store_installing') : $r('app.string.agent_store_install_confirm'))
               .id('agent-store-install-confirm')
               .width('100%').height(44).borderRadius(14)
-              .backgroundColor(this.colors.chat.action).fontColor(Color.White)
+              .backgroundColor(this.colors.chat.action).fontColor(this.colors.onAccent)
               .fontSize(14.5).fontWeight(FontWeight.Medium)
               .enabled(!this.installing && !this.loadingDetail)
               .opacity(this.installing || this.loadingDetail ? 0.72 : 1)
@@ -242,7 +241,6 @@ export struct XopcAgentStoreSheet {
           }
         }.width('100%').padding({ left: 18, right: 18, top: 12, bottom: 20 })
           .backgroundColor(this.colors.panel)
-          .border({ width: { top: 1 }, color: this.colors.border })
       }
     }.width('100%').height('100%').backgroundColor(this.colors.surface)
   }

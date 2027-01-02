@@ -458,7 +458,7 @@ export struct XopcSettingsView {
       Column() {
         Text(stepNum).fontSize(10).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
       }.width(18).height(18).justifyContent(FlexAlign.Center).borderRadius(9)
-        .backgroundColor(this.colors.panel).border({ width: 0.5, color: this.colors.border })
+        .backgroundColor(this.colors.panel)
       Text(text).fontSize(12).lineHeight(18).fontColor(this.colors.secondary).layoutWeight(1)
     }.width('100%').alignItems(VerticalAlign.Top)
   }
@@ -482,7 +482,7 @@ export struct XopcSettingsView {
             Text('Cloud')
               .fontSize(10).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
               .padding({ left: 6, right: 6, top: 1, bottom: 1 }).borderRadius(999)
-              .backgroundColor(this.colors.surface).border({ width: 0.5, color: this.colors.border })
+              .backgroundColor(this.colors.surface)
           }
           if (this.accountEmail()) {
             Text(this.accountEmail())
@@ -615,7 +615,7 @@ export struct XopcSettingsView {
                   .fontSize(13).fontColor([this.colors.secondary])
               }.padding({ left: 14, right: 14, top: 7, bottom: 7 })
             }.backgroundColor(this.colors.panel).padding(0).margin({ top: 4 })
-              .borderRadius(999).border({ width: 0.8, color: this.colors.border })
+              .borderRadius(999)
               .onClick((): void => { this.companionGuideExpanded = !this.companionGuideExpanded; })
 
             if (this.companionGuideExpanded) {
@@ -699,7 +699,6 @@ export struct XopcSettingsView {
                       }.padding({ left: 10, right: 10, top: 6, bottom: 6 })
                     }.padding(0).borderRadius(this.colors.corner(8))
                       .backgroundColor(dev.paused ? this.colors.accentSoft : this.colors.panel)
-                      .border({ width: dev.paused ? 0 : 0.8, color: this.colors.border })
                       .enabled(this.togglingCompanionId !== dev.deviceId)
                       .onClick((): void => { void this.toggleCompanionPause(dev); })
                   }

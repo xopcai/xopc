@@ -1,4 +1,3 @@
-// swiftlint:disable file_length
 import SwiftUI
 
 struct AssistantIdeasCollarView: View {
@@ -27,7 +26,6 @@ struct AssistantIdeasCollarView: View {
         .accessibilityIdentifier("ada-ideas-collar")
     }
 
-    @ViewBuilder
     private var defaultCapsules: some View {
         Button(action: onOpenSheet) {
             HStack(spacing: 5) {

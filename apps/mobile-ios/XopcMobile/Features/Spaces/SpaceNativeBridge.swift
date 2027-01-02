@@ -205,6 +205,7 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
 }
 
 extension SpaceNativeBridge {
+    // swiftlint:disable:next cyclomatic_complexity
     private func handleRequest(requestId: String, method: String, params: [String: Any]) async {
         switch method {
         case "theme.get", "connectivity.getState", "device.haptics", "ui.share":

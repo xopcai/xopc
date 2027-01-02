@@ -98,7 +98,7 @@ internal fun CompanionJobsButton(gatewayId: String, id: String, zh: Boolean, run
       else selected.optString("workspaceLabel", label), maxLines = 1)
   }
   if (!open) return
-  ModalBottomSheet(onDismissRequest = { open = false }) {
+  XopcBottomSheet(XopcSheetPreset.Large, onDismissRequest = { open = false }) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Text(label, style = MaterialTheme.typography.titleLarge)

@@ -335,7 +335,7 @@ private extension AgentStoreDetailSheet {
         .background(mobileTheme.panel)
     }
 
-    func sectionCard<Content: View>(titleKey: LocalizedStringKey, @ViewBuilder content: () -> Content) -> some View {
+    func sectionCard(titleKey: LocalizedStringKey, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(titleKey)
                 .font(.caption.weight(.semibold))

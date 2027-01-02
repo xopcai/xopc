@@ -21,15 +21,8 @@ struct MessagePopoverListAction: Identifiable {
     let action: () -> Void
 }
 
-private struct ChatMessageViewportBoundsKey: EnvironmentKey {
-    static let defaultValue: CGRect = .zero
-}
-
 extension EnvironmentValues {
-    var chatMessageViewportBounds: CGRect {
-        get { self[ChatMessageViewportBoundsKey.self] }
-        set { self[ChatMessageViewportBoundsKey.self] = newValue }
-    }
+    @Entry var chatMessageViewportBounds: CGRect = .zero
 }
 
 enum MessageActionPopoverLayout {
@@ -46,6 +39,7 @@ enum MessageActionPopoverLayout {
         let maxHeight: CGFloat
     }
 
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     static func computePlacement(
         anchor: CGRect,
         menuSize: CGSize,

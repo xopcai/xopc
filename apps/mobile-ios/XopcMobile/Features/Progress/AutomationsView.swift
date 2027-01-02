@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import SwiftUI
 
 struct AutomationsView: View {
@@ -208,6 +209,7 @@ private extension AutomationsView {
         items.filter { matchesFilter($0, pageFilter: key) }.count
     }
 
+    // swiftlint:disable:next function_body_length
     func automationsList(for pageFilter: String) -> some View {
         let visible = visibleItems(for: pageFilter)
         return List {

@@ -429,7 +429,9 @@ struct AdaThinkingBubbleView: View {
     @Environment(\.locale) private var locale
 
     var connected = true
-    private var motionActive: Bool { connected && !reduceMotion && scenePhase == .active }
+    private var motionActive: Bool {
+        connected && !reduceMotion && scenePhase == .active
+    }
 
     var body: some View {
         Group {

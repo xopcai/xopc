@@ -149,7 +149,7 @@ struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
     let transcriptId: String?
     // swiftlint:disable:next implicit_optional_initialization
     var sourceChannel: String? = nil
-    var sessionType: String? = nil
+    var sessionType: String?
     // swiftlint:disable:next implicit_optional_initialization
     var activeSchedule: SessionActiveScheduleSummary? = nil
     // swiftlint:disable:next implicit_optional_initialization

@@ -12,6 +12,7 @@ struct ChatTaskStripPresentation: Equatable, Sendable {
     let statusIcon: String
     let statusText: String
 
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     static func resolve(status: String?, operation: String?) -> ChatTaskStripPresentation {
         let normalizedStatus = status?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         let normalizedOp = operation?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""

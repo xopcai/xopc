@@ -195,7 +195,7 @@ export struct CompanionJobsButton {
             Button(this.zh ? '取消固定' : 'Unpin').enabled(!this.busy && !this.running)
               .onClick(() => { void this.send(this.target(), undefined, 'DELETE'); })
           }
-          Divider()
+          Blank().height(4)
           if (!this.jobs.length) { Text(this.zh ? '暂无任务' : 'No jobs').fontColor(this.colors.secondary) }
           ForEach(this.jobs, (job: Job) => { this.jobRow(job) })
         }

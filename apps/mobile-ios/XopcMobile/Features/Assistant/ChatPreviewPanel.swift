@@ -191,6 +191,7 @@ final class ChatPreviewLoader {
 
 private struct EmptyGatewayResponse: Decodable {}
 
+// swiftlint:disable:next type_body_length
 struct ChatPreviewPanel: View {
     @Environment(\.mobileTheme) private var theme
     @Environment(\.locale) private var locale

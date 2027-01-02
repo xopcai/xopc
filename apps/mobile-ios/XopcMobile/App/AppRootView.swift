@@ -2647,6 +2647,7 @@ struct AppRootView: View {
         appState.openSpace(extensionID: extensionID)
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     private func openExtensionNavigationPath(_ path: String, in tab: MobileTab) {
         guard let components = URLComponents(string: "https://xopc.local\(path)") else { return }
         let segments = components.path.split(separator: "/").map(String.init)

@@ -187,8 +187,7 @@ extension NoteDetailView {
         isOpeningChat = true
         defer { isOpeningChat = false }
         await flushAutoSave()
-        guard conflictingNote == nil else { return }
-        guard let targetID = await ensureNoteExistsForAction() else { return }
+        guard conflictingNote == nil, let targetID = await ensureNoteExistsForAction() else { return }
         do {
             let conversationID = try await GatewayClient(configuration: configuration).openNoteConversation(id: targetID)
             if let prompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {

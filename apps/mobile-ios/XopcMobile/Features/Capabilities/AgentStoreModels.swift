@@ -107,8 +107,7 @@ struct StoreAgentCatalogItem: Decodable, Identifiable, Equatable, Sendable {
         if !direct.isEmpty {
             return direct
         }
-        let first = categories?.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return first
+        return categories?.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
     func localizedTitle(_ locale: Locale) -> String {

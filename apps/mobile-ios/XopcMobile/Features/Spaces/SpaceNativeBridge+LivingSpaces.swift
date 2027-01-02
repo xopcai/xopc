@@ -7,7 +7,9 @@ enum SpaceExtensionNavigationValidator {
 
     static func validate(extensionID: String, rawPath: String) -> String? {
         let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "" }
+        if trimmed.isEmpty {
+            return ""
+        }
         let range = NSRange(trimmed.startIndex ..< trimmed.endIndex, in: trimmed)
         if schemePattern?.firstMatch(in: trimmed, range: range) != nil ||
             unsafePattern?.firstMatch(in: trimmed, range: range) != nil ||
@@ -110,6 +112,7 @@ extension SpaceNativeBridge {
         sendSuccess(requestId: requestId, result: NSNull())
     }
 
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     func handleBusinessRequest(requestId: String, method: String, params: [String: Any]) async {
         if method == "business.arrival" {
             if let recordID = SpaceBusinessArrivalStore.shared.consume(accountScope: accountScope, extensionID: space.extensionId) {
@@ -122,9 +125,9 @@ extension SpaceNativeBridge {
 
         let parsedVersion: Int? = {
             guard let raw = params["version"], !(raw is Bool), let num = raw as? NSNumber else { return nil }
-            let d = num.doubleValue
-            guard d.isFinite, d > 0, d <= Double(Int.max), d.rounded() == d else { return nil }
-            return Int(d)
+            let value = num.doubleValue
+            guard value > 0 else { return nil }
+            return Int(exactly: value)
         }()
         guard let recordID = (params["recordId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !recordID.isEmpty,

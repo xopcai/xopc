@@ -884,6 +884,7 @@ struct MessageBubble: View {
         return items
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     @ViewBuilder private func productResult(_ result: HistoryProductReference) -> some View {
         let isTask = result.kind == "task"
         let icon = switch result.kind {

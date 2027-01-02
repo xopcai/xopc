@@ -1156,7 +1156,7 @@ export struct XopcCapabilitiesView {
     Button({ type: ButtonType.Normal }) {
       Row({ space: CAPABILITY_CARD_GAP }) {
         if (item.iconUrl.length > 0) {
-          XopcCapabilityLogo({ reference: item.iconUrl, label: item.title, kind: 'agents', extent: 46 })
+          XopcCapabilityLogo({ category: 'agents', iconUrl: item.iconUrl ?? '', label: item.title, extent: 46 })
         } else {
           Column() {
             Text(item.emoji || '🤖').fontSize(21)
