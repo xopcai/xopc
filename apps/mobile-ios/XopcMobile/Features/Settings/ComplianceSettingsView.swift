@@ -433,7 +433,7 @@ private extension ComplianceSettingsView {
     }
 
     func mediaLabelValue(_ media: ComplianceMediaPolicy) -> String {
-        if media.explicitPreviewBadge && media.explicitDownloadWatermark {
+        if media.explicitPreviewBadge, media.explicitDownloadWatermark {
             return isChinese ? "预览 + 水印" : "Badge + Mark"
         }
         if media.explicitPreviewBadge {

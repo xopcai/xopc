@@ -314,10 +314,6 @@ struct AssistantIdeasSheetView: View {
                 mobileTheme.panel,
                 in: RoundedRectangle(cornerRadius: groupRadius, style: .continuous)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: groupRadius, style: .continuous)
-                    .strokeBorder(mobileTheme.border.opacity(0.55), lineWidth: 0.5)
-            )
             .clipShape(RoundedRectangle(cornerRadius: groupRadius, style: .continuous))
         }
         .accessibilityIdentifier("ada-ideas-floor-\(floor.id)")
