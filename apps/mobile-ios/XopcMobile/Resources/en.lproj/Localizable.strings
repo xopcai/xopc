@@ -1856,7 +1856,7 @@
 "还没有定时任务" = "No scheduled tasks yet";
 "无法读取定时任务" = "Unable to load scheduled tasks";
 "暂无定时任务" = "No scheduled tasks";
-"让 Ada 按计划为你整理简报、跟进项目或提醒重要事项。直接选下方模板开始，或点击右上角 + 新建。" = "Let Ada prepare briefings, follow up on projects, or send reminders on a schedule. Pick a template below or tap + to create one.";
+"让 Ada 按计划为你整理简报、跟进项目或提醒重要事项。直接选下方模板开始，或点击下方新建。" = "Let Ada prepare briefings, follow up on projects, or send reminders on a schedule. Pick a template below or tap New.";
 "每天" = "Daily";
 "工作日" = "Weekdays";
 "每星期" = "Weekly";

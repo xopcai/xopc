@@ -1,3 +1,4 @@
+import { ROOT_DOCK_CONTROL_HEIGHT_VP } from '../common/composerLayout';
 import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, xopcBackIcon } from '../common/designTokens';
 import { xopcConfirmDialog, xopcToast } from '../common/dialogActions';
 import {
@@ -28,12 +29,14 @@ import { XopcAutomationStarters } from './AutomationIdeas';
 import {
   XOPC_BOTTOM_SEARCH_CLEARANCE_VP,
   XOPC_PAGE_HEADER_HEIGHT_VP,
+  XopcActiveSearchChip,
+  XopcBottomActionSearchBar,
   xopcBottomDockInset,
+  XopcDockCreateButton,
   XopcEmptyHint,
   XopcErrorState,
   XopcInlineBanner,
   XopcListSkeleton,
-  XopcPageBottomSearchBar,
 } from './MobileComponents';
 import { SEGMENTED_PAGE_TAP_SLOP_VP } from './SegmentedTabs';
 
@@ -159,6 +162,9 @@ export struct XopcAutomationsTabView {
 
   private collapseSearch(): void {
     this.getUIContext().getFocusController().clearFocus();
+    if (!this.search.trim()) {
+      this.search = '';
+    }
     this.setSearchOpen(false);
   }
 
@@ -554,6 +560,19 @@ export struct XopcAutomationsTabView {
   }
 
   @Builder
+  automationDockActions() {
+    Row() {
+      XopcDockCreateButton({
+        label: $r('app.string.automation_new_short'),
+        accessibleLabel: $r('app.string.new_automation'),
+        available: !this.busy,
+        onCreate: (): void => { this.openCreate(); },
+      }).id('automation-create')
+    }.id('automation-capture-actions').height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(4)
+      .borderRadius(ROOT_DOCK_CONTROL_HEIGHT_VP / 2).backgroundColor(this.colors.panel)
+  }
+
+  @Builder
   header() {
     Stack({ alignContent: Alignment.Center }) {
       Row({ space: 8 }) {
@@ -585,53 +604,31 @@ export struct XopcAutomationsTabView {
             .onClick((): void => { this.onExit(); })
         }
         Blank().layoutWeight(1)
-        Row({ space: 2 }) {
-          Button({ type: ButtonType.Circle }) {
-            Image($r('app.media.action_filter_lines'))
-              .width(18)
-              .height(18)
-              .fillColor(this.filter === 'all' ? this.colors.foreground : this.colors.accent)
-              .accessibilityLevel('no')
-          }
-            .id('automation-filter-button')
-            .width(36)
-            .height(36)
-            .padding(0)
-            .backgroundColor(this.filter === 'all' ? Color.Transparent : this.colors.accentSoft)
-            .clickEffect(xopcClickEffect())
-            .accessibilityText($r('app.string.automation_filter'))
-            .bindMenu(this.filterMenu, {
-              placement: Placement.BottomRight,
-              backgroundColor: this.colors.panel,
-              backgroundBlurStyle: BlurStyle.NONE,
-            })
-          Column() {}
-            .width(0.5)
-            .height(18)
-            .backgroundColor(this.colors.border)
+        Button({ type: ButtonType.Circle }) {
+          Image($r('app.media.action_filter_lines'))
+            .width(19)
+            .height(19)
+            .fillColor(this.filter === 'all' ? this.colors.foreground : this.colors.accent)
             .accessibilityLevel('no')
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(19)
-              .fontColor([this.colors.foreground])
-          }
-            .id('automation-create')
-            .width(36)
-            .height(36)
-            .padding(0)
-            .backgroundColor(Color.Transparent)
-            .enabled(!this.busy)
-            .clickEffect(xopcClickEffect())
-            .accessibilityText($r('app.string.new_automation'))
-            .onClick((): void => { this.openCreate(); })
         }
-          .id('automation-header-pill')
+          .id('automation-filter-button')
+          .width(44)
           .height(44)
-          .padding({ left: 4, right: 4 })
-          .borderRadius(22)
-          .backgroundColor(this.colors.panel)
-          .alignItems(VerticalAlign.Center)
+          .padding(0)
+          .backgroundColor(this.filter === 'all' ? this.colors.panel : this.colors.accentSoft)
           .hitTestBehavior(HitTestMode.Default)
+          .clickEffect(xopcClickEffect())
+          .accessibilityText($r('app.string.automation_filter'))
+          .bindMenu(this.filterMenu, {
+            placement: Placement.BottomRight,
+            backgroundColor: this.colors.panel,
+            backgroundBlurStyle: BlurStyle.NONE,
+            onAppear: (): void => {
+              if (this.searchOpen) {
+                this.collapseSearch();
+              }
+            },
+          })
       }.width('100%').height(44).hitTestBehavior(HitTestMode.None)
 
       Row() {
@@ -683,6 +680,19 @@ export struct XopcAutomationsTabView {
         } else {
           Refresh({ refreshing: this.refreshing }) {
             List({ space: 12, scroller: this.listScroller }) {
+              if (!this.searchOpen && this.search.trim().length > 0) {
+                ListItem() {
+                  Row() {
+                    XopcActiveSearchChip({
+                      query: this.search.trim(),
+                      chipId: 'automation-active-search-chip',
+                      clearId: 'automation-active-search-clear',
+                      onEdit: (): void => { this.setSearchOpen(true); },
+                      onClear: (): void => { this.search = ''; },
+                    })
+                  }.width('100%').padding({ bottom: 4 })
+                }
+              }
               if (this.loading && !this.items.length) {
                 ListItem() { XopcListSkeleton() }
               }
@@ -761,21 +771,21 @@ export struct XopcAutomationsTabView {
       this.header()
 
       Column() {
-        XopcPageBottomSearchBar({
+        XopcBottomActionSearchBar({
           searchLabel: $r('app.string.search_automations'),
           expanded: this.searchOpen,
           query: this.search,
           bottomInset: this.bottomDockInset(),
           hasTabBarBelow: this.rootTab,
-          openId: 'automation-open-search',
+          searchButtonId: 'automation-open-search',
           inputId: 'automation-search',
           clearId: 'automation-search-clear',
-          closeId: 'automation-open-search-close',
+          closeButtonId: 'automation-open-search-close',
           onOpen: (): void => { this.setSearchOpen(true); },
           onChange: (text: string): void => { this.search = text; },
-          onSubmit: (): void => { this.collapseSearch(); },
           onCollapse: (): void => { this.collapseSearch(); },
           onClose: (): void => { this.closeSearch(); },
+          actions: (): void => { this.automationDockActions(); },
         })
       }
         .width('100%')

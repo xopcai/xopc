@@ -163,7 +163,7 @@ class UiArchitectureGuardTest {
   fun unifiedSearchFieldAndHorizontalPagerAdoptedAcrossCoreScreens() {
     for (file in listOf(
       "NotesScreen.kt", "CapabilitiesScreen.kt", "SpaceLibraryScreen.kt",
-      "AboutYouScreen.kt", "MobileMoreScreen.kt", "AutomationScreens.kt",
+      "AboutYouScreen.kt", "MobileMoreScreen.kt",
     )) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt PageBottomSearchBar for bottom-docked search", text.contains("PageBottomSearchBar("))
@@ -179,7 +179,7 @@ class UiArchitectureGuardTest {
       aboutYou.contains("XopcBottomSheet(") && aboutYou.contains("XopcSheetHeader("))
     for (file in listOf(
       "NotesScreen.kt", "ConversationsScreen.kt",
-      "ProgressScreen.kt", "SpacesScreens.kt", "CapabilitiesScreen.kt", "ConnectAppsSheet.kt",
+      "ProgressScreen.kt", "SpacesScreens.kt", "CapabilitiesScreen.kt", "ConnectAppsSheet.kt", "AutomationScreens.kt",
     )) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt BottomActionSearchBar", text.contains("BottomActionSearchBar("))
@@ -223,13 +223,15 @@ class UiArchitectureGuardTest {
     assertTrue("ProgressScreen tasks must switch filters via header PageTitleMenu without SegmentedTabs",
       progress.contains("progress-task-filter-menu") && !progress.contains("progress-tasks-pager"))
     val automations = File(uiMainDir(), "AutomationScreens.kt").readText()
-    assertTrue("AutomationScreens must host filter and create in header pill without SegmentedTabs, HorizontalPager, or BottomActionSearchBar",
+    assertTrue("AutomationScreens must host filter in header and create + search in BottomActionSearchBar without SegmentedTabs or HorizontalPager",
       automations.contains("automation-filter-button") &&
         automations.contains("automation-create") &&
+        !automations.contains("automation-header-pill") &&
         !automations.contains("SegmentedTabs(") &&
         !automations.contains("HorizontalPager(") &&
-        !automations.contains("BottomActionSearchBar(") &&
-        !automations.contains("DockCreateButton("))
+        automations.contains("BottomActionSearchBar(") &&
+        automations.contains("DockCreateButton(") &&
+        automations.contains("ActiveSearchChip("))
     val automationConv = File(uiMainDir(), "AutomationConversationScreen.kt").readText()
     assertTrue("AutomationConversationScreen must use XopcBottomSheet and XopcSheetHeader",
       automationConv.contains("XopcBottomSheet(") && automationConv.contains("XopcSheetHeader("))

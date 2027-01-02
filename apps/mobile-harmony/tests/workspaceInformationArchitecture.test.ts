@@ -29,10 +29,13 @@ describe('workspace mobile information architecture', () => {
 
     expect(automationsTab).toContain(".id('automation-filter-button')");
     expect(automationsTab).toContain(".id('automation-create')");
+    expect(automationsTab).not.toContain(".id('automation-header-pill')");
     expect(automationsTab).toContain('sanitizeAutomationPreview(');
     expect(automationsTab).toContain('automationFrequencyCategory(');
     expect(automationsTab).toContain('XopcAutomationStarters({');
-    expect(automationsTab).toContain('XopcPageBottomSearchBar({');
+    expect(automationsTab).toContain('XopcBottomActionSearchBar({');
+    expect(automationsTab).toContain('XopcDockCreateButton({');
+    expect(automationsTab).toContain('XopcActiveSearchChip({');
 
     expect(automationThread).toContain("openAutomationConfiguration('', targetId, this.initialRunId.trim())");
     expect(automationThread).toContain('XopcChatViewModel');

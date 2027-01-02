@@ -1077,7 +1077,7 @@
     <string name="automation_ideas_title">Start from here</string>
     <string name="automation_new_short">New</string>
     <string name="automation_empty_title">No scheduled tasks yet</string>
-    <string name="automation_empty_desc">Let Ada prepare briefings, check in on projects, or send reminders automatically. Pick a starter below or tap +.</string>
+    <string name="automation_empty_desc">Let Ada prepare briefings, check in on projects, or send reminders automatically. Pick a starter below or tap New.</string>
     <string name="automation_freq_daily">Daily</string>
     <string name="automation_freq_weekly">Weekly</string>
     <string name="automation_freq_weekdays">Weekdays</string>

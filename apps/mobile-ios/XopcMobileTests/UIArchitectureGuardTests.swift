@@ -404,6 +404,8 @@ extension UIArchitectureGuardTests {
             encoding: .utf8
         )
         #expect(automations.contains("accessibilityIdentifier(\"automation-filter-button\")"), "AutomationsView must switch filters via header filter popover")
+        #expect(automations.contains("DockCreateButton("), "AutomationsView must dock create action in BottomActionSearchBar")
+        #expect(!automations.contains("trailingHeaderCapsule"), "AutomationsView must not combine create button into top-right header capsule")
         #expect(!automations.contains("SegmentedTabs(") && !automations.contains("MobilePagePager("), "AutomationsView must not render SegmentedTabs or MobilePagePager")
 
         let schedule = try String(
@@ -419,7 +421,6 @@ extension UIArchitectureGuardTests {
             "Features/Capabilities/CapabilitiesView.swift",
             "Features/Profile/SpaceLibraryView.swift",
             "Features/Profile/ProfileView.swift",
-            "Features/Progress/AutomationsView.swift",
             "App/AppRootView.swift"
         ] {
             let text = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent(rel), encoding: .utf8)
@@ -465,6 +466,7 @@ extension UIArchitectureGuardTests {
             "Features/Notes/NotesView.swift",
             "Features/Progress/ProjectsView.swift",
             "Features/Progress/ProgressView.swift",
+            "Features/Progress/AutomationsView.swift",
             "Features/Spaces/SpacesHubView.swift",
             "Features/Capabilities/CapabilitiesView.swift",
             "Features/Profile/FilesView.swift"

@@ -72,23 +72,25 @@ class AutomationScreensTest {
     var toggled = ""
     var created = 0
     var filter by mutableStateOf("all")
+    var searchOpen by mutableStateOf(false)
     composeTestRule.setContent {
       Column {
-        AutomationHeaderActionPill(
+        AutomationHeaderFilterButton(
           items = listOf(enabled, paused),
           filter = filter,
           onFilter = { filter = it },
-          onCreate = { created++ },
         )
         AutomationListContent(
           state = AutomationUiState(items = listOf(enabled, paused)),
           gatewayId = "gateway-1",
           onRefresh = {},
           onOpen = { opened = it },
-          searchOpen = true,
+          searchOpen = searchOpen,
           filter = filter,
           onFilter = { filter = it },
           onToggle = { id, action -> toggled = "$id:$action" },
+          onSearchOpenChange = { searchOpen = it },
+          onSchedule = { if (it.isEmpty()) created++ },
         )
       }
     }
@@ -106,13 +108,14 @@ class AutomationScreensTest {
     composeTestRule.onNodeWithTag("automation-card-menu-auto-1").performClick()
     composeTestRule.onNodeWithTag("automation-card-toggle").performClick()
     assertEquals("auto-1:pause", toggled)
+    composeTestRule.onNodeWithTag("automation-open-search").performClick()
     composeTestRule.onNodeWithTag("automation-search").performTextInput("Daily summary")
     composeTestRule.onNodeWithText("0 9 * * *", substring = true).assertDoesNotExist()
     composeTestRule.onNodeWithTag("automation-auto-1").assertExists()
     composeTestRule.onNodeWithTag("automation-auto-2").assertDoesNotExist()
   }
 
-  @Test fun emptyListShowsInlineStarterCardsAndFullWidthBottomSearch() {
+  @Test fun emptyListShowsInlineStarterCardsAndBottomActionSearchDock() {
     var draft = ""
     var searchOpen by mutableStateOf(false)
     composeTestRule.setContent {
@@ -127,11 +130,16 @@ class AutomationScreensTest {
       )
     }
     composeTestRule.onNodeWithTag("automation-empty-state").assertExists()
+    composeTestRule.onNodeWithTag("automation-create").assertExists()
     composeTestRule.onNodeWithTag("automation-idea-morning").performClick()
     assertEquals(composeTestRule.activity.getString(ai.xopc.mobile.R.string.automation_idea_morning_prompt), draft)
     composeTestRule.onNodeWithTag("automation-open-search").performClick()
     composeTestRule.onNodeWithTag("automation-search").performTextInput("Unmatched")
     composeTestRule.onNodeWithTag("automation-empty-state").assertDoesNotExist()
+    searchOpen = false
+    composeTestRule.onNodeWithTag("automation-active-search-chip").assertExists()
+    composeTestRule.onNodeWithTag("automation-active-search-clear").performClick()
+    composeTestRule.onNodeWithTag("automation-empty-state").assertExists()
   }
 
   @Test fun timelineRunEntryRendersMarkdownAndHandlesActiveAndFailedActions() {

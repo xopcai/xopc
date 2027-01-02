@@ -59,20 +59,28 @@ struct AutomationsView: View {
         }
         .background(mobileTheme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            PageBottomSearchBar(
-                "搜索定时任务",
+            BottomActionSearchBar(
+                title: "搜索定时任务",
                 expanded: $searchOpen,
                 query: $searchText,
                 hasTabBarBelow: onOpenSidebar != nil,
                 tabBarClearance: tabBarClearance,
-                openID: "automation-open-search",
+                searchButtonID: "automation-open-search",
                 inputID: "automation-search",
                 clearID: "automation-search-clear",
-                closeID: "automation-open-search-close",
-                onSubmit: collapseSearchKeepingFilter,
+                closeButtonID: "automation-open-search-close",
                 onCollapse: collapseSearchKeepingFilter,
                 onClose: closeSearchAndClear
-            )
+            ) {
+                DockCreateButton(title: "新建") {
+                    collapseSearchKeepingFilter()
+                    setupPrompt = ""
+                }
+                .disabled(setupPrompt != nil)
+                .padding(4)
+                .accessibilityLabel(Text("新建定时任务"))
+                .accessibilityIdentifier("automation-create-in-chat")
+            }
         }
         .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
         .onChange(of: searchDismissToken) { _, _ in searchOpen = false }
@@ -108,7 +116,7 @@ struct AutomationsView: View {
                 .mobileTransparentToolbarItem()
             }
             ToolbarItem(placement: .topBarTrailing) {
-                trailingHeaderCapsule
+                trailingFilterButton
             }
             .mobileTransparentToolbarItem()
         }
@@ -135,46 +143,25 @@ struct AutomationsView: View {
 }
 
 private extension AutomationsView {
-    var trailingHeaderCapsule: some View {
-        HStack(spacing: 0) {
-            Button {
-                if searchOpen {
-                    collapseSearchKeepingFilter()
-                }
-                filterMenuOpen.toggle()
-            } label: {
-                Image(systemName: "line.3.horizontal.decrease")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(filter == "all" ? mobileTheme.foreground : mobileTheme.action)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: isZh ? "筛选定时任务" : "Filter scheduled tasks"))
-            .accessibilityIdentifier("automation-filter-button")
-            .popover(isPresented: $filterMenuOpen, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                filterPopoverContent
-                    .presentationCompactAdaptation(.popover)
-            }
-
-            Button {
+    var trailingFilterButton: some View {
+        Button {
+            if searchOpen {
                 collapseSearchKeepingFilter()
-                setupPrompt = ""
-            } label: {
-                Image(systemName: "plus")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(mobileTheme.foreground)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
-            .disabled(setupPrompt != nil)
-            .accessibilityLabel(Text("新建定时任务"))
-            .accessibilityIdentifier("automation-create-in-chat")
+            filterMenuOpen.toggle()
+        } label: {
+            MobileHeaderIconLabel(
+                systemImage: "line.3.horizontal.decrease",
+                tone: filter == "all" ? .neutral : .accent
+            )
         }
-        .padding(.horizontal, 2)
-        .frame(height: 44)
-        .background(mobileTheme.panel, in: Capsule())
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: isZh ? "筛选定时任务" : "Filter scheduled tasks"))
+        .accessibilityIdentifier("automation-filter-button")
+        .popover(isPresented: $filterMenuOpen, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            filterPopoverContent
+                .presentationCompactAdaptation(.popover)
+        }
     }
 
     var filterPopoverContent: some View {
@@ -231,6 +218,28 @@ private extension AutomationsView {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
 
+            if !searchOpen, !activeSearchQuery.isEmpty {
+                HStack {
+                    ActiveSearchChip(
+                        query: activeSearchQuery,
+                        chipID: "automation-active-search-chip",
+                        clearID: "automation-active-search-clear",
+                        onEdit: {
+                            MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                                searchOpen = true
+                            }
+                        },
+                        onClear: { searchText = "" }
+                    )
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                .padding(.vertical, 4)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+
             if isLoading, items.isEmpty {
                 ProgressListSkeleton()
                     .listRowBackground(Color.clear)
@@ -273,8 +282,7 @@ private extension AutomationsView {
                 .foregroundStyle(mobileTheme.secondary)
             Button("清除筛选") {
                 filter = "all"
-                searchText = ""
-                searchOpen = false
+                closeSearchAndClear()
             }
             .font(.subheadline.weight(.medium))
             .foregroundStyle(mobileTheme.action)
@@ -336,7 +344,7 @@ private extension AutomationsView {
             Text("还没有定时任务")
                 .font(.headline)
                 .foregroundStyle(mobileTheme.foreground)
-            Text("让 Ada 按计划为你整理简报、跟进项目或提醒重要事项。直接选下方模板开始，或点击右上角 + 新建。")
+            Text("让 Ada 按计划为你整理简报、跟进项目或提醒重要事项。直接选下方模板开始，或点击下方新建。")
                 .font(.footnote)
                 .foregroundStyle(mobileTheme.secondary)
                 .multilineTextAlignment(.center)

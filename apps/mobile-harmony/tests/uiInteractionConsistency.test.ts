@@ -293,6 +293,7 @@ describe('HarmonyOS UI & interaction unification guard', () => {
       'SpacesHubView.ets',
       'FilesView.ets',
       'ConnectAppsSheet.ets',
+      'AutomationsTabView.ets',
     ];
     for (const view of createViews) {
       const source = readFileSync(join(etsRoot, 'view', view), 'utf8');
@@ -303,7 +304,7 @@ describe('HarmonyOS UI & interaction unification guard', () => {
       );
     }
 
-    for (const view of ['SpaceLibraryView.ets', 'AboutYouView.ets', 'CapabilitiesView.ets', 'FilesView.ets', 'HomeView.ets', 'AutomationsTabView.ets']) {
+    for (const view of ['SpaceLibraryView.ets', 'AboutYouView.ets', 'CapabilitiesView.ets', 'FilesView.ets', 'HomeView.ets']) {
       const source = readFileSync(join(etsRoot, 'view', view), 'utf8');
       expect(source, `${view} must adopt XopcPageBottomSearchBar`).toContain('XopcPageBottomSearchBar(');
     }

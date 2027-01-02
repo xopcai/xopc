@@ -217,11 +217,11 @@ internal fun formatAutomationShortClock(time: Long): String =
   SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(time))
 
 @Composable
-internal fun AutomationHeaderActionPill(
+internal fun AutomationHeaderFilterButton(
   items: List<AutomationSummary>,
   filter: String,
   onFilter: (String) -> Unit,
-  onCreate: () -> Unit,
+  onOpenMenu: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var filterOpen by remember { mutableStateOf(false) }
@@ -237,54 +237,24 @@ internal fun AutomationHeaderActionPill(
   Box(modifier = modifier) {
     Surface(
       shape = CircleShape,
-      color = floatingPillSurfaceColor(scheme),
-      modifier = Modifier
-        .height(XopcDesignTokens.ButtonHeightMd)
-        .testTag("automation-header-pill"),
+      color = if (filterActive) scheme.primaryContainer else floatingPillSurfaceColor(scheme),
+      modifier = Modifier.size(XopcDesignTokens.ButtonHeightMd),
     ) {
-      Row(
-        modifier = Modifier.padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+      IconButton(
+        onClick = {
+          onOpenMenu()
+          filterOpen = true
+        },
+        modifier = Modifier
+          .size(XopcDesignTokens.ButtonHeightMd)
+          .testTag("automation-filter-button"),
       ) {
-        IconButton(
-          onClick = { filterOpen = true },
-          modifier = Modifier
-            .size(38.dp)
-            .testTag("automation-filter-button"),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            ActionIcon(
-              R.drawable.action_filter_lines,
-              contentDescription = stringResource(R.string.automation_filter),
-              color = if (filterActive) scheme.primary else scheme.onSurface,
-              size = XopcDesignTokens.IconHeader,
-            )
-            if (filterActive) {
-              Box(
-                modifier = Modifier
-                  .align(Alignment.TopEnd)
-                  .size(6.dp)
-                  .clip(CircleShape)
-                  .background(scheme.primary)
-                  .testTag("automation-filter-badge"),
-              )
-            }
-          }
-        }
-        IconButton(
-          onClick = onCreate,
-          modifier = Modifier
-            .size(38.dp)
-            .testTag("automation-create"),
-        ) {
-          ActionIcon(
-            R.drawable.action_add,
-            contentDescription = stringResource(R.string.automation_new),
-            color = scheme.onSurface,
-            size = XopcDesignTokens.IconHeader,
-          )
-        }
+        ActionIcon(
+          R.drawable.action_filter_lines,
+          contentDescription = stringResource(R.string.automation_filter),
+          color = if (filterActive) scheme.onPrimaryContainer else scheme.onSurface,
+          size = XopcDesignTokens.IconHeader,
+        )
       }
     }
     XopcDropdownMenu(
@@ -414,15 +384,16 @@ internal fun AutomationsTabScreen(
         } else null,
         modifier = Modifier.testTag("automations-header"),
       ) {
-        AutomationHeaderActionPill(
+        AutomationHeaderFilterButton(
           items = state.items,
           filter = filter,
           onFilter = ::updateFilter,
-          onCreate = {
-            focusManager.clearFocus(force = true)
-            keyboard?.hide()
-            searchOpen = false
-            onSchedule("")
+          onOpenMenu = {
+            if (searchOpen) {
+              focusManager.clearFocus(force = true)
+              keyboard?.hide()
+              searchOpen = false
+            }
           },
         )
       }
@@ -528,6 +499,17 @@ internal fun AutomationListContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(top = headerTopPadding + 4.dp, bottom = bottomContentPadding),
       ) {
+        if (!searchOpen && query.isNotEmpty() && dockSearchQuery == null) {
+          item(key = "automation-active-search") {
+            ActiveSearchChip(
+              query = query,
+              onEdit = { onSearchOpenChange(true) },
+              onClear = { search = "" },
+              chipTag = "automation-active-search-chip",
+              clearTag = "automation-active-search-clear",
+            )
+          }
+        }
         if (state.listLoading && visibleItems.isEmpty()) {
           item(key = "automation-loading") {
             XopcListSkeleton(modifier = Modifier.testTag("automation-list-loading"), rows = 4)
@@ -583,6 +565,7 @@ internal fun AutomationListContent(
                 message = stringResource(R.string.progress_no_matches),
                 actionLabel = stringResource(R.string.clear_filters),
                 onAction = {
+                  dismissSearch()
                   search = ""
                   onFilter("all")
                 },
@@ -604,20 +587,16 @@ internal fun AutomationListContent(
       }
     }
     if (dockSearchQuery == null) {
-      PageBottomSearchBar(
+      BottomActionSearchBar(
         label = stringResource(R.string.automation_search),
         expanded = searchOpen,
         query = search,
         onOpen = { onSearchOpenChange(true) },
         onChange = { search = it },
-        onSubmit = {
-          focusManager.clearFocus(force = true)
-          keyboard?.hide()
-          onSearchOpenChange(false)
-        },
         onCollapse = {
           focusManager.clearFocus(force = true)
           keyboard?.hide()
+          if (search.isBlank()) search = ""
           onSearchOpenChange(false)
         },
         onClose = {
@@ -628,12 +607,29 @@ internal fun AutomationListContent(
         },
         bottomInset = bottomInset,
         hasTabBarBelow = hasTabBarBelow,
-        openTag = "automation-open-search",
+        searchButtonTag = "automation-open-search",
         inputTag = "automation-search",
         clearTag = "automation-search-clear",
-        closeTag = "automation-open-search-close",
+        closeButtonTag = "automation-open-search-close",
         modifier = Modifier.align(Alignment.BottomCenter),
-      )
+      ) {
+        Surface(
+          modifier = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT),
+          shape = CircleShape,
+          color = floatingPillSurfaceColor(MaterialTheme.colorScheme),
+        ) {
+          Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
+            DockCreateButton(
+              label = stringResource(R.string.automation_new_short),
+              tag = "automation-create",
+              enabled = !state.actionBusy && !state.deleteBusy,
+            ) {
+              dismissSearch()
+              onSchedule("")
+            }
+          }
+        }
+      }
     }
   }
 }

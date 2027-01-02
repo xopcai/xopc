@@ -1071,7 +1071,7 @@
     <string name="automation_ideas_title">从这里开始</string>
     <string name="automation_new_short">新建</string>
     <string name="automation_empty_title">还没有定时任务</string>
-    <string name="automation_empty_desc">可以让 Ada 定时整理简报、跟进项目或提醒重要事项。点选下方模板快速开始，或点击右上角 +。</string>
+    <string name="automation_empty_desc">可以让 Ada 定时整理简报、跟进项目或提醒重要事项。点选下方模板快速开始，或点击下方新建。</string>
     <string name="automation_freq_daily">每天</string>
     <string name="automation_freq_weekly">每星期</string>
     <string name="automation_freq_weekdays">工作日</string>
