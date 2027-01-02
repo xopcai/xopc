@@ -4,11 +4,11 @@ import { gatewaySession } from '../service/gatewaySession';
 
 interface Plane { control?: boolean; version: number; minVersion: number; capabilities: string[]; }
 interface Workspace { workspaceId: string; label: string; }
-interface Device { endpointId?: string; displayName: string; kind: string; lifecycle: string; workspaces: Workspace[]; }
+interface Device { deviceId: string; endpointId?: string; displayName: string; kind: string; lifecycle: string; workspaces: Workspace[]; }
 interface Approval { approvalId: string; summary: string; expiresAt?: number; }
 interface Delivery { state: string; worktreeBranch?: string; }
 interface Job {
-  jobId: string; title: string; deviceName: string; workspaceLabel?: string; kind: string; status: string;
+  jobId: string; updatedAt: number; title: string; deviceName: string; workspaceLabel?: string; kind: string; status: string;
   error?: string; summary?: string; cancelPending?: boolean; pendingApproval?: Approval; delivery: Delivery;
 }
 interface Fields { endpointId?: string; workspaceId?: string; workspaceLabel?: string; action?: string; decision?: string; }
@@ -148,7 +148,7 @@ export struct CompanionJobsButton {
             ForEach(['approve', 'deny'], (decision: string) => {
               Button(decision === 'approve' ? (this.zh ? '允许本次' : 'Allow once') : (this.zh ? '拒绝' : 'Deny'))
                 .onClick(() => { void this.send(this.path(job) + '/approvals/' + encodeURIComponent(job.pendingApproval?.approvalId ?? ''), { decision: decision }); })
-            })
+            }, (decision: string): string => decision)
           }
         } else { Text(this.zh ? '授权已过期' : 'Approval expired') }
       }
@@ -188,16 +188,17 @@ export struct CompanionJobsButton {
                 Button((ws.workspaceId === this.selection.workspaceId && d.endpointId === this.selection.endpointId ? '✓ ' : '') +
                   d.displayName + ' · ' + ws.label + ' · ' + ws.workspaceId.slice(0, 8)).enabled(!this.busy && !this.running)
                   .onClick(() => { void this.send(this.target(), { endpointId: d.endpointId, workspaceId: ws.workspaceId, workspaceLabel: ws.label }, 'PUT'); })
-              })
+              }, (ws: Workspace): string => ws.workspaceId + ':' + ws.label)
             }
-          })
+          }, (device: Device): string => (device.endpointId ?? device.deviceId) + ':' + JSON.stringify(device))
           if (this.selection.endpointId) {
             Button(this.zh ? '取消固定' : 'Unpin').enabled(!this.busy && !this.running)
               .onClick(() => { void this.send(this.target(), undefined, 'DELETE'); })
           }
           Blank().height(4)
           if (!this.jobs.length) { Text(this.zh ? '暂无任务' : 'No jobs').fontColor(this.colors.secondary) }
-          ForEach(this.jobs, (job: Job) => { this.jobRow(job) })
+          ForEach(this.jobs, (job: Job) => { this.jobRow(job) },
+            (job: Job): string => job.jobId + ':' + job.updatedAt.toString())
         }
       }.width('100%').alignItems(HorizontalAlign.Start).padding(20)
     }.width('100%').height('100%')

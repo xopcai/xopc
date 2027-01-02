@@ -459,7 +459,7 @@ export struct XopcSideChatSheet {
 
   private estimatedSideMenuHeight(row: XopcChatRow): number {
     if (row.role === 'user') return row.text ? 116 : 64;
-    let listCount = 2; // select + save
+    let listCount = 2;
     if (extractMarkdownCodeBlocks(chatAnswerText(row))) listCount += 1;
     if (this.isRunning && row.live) listCount += 1;
     return 62 + listCount * 42 + 12;
