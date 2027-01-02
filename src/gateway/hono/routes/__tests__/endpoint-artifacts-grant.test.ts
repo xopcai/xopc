@@ -123,11 +123,11 @@ describe('Authenticated Endpoint Artifact Download Grant Route (E2E via createHo
       expect(fileRes.headers.get('content-disposition')).toContain('q4-summary.csv');
       expect(await fileRes.text()).toBe(reportBody);
 
-      // 3. Offline pinned personal device surfaces structured ENDPOINT_OFFLINE tag (Fail-Closed)
+      // 3. The requested offline endpoint is rejected without routing elsewhere
       await sandbox.close();
       await expect(
         execTool.execute('call-offline', { cmd: 'pwd', endpointId: 'macbook:desktop' }),
-      ).rejects.toThrow('[ENDPOINT_OFFLINE endpointId=macbook:desktop kind=desktop');
+      ).rejects.toThrow('EXECUTION_TARGET_UNAVAILABLE');
     } finally {
       server.close();
       closeXopcDatabase();

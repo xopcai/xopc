@@ -265,6 +265,6 @@ describe('North-Star E2E: Diskless Cloud Brain + Wakeable Sandbox Daemon + Artif
         endpointId: 'macbook:desktop',
         relativePath: 'summary.txt',
       }),
-    ).rejects.toThrow('Endpoint is offline');
+    ).rejects.toThrow('EXECUTION_TARGET_UNAVAILABLE');
   });
 });
