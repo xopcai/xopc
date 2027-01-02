@@ -217,7 +217,7 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
   });
 
   app.post('/api/local-apps/:appId/business-handoff', async c => {
-    if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'gateway.admin')) return c.json({ error: 'Owner access required' }, 403);
+    if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'workspace.write')) return c.json({ error: 'Workspace write access required' }, 403);
     const parsed = HandoffInput.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: '交接参数无效' }, 400);
     try {

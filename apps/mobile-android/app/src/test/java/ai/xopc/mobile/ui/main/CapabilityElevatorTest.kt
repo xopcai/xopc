@@ -70,4 +70,34 @@ class CapabilityElevatorTest {
     assertEquals("device", resolveElevatorActiveSection(ids, starts, firstVisibleItemIndex = 12, canScrollForward = false, canScrollBackward = true))
     assertEquals("docs", resolveElevatorActiveSection(ids, starts, firstVisibleItemIndex = 0, canScrollForward = false, canScrollBackward = false))
   }
+
+  @Test
+  fun agentStoreSectionsFollowCanonicalCategoryOrderAndAppendExtras() {
+    val categories = listOf(
+      ai.xopc.mobile.gateway.StoreAgentCategory("engineering", "工程研发"),
+      ai.xopc.mobile.gateway.StoreAgentCategory("research", "研究分析"),
+      ai.xopc.mobile.gateway.StoreAgentCategory("personal", "个人助理"),
+    )
+    fun item(slug: String, categoryId: String) = ai.xopc.mobile.gateway.StoreAgentCatalogItem(
+      id = slug, name = slug, title = slug, description = "", categoryId = categoryId,
+      iconUrl = null, emoji = null, version = "1.0.0", downloads = 10, author = "xopcai",
+      verified = true, installed = false, installedAgentId = null, oneJob = null,
+      antiJobs = emptyList(), playbooks = emptyList(), routines = emptyList(),
+    )
+    val sections = buildAgentStoreElevatorSections(
+      items = listOf(
+        item("daily-briefing", "personal"),
+        item("pr-reviewer", "engineering"),
+        item("legal-helper", "legal"),
+        item("uncat", ""),
+      ),
+      categories = categories,
+      fallbackCategoryTitle = "其他",
+    )
+
+    assertEquals(listOf("engineering", "personal", "legal", "custom"), sections.map { it.id })
+    assertEquals(listOf("工程研发", "个人助理", "legal", "其他"), sections.map { it.title })
+    assertEquals(listOf("pr-reviewer"), sections[0].items.map { it.name })
+    assertEquals(listOf("daily-briefing"), sections[1].items.map { it.name })
+  }
 }

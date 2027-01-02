@@ -209,18 +209,6 @@ describe('NotesService markdown sync and AI edit', () => {
     expect(result.note).toMatchObject({ markdown: '远端已更新', remoteVersion: 2 });
   });
 
-  it('generates todo AI edit patches from current markdown', async () => {
-    const note = await service.createNote({ markdown: '记得联系设计同学\n\n明天提交方案', capturedVia: { channel: 'web' } });
-    const result = await service.createAiEditPatch(note.id, '提取待办事项');
-    expect(result?.patch.operations).toHaveLength(1);
-    const operation = result?.patch.operations[0];
-    expect(operation).toMatchObject({ type: 'replaceRange' });
-    if (operation?.type === 'replaceRange') {
-      expect(operation.markdown).toContain('- [ ] 记得联系设计同学');
-      expect(operation.markdown).toContain('- [ ] 明天提交方案');
-    }
-  });
-
   it('saves a snapshot on content update', async () => {
     const note = await service.createNote({ markdown: '原始内容', capturedVia: { channel: 'web' } });
     await service.updateNote(note.id, { markdown: '修改后内容' });

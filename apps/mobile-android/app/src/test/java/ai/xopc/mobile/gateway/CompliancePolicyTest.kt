@@ -1,6 +1,7 @@
 package ai.xopc.mobile.gateway
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -72,5 +73,13 @@ class CompliancePolicyTest {
     assertEquals("off", defaults.chat.persistentNotice)
     assertEquals("off", defaults.media.embedImplicitMetadata)
     assertEquals(false, defaults.media.explicitPreviewBadge)
+  }
+
+  @Test
+  fun classifiesHttp403AndMissingAdminScopeAsReadOnly() {
+    assertTrue(isComplianceForbiddenError(GatewayHttpException(403, "Forbidden", "Missing required scope: gateway.admin")))
+    assertTrue(isComplianceForbiddenError(IllegalStateException("Gateway HTTP 403:Forbidden: Missing required scope: gateway.admin")))
+    assertFalse(isComplianceForbiddenError(GatewayHttpException(500, "Internal", "Server error")))
+    assertFalse(isComplianceForbiddenError(IllegalStateException("Network timeout")))
   }
 }

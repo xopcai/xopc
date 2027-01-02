@@ -323,4 +323,36 @@ extension SpacesRuntimeTests {
         XCTAssertEqual(resolved.relocatedCoreTabs, [.conversations, .notes, .library])
         XCTAssertEqual(resolved.visibleBottomTabs, [.automations, .ada, .more])
     }
+
+    func testExtensionNavigationValidatorAndBusinessArrivalStore() {
+        XCTAssertEqual(
+            SpaceExtensionNavigationValidator.validate(extensionID: "meeting-notes", rawPath: "/tasks?task=t-1"),
+            "/tasks?task=t-1"
+        )
+        XCTAssertEqual(
+            SpaceExtensionNavigationValidator.validate(extensionID: "meeting-notes", rawPath: "apps/meeting-notes/detail"),
+            "/apps/meeting-notes/detail"
+        )
+        XCTAssertEqual(SpaceExtensionNavigationValidator.validate(extensionID: "meeting-notes", rawPath: "   "), "")
+        XCTAssertNil(SpaceExtensionNavigationValidator.validate(extensionID: "meeting-notes", rawPath: "https://evil.example"))
+        XCTAssertNil(SpaceExtensionNavigationValidator.validate(extensionID: "meeting-notes", rawPath: "//evil.example"))
+        XCTAssertNil(SpaceExtensionNavigationValidator.validate(extensionID: "meeting-notes", rawPath: "/tasks/../settings"))
+        XCTAssertNil(SpaceExtensionNavigationValidator.validate(extensionID: "meeting-notes", rawPath: "/tasks/%2e%2e/settings"))
+        XCTAssertNil(SpaceExtensionNavigationValidator.validate(extensionID: "meeting-notes", rawPath: "/tasks\\secret"))
+        XCTAssertNil(SpaceExtensionNavigationValidator.validate(extensionID: "meeting-notes", rawPath: "/tasks\n/evil"))
+        XCTAssertNil(SpaceExtensionNavigationValidator.validate(extensionID: "meeting-notes", rawPath: "/apps/other"))
+
+        let store = SpaceBusinessArrivalStore.shared
+        store.clear()
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        store.record(accountScope: "acct-1", extensionID: "invoice-tracker", recordID: "rec-42", now: base)
+        XCTAssertNil(store.consume(accountScope: "acct-2", extensionID: "invoice-tracker", now: base.addingTimeInterval(5)))
+        XCTAssertEqual(
+            store.consume(accountScope: "acct-1", extensionID: "invoice-tracker", now: base.addingTimeInterval(5)),
+            "rec-42"
+        )
+        XCTAssertNil(store.consume(accountScope: "acct-1", extensionID: "invoice-tracker", now: base.addingTimeInterval(6)))
+        store.record(accountScope: "acct-1", extensionID: "invoice-tracker", recordID: "rec-99", now: base)
+        XCTAssertNil(store.consume(accountScope: "acct-1", extensionID: "invoice-tracker", now: base.addingTimeInterval(61)))
+    }
 }

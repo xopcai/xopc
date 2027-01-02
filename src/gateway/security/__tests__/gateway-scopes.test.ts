@@ -121,8 +121,6 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('POST', '/api/automations/simulate')).toBe('automations.read');
     expect(requiredGatewayScope('POST', '/api/automations/draft')).toBe('automations.write');
     expect(requiredGatewayScope('POST', '/api/automations/simulate-other')).toBe('automations.write');
-    expect(requiredGatewayScope('POST', '/api/notes/note/ai/edit')).toBe('workspace.read');
-    expect(requiredGatewayScope('POST', '/api/notes/note/ai/edit-other')).toBe('workspace.write');
     expect(requiredGatewayScope('GET', '/api/sessions/a')).toBe('sessions.read');
     expect(requiredGatewayScope('POST', '/api/sessions/a/inputs')).toBe('sessions.write');
     expect(requiredGatewayScope('GET', '/api/sidebar/chat-list')).toBe('sessions.read');
@@ -196,6 +194,12 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('GET', '/api/local-apps/store/install')).toBe('gateway.admin');
     expect(requiredGatewayScope('POST', '/api/local-apps/app-1/upgrade')).toBe('workspace.write');
     expect(requiredGatewayScope('DELETE', '/api/local-apps/app-1/store')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/records/payments/rec-1/review')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/local-apps/app-1/records/payments/rec-1/review')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/local-apps/app-1/memory-slices')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/memory-slices')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/business-handoff')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/local-apps/app-1/business-handoff')).toBe('gateway.admin');
 
     for (const [method, path] of [
       ['GET', '/api/local-apps/app-1'],

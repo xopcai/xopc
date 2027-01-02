@@ -122,9 +122,7 @@ const BUILTIN_SEMANTICS: Readonly<Record<string, keyof ToolExecutionLabels['buil
   companion_project_exec: 'companionProjectExec',
   companion_coding_run: 'companionCoding',
   companion_coding_status: 'companionCoding',
-  companion_coding_respond: 'companionCoding',
   companion_coding_diff: 'companionCoding',
-  companion_coding_finalize: 'companionCoding',
   companion_coding_cancel: 'companionCoding',
   tool_search: 'toolSearch',
   xopc_discover: 'toolSearch',
@@ -236,7 +234,7 @@ export function getPublicToolExecutionTitle(
 
 const XOPC_INSPECT_COMMANDS = new Set([
   'list', 'get', 'get_card', 'history', 'list_milestones', 'list_updates', 'mail_sources',
-  'preview_edit', 'resolve_workspace', 'search', 'agenda', 'read', 'snapshot',
+  'resolve_workspace', 'search', 'agenda', 'read', 'snapshot',
   'check_conflicts', 'find_free_slots', 'simulate', 'list_context', 'overview',
 ]);
 const XOPC_CREATE_COMMANDS = new Set([

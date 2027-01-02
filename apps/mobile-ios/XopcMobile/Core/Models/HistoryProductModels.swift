@@ -109,7 +109,25 @@ struct HistoryTaskReceipt: Equatable, Identifiable, Sendable {
     let id: String
     let title: String
     let operation: String
+    let status: String?
+    let projectTitle: String?
     let canOpen: Bool
+
+    init(
+        id: String,
+        title: String,
+        operation: String,
+        status: String? = nil,
+        projectTitle: String? = nil,
+        canOpen: Bool
+    ) {
+        self.id = id
+        self.title = title
+        self.operation = operation
+        self.status = status
+        self.projectTitle = projectTitle
+        self.canOpen = canOpen
+    }
 
     var url: URL? {
         guard canOpen else { return nil }

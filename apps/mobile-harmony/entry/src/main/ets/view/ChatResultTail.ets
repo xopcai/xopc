@@ -7,7 +7,8 @@ import { artifactMedia, chatDeliveries, chatProductCapability } from '../common/
 import { parseScheduleProposalFromPresentation } from '../common/chatScheduleHelpers';
 import { markdownLink } from '../common/markdown';
 import { XopcChatSchedule, XopcChatSchedulePrefill } from '../model/chatSchedule';
-import { XopcChatResultCapsule } from './ChatResultCapsule';
+import { XopcChatResultCapsule, XopcChatTaskStrip } from './ChatResultCapsule';
+import { resolveChatTaskStrip, XopcTaskStripPresentation } from '../common/chatTaskStrip';
 import { XopcChatScheduleProposalCard } from './ChatScheduleProposalCard';
 import { XopcChatImageGrid } from './ChatImageGrid';
 import { XopcChatMediaView } from './ChatMediaView';
@@ -85,6 +86,9 @@ export struct XopcChatResultTail {
   private productState(delivery: XopcProductDelivery): Resource {
     if (delivery.primary?.status === 'inbox') return $r('app.string.chat_product_inbox');
     return this.operationLabel(delivery.operation);
+  }
+  private taskStripPresentation(delivery: XopcProductDelivery): XopcTaskStripPresentation {
+    return resolveChatTaskStrip(delivery, appSettings.effectiveLanguage().startsWith('zh'));
   }
   private productSubtitle(delivery: XopcProductDelivery): ResourceStr {
     if (!delivery.searchResult || !delivery.primary) return this.productState(delivery);
@@ -181,18 +185,31 @@ export struct XopcChatResultTail {
                 onEdit: this.onEditSchedule,
                 onCancel: this.onCancelSchedule,
               })
-            } else {
+            } else if (item.item.primary?.kind === 'task') {
               Column({ space: 4 }) {
-                XopcChatResultCapsule({ title: item.item.primary?.title || '', subtitle: this.productSubtitle(item.item),
-                  successful: item.item.operation === 'completed',
-                  canOpen: this.canOpenProduct(item.item.primary), entryId: 'chat-product-' + item.item.primary?.id,
-                  onOpen: (): void => { this.openProduct(item.item); } })
+                XopcChatTaskStrip({
+                  title: item.item.primary?.title || '',
+                  statusText: this.taskStripPresentation(item.item).statusText,
+                  iconKind: this.taskStripPresentation(item.item).iconKind,
+                  detailText: this.taskStripPresentation(item.item).detailText,
+                  tone: this.taskStripPresentation(item.item).tone,
+                  canOpen: this.canOpenProduct(item.item.primary),
+                  entryId: 'chat-product-' + item.item.primary?.id,
+                  onOpen: (): void => { this.openProduct(item.item); },
+                })
                 if (this.canContinueTask(item.item)) {
                   Button($r('app.string.chat_search_continue_task')).height(44).fontSize(13)
                     .id('chat-product-continue-' + item.item.primary?.id)
                     .fontColor(this.colors.accent).backgroundColor(Color.Transparent)
                     .onClick((): void => { this.onNavigate({ page: 'task-chat', itemId: item.item.primary?.id || '' }); })
                 }
+              }.alignItems(HorizontalAlign.Start)
+            } else {
+              Column({ space: 4 }) {
+                XopcChatResultCapsule({ title: item.item.primary?.title || '', subtitle: this.productSubtitle(item.item),
+                  successful: item.item.operation === 'completed',
+                  canOpen: this.canOpenProduct(item.item.primary), entryId: 'chat-product-' + item.item.primary?.id,
+                  onOpen: (): void => { this.openProduct(item.item); } })
               }.alignItems(HorizontalAlign.Start)
             }
           }).key((delivery: XopcProductDelivery): string =>

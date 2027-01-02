@@ -138,8 +138,6 @@ export class SpaceBlueprintService {
       description: (app.description ?? '').slice(0, 500),
       ...(app.icon ? { icon: app.icon } : {}),
       collections,
-      feeds: [],
-      recipes: [],
       uiFiles,
       sampleRecords,
       exportedAtMs: Date.now(),
@@ -186,9 +184,6 @@ export class SpaceBlueprintService {
 
     await this.deps.localApps.install(created.id);
 
-    const registeredFeedCount = 0;
-    const registeredRecipeCount = 0;
-
     let seededSampleCount = 0;
     if (request.seedSampleRecords) {
       const byName = new Map(parsedCollections.map((c) => [c.name, c]));
@@ -226,8 +221,6 @@ export class SpaceBlueprintService {
       extensionId: created.extensionId,
       name: created.name,
       seededSampleCount,
-      registeredFeedCount,
-      registeredRecipeCount,
       openRoute: `/extensions/${encodeURIComponent(created.extensionId)}`,
     };
   }

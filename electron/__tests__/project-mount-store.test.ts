@@ -218,10 +218,14 @@ describe('ProjectMountStore (Cloud Companion Phase 2)', () => {
         invocationId: 'inv-remote',
         signal: new AbortController().signal,
         reportProgress: () => {},
-        uploadFile: async () => ({ type: 'text', text: '' }),
+        uploadFile: async () => { throw new Error('Unexpected upload'); },
       });
       return (res.content[0] as { type: 'json'; value: any }).value;
     };
+
+    const failed = await run({ projectId: mount.id, argv: ['git', 'status'] });
+    expect(failed.result.exitCode).toBeGreaterThan(0);
+    expect(auditEvents.at(-1)?.ok).toBe(false);
 
     // Unattended non-allowlisted command returns PROJECT_REMOTE_APPROVAL_REQUIRED
     const first = await run({ projectId: mount.id, argv: ['node', '-e', 'console.log("ok-remote")'] });

@@ -713,7 +713,7 @@ describe('xopc_use tool', () => {
     expect(listed.items.map((note: { id: string }) => note.id)).toEqual([created.note.id]);
   });
 
-  it('previews a note edit without mutating the note', async () => {
+  it('lists notes and resolves note context without mutating the note', async () => {
     seedConversationFixtures();
     const note = await notes.createNote({
       title: 'Preview',
@@ -725,22 +725,11 @@ describe('xopc_use tool', () => {
       getCurrentConversationId: () => CONVERSATION_ID,
     });
 
-    const previewResult = await tool.execute('call-1', {
-      mode: 'note',
-      command: 'preview_edit',
-      args: { noteId: note.id, instruction: '生成摘要' },
-    });
-    const result = parseToolJson(previewResult);
-    expect(previewResult.details.delivery).toMatchObject({ presentation: { kind: 'diff', truncated: false,
-      edits: [{ text: expect.stringContaining('[!SUMMARY]') }] } });
     const listed = await tool.execute('table', { mode: 'note', command: 'list', args: {} });
     expect(listed.details.delivery).toMatchObject({ presentation: { kind: 'table',
       items: [{ id: note.id, capabilities: ['open'] }], truncated: false } });
 
     const unchanged = await notes.getNote(note.id);
-    expect(result.ok).toBe(true);
-    expect(result.patch.operations[0].type).toBe('replaceRange');
-    expect(result.patch.operations[0].markdown).toContain('[!SUMMARY]');
     expect(unchanged?.markdown).toBe('First line\nSecond line');
     const snapshot = { version: 1, clientInstanceId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       tabId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', sequence: 1, surface: 'web', capturedAt: 1,

@@ -11,6 +11,7 @@ export interface CloudCellCompanionProjectHint {
   tier: 'read_only' | 'code_edit' | 'dev_exec';
   gitBranch?: string;
   allowCodingAgent?: boolean;
+  isolateWorktree?: boolean;
 }
 
 export interface CloudCellCompanionDeviceHint {
@@ -72,6 +73,7 @@ function sanitizeDeviceHint(raw: unknown): CloudCellCompanionDeviceHint | null {
         label,
         tier,
         ...(gitBranch ? { gitBranch } : {}),
+        ...(p.isolateWorktree === false ? { isolateWorktree: false } : {}),
         ...(p.allowCodingAgent === true ? { allowCodingAgent: true } : {}),
       });
     }

@@ -99,7 +99,7 @@ export const XOPC_USE_COMMANDS_BY_MODE: Record<XopcUseMode, readonly string[]> =
     'history', 'get_run', 'run_events', 'metrics', 'events', 'deliveries', 'product_events',
     'replay_event', 'retry_delivery', 'read', 'read_all', 'prepare_source', 'draft', 'repair_draft', 'simulate',
   ],
-  note: ['list', 'get', 'project_summaries', 'history', 'snapshot', 'create', 'append', 'preview_edit', 'update', 'delete'],
+  note: ['list', 'get', 'project_summaries', 'history', 'snapshot', 'create', 'append', 'update', 'delete'],
   task: [
     'list', 'get', 'create', 'update_dependencies', 'add_context', 'remove_context',
     'command', 'delete', 'metrics', 'delegated_tasks', 'collaboration', 'collaboration_post',

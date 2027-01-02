@@ -164,6 +164,8 @@ struct CapabilitiesView: View {
     @State private var detail: CapabilityCatalogItem?
     @State private var pendingChatPrompt: String?
     @State private var market = false
+    @State private var agentStore = false
+    @State private var agentStoreRevision = 0
     @State private var marketCategory = ""
     @State private var marketPage = 1
     @State private var marketResult: SkillStorePage?
@@ -211,6 +213,19 @@ struct CapabilitiesView: View {
             } else {
                 if category == .skills {
                     skillLibrary
+                } else if category == .agents, agentStore {
+                    AgentStoreView(
+                        configuration: configuration,
+                        query: $query,
+                        searchOpen: $searchOpen,
+                        revision: agentStoreRevision,
+                        onInstalled: {
+                            load(refresh: true)
+                            onAssistantChanged()
+                        },
+                        onExitStore: { selectAgentStore(false) },
+                        onOpenAgent: { id in onOpenAgent(id, false) }
+                    )
                 } else {
                     catalogPage
                 }
@@ -239,10 +254,28 @@ struct CapabilitiesView: View {
                             .accessibilityLabel(setupLabel)
                             .accessibilityIdentifier("capability-add-mcp")
                     } else {
-                        DockCreateButton(title: "新建", action: startSetup)
-                            .padding(4)
-                            .accessibilityLabel("capability_create_agent")
-                            .accessibilityIdentifier("capability-chat-setup-agents")
+                        HStack(spacing: 4) {
+                            if !agentStore {
+                                Button {
+                                    selectAgentStore(true)
+                                } label: {
+                                    Label("agent_store_tab", systemImage: "square.grid.2x2")
+                                        .lineLimit(1)
+                                        .foregroundStyle(mobileTheme.foreground)
+                                        .padding(.horizontal, 12)
+                                        .frame(height: MobileDockLayout.controlHeight - 8)
+                                        .contentShape(.capsule)
+                                }
+                                .accessibilityIdentifier("capability-open-agent-store")
+                            }
+                            DockCreateButton(title: "新建", action: startSetup)
+                                .accessibilityLabel("capability_create_agent")
+                                .accessibilityIdentifier("capability-chat-setup-agents")
+                        }
+                        .buttonStyle(.plain)
+                        .font(.subheadline.weight(.semibold))
+                        .padding(4)
+                        .frame(height: MobileDockLayout.controlHeight)
                     }
                 }
             } else if category != .devices {
@@ -261,7 +294,8 @@ struct CapabilitiesView: View {
             category != .devices && (
                 searchOpen ||
                     !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                    (category == .skills && market)
+                    (category == .skills && market) ||
+                    (category == .agents && agentStore)
             )
         ) {
             if searchOpen || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -269,9 +303,11 @@ struct CapabilitiesView: View {
                 query = ""
             } else if category == .skills, market {
                 selectSkills(false)
+            } else if category == .agents, agentStore {
+                selectAgentStore(false)
             }
         }
-        .mobilePageTitle(category == .skills && market ? Text("skill_market_tab") : Text(category.title))
+        .mobilePageTitle(pageTitleText)
         .onAppear { load() }
         .onChange(of: locale.identifier) { reloadCatalog() }
         .onChange(of: configuration) { reloadCatalog() }
@@ -327,7 +363,32 @@ struct CapabilitiesView: View {
                     category == .agents ? (locale.identifier.hasPrefix("zh") ? "zh-CN" : "en") : nil)
     }
 
+    private var pageTitleText: Text {
+        if category == .skills, market {
+            return Text("skill_market_tab")
+        }
+        if category == .agents, agentStore {
+            return Text("agent_store_tab")
+        }
+        return Text(category.title)
+    }
+
+    private func selectAgentStore(_ store: Bool, keepQuery: Bool = false) {
+        guard agentStore != store else { return }
+        searchOpen = false
+        if !keepQuery {
+            query = ""
+        }
+        if store {
+            agentStoreRevision += 1
+        }
+        agentStore = store
+    }
+
     private var searchPlaceholder: String {
+        if category == .agents, agentStore {
+            return AppLocalization.string("agent_search_store", locale: locale)
+        }
         let localizedCategory = AppLocalization.string("capability_\(category.id)", locale: locale)
         return category == .skills
             ? AppLocalization.string("capability_search_installed_skills", locale: locale)
@@ -491,6 +552,18 @@ struct CapabilitiesView: View {
             connectionCategorySectionsView(connectionSections)
         } else {
             defaultGroupedCatalogView(groups)
+        }
+        if category == .agents, !agentStore, !loading,
+           (!query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || groups.isEmpty)
+        {
+            Button("agent_search_store") {
+                selectAgentStore(true, keepQuery: true)
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(mobileTheme.action)
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("capability-search-agent-store")
         }
     }
 

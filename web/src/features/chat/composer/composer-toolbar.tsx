@@ -4,6 +4,7 @@ import { memo, useMemo, type HTMLAttributes, type ReactNode } from 'react';
 
 import { ComposerAddMenu, type ComposerAddActions } from './composer-add-menu';
 import { ComposerApprovalTierControl, type PreparedApprovalPolicy } from './composer-approval-tier-control';
+import { ComposerExecutionPicker } from '@/features/endpoint-tools/composer-execution-picker';
 import { ComposerModelConfigControl } from '@/features/chat/model/composer-model-config-control';
 import { ComposerVoiceInputButton } from '@/features/chat/composer/composer-voice-input-button';
 import { interpolate } from '@/features/chat/composer/composer.types';
@@ -318,6 +319,9 @@ export const ComposerToolbar = memo(function ComposerToolbar({
             runBusy={runBusy}
             onApprovePlan={onApprovePlan}
           />
+        ) : null}
+        {conversationId ? (
+          <ComposerExecutionPicker conversationId={conversationId} disabled={disabled || runBusy} />
         ) : null}
       </div>
 

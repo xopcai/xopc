@@ -27,6 +27,8 @@ export type ExecutionTargetSnapshot = {
   displayName?: string;
   kind?: EndpointKind;
   lifecycle?: EndpointLifecycle;
+  workspaceId?: string;
+  workspaceLabel?: string;
 };
 
 export function executionTargetPath(conversationId: string | null | undefined): string | null {

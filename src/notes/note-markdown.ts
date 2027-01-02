@@ -205,21 +205,3 @@ export function parseNoteMarkdown(markdown = '', noteId?: string): ParsedNoteMar
     codeBlocks,
   };
 }
-
-export function applyNotePatch(markdown: string, operations: import('./types.js').NotePatchOperation[], parsed = parseNoteMarkdown(markdown)): string {
-  let next = markdown;
-  const rangeOps = operations.filter((op) => op.type === 'replaceRange' || op.type === 'insertAt') as Array<Extract<import('./types.js').NotePatchOperation, { type: 'replaceRange' | 'insertAt' }>>;
-  for (const op of [...rangeOps].sort((a, b) => (b.type === 'insertAt' ? b.offset : b.from) - (a.type === 'insertAt' ? a.offset : a.from))) {
-    if (op.type === 'insertAt') next = `${next.slice(0, op.offset)}${op.markdown}${next.slice(op.offset)}`;
-    else next = `${next.slice(0, op.from)}${op.markdown}${next.slice(op.to)}`;
-  }
-  for (const op of operations) {
-    if (op.type === 'appendSection') next = `${next.trimEnd()}\n\n## ${op.heading}\n\n${op.markdown.trim()}\n`;
-    if (op.type === 'prependSection') next = `## ${op.heading}\n\n${op.markdown.trim()}\n\n${next.trimStart()}`;
-    if (op.type === 'replaceSection') {
-      const section = parsed.sections.find((item) => item.id === op.sectionId);
-      if (section) next = `${next.slice(0, section.start)}${op.markdown}${next.slice(section.end)}`;
-    }
-  }
-  return next;
-}

@@ -55,6 +55,7 @@ export default defineConfig({
             'electron/browser/**/*.{test,spec}.{ts,tsx}',
             'electron/screenshot/**/*.{test,spec}.{ts,tsx}',
             'electron/__tests__/gateway-process*.test.ts',
+            'electron/__tests__/gateway-connections-local-older.test.ts',
             'electron/__tests__/desktop-gateway*.test.ts',
             'electron/__tests__/desktop-screenshot.test.ts',
             'electron/__tests__/trusted-renderer.test.ts',

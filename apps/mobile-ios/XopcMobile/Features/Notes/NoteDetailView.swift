@@ -75,9 +75,6 @@ struct NoteDetailView: View {
     @State var readingParts: [MarkdownPart] = []
     @State var readingToolsOpen = false
     @State var readingTarget: UUID?
-    @State var aiEditOpen = false
-    @State var aiCreatedNoteBanner: NoteDetail?
-    @State var openedAiNoteID: String?
     @State var tagsSheetOpen = false
     @State var sharedPublication: HostedNotePublicationRecord?
     @State var isSharingNote = false
@@ -289,18 +286,6 @@ struct NoteDetailView: View {
             }
             .mobileSheetPreset(.medium)
         }
-        .sheet(isPresented: $aiEditOpen) {
-            NoteAiEditSheet(
-                configuration: configuration,
-                noteID: activeNoteID,
-                markdown: markdown,
-                onEnsureNoteSaved: { await ensureNoteExistsForAction() },
-                onApply: { operations, mode in
-                    try await applyAiProposal(operations: operations, mode: mode)
-                }
-            )
-            .mobileSheetPreset(.medium)
-        }
         .sheet(isPresented: $tagsSheetOpen) {
             NoteTagsSheet(
                 initialTags: note?.tags ?? [],
@@ -312,40 +297,6 @@ struct NoteDetailView: View {
                 }
             }
             .mobileSheetPreset(.compact)
-        }
-        .navigationDestination(item: $openedAiNoteID) { createdID in
-            NoteDetailView(
-                configuration: configuration,
-                noteID: createdID,
-                onOpenConversation: onOpenConversation,
-                suggestedTags: resolvedSuggestedTags
-            )
-        }
-        .overlay(alignment: .bottom) {
-            if let created = aiCreatedNoteBanner {
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(mobileTheme.success)
-                    Text("已存为新笔记")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(mobileTheme.foreground)
-                    Spacer(minLength: 4)
-                    Button("打开") {
-                        aiCreatedNoteBanner = nil
-                        openedAiNoteID = created.id
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(mobileTheme.action)
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("note-ai-created-open")
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(mobileTheme.panel, in: .capsule)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 16)
-                .accessibilityIdentifier("note-ai-created-banner")
-            }
         }
         .sheet(item: $sharedPublication) { publication in
             NoteHostedShareResultSheet(publication: publication)
@@ -400,6 +351,11 @@ struct NoteDetailView: View {
         }
         .task(id: initialNoteID) {
             await initializeView()
+        }
+        .onAppear {
+            if hasLoadedOnce, !isEditing, syncState == .clean, activeNoteID != nil {
+                Task { await load() }
+            }
         }
     }
 }

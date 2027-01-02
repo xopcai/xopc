@@ -595,7 +595,7 @@ export class ProjectMountStore {
         tier: rec.tier,
         ...(gitBranch ? { gitBranch } : {}),
         ...(summaryParts.length ? { summary: summaryParts.join('\n').slice(0, 2_048) } : {}),
-        ...(rec.allowCodingAgent ? { allowCodingAgent: true } : {}),
+        ...(rec.allowCodingAgent ? { allowCodingAgent: true, isolateWorktree: rec.isolateWorktree !== false } : {}),
       });
     }
     return summaries;
@@ -1164,14 +1164,15 @@ export class ProjectMountStore {
             const res = await handler(args, context.signal);
             const first = res.content[0];
             const val = first && first.type === 'json' && first.value && typeof first.value === 'object'
-              ? (first.value as { ok?: boolean; error?: string })
+              ? (first.value as { ok?: boolean; error?: string; result?: { exitCode?: number } })
               : undefined;
             this.options.onAudit?.({
               ts: Date.now(),
               toolName: name,
               projectId,
               summary,
-              ok: val?.ok !== false,
+              ok: val?.ok === true && (val.result?.exitCode ?? 0) === 0,
+              ...(val?.result?.exitCode ? { error: 'COMMAND_EXIT_' + val.result.exitCode } : {}),
               ...(val?.ok === false && val.error ? { error: val.error } : {}),
             });
             return res;

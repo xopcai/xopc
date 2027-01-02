@@ -1,6 +1,5 @@
-import { applyNotePatch } from '../common/noteMarkdown';
 import {
-  XopcNote, XopcNoteAiEditResult, XopcNoteDraft, XopcNoteHistoryResult, XopcNoteIndexEntry,
+  XopcNote, XopcNoteDraft, XopcNoteHistoryResult, XopcNoteIndexEntry,
   XopcNoteConversationResult, XopcNoteList, XopcNoteMetadataPatch, XopcNoteResult, XopcNoteSnapshot,
   XopcNoteStatus, XopcNoteSyncResult
 } from '../model/note';
@@ -90,24 +89,6 @@ export class XopcNoteRepository {
     await gatewaySession.request('/api/notes/' + encodeURIComponent(note.id), 'DELETE', body, mutationId);
   }
 
-  async previewAiEdit(note: XopcNote, instruction: string, markdown: string,
-    selectedText: string = ''): Promise<XopcNoteAiEditResult> {
-    const selection = selectedText.trim();
-    const first = selection ? markdown.indexOf(selection) : -1;
-    const unique = first >= 0 && first === markdown.lastIndexOf(selection);
-    const range: XopcNoteAiRange = unique ? { start: first, end: first + selection.length } : { start: 0, end: markdown.length };
-    const context: XopcNoteAiContext = { type: unique ? 'selection' : 'note', range };
-    const request: XopcNoteAiRequest = { instruction: instruction.trim(), markdown, context };
-    const body = JSON.stringify(request);
-    const result = JSON.parse(await gatewaySession.request('/api/notes/' + encodeURIComponent(note.id) + '/ai/edit', 'POST', body)) as XopcNoteAiEditResult;
-    if (!result.patch?.id || !Array.isArray(result.patch.operations)) throw new Error('INVALID_AI_PATCH');
-    return result;
-  }
-
-  applyAiEdit(markdown: string, result: XopcNoteAiEditResult): string {
-    return applyNotePatch(markdown, result.patch.operations);
-  }
-
   async history(id: string): Promise<XopcNoteHistoryResult> {
     const result = JSON.parse(await gatewaySession.request('/api/notes/' + encodeURIComponent(id) + '/history')) as XopcNoteHistoryResult;
     if (!Array.isArray(result.entries)) throw new Error('INVALID_NOTE_HISTORY');
@@ -122,6 +103,3 @@ export class XopcNoteRepository {
 }
 
 interface XopcNoteUpdateRequest extends XopcNoteMetadataPatch { expectedRevision: number; }
-interface XopcNoteAiRange { start: number; end: number; }
-interface XopcNoteAiContext { type: string; range: XopcNoteAiRange; }
-interface XopcNoteAiRequest { instruction: string; markdown: string; context: XopcNoteAiContext; }

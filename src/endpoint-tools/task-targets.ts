@@ -15,6 +15,8 @@ export interface EndpointExecutionTarget {
   expiresAt: number;
   transcriptId?: string;
   actorPrincipalId?: string;
+  workspaceId?: string;
+  workspaceLabel?: string;
   mobileTool?: MobileDeviceChatTool;
   capabilityTool?: DeviceChatTool;
 }
@@ -63,7 +65,14 @@ export class EndpointTaskTargetService {
     return this.defaultEndpoints.get(this.key(conversationId));
   }
 
-  select(conversationId: string, endpointId: string, now = Date.now(), actorPrincipalId?: string, capabilityTool?: DeviceChatTool): EndpointExecutionTarget {
+  select(
+    conversationId: string,
+    endpointId: string,
+    now = Date.now(),
+    actorPrincipalId?: string,
+    capabilityTool?: DeviceChatTool,
+    workspace?: { workspaceId?: string; workspaceLabel?: string },
+  ): EndpointExecutionTarget {
     const key = this.key(conversationId);
     const liveEndpoint = this.registry.get(endpointId);
     const wakeableEndpoint = liveEndpoint ? undefined : this.getWakeable(endpointId);
@@ -71,9 +80,20 @@ export class EndpointTaskTargetService {
     const resolvedConnectionId = liveEndpoint?.connectionId ?? (wakeableEndpoint ? 'wakeable' : undefined);
     if (!resolvedPrincipalId || !resolvedConnectionId) throw new Error('TARGET_OFFLINE');
     actorPrincipalId ??= this.actorPrincipalId(key);
+    const workspaceId = workspace?.workspaceId?.trim() || undefined;
+    const workspaceLabel = workspace?.workspaceLabel?.trim() || undefined;
     const current = this.get(key);
-    if (current && current.endpointId === endpointId && current.principalId === resolvedPrincipalId && current.connectionId === resolvedConnectionId
-      && current.actorPrincipalId === actorPrincipalId && current.capabilityTool === capabilityTool && current.expiresAt > now) return current;
+    if (
+      current
+      && current.endpointId === endpointId
+      && current.principalId === resolvedPrincipalId
+      && current.connectionId === resolvedConnectionId
+      && current.actorPrincipalId === actorPrincipalId
+      && current.capabilityTool === capabilityTool
+      && current.workspaceId === workspaceId
+      && current.workspaceLabel === workspaceLabel
+      && current.expiresAt > now
+    ) return current;
     this.assertReleased(key, current?.endpointId);
     if (!current) {
       const stored = [...this.targets.entries()];
@@ -94,6 +114,8 @@ export class EndpointTaskTargetService {
       expiresAt: now + 30 * 60_000,
       transcriptId: this.transcriptId(key),
       actorPrincipalId,
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(workspaceLabel ? { workspaceLabel } : {}),
       ...(capabilityTool && { capabilityTool }),
     };
     this.targets.set(key, target);

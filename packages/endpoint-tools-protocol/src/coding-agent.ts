@@ -10,9 +10,11 @@ export type DesktopCodingPermissionMode = z.infer<typeof desktopCodingPermission
 export const desktopCodingJobStatusSchema = z.enum([
   'running',
   'waiting_permission',
+  'cancelling',
   'completed',
   'failed',
   'cancelled',
+  'unknown',
 ]);
 export type DesktopCodingJobStatus = z.infer<typeof desktopCodingJobStatusSchema>;
 
@@ -114,8 +116,9 @@ export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
     inputSchema: {
       type: 'object',
       additionalProperties: false,
-      required: ['projectId', 'driver', 'prompt'],
+      required: ['jobId', 'projectId', 'driver', 'prompt'],
       properties: {
+        jobId: uuidSchema,
         projectId: uuidSchema,
         driver: { enum: ['claude', 'codex'] },
         prompt: { type: 'string', minLength: 1, maxLength: 32_768 },
@@ -132,7 +135,7 @@ export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
       properties: {
         jobId: uuidSchema,
         driver: { enum: ['claude', 'codex'] },
-        status: { enum: ['running', 'waiting_permission', 'completed', 'failed', 'cancelled'] },
+        status: { enum: ['running', 'waiting_permission', 'cancelling', 'completed', 'failed', 'cancelled', 'unknown'] },
         projectId: uuidSchema,
         worktreeBranch: { type: 'string', maxLength: 160 },
         gitBaselineSha: { type: 'string', maxLength: 64 },
@@ -174,8 +177,10 @@ export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
       properties: {
         jobId: uuidSchema,
         driver: { enum: ['claude', 'codex'] },
-        status: { enum: ['running', 'waiting_permission', 'completed', 'failed', 'cancelled'] },
+        status: { enum: ['running', 'waiting_permission', 'cancelling', 'completed', 'failed', 'cancelled', 'unknown'] },
         nextSeq: { type: 'integer', minimum: 0 },
+        latestSeq: { type: 'integer', minimum: 0 },
+        hasMore: { type: 'boolean' },
         events: {
           type: 'array',
           maxItems: 100,
@@ -195,8 +200,10 @@ export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
         pendingPermission: {
           type: 'object',
           additionalProperties: false,
-          required: ['requestId', 'toolName', 'summary'],
+          required: ['requestId', 'toolName', 'summary', 'argsHash', 'expiresAt'],
           properties: {
+            argsHash: { type: 'string', maxLength: 128 },
+            expiresAt: { type: 'integer', minimum: 0 },
             requestId: { type: 'string', maxLength: 160 },
             toolName: { type: 'string', maxLength: 120 },
             summary: { type: 'string', maxLength: 1_000 },
@@ -213,6 +220,18 @@ export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
         },
         error: { type: 'string', maxLength: 1_000 },
         finishedAt: { type: 'integer', minimum: 0 },
+        cancelReceipt: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['confirmed', 'requestedAt'],
+          properties: {
+            confirmed: { type: 'boolean' },
+            requestedAt: { type: 'integer', minimum: 0 },
+            confirmedAt: { type: 'integer', minimum: 0 },
+            signal: { type: 'string', maxLength: 32 },
+            exitCode: { type: ['integer', 'null'] },
+          },
+        },
       },
     }),
     policyId: DESKTOP_CODING_READ_POLICY_ID,
@@ -240,6 +259,8 @@ export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
       properties: {
         jobId: uuidSchema,
         action: { enum: ['cancel', 'approve_permission', 'deny_permission'] },
+        approvedAt: { type: 'integer', minimum: 0 },
+        signature: { type: 'string', maxLength: 256 },
         requestId: { type: 'string', maxLength: 160 },
       },
     },
@@ -249,8 +270,20 @@ export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
       required: ['jobId', 'status', 'applied'],
       properties: {
         jobId: uuidSchema,
-        status: { enum: ['running', 'waiting_permission', 'completed', 'failed', 'cancelled'] },
+        status: { enum: ['running', 'waiting_permission', 'cancelling', 'completed', 'failed', 'cancelled', 'unknown'] },
         applied: { type: 'boolean' },
+        cancelReceipt: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['confirmed', 'requestedAt'],
+          properties: {
+            confirmed: { type: 'boolean' },
+            requestedAt: { type: 'integer', minimum: 0 },
+            confirmedAt: { type: 'integer', minimum: 0 },
+            signal: { type: 'string', maxLength: 32 },
+            exitCode: { type: ['integer', 'null'] },
+          },
+        },
       },
     }),
     policyId: DESKTOP_CODING_WRITE_POLICY_ID,
@@ -317,9 +350,11 @@ export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
     inputSchema: {
       type: 'object',
       additionalProperties: false,
-      required: ['jobId', 'action'],
+      required: ['jobId', 'action', 'signature', 'approvedAt'],
       properties: {
         jobId: uuidSchema,
+        signature: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+        approvedAt: { type: 'integer', minimum: 1 },
         action: { enum: ['merge_to_current', 'keep_branch', 'discard'] },
       },
     },
@@ -348,5 +383,60 @@ export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
     resultKinds: ['json'],
   };
 
-  return [probe, start, status, control, diff, finalize];
+  const listJobs: EndpointToolDescriptor = {
+    name: 'desktop.coding.list',
+    title: 'List persisted local coding jobs for reconciliation',
+    description:
+      'Lists active and recently persisted local coding jobs on the desktop host so reconnecting control planes can reconcile status and event sequences.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        activeOnly: { type: 'boolean' },
+      },
+    },
+    outputSchema: jsonOutputEnvelope({
+      type: 'object',
+      additionalProperties: false,
+      required: ['jobs'],
+      properties: {
+        jobs: {
+          type: 'array',
+          maxItems: 50,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['jobId', 'projectId', 'driver', 'status', 'nextSeq', 'startedAt'],
+            properties: {
+              jobId: uuidSchema,
+              projectId: uuidSchema,
+              projectLabel: { type: 'string', maxLength: 120 },
+              driver: { enum: ['claude', 'codex'] },
+              status: { enum: ['running', 'waiting_permission', 'cancelling', 'completed', 'failed', 'cancelled', 'unknown'] },
+              nextSeq: { type: 'integer', minimum: 0 },
+        latestSeq: { type: 'integer', minimum: 0 },
+        hasMore: { type: 'boolean' },
+              worktreeBranch: { type: 'string', maxLength: 160 },
+              startedAt: { type: 'integer', minimum: 0 },
+              finishedAt: { type: 'integer', minimum: 0 },
+              error: { type: 'string', maxLength: 1_000 },
+            },
+          },
+        },
+      },
+    }),
+    policyId: DESKTOP_CODING_READ_POLICY_ID,
+    sensitivity: 'private',
+    effect: 'read',
+    confirmation: 'never',
+    requiresForeground: false,
+    requiredPermissions: ['project-coding-read'],
+    timeoutMs: 15_000,
+    maxConcurrency: 2,
+    supportsCancellation: true,
+    idempotent: true,
+    resultKinds: ['json'],
+  };
+
+  return [probe, start, status, control, diff, finalize, listJobs];
 }

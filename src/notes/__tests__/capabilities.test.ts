@@ -35,25 +35,6 @@ afterEach(() => {
 const context: CapabilityContext = { principalId: 'test-owner', surface: 'http', scopes: ['workspace.read', 'workspace.write'], authorize: () => true };
 
 describe('note transactional capabilities', () => {
-  it('previews local edits across surfaces without database effects', async () => {
-    const service = new NotesService();
-    const note = await service.createNote({ markdown: 'Original content' });
-    const runtime = createProductDispatcher(() => service);
-    const input = { id: note.id, instruction: 'summary', markdown: 'Unsaved draft' };
-    const changes = () => getSqliteDatabase().prepare('SELECT total_changes() AS count').get()!.count;
-    const before = changes();
-    const http = await runtime.call('xopc.notes.preview_edit', input, context) as { patch: { operations: unknown } };
-    const agent = await runtime.call('xopc.notes.preview_edit', input, { ...context, surface: 'agent' }) as typeof http;
-    expect(agent.patch.operations).toEqual(http.patch.operations);
-    expect(changes()).toBe(before);
-    expect((await service.getNote(note.id))?.markdown).toBe('Original content');
-    const selected = await runtime.call('xopc.notes.preview_edit', {
-      ...input, instruction: '总结', context: { type: 'selection', range: { start: 8, end: 13 } },
-    }, context) as { patch: { operations: Array<{ from: number; to: number }> } };
-    expect(selected.patch.operations[0]).toMatchObject({ from: 8, to: 13 });
-    await expect(runtime.call('xopc.notes.preview_edit', { ...input, instruction: '' }, context)).rejects.toMatchObject({ code: 'INVALID_INPUT' });
-    await expect(runtime.call('xopc.notes.preview_edit', { ...input, id: 'missing' }, context)).rejects.toMatchObject({ code: 'NOT_FOUND' });
-  });
   it('reads immutable history across surfaces without changing the current note', async () => {
     const service = new NotesService();
     const note = await service.createNote({ markdown: 'Original' });

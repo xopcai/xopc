@@ -213,24 +213,4 @@ struct NoteMarkdownCodecTests {
         let cleared = NoteMarkdownCodec.applyHighlight(switchedMint, tone: nil)
         #expect(cleared == "重要结论")
     }
-
-    @Test func appliesAiNotePatchOperations() {
-        let original = "# 计划\n\n旧内容"
-        let operations = [
-            NotePatchOperation(
-                type: "appendSection",
-                from: nil,
-                toOffset: nil,
-                offset: nil,
-                sectionId: nil,
-                heading: "下一步",
-                markdown: "- [ ] 跟进测试",
-                title: nil,
-                tags: nil,
-                status: nil
-            )
-        ]
-        let patched = NoteMarkdownCodec.applyNotePatch(markdown: original, operations: operations)
-        #expect(patched == "# 计划\n\n旧内容\n\n## 下一步\n\n- [ ] 跟进测试")
-    }
 }

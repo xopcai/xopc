@@ -45,6 +45,8 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
     var onPickImage: ((String, @escaping @MainActor (SpacePickedImage?) -> Void) -> Void)?
     var onRuntimeError: ((String) -> Void)?
     var onUserRecordInteraction: (() -> Void)?
+    var onOpenSpace: ((String) -> Void)?
+    var onNavigatePath: ((String) -> Void)?
 
     let recordsStore: SpaceOfflineRecordsStore
     private var cachedGrant: SpaceUiGrantDTO?
@@ -209,12 +211,12 @@ extension SpaceNativeBridge {
             await handleEnvironmentRequest(requestId: requestId, method: method, params: params)
         case "records.list", "records.upsert", "records.delete", "records.review":
             await handleRecordsRequest(requestId: requestId, method: method, params: params)
-        case "feeds.list", "feeds.syncNow",
-             "recipes.list", "recipes.run", "recipes.listRuns",
-             "decisions.list", "decisions.openReview":
-            sendError(requestId: requestId, code: 4003, message: "This Local App capability is no longer available.")
         case "context.getMemorySlice":
             await handleLivingSpaceRequest(requestId: requestId, method: method, params: params)
+        case "business.arrival", "business.handoff":
+            await handleBusinessRequest(requestId: requestId, method: method, params: params)
+        case "ui.navigate":
+            handleNavigateRequest(requestId: requestId, params: params)
         case "storage.get", "storage.set", "storage.remove", "storage.keys":
             respondToStorageRequest(requestId: requestId, method: method, params: params)
         case "ui.reviewPermissions", "automation.reviewProposal", "apps.reviewRequest":

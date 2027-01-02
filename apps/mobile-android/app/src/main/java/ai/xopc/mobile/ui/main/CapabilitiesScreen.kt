@@ -203,6 +203,7 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
   onLoad: suspend (String) -> CapabilityPage, onOpenAgent: (CapabilityItem) -> Unit,
   onExit: () -> Unit, onSetupChat: (String, Boolean) -> Unit,
   onPanel: suspend (String, String, JSONObject?) -> JSONObject,
+  agentStoreActions: AgentStoreActions = AgentStoreActions(),
   onLoadDevices: suspend () -> ai.xopc.mobile.gateway.DeviceConnections = { ai.xopc.mobile.gateway.DeviceConnections(null, emptyList()) },
   onSetDeviceCapability: suspend (String, Boolean, String) -> Unit = { _, _, _ -> },
   onUseComputer: suspend (String) -> Unit = {},
@@ -234,6 +235,8 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
   val connections = category == CapabilityCategory.Connections
   var market by remember(deviceScope, category) { mutableStateOf(false) }
   var refreshMarket by remember(deviceScope, category) { mutableStateOf(0) }
+  var agentStore by remember(deviceScope, category) { mutableStateOf(false) }
+  var refreshAgentStore by remember(deviceScope, category) { mutableStateOf(0) }
   val contactsToolPrompt = stringResource(R.string.device_tool_contacts_prompt)
   val calendarToolPrompt = stringResource(R.string.device_tool_calendar_prompt)
   val locationToolPrompt = stringResource(R.string.device_tool_location_prompt)
@@ -281,11 +284,14 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
     searchOpen = false
   }
 
-  BackHandler(enabled = category != CapabilityCategory.Devices && (searchOpen || query.isNotBlank() || (skills && market))) {
+  BackHandler(enabled = category != CapabilityCategory.Devices && (searchOpen || query.isNotBlank() || (skills && market) || (agents && agentStore))) {
     if (searchOpen || query.isNotBlank()) closeSearch()
     else if (skills && market) {
       closeSearch()
       market = false
+    } else if (agents && agentStore) {
+      closeSearch()
+      agentStore = false
     }
   }
 
@@ -303,10 +309,19 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
           else if (skills && market) {
             closeSearch()
             market = false
+          } else if (agents && agentStore) {
+            closeSearch()
+            agentStore = false
           }
           else onExit()
         },
-        title = stringResource(if (skills && market) R.string.skill_market_tab else category.title),
+        title = stringResource(
+          when {
+            skills && market -> R.string.skill_market_tab
+            agents && agentStore -> R.string.agent_store_tab
+            else -> category.title
+          },
+        ),
       )
     },
   ) { headerTopPadding ->
@@ -342,6 +357,31 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
             onOpen = { collapseSearch(); detail = it }, query = query, expanded = searchOpen,
             onExpand = { searchOpen = true }, onChange = ::updateQuery, onClose = ::closeSearch,
             onCollapse = ::collapseSearch, onCreate = { onSetupChat(it, false) },
+          )
+        }
+      } else if (agents && agentStore) {
+        val agentPrompt = stringResource(R.string.capability_agent_setup_prompt)
+        androidx.compose.runtime.key(deviceScope) {
+          AgentStoreLibrary(
+            modifier = Modifier.fillMaxSize(),
+            headerTopPadding = headerTopPadding,
+            actions = agentStoreActions,
+            revision = refreshAgentStore,
+            query = query,
+            expanded = searchOpen,
+            onExpand = { searchOpen = true },
+            onChange = ::updateQuery,
+            onClose = ::closeSearch,
+            onCollapse = ::collapseSearch,
+            onCreate = { onSetupChat(agentPrompt, true) },
+            onInstalled = { load(refresh = true) },
+            onExitStore = {
+              closeSearch()
+              agentStore = false
+            },
+            onStartChat = { agentId ->
+              onOpenAgent(CapabilityItem(id = agentId, name = agentId, group = "expert"))
+            },
           )
         }
       } else {
@@ -528,6 +568,20 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
                 }
               }
             }
+            if (agents && !pending && (search.isNotEmpty() || groups.isEmpty())) item("capability-search-agent-store") {
+              Box(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                TextButton(
+                  onClick = {
+                    collapseSearch()
+                    refreshAgentStore++
+                    agentStore = true
+                  },
+                  modifier = Modifier.testTag("capability-search-agent-store"),
+                ) {
+                  Text(stringResource(R.string.agent_search_store))
+                }
+              }
+            }
           }
         }
         if (hasConnectionElevator) {
@@ -582,7 +636,37 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
               shape = CircleShape,
               color = floatingPillSurfaceColor(colors),
             ) {
-              Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
+              Row(
+                Modifier.padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                if (agents) {
+                  TextButton(
+                    onClick = {
+                      closeSearch()
+                      refreshAgentStore++
+                      agentStore = true
+                    },
+                    modifier = Modifier
+                      .height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp)
+                      .testTag("capability-open-agent-store"),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface),
+                  ) {
+                    Row(
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      ActionIcon(R.drawable.action_capabilities, size = 17.dp)
+                      Text(
+                        stringResource(R.string.agent_store_tab),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  }
+                }
                 DockCreateButton(createLabel, createTag) {
                   collapseSearch()
                   if (connections) detail = CapabilityItem("mcp:setup", mcpTitle, group = "available")

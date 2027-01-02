@@ -585,15 +585,79 @@ export class XopcSpacesRepository {
     };
   }
 
-  async listRecords(appId: string, collection: string, limit: number = 100): Promise<XopcSpaceRecordsListDTO> {
-    const path = '/api/local-apps/' + encodeURIComponent(appId)
-      + '/records/' + encodeURIComponent(collection) + '?limit=' + limit.toString();
-    const raw = JSON.parse(await gatewaySession.request(path)) as RawRecordsListResponse;
+  parseRecordsListJson(rawJson: string, collection: string): XopcSpaceRecordsListDTO {
+    const raw = JSON.parse(rawJson) as RawRecordsListResponse;
     return {
       collection: raw.collection ?? collection,
       records: Array.isArray(raw.records) ? raw.records.map(parseRecord) : [],
       cursorMs: typeof raw.cursorMs === 'number' ? raw.cursorMs : Date.now(),
     };
+  }
+
+  async listRecords(
+    appId: string,
+    collection: string,
+    limit: number = 100,
+    reviewState?: string,
+    offset?: number,
+  ): Promise<XopcSpaceRecordsListDTO> {
+    const rawJson = await this.listRecordsRaw(appId, collection, reviewState, limit, offset);
+    return this.parseRecordsListJson(rawJson, collection);
+  }
+
+  async listRecordsRaw(
+    appId: string,
+    collection: string,
+    reviewState?: string,
+    limit?: number,
+    offset?: number,
+  ): Promise<string> {
+    const query: string[] = [];
+    if (reviewState && reviewState.length > 0) {
+      query.push('reviewState=' + encodeURIComponent(reviewState));
+    }
+    if (limit !== undefined) {
+      query.push('limit=' + Math.floor(limit).toString());
+    }
+    if (offset !== undefined) {
+      query.push('offset=' + Math.floor(offset).toString());
+    }
+    const suffix = query.length > 0 ? '?' + query.join('&') : '';
+    const path = '/api/local-apps/' + encodeURIComponent(appId)
+      + '/records/' + encodeURIComponent(collection) + suffix;
+    return await gatewaySession.request(path);
+  }
+
+  async reviewRecordRaw(
+    appId: string,
+    collection: string,
+    recordId: string,
+    bodyJson: string,
+  ): Promise<string> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId)
+      + '/records/' + encodeURIComponent(collection)
+      + '/' + encodeURIComponent(recordId) + '/review';
+    return await gatewaySession.request(path, 'POST', bodyJson);
+  }
+
+  async fetchMemorySlicesRaw(appId: string, slices: string[]): Promise<string> {
+    const suffix = slices.length > 0 ? '?slices=' + encodeURIComponent(slices.join(',')) : '';
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/memory-slices' + suffix;
+    return await gatewaySession.request(path);
+  }
+
+  async businessHandoffRaw(
+    extensionId: string,
+    manifestDigest: string,
+    grantRevision: string,
+    bodyJson: string,
+  ): Promise<string> {
+    const path = '/api/local-apps/' + encodeURIComponent(extensionId) + '/business-handoff';
+    const headers: Record<string, string> = {
+      'X-Xopc-Extension-Manifest': manifestDigest,
+      'X-Xopc-Extension-Grant': grantRevision,
+    };
+    return await gatewaySession.request(path, 'POST', bodyJson, '', headers);
   }
 
   async syncRecords(appId: string, mutations: XopcSpaceRecordMutationItem[]): Promise<XopcSpaceRecordsSyncResponse> {

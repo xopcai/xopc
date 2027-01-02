@@ -42,12 +42,23 @@ import {
 } from '../repository/skillLibrary';
 import { SEGMENTED_PAGE_TAP_SLOP_VP } from './SegmentedTabs';
 import {
+  AgentStoreCategorySection,
+  buildAgentStoreElevatorSections,
   buildConnectionElevatorSections,
   buildSkillStoreElevatorSections,
   CapabilityCategorySection,
   ElevatorTab,
   resolveElevatorActiveSection,
 } from '../viewmodel/capabilityElevator';
+import {
+  hasMoreAgentStorePages,
+  loadAgentStoreCatalog,
+  markAgentStoreItemInstalled,
+  mergeAgentStorePage,
+  StoreAgentCatalogItem,
+  StoreAgentCatalogPage,
+} from '../repository/agentStore';
+import { XopcAgentStoreSheet } from './AgentStoreSheet';
 import { appSettings } from '../service/settings';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 
@@ -86,6 +97,19 @@ export struct XopcCapabilitiesView {
   @Local marketFailed: boolean = false;
   @Local marketLoadMoreFailed: boolean = false;
   @Local marketHasMore: boolean = false;
+  @Local agentStore: boolean = false;
+  @Local agentStorePage: number = 1;
+  @Local agentStoreResult?: StoreAgentCatalogPage;
+  @Local agentStoreLoading: boolean = false;
+  @Local agentStoreLoadingMore: boolean = false;
+  @Local agentStoreFailed: boolean = false;
+  @Local agentStoreLoadMoreFailed: boolean = false;
+  @Local agentStoreHasMore: boolean = false;
+  @Local activeAgentStoreSection: string = '';
+  @Local agentStoreDetail?: StoreAgentCatalogItem;
+  @Local agentStoreDetailOpen: boolean = false;
+  private agentStoreRevision: number = 0;
+  private agentStoreTimer: number = -1;
   @Local savingSkill: boolean = false;
   @Local undoSkill?: XopcCapabilityItem;
   private undoTimer: number = -1;
@@ -120,12 +144,16 @@ export struct XopcCapabilitiesView {
     this.onBackHandler();
     clearTimeout(this.undoTimer);
     clearTimeout(this.searchTimer);
+    clearTimeout(this.agentStoreTimer);
     clearTimeout(this.elevatorJumpTimer);
     this.elevatorJumping = false;
     this.undoSkill = undefined;
     this.marketRevision++;
     this.marketLoading = false;
     this.marketLoadingMore = false;
+    this.agentStoreRevision++;
+    this.agentStoreLoading = false;
+    this.agentStoreLoadingMore = false;
     this.savingSkill = false;
     this.generation++;
     this.loading = false;
@@ -138,6 +166,10 @@ export struct XopcCapabilitiesView {
     }
     if (this.category === 'skills' && this.market) {
       this.selectMarket(false);
+      return true;
+    }
+    if (this.category === 'agents' && this.agentStore) {
+      this.selectAgentStore(false);
       return true;
     }
     return false;
@@ -176,9 +208,11 @@ export struct XopcCapabilitiesView {
     this.query = value;
     this.activeConnectionSection = '';
     this.activeMarketSection = '';
+    this.activeAgentStoreSection = '';
     this.elevatorJumping = false;
     clearTimeout(this.elevatorJumpTimer);
-    if (this.market) this.scheduleMarket(350);
+    if (this.category === 'skills' && this.market) this.scheduleMarket(350);
+    if (this.category === 'agents' && this.agentStore) this.scheduleAgentStore(300);
     this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
   }
 
@@ -216,6 +250,9 @@ export struct XopcCapabilitiesView {
   private searchLabel(): Resource {
     if (this.category === 'skills') {
       return this.market ? $r('app.string.skill_search_store') : $r('app.string.capability_search_installed_skills');
+    }
+    if (this.category === 'agents' && this.agentStore) {
+      return $r('app.string.agent_search_store');
     }
     return $r('app.string.capability_search', this.getLabel(this.title(this.category)));
   }
@@ -409,7 +446,9 @@ export struct XopcCapabilitiesView {
   @Builder
   header() {
     XopcPageHeader({
-      heading: this.category === 'skills' && this.market ? $r('app.string.skill_market_tab') : this.title(this.category),
+      heading: this.category === 'skills' && this.market ? $r('app.string.skill_market_tab')
+        : this.category === 'agents' && this.agentStore ? $r('app.string.agent_store_tab')
+        : this.title(this.category),
       showStaticTitle: true,
       backVisible: true,
       backId: 'capability-back',
@@ -441,6 +480,8 @@ export struct XopcCapabilitiesView {
           }.layoutWeight(1).width('100%')
         } else if (this.category === 'skills') {
           this.skillLibrary()
+        } else if (this.category === 'agents' && this.agentStore) {
+          this.agentStoreLibrary()
         } else {
           this.catalogList()
         }
@@ -495,6 +536,94 @@ export struct XopcCapabilitiesView {
           if (prompt) this.onSetupChat(prompt, false);
         },
       }))
+      .bindSheet($$this.agentStoreDetailOpen, this.agentStoreDetailSheet, xopcSheetOptions('large', {
+        backgroundColor: this.colors.surface,
+      }))
+  }
+
+  @Builder
+  private agentStoreDetailSheet() {
+    XopcAgentStoreSheet({
+      item: this.agentStoreDetail,
+      onClose: (): void => { this.agentStoreDetailOpen = false; },
+      onInstalled: (packageName: string, agentId: string): void => {
+        this.agentStoreResult = markAgentStoreItemInstalled(this.agentStoreResult, packageName, agentId);
+        void this.load(true);
+        this.onAssistantChanged();
+      },
+      onViewInstalled: (): void => {
+        this.agentStoreDetailOpen = false;
+        this.selectAgentStore(false);
+      },
+      onStartChat: (agentId: string): void => {
+        this.agentStoreDetailOpen = false;
+        this.onOpenAgent(agentId, false);
+      },
+    })
+  }
+
+  private selectAgentStore(open: boolean, keepQuery: boolean = false): void {
+    if (open === this.agentStore) return;
+    this.collapseSearch();
+    this.agentStore = open;
+    if (!keepQuery) this.query = '';
+    this.activeAgentStoreSection = '';
+    this.elevatorJumping = false;
+    clearTimeout(this.elevatorJumpTimer);
+    clearTimeout(this.agentStoreTimer);
+    this.agentStorePage = 1;
+    this.agentStoreResult = undefined;
+    this.agentStoreLoading = false;
+    this.agentStoreLoadingMore = false;
+    this.agentStoreFailed = false;
+    this.agentStoreLoadMoreFailed = false;
+    this.agentStoreHasMore = false;
+    this.agentStoreRevision++;
+    this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
+    if (open) this.scheduleAgentStore();
+  }
+
+  private scheduleAgentStore(delay: number = 0): void {
+    const revision = ++this.agentStoreRevision;
+    clearTimeout(this.agentStoreTimer);
+    this.agentStorePage = 1;
+    this.agentStoreLoading = true;
+    this.agentStoreLoadingMore = false;
+    this.agentStoreFailed = false;
+    this.agentStoreLoadMoreFailed = false;
+    this.agentStoreHasMore = false;
+    this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
+    this.agentStoreTimer = setTimeout((): void => { void this.fetchAgentStore(revision, 1, false); }, delay);
+  }
+
+  private loadMoreAgentStore(): void {
+    if (!this.agentStore || !this.agentStoreHasMore || this.agentStoreLoading || this.agentStoreLoadingMore || this.agentStoreFailed) return;
+    const revision = this.agentStoreRevision;
+    const nextPage = this.agentStorePage + 1;
+    this.agentStoreLoadingMore = true;
+    this.agentStoreLoadMoreFailed = false;
+    void this.fetchAgentStore(revision, nextPage, true);
+  }
+
+  private async fetchAgentStore(revision: number, page: number, append: boolean): Promise<void> {
+    if (!this.active || revision !== this.agentStoreRevision) return;
+    const search = this.query.trim();
+    try {
+      const result = await loadAgentStoreCatalog(search, page);
+      if (!this.active || revision !== this.agentStoreRevision) return;
+      this.agentStorePage = page;
+      this.agentStoreResult = mergeAgentStorePage(this.agentStoreResult, result, page);
+      this.agentStoreHasMore = hasMoreAgentStorePages(result, page);
+    } catch (_) {
+      if (!this.active || revision !== this.agentStoreRevision) return;
+      if (append) this.agentStoreLoadMoreFailed = true;
+      else this.agentStoreFailed = true;
+    } finally {
+      if (this.active && revision === this.agentStoreRevision) {
+        if (append) this.agentStoreLoadingMore = false;
+        else this.agentStoreLoading = false;
+      }
+    }
   }
 
   private selectMarket(market: boolean, keepQuery: boolean = false): void {
@@ -654,6 +783,21 @@ export struct XopcCapabilitiesView {
           onCreate: (): void => { this.startSetup(); },
         }).id('capability-add-mcp')
       } else {
+        if (!this.agentStore) {
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.square_grid_2x2')).fontSize(17).fontColor([this.colors.secondary])
+              Text($r('app.string.agent_store_tab')).fontSize(14).fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }.justifyContent(FlexAlign.Center)
+          }.id('capability-open-agent-store').height(ROOT_DOCK_CONTROL_HEIGHT_VP - 8).padding({ left: 12, right: 12 })
+            .borderRadius(20).backgroundColor(Color.Transparent)
+            .clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.agent_store_tab'))
+            .onClick((): void => {
+              this.selectAgentStore(true);
+            }, SEGMENTED_PAGE_TAP_SLOP_VP)
+        }
         XopcDockCreateButton({
           label: $r('app.string.automation_new_short'),
           accessibleLabel: $r('app.string.capability_create_agent'),
@@ -788,11 +932,16 @@ export struct XopcCapabilitiesView {
       ForEach(tabs, (tab: ElevatorTab): void => {
         ListItem() {
           Button({ type: ButtonType.Capsule }) {
-            Text(tab.label)
-              .fontSize(13.5)
-              .fontWeight(activeId === tab.id ? FontWeight.Bold : FontWeight.Medium)
-              .fontColor(activeId === tab.id ? this.colors.panel : this.colors.foreground)
-              .maxLines(1)
+            Row({ space: 6 }) {
+              Text(tab.label)
+                .fontSize(13.5)
+                .fontWeight(activeId === tab.id ? FontWeight.Bold : FontWeight.Medium)
+                .fontColor(activeId === tab.id ? this.colors.panel : this.colors.foreground)
+                .maxLines(1)
+              if (tab.showIndicatorDot) {
+                Circle({ width: 6, height: 6 }).fill(this.colors.success)
+              }
+            }
           }.id(tab.elementId).height(34).padding({ left: 14, right: 14 })
             .backgroundColor(activeId === tab.id ? this.colors.foreground : this.colors.grouped)
             .clickEffect(xopcClickEffect())
@@ -952,6 +1101,213 @@ export struct XopcCapabilitiesView {
     }.width('100%').layoutWeight(1)
   }
 
+  private agentStoreSections(): AgentStoreCategorySection[] {
+    if (!this.agentStore || this.agentStoreLoading || this.agentStoreFailed || !this.agentStoreResult) return [];
+    return buildAgentStoreElevatorSections(
+      this.agentStoreResult.items,
+      this.agentStoreResult.categories,
+      this.fallbackCategoryTitle(),
+    );
+  }
+
+  private agentStorePrefixCount(): number {
+    let count = 0;
+    if (!this.searchOpen && this.query.trim()) count++;
+    if (this.agentStoreLoading) return count;
+    if (this.agentStoreFailed) count++;
+    if (!this.agentStoreFailed && (this.agentStoreResult?.items.length ?? 0) === 0) count++;
+    return count;
+  }
+
+  private agentStoreSectionStartIndices(sections: AgentStoreCategorySection[]): Map<string, number> {
+    const map: Map<string, number> = new Map<string, number>();
+    if (this.agentStoreLoading) return map;
+    let cursor = this.agentStorePrefixCount();
+    for (const section of sections) {
+      map.set(section.id, cursor);
+      cursor += 1 + section.items.length;
+    }
+    return map;
+  }
+
+  private agentStoreTotalItemCount(sections: AgentStoreCategorySection[]): number {
+    let total = this.agentStorePrefixCount();
+    for (const section of sections) {
+      total += 1 + section.items.length;
+    }
+    if (this.agentStoreHasMore) total++;
+    return total;
+  }
+
+  private jumpAgentStoreElevator(sectionId: string, sections: AgentStoreCategorySection[]): void {
+    const startIndices = this.agentStoreSectionStartIndices(sections);
+    const index = startIndices.get(sectionId);
+    if (index === undefined) return;
+    this.activeAgentStoreSection = sectionId;
+    this.scrollElevatorChipIntoView(sections.map((s: AgentStoreCategorySection): string => s.id), sectionId);
+    this.elevatorJumping = true;
+    clearTimeout(this.elevatorJumpTimer);
+    this.scroller.scrollToIndex(index, !this.layout.reduceMotion, ScrollAlign.START);
+    this.elevatorJumpTimer = setTimeout((): void => { this.elevatorJumping = false; }, 450);
+  }
+
+  @Builder
+  private agentStoreRow(item: StoreAgentCatalogItem) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: CAPABILITY_CARD_GAP }) {
+        if (item.iconUrl.length > 0) {
+          XopcCapabilityLogo({ reference: item.iconUrl, label: item.title, kind: 'agents', extent: 46 })
+        } else {
+          Column() {
+            Text(item.emoji || '🤖').fontSize(21)
+          }.width(46).height(46).borderRadius(14).backgroundColor(this.colors.accentSoft)
+            .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+        }
+        Column({ space: 3 }) {
+          Row({ space: 5 }) {
+            Text(item.title).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+            if (item.verified) {
+              Text($r('app.string.agent_store_official')).fontSize(10.5).fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.chat.action).padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(999).backgroundColor(this.colors.accentSoft)
+            }
+          }.width('100%')
+          if (item.description.length > 0) {
+            Text(item.description).fontSize(13).fontColor(this.colors.secondary)
+              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).lineHeight(18)
+          }
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        Text(item.installed ? $r('app.string.capability_installed') : $r('app.string.capability_action_install'))
+          .fontSize(12.5).fontWeight(FontWeight.Medium)
+          .fontColor(item.installed ? this.colors.success : this.colors.chat.action)
+          .padding({ left: 11, right: 11, top: 5, bottom: 5 })
+          .borderRadius(999)
+          .backgroundColor(item.installed ? this.colors.successSoft : this.colors.accentSoft)
+      }.width('100%').constraintSize({ minHeight: CAPABILITY_CARD_HEIGHT }).padding(CAPABILITY_CARD_PADDING)
+    }.width('100%').padding(0).backgroundColor(this.colors.panel)
+      .borderRadius(this.colors.corner(CAPABILITY_CARD_CORNER))
+      .id('agent-store-row-' + item.name)
+      .clickEffect(xopcClickEffect())
+      .onClick((): void => {
+        this.collapseSearch();
+        this.agentStoreDetail = item;
+        this.agentStoreDetailOpen = true;
+      })
+  }
+
+  @Builder
+  private agentStoreLibrary() {
+    Stack({ alignContent: Alignment.Top }) {
+      List({ space: 10, scroller: this.scroller }) {
+        if (!this.searchOpen && this.query.trim()) {
+          ListItem() {
+            Row() {
+              XopcActiveSearchChip({
+                query: this.query.trim(),
+                chipId: 'capability-active-search-chip',
+                clearId: 'capability-active-search-clear',
+                onEdit: (): void => { this.searchOpen = true; },
+                onClear: (): void => { this.closeSearch(); },
+              })
+            }.width('100%')
+          }
+        }
+        if (this.agentStoreLoading || (!this.agentStoreResult && !this.agentStoreFailed)) {
+          ListItem() { XopcListSkeleton() }.id('agent-store-loading')
+        } else if (this.agentStoreFailed) {
+          ListItem() {
+            XopcInlineBanner({
+              message: $r('app.string.capability_load_failed'),
+              actionLabel: $r('app.string.capability_retry'),
+              onAction: (): void => { this.scheduleAgentStore(); },
+            })
+          }
+        } else if ((this.agentStoreResult?.items.length ?? 0) === 0) {
+          ListItem() {
+            XopcEmptyHint({
+              message: this.query.trim() ? $r('app.string.capability_no_matches') : $r('app.string.capability_empty'),
+              actionLabel: this.query.trim() ? $r('app.string.capability_clear') : '',
+              centered: true,
+              onAction: (): void => { this.updateQuery(''); },
+            }).id('agent-store-empty')
+          }
+        } else if (this.agentStoreSections().length > 0) {
+          ForEach(this.agentStoreSections(), (section: AgentStoreCategorySection): void => {
+            ListItem() {
+              Text(section.title).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+                .padding({ left: 4, top: 10, bottom: 2 })
+            }
+            ForEach(section.items, (item: StoreAgentCatalogItem): void => {
+              ListItem() { this.agentStoreRow(item) }
+            }, (item: StoreAgentCatalogItem): string => item.name + ':' + String(item.installed))
+          }, (section: AgentStoreCategorySection): string => section.id + ':' + section.items.map((i: StoreAgentCatalogItem): string => i.name + String(i.installed)).join(','))
+          if (this.agentStoreHasMore) {
+            ListItem() {
+              XopcPaginationFooter({
+                loadingPage: this.agentStoreLoadingMore,
+                failedPage: this.agentStoreLoadMoreFailed,
+                onLoad: (): void => { this.loadMoreAgentStore(); },
+              })
+            }
+          }
+        } else {
+          ForEach(this.agentStoreResult?.items ?? [], (item: StoreAgentCatalogItem): void => {
+            ListItem() { this.agentStoreRow(item) }
+          }, (item: StoreAgentCatalogItem): string => item.name + ':' + String(item.installed))
+          if (this.agentStoreHasMore) {
+            ListItem() {
+              XopcPaginationFooter({
+                loadingPage: this.agentStoreLoadingMore,
+                failedPage: this.agentStoreLoadMoreFailed,
+                onLoad: (): void => { this.loadMoreAgentStore(); },
+              })
+            }
+          }
+        }
+      }.width('100%').height('100%').scrollBar(BarState.Off)
+        .contentStartOffset(this.agentStoreSections().length > 0 ? this.headerClearance() + 48 : this.headerClearance() + 4)
+        .contentEndOffset(78)
+        .onScrollIndex((start: number, end: number): void => {
+          const sections = this.agentStoreSections();
+          const total = sections.length > 0 ? this.agentStoreTotalItemCount(sections) : (this.agentStoreResult?.items.length ?? 0);
+          if (!this.agentStoreLoadMoreFailed && total > 0 && end >= total - 2) {
+            this.loadMoreAgentStore();
+          }
+          if (!this.elevatorJumping && sections.length > 0) {
+            const startIndices = this.agentStoreSectionStartIndices(sections);
+            const ids = sections.map((s: AgentStoreCategorySection): string => s.id);
+            const resolved = resolveElevatorActiveSection(ids, startIndices, start, end, total);
+            if (resolved && resolved !== this.activeAgentStoreSection) {
+              this.activeAgentStoreSection = resolved;
+              this.scrollElevatorChipIntoView(ids, resolved);
+            }
+          }
+        })
+        .onScrollStop((): void => { this.elevatorJumping = false; })
+        .onReachEnd((): void => {
+          if (!this.agentStoreLoadMoreFailed) this.loadMoreAgentStore();
+        })
+      if (this.agentStoreSections().length > 0) {
+        Column() {
+          this.elevatorBar(
+            this.agentStoreSections().map((section: AgentStoreCategorySection): ElevatorTab => ({
+              id: section.id,
+              label: section.title,
+              elementId: 'agent-store-tab-' + section.id,
+              showIndicatorDot: section.items.some((item: StoreAgentCatalogItem): boolean => item.installed),
+            })),
+            this.activeAgentStoreSection || this.agentStoreSections()[0].id,
+            (id: string): void => {
+              this.jumpAgentStoreElevator(id, this.agentStoreSections());
+            },
+          )
+        }.id('agent-store-elevator-bar').width('100%').margin({ top: this.headerClearance() })
+          .backgroundColor(this.colors.surface)
+      }
+    }.width('100%').layoutWeight(1)
+  }
+
   @Builder
   catalogList() {
     Stack({ alignContent: Alignment.Top }) {
@@ -1021,6 +1377,18 @@ export struct XopcCapabilitiesView {
                   + ':' + (item.avatar ?? '') + ':' + (item.iconUrl ?? '').slice(-64))
               }
             }, (group: string): string => group)
+          }
+          if (this.category === 'agents' && !this.agentStore && !this.loading && (this.query.trim().length > 0 || !this.matches().length)) {
+            ListItem() {
+              Row() {
+                Button($r('app.string.agent_search_store'))
+                  .id('capability-search-agent-store')
+                  .backgroundColor(Color.Transparent)
+                  .fontColor(this.colors.chat.action)
+                  .fontSize(14)
+                  .onClick((): void => { this.selectAgentStore(true, true); })
+              }.width('100%').justifyContent(FlexAlign.Center).padding({ top: 4 })
+            }
           }
         }.width('100%').height('100%').scrollBar(BarState.Off)
           .contentStartOffset(this.category === 'connections' && this.connectionSections().length > 0

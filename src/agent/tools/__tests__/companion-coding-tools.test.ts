@@ -1,18 +1,20 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { clearCloudCellCompanionHintsForTests, ingestCloudCellCompanionHint } from '../../../gateway/cloud-cell/cloud-cell-companion-hint.js';
 import { createCompanionCodingTools } from '../companion-coding-tools.js';
 import type { EndpointToolRuntime } from '../../../endpoint-tools/runtime.js';
-import { runWithEmbeddedExecutionSession } from '../../embedded/execution-context.js';
+import { ExecutionJobService } from '../../../endpoint-tools/execution-jobs.js';
 
 const PROJECT_ID = '22222222-2222-4222-8222-222222222222';
 const JOB_ID = '33333333-3333-4333-8333-333333333333';
 
 describe('companion_coding_run (Cloud Cell → Local Claude Code bridge)', () => {
-  it('streams progress updates, bridges permission to mobile clarification, and returns summary', async () => {
-    let pollStep = 0;
-    let approvedRequestId: string | undefined;
+  afterEach(clearCloudCellCompanionHintsForTests);
 
+  it('persists before dispatch and returns immediately without polling or approving', async () => {
+    const jobs = new ExecutionJobService();
     const runtime = {
+      jobs,
       registry: {
         list: () => [
           {
@@ -39,91 +41,35 @@ describe('companion_coding_run (Cloud Cell → Local Claude Code bridge)', () =>
             };
           }
           if (req.toolName === 'desktop.coding.start') {
+            expect(jobs.get(String(req.arguments.jobId))?.status).toBe('created');
             return {
-              content: [{ type: 'json', value: { ok: true, result: { jobId: JOB_ID, driver: 'claude', status: 'running', projectId: PROJECT_ID, worktreeBranch: 'xopc/coding-33333333', startedAt: Date.now() } } }],
+              content: [{ type: 'json', value: { ok: true, result: { jobId: req.arguments.jobId, driver: 'claude', status: 'running', projectId: PROJECT_ID, worktreeBranch: 'xopc/coding-33333333', startedAt: Date.now() } } }],
             };
           }
-          if (req.toolName === 'desktop.coding.control') {
-            approvedRequestId = String(req.arguments.requestId ?? '');
-            return { content: [{ type: 'json', value: { ok: true, result: { jobId: JOB_ID, status: 'running', applied: true } } }] };
-          }
-          if (req.toolName === 'desktop.coding.status') {
-            pollStep += 1;
-            if (pollStep === 1) {
-              return {
-                content: [{
-                  type: 'json',
-                  value: {
-                    ok: true,
-                    result: {
-                      jobId: JOB_ID,
-                      driver: 'claude',
-                      status: 'waiting_permission',
-                      nextSeq: 2,
-                      events: [{ seq: 1, ts: Date.now(), kind: 'permission_request', text: 'Bash: pnpm test', toolName: 'Bash' }],
-                      pendingPermission: { requestId: 'perm-1', toolName: 'Bash', summary: 'Bash: pnpm test' },
-                    },
-                  },
-                }],
-              };
-            }
-            return {
-              content: [{
-                type: 'json',
-                value: {
-                  ok: true,
-                  result: {
-                    jobId: JOB_ID,
-                    driver: 'claude',
-                    status: 'completed',
-                    nextSeq: 3,
-                    events: [{ seq: 2, ts: Date.now(), kind: 'text', text: 'Done refactoring.' }],
-                    externalSessionId: 'claude-sess-99',
-                    worktreeBranch: 'xopc/coding-33333333',
-                    summary: 'Done refactoring.',
-                    gitDiffStat: ' 2 files changed, 15 insertions(+)',
-                    changedFiles: ['src/a.ts', 'src/b.ts'],
-                  },
-                },
-              }],
-            };
-          }
-          return { content: [{ type: 'json', value: { ok: false, error: 'UNEXPECTED' } }] };
+          throw new Error('Unexpected invocation');
         }),
       },
     } as unknown as EndpointToolRuntime;
-
-    const updates: string[] = [];
-    const requestClarification = vi.fn(async () => ({ status: 'answered' as const, answer: 'approve' }));
-    const tools = createCompanionCodingTools({
-      runtime,
-      getConversationId: () => 'conv-1',
-      requestClarification,
-      pollIntervalMs: 5,
-    });
-    const runTool = tools.find((t) => t.name === 'companion_coding_run')!;
-
-    const result = await runWithEmbeddedExecutionSession('conv-1', () =>
-      runTool.execute(
-        'call-coding-1',
-        { project: 'xopc', prompt: 'Refactor router' },
-        undefined,
-        (u) => updates.push((u.content[0] as { text: string }).text),
-      ),
-    'run-1');
-
-    expect(requestClarification).toHaveBeenCalledTimes(1);
-    expect(approvedRequestId).toBe('perm-1');
-    expect(updates.length).toBeGreaterThanOrEqual(2);
-    expect(updates[0]).toContain('Mic MacBook Pro · xopc · claude');
-    const parsed = JSON.parse((result.content[0] as { text: string }).text);
-    expect(parsed.ok).toBe(true);
-    expect(parsed.externalSessionId).toBe('claude-sess-99');
-    expect(parsed.changedFiles).toEqual(['src/a.ts', 'src/b.ts']);
+    const tools = createCompanionCodingTools({ runtime, getConversationId: () => 'conv-1' });
+    const run = tools.find(t => t.name === 'companion_coding_run')!;
+    const reply = await run.execute('call', { project: 'xopc', prompt: 'test' });
+    const id = (reply.details as { jobId: string }).jobId;
+    expect(jobs.get(id)).toMatchObject({ status: 'running', workspaceId: PROJECT_ID });
+    expect(runtime.invocations.invoke).toHaveBeenCalledTimes(2);
+    expect(tools.map(t => t.name)).not.toContain('companion_coding_respond');
+    const other = createCompanionCodingTools({ runtime, getConversationId: () => 'other' });
+    await expect(other.find(t => t.name === 'companion_coding_cancel')!.execute('cancel', { jobId: id }))
+      .rejects.toThrow('EXECUTION_JOB_NOT_FOUND');
   });
 
-  it('auto-continues polling after companion_coding_respond and exposes diff/finalize tools', async () => {
+  it('exposes diff after reconnect and reserves delivery for the user', async () => {
+    const jobs = new ExecutionJobService();
+    jobs.create({ jobId: JOB_ID, conversationId: 'conv-2', kind: 'coding_agent', title: 'test',
+      deviceId: 'mac-1', deviceName: 'MacBook', endpointId: 'mac-1:old', initialStatus: 'running',
+      worktreeBranch: 'xopc/coding-33333333' });
+    jobs.reconcileRemoteSnapshot(JOB_ID, { status: 'completed' });
     const runtime = {
+      jobs,
       registry: {
         list: () => [
           {
@@ -145,36 +91,9 @@ describe('companion_coding_run (Cloud Cell → Local Claude Code bridge)', () =>
       },
       invocations: {
         invoke: vi.fn(async (req: { toolName: string; arguments: Record<string, unknown> }) => {
-          if (req.toolName === 'desktop.coding.control') {
-            return { content: [{ type: 'json', value: { ok: true, result: { jobId: JOB_ID, status: 'running', applied: true } } }] };
-          }
-          if (req.toolName === 'desktop.coding.status') {
-            return {
-              content: [{
-                type: 'json',
-                value: {
-                  ok: true,
-                  result: {
-                    jobId: JOB_ID,
-                    driver: 'claude',
-                    status: 'completed',
-                    nextSeq: 4,
-                    events: [{ seq: 3, ts: Date.now(), kind: 'text', text: 'All tests pass.' }],
-                    worktreeBranch: 'xopc/coding-33333333',
-                    summary: 'All tests pass.',
-                  },
-                },
-              }],
-            };
-          }
           if (req.toolName === 'desktop.coding.diff') {
             return {
               content: [{ type: 'json', value: { ok: true, result: { jobId: JOB_ID, diff: '+fixed', truncated: false, changedFiles: ['src/a.ts'] } } }],
-            };
-          }
-          if (req.toolName === 'desktop.coding.finalize') {
-            return {
-              content: [{ type: 'json', value: { ok: true, result: { jobId: JOB_ID, action: req.arguments.action, applied: true, branch: 'xopc/coding-33333333' } } }],
             };
           }
           return { content: [{ type: 'json', value: { ok: false, error: 'UNEXPECTED' } }] };
@@ -182,21 +101,17 @@ describe('companion_coding_run (Cloud Cell → Local Claude Code bridge)', () =>
       },
     } as unknown as EndpointToolRuntime;
 
-    const tools = createCompanionCodingTools({ runtime, getConversationId: () => 'conv-2', pollIntervalMs: 5 });
-    const respondTool = tools.find((t) => t.name === 'companion_coding_respond')!;
+    const tools = createCompanionCodingTools({ runtime, getConversationId: () => 'conv-2' });
     const diffTool = tools.find((t) => t.name === 'companion_coding_diff')!;
-    const finalizeTool = tools.find((t) => t.name === 'companion_coding_finalize')!;
-
-    const responded = await respondTool.execute('call-resp', { jobId: JOB_ID, requestId: 'perm-1', decision: 'approve' });
-    const respParsed = JSON.parse((responded.content[0] as { text: string }).text);
-    expect(respParsed.ok).toBe(true);
-    expect(respParsed.status).toBe('completed');
-    expect(respParsed.summary).toBe('All tests pass.');
-
+    ingestCloudCellCompanionHint(Buffer.from(JSON.stringify({ v: 1, devices: [{
+      deviceId: 'cloud-device-42', principalId: 'mac-1', kind: 'desktop', displayName: 'MacBook',
+    }] })).toString('base64url'), { force: true });
+    const status = await tools.find(t => t.name === 'companion_coding_status')!.execute('status', { jobId: JOB_ID });
+    expect(JSON.parse((status.content[0] as { text: string }).text).result.status).toBe('succeeded');
+    expect(runtime.invocations.invoke).not.toHaveBeenCalled();
     const diffed = await diffTool.execute('call-diff', { jobId: JOB_ID });
     expect(JSON.parse((diffed.content[0] as { text: string }).text).result.diff).toBe('+fixed');
 
-    const finalized = await finalizeTool.execute('call-fin', { jobId: JOB_ID, action: 'merge_to_current' });
-    expect(JSON.parse((finalized.content[0] as { text: string }).text).result.applied).toBe(true);
+    expect(tools.map(t => t.name)).not.toContain('companion_coding_finalize');
   });
 });

@@ -354,8 +354,6 @@ export class SpacePromotionService {
       }
     }
 
-    const configuredFeedCount = 0;
-
     if (request.autoPinDesktop) {
       try {
         const currentLayout = this.deps.localApps.layout.getLayout();
@@ -376,7 +374,6 @@ export class SpacePromotionService {
       extensionId: app.extensionId,
       sourceKind: request.sourceKind,
       seededRecordCount,
-      configuredFeedCount,
     });
 
     return {
@@ -385,7 +382,6 @@ export class SpacePromotionService {
       name: app.name,
       mode,
       seededRecordCount,
-      configuredFeedCount,
       openRoute,
     };
   }

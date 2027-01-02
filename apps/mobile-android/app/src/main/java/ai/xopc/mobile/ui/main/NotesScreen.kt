@@ -6,7 +6,6 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.NoteDetail
 import ai.xopc.mobile.gateway.NoteDraft
 import ai.xopc.mobile.gateway.NoteMetadataPatch
-import ai.xopc.mobile.gateway.NoteAiPreview
 import ai.xopc.mobile.gateway.NoteAttachment
 import ai.xopc.mobile.gateway.NoteSummary
 import ai.xopc.mobile.gateway.ManagedFile
@@ -140,10 +139,6 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   onRestoreSnapshot: () -> Unit = {}, onRestorationHandled: (String) -> Unit = {},
   onDeleteNote: () -> Unit = {}, onDeletionHandled: (String) -> Unit = {},
   onShareNote: () -> Unit = {}, onDismissShare: () -> Unit = {},
-  onAiPreview: suspend (String) -> NoteAiPreview = { throw IllegalStateException("AI_UNAVAILABLE") },
-  onApplyAi: (NoteAiPreview) -> Unit = {},
-  onApplyAiAppend: (NoteAiPreview) -> Unit = {},
-  onSaveAiAsNew: suspend (NoteAiPreview) -> String = { throw IllegalStateException("AI_UNAVAILABLE") },
   onAppendNoteTimestamp: (String, String) -> Unit = { _, _ -> },
   onUpdateNoteItemMetadata: (String, NoteMetadataPatch) -> Unit = { _, _ -> },
   onDeleteNoteItem: (String) -> Unit = {},
@@ -410,11 +405,6 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     }
   }
   var moreOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
-  var aiOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
-  var aiInstruction by rememberSaveable(state.gatewayId) { mutableStateOf("") }
-  var aiPreview by remember(state.gatewayId) { mutableStateOf<NoteAiPreview?>(null) }
-  var aiBusy by remember(state.gatewayId) { mutableStateOf(false) }
-  var aiError by remember(state.gatewayId) { mutableStateOf(false) }
   var chatBusy by remember(state.gatewayId) { mutableStateOf(false) }
   var tagsOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   var historyOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
@@ -516,9 +506,15 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     val id = selectedId
     if (id != null && state.selectedId != id && state.deletedNoteId != id) onOpen(id)
   }
+  var wasTabActive by remember { mutableStateOf(isTabActive) }
+  LaunchedEffect(isTabActive) {
+    val returned = !wasTabActive && isTabActive
+    wasTabActive = isTabActive
+    val id = selectedId
+    if (returned && id != null && !editorOpen && state.draft?.id != id) onOpen(id)
+  }
   LaunchedEffect(selectedId) {
     moreOpen = false; tagsOpen = false; historyOpen = false; restoreConfirmOpen = false
-    aiOpen = false; aiPreview = null; aiError = false
     readingToolsOpen = false
     initialEditorFocusAtEnd = false; initialEditorFocusBlock = 0
     previewAttachment = null
@@ -547,22 +543,33 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     editorOpen = true
     onEditNote()
   }
-  fun openAiEdit() {
-    if (!editorOpen) onEditNote()
-    aiInstruction = ""; aiPreview = null; aiError = false; aiOpen = true
-  }
   fun openHistorySheet() {
     historyTimestamp = null
     historyOpen = true
     onLoadHistory()
   }
   fun triggerContinueChat(prompt: String? = null) {
-    val targetId = selectedId ?: return
+    val targetId = selectedId ?: state.draft?.id ?: return
     if (!chatBusy) scope.launch {
+      if (editorOpen) {
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+      }
       chatBusy = true
-      runCatching { onContinueChat(targetId, prompt) }.onSuccess(onOpenChat)
-        .onFailure { aiError = true }
-      chatBusy = false
+      try {
+        val conversationId = onContinueChat(targetId, prompt)
+        if (targetId.startsWith("local-")) {
+          state.selectedId?.takeIf { !it.startsWith("local-") }?.let { selectedId = it }
+        }
+        editorOpen = false
+        onOpenChat(conversationId)
+      } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        xopcShowToast(context, R.string.progress_load_failed)
+      } finally {
+        chatBusy = false
+      }
     }
   }
   fun openNoteLink(link: String) {
@@ -752,17 +759,19 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = XopcDesignTokens.DisabledAlpha),
             )
           }
-          if (activeDetail != null && activeDetail.remoteVersion != null) {
+          if ((activeDetail != null && activeDetail.remoteVersion != null) ||
+            (draft != null && !draft.isBlankLocalDraft())) {
             XopcHeaderIconButton(
-              onClick = ::openAiEdit,
-              enabled = !state.metadataBusy && !state.deleteBusy,
-              modifier = Modifier.testTag("note-detail-ai"),
+              onClick = { triggerContinueChat() },
+              enabled = !chatBusy && !state.draftSaving && conflict == null &&
+                !state.metadataBusy && !state.deleteBusy,
+              modifier = Modifier.testTag("note-detail-chat"),
             ) {
               ActionIcon(
-                R.drawable.action_lightbulb,
+                R.drawable.tab_conversations,
                 size = 18.dp,
                 color = MaterialTheme.colorScheme.primary,
-                contentDescription = stringResource(R.string.notes_ai_edit),
+                contentDescription = stringResource(R.string.notes_continue_chat),
               )
             }
           }
@@ -1257,116 +1266,6 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       }
     }
   }
-  if (aiOpen) XopcBottomSheet(XopcSheetPreset.Medium, onDismissRequest = { aiOpen = false },
-    modifier = Modifier.testTag("note-ai-sheet")) {
-    val formScroll = if (aiPreview == null) Modifier.verticalScroll(rememberScrollState()) else Modifier
-    XopcSheetHeader(title = stringResource(R.string.notes_ai_edit), onClose = { aiOpen = false })
-    Column(modifier = Modifier.fillMaxWidth().then(formScroll).padding(horizontal = 20.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      if (aiPreview == null) {
-        OutlinedTextField(aiInstruction, { aiInstruction = it }, modifier = Modifier.fillMaxWidth()
-          .testTag("note-ai-instruction"), minLines = 3, shape = themedCorners(14),
-          label = { Text(stringResource(R.string.notes_ai_instruction)) })
-        Button(onClick = { scope.launch {
-          aiBusy = true; aiError = false
-          runCatching { onAiPreview(aiInstruction) }.onSuccess { aiPreview = it }
-            .onFailure { aiError = true }
-          aiBusy = false
-        } }, enabled = !aiBusy && !state.draftLoading &&
-          state.draft?.id == selectedId && aiInstruction.isNotBlank(),
-          shape = CircleShape,
-          modifier = Modifier.fillMaxWidth().height(46.dp).testTag("note-ai-generate")) {
-          Text(stringResource(R.string.notes_ai_preview))
-        }
-      } else {
-        Text(aiPreview!!.summary.ifBlank { aiPreview!!.message },
-          style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Column(modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 380.dp)
-          .verticalScroll(rememberScrollState()).testTag("note-ai-preview"),
-          verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(stringResource(R.string.notes_ai_before),
-            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-          Surface(shape = themedCorners(14), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Box(Modifier.fillMaxWidth().padding(14.dp)) { MarkdownContent(aiPreview!!.originalMarkdown) }
-          }
-          Text(stringResource(R.string.notes_ai_after),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(top = 4.dp))
-          Surface(shape = themedCorners(14), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)) {
-            Box(Modifier.fillMaxWidth().padding(14.dp)) { MarkdownContent(aiPreview!!.proposedMarkdown) }
-          }
-        }
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Button(
-            onClick = {
-              val proposal = aiPreview ?: return@Button
-              if (state.draft?.id == selectedId && state.draft?.markdown == proposal.originalMarkdown) {
-                onApplyAi(proposal); aiOpen = false; aiPreview = null; editorOpen = true
-              } else aiError = true
-            },
-            enabled = !aiBusy,
-            shape = CircleShape,
-            modifier = Modifier.fillMaxWidth().height(46.dp).testTag("note-ai-apply"),
-          ) {
-            Text(stringResource(R.string.notes_ai_replace))
-          }
-          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(
-              onClick = {
-                val proposal = aiPreview ?: return@FilledTonalButton
-                if (state.draft?.id == selectedId && state.draft?.markdown == proposal.originalMarkdown) {
-                  onApplyAiAppend(proposal); aiOpen = false; aiPreview = null; editorOpen = true
-                } else aiError = true
-              },
-              enabled = !aiBusy,
-              shape = CircleShape,
-              modifier = Modifier.weight(1f).height(42.dp).testTag("note-ai-append"),
-            ) {
-              Text(stringResource(R.string.notes_ai_append), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            FilledTonalButton(
-              onClick = {
-                val proposal = aiPreview ?: return@FilledTonalButton
-                scope.launch {
-                  aiBusy = true; aiError = false
-                  try {
-                    val newId = onSaveAiAsNew(proposal)
-                    aiOpen = false
-                    aiPreview = null
-                    editorOpen = false
-                    selectedId = newId
-                    xopcShowToast(context, R.string.notes_ai_saved_new)
-                  } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                  } catch (_: Exception) {
-                    aiError = true
-                  } finally {
-                    aiBusy = false
-                  }
-                }
-              },
-              enabled = !aiBusy,
-              shape = CircleShape,
-              modifier = Modifier.weight(1f).height(42.dp).testTag("note-ai-save-new"),
-            ) {
-              Text(stringResource(R.string.notes_ai_save_new), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-          }
-          TextButton(
-            onClick = { aiPreview = null },
-            enabled = !aiBusy,
-            modifier = Modifier.align(Alignment.CenterHorizontally).testTag("note-ai-retry"),
-          ) {
-            Text(stringResource(R.string.notes_ai_retry))
-          }
-        }
-      }
-      if (aiBusy) BrandLoadingIndicator(modifier = Modifier.fillMaxWidth())
-      if (aiError) Text(stringResource(R.string.progress_load_failed),
-        color = MaterialTheme.colorScheme.error)
-    }
-  }
   if (attachmentSheetOpen) XopcBottomSheet(XopcSheetPreset.Medium, onDismissRequest = { attachmentSheetOpen = false },
     modifier = Modifier.testTag("note-attachment-sheet")) {
     val canAttachMedia = !attachmentBusy && !state.draftSaving &&
@@ -1641,12 +1540,6 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         tag = "note-more-find") {
         moreOpen = false
         readingToolsOpen = true
-      }
-      NoteSheetActionRow(R.drawable.action_lightbulb, stringResource(R.string.notes_ai_edit),
-        enabled = detail.remoteVersion != null && !state.metadataBusy && !state.deleteBusy,
-        tag = "note-detail-ai") {
-        moreOpen = false
-        openAiEdit()
       }
       NoteSheetActionRow(R.drawable.action_clock, stringResource(R.string.notes_history),
         enabled = !state.metadataBusy && !state.deleteBusy,

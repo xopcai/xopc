@@ -182,25 +182,6 @@ extension GatewayClient {
         return try await updateNoteState(current, status: status, pinned: pinned, tags: tags)
     }
 
-    func previewNoteAiEdit(noteID: String, instruction: String, markdown: String, selectedText: String = "") async throws -> NoteAiEditResult {
-        let trimmedSelection = selectedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let context: NoteAiEditContext
-        if !trimmedSelection.isEmpty,
-           let firstRange = markdown.range(of: trimmedSelection),
-           markdown.range(of: trimmedSelection, options: .backwards) == firstRange
-        {
-            let start = markdown.distance(from: markdown.startIndex, to: firstRange.lowerBound)
-            let end = markdown.distance(from: markdown.startIndex, to: firstRange.upperBound)
-            context = NoteAiEditContext(type: "selection", range: NoteAiEditRange(start: start, end: end))
-        } else {
-            context = NoteAiEditContext(type: "note", range: NoteAiEditRange(start: 0, end: markdown.count))
-        }
-        let payload = NoteAiEditRequest(instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines),
-                                        markdown: markdown, context: context)
-        let body = try encoder.encode(payload)
-        return try await request(path: "/api/notes/\(noteID)/ai/edit", method: "POST", body: body)
-    }
-
     func fetchNoteAttachment(noteID: String, attachmentID: String) async throws -> Data {
         try await requestData(path: "/api/notes/\(noteID)/media/\(attachmentID)")
     }
@@ -1167,22 +1148,6 @@ private struct NoteUpdateMutation: Encodable {
     let pinned: Bool?
     let tags: [String]?
     let expectedRevision: Int?
-}
-
-private struct NoteAiEditRange: Encodable {
-    let start: Int
-    let end: Int
-}
-
-private struct NoteAiEditContext: Encodable {
-    let type: String
-    let range: NoteAiEditRange
-}
-
-private struct NoteAiEditRequest: Encodable {
-    let instruction: String
-    let markdown: String
-    let context: NoteAiEditContext
 }
 
 struct AutomationConversationScopePayload: Encodable, Equatable {

@@ -84,6 +84,7 @@ export class DesktopEndpointHost {
     getStandbyProjects?: () => Promise<CloudStandbyProjectSummary[]>;
     getCodingAgents?: () => Promise<string[]>;
     getChromeBridgeStatus?: () => { connected: boolean; tabsCount: number };
+    onCompanionPaused?: () => void;
     onCompanionStateChange?: (state: {
       standbyConnected: boolean;
       cellAttached: boolean;
@@ -218,6 +219,7 @@ export class DesktopEndpointHost {
     this.paused = paused;
     this.syncPowerSaveBlocker();
     if (paused) {
+      this.options.onCompanionPaused?.();
       this.disconnectCellSession('companion_paused');
     } else if (!this.stopped) {
       const conn = this.options.connection();

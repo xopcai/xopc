@@ -405,9 +405,8 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
         }),
       });
       expect(promoRes.status).toBe(201);
-      const promoted = (await promoRes.json()) as { appId: string; extensionId: string; seededRecordCount: number; configuredFeedCount: number };
+      const promoted = (await promoRes.json()) as { appId: string; extensionId: string; seededRecordCount: number };
       expect(promoted.seededRecordCount).toBe(2);
-      expect(promoted.configuredFeedCount).toBe(0);
 
       // 2. POST /api/local-apps/capture (quick capture -> pending inbox)
       const capRes = await fetch(`${base}/api/local-apps/capture`, {

@@ -202,7 +202,6 @@ describe('UiSurfaceHostEffectsLayer', () => {
       name: 'Trip Compare',
       mode: 'generated_scaffold',
       seededRecordCount: 4,
-      configuredFeedCount: 0,
       openRoute: '/extensions/local-app-promo-1',
     });
 

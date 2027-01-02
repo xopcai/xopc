@@ -213,11 +213,10 @@ export async function handleDirectWorkspaceCommand(
     });
   }
 
-  if (mode === 'note' && ['project_summaries', 'history', 'snapshot', 'preview_edit'].includes(command)) {
+  if (mode === 'note' && ['project_summaries', 'history', 'snapshot'].includes(command)) {
     const projectedInput = command === 'project_summaries' ? {} : {
       id: args.noteId ?? args.id,
       ...(command === 'snapshot' ? { timestamp: args.timestamp } : {}),
-      ...(command === 'preview_edit' ? { instruction: args.instruction, markdown: args.markdown } : {}),
     };
     const caller: CapabilityContext = {
       principalId: `agent:${deps.getCurrentAgentId?.() ?? 'main'}`,
@@ -229,7 +228,7 @@ export async function handleDirectWorkspaceCommand(
     const result = (await capabilities.call(`xopc.notes.${command}`, projectedInput, caller)) as Record<string, unknown>;
     return okText({
       ...details,
-      result: command === 'preview_edit' ? { ok: true, ...result } : result,
+      result,
       delivery: deliveryForXopcResult(mode, command, result, dryRun),
     });
   }

@@ -62,6 +62,7 @@ describe('CloudEndpointTurnCards & lazy @device pairing UX', () => {
     expect(state).toEqual({
       cloudWorkspaceStatus: null,
       artifacts: [],
+      executionJobIds: [],
       localCompanion: null,
       offlineLocalCompanion: null,
       offlinePersonalEndpoint: null,

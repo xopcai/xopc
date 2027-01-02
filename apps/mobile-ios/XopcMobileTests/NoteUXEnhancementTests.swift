@@ -277,59 +277,6 @@ struct NoteUXEnhancementTests {
 }
 
 extension NoteUXEnhancementTests {
-    // MARK: - AI Preview 3 Modes (Replace / Append / Save as New)
-
-    @Test func mergesAiProposalsAcrossReplaceAppendAndSaveAsNewWithoutDuplication() {
-        let original = "# 计划\n\n旧内容"
-        let appendOp = makePatchOp(type: "appendSection", heading: "下一步", markdown: "- [ ] 跟进测试")
-        let prependOp = makePatchOp(type: "prependSection", heading: "摘要", markdown: "核心结论")
-        let rewriteOp = NotePatchOperation(
-            type: "replaceRange", from: 0, toOffset: original.count, offset: nil,
-            sectionId: nil, heading: nil, markdown: "# 润色版\n\n更清晰的内容",
-            title: nil, tags: nil, status: nil
-        )
-
-        #expect(
-            NoteMarkdownCodec.mergeAiProposal(original: original, operations: [appendOp], mode: .append)
-                == "# 计划\n\n旧内容\n\n---\n\n## 下一步\n\n- [ ] 跟进测试"
-        )
-        #expect(
-            NoteMarkdownCodec.mergeAiProposal(original: "   \n", operations: [appendOp], mode: .append)
-                == "## 下一步\n\n- [ ] 跟进测试"
-        )
-        #expect(
-            NoteMarkdownCodec.mergeAiProposal(original: original, operations: [prependOp], mode: .append)
-                == "# 计划\n\n旧内容\n\n---\n\n## 摘要\n\n核心结论"
-        )
-        #expect(
-            NoteMarkdownCodec.mergeAiProposal(original: original, operations: [prependOp, appendOp], mode: .append)
-                == "# 计划\n\n旧内容\n\n---\n\n## 摘要\n\n核心结论\n\n## 下一步\n\n- [ ] 跟进测试"
-        )
-        #expect(
-            NoteMarkdownCodec.mergeAiProposal(original: original, operations: [rewriteOp], mode: .append)
-                == "# 计划\n\n旧内容\n\n---\n\n# 润色版\n\n更清晰的内容"
-        )
-        #expect(
-            NoteMarkdownCodec.mergeAiProposal(original: original, operations: [rewriteOp], mode: .replace)
-                == "# 润色版\n\n更清晰的内容"
-        )
-    }
-
-    @Test func derivesAiNewNoteTitleCleanly() {
-        #expect(
-            NoteMarkdownCodec.deriveAiNewNoteTitle(currentTitle: "周报", noteTitle: nil, updatedMarkdown: "正文") == "周报 (AI)"
-        )
-        #expect(
-            NoteMarkdownCodec.deriveAiNewNoteTitle(currentTitle: "周报 (AI)", noteTitle: nil, updatedMarkdown: "正文") == "周报 (AI)"
-        )
-        #expect(
-            NoteMarkdownCodec.deriveAiNewNoteTitle(currentTitle: "", noteTitle: nil, updatedMarkdown: "# 会议总结\n\n内容") == "会议总结"
-        )
-        #expect(
-            NoteMarkdownCodec.deriveAiNewNoteTitle(currentTitle: "", noteTitle: nil, updatedMarkdown: "纯正文", locale: Locale(identifier: "en_US")) == "AI Note"
-        )
-    }
-
     @Test func localizesNewNotesUserFacingStringsInEnglish() {
         let englishLocale = Locale(identifier: "en_US")
         let expected: [(String, String)] = [
@@ -337,24 +284,12 @@ extension NoteUXEnhancementTests {
             ("已处理", "Processed"),
             ("已归档", "Archived"),
             ("时间戳", "Timestamp"),
-            ("替换原文", "Replace Original"),
-            ("追加到末尾", "Append"),
-            ("存为新笔记", "Save as New"),
             ("常用标签", "Suggested Tags"),
             ("已选标签", "Selected Tags"),
-            ("管理标签", "Manage Tags"),
-            ("AI 编辑", "AI Edit")
+            ("管理标签", "Manage Tags")
         ]
         for (key, translation) in expected {
             #expect(AppLocalization.string(key, locale: englishLocale) == translation)
         }
-    }
-
-    private func makePatchOp(type: String, heading: String?, markdown: String) -> NotePatchOperation {
-        NotePatchOperation(
-            type: type, from: nil, toOffset: nil, offset: nil,
-            sectionId: nil, heading: heading, markdown: markdown,
-            title: nil, tags: nil, status: nil
-        )
     }
 }

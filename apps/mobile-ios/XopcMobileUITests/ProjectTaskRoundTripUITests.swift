@@ -87,7 +87,7 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         app.buttons["新建项目笔记"].tap()
         XCTAssertTrue(app.navigationBars["新建笔记"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["note-toolbar-undo"].exists)
-        XCTAssertTrue(app.buttons["note-toolbar-ai"].exists)
+        XCTAssertTrue(app.buttons["note-toolbar-chat"].exists)
         XCTAssertTrue(app.buttons["note-toolbar-done"].exists)
         let editorAttachment = XCTAttachment(screenshot: app.screenshot())
         editorAttachment.name = "34-project-note-editor"

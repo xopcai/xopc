@@ -1311,16 +1311,12 @@ function NoteDetailPanelInner({
       {textSelection && !isPreviewingSnapshot && mode !== 'preview' ? (
         <NoteSelectionActions
           key={`${noteId}:${mode}`}
-          noteId={noteId}
           selection={textSelection}
           zh={zh}
           onDismiss={dismissSelection}
-          onAsk={(text) => {
+          onAsk={(prompt) => {
             dismissSelection();
-            void handleOpenNoteChat(
-              false,
-              zh ? `请帮我分析或改写下面这段笔记：\n\n${text}` : `Help me analyze or rewrite this selection:\n\n${text}`,
-            );
+            void handleOpenNoteChat(false, prompt);
           }}
         />
       ) : null}

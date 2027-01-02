@@ -33,7 +33,7 @@ export type { XopcUseMode, XopcUseToolDeps, XopcUseToolInput } from './xopc-use-
 const XOPC_USE_MODE_DOCS: Record<XopcUseMode, string> = {
   project: 'project (list|get|create|update|pin|unpin|delete|resolve_workspace|list_milestones|create_milestone|update_milestone|delete_milestone|list_updates|create_update|list_context|save_context|remove_context)',
   automation: 'automation (list|get|create|update|delete|run|rerun|pause|resume|history|draft|repair_draft|simulate|cancel|read|read_all)',
-  note: 'note (list|get|project_summaries|history|snapshot|create|append|update|preview_edit|delete)',
+  note: 'note (list|get|project_summaries|history|snapshot|create|append|update|delete)',
   task: 'task (list|get|create|update_dependencies|add_context|remove_context|command|delete)',
   task_run: 'task_run (list|get|cancel|feedback)',
   agent: 'agent (list|get|create|update|patch_profile|set_default|disable|delete|purge)',
@@ -72,7 +72,7 @@ const XopcUseToolSchema = buildXopcUseSchema(XOPC_USE_MODES);
 
 const XOPC_USE_READ_ONLY_COMMANDS = new Set([
   'list', 'get', 'search',
-  'project_summaries', 'history', 'snapshot', 'preview_edit', 'resolve_workspace',
+  'project_summaries', 'history', 'snapshot', 'resolve_workspace',
   'list_milestones', 'list_updates', 'list_context', 'inspect', 'resolve',
   'layout_get', 'records_collections', 'records_list', 'store_search', 'changes', 'open',
   'simulate',

@@ -77,16 +77,7 @@ export function businessHandoff(service: LocalAppService, extensionId: string, i
   }
   const record = buildRecord();
   const key = 'business:' + createHash('sha256').update(JSON.stringify([source.id, sourceRef, input.target])).digest('hex');
-  // Respect the source identifiers already attached to records created in 2.1.
-  let existing = service.records.findByFeedDedupeKey(target.extensionId, input.target, key);
-  for (let offset = 0; !existing;) {
-    const page = service.records.list(target.extensionId, input.target, {
-      offset, limit: 500, includeDeleted: true, reviewState: 'all',
-    });
-    existing = page.records.find(r => r.data.sourceRef === sourceRef && !r.feedDedupeKey) ?? null;
-    if (!page.hasMore || !page.nextOffset) break;
-    offset = page.nextOffset;
-  }
+  const existing = service.records.findByFeedDedupeKey(target.extensionId, input.target, key);
   if (existing && (existing.deletedAtMs || existing.reviewState !== 'accepted')) {
     throw new CapabilityError('REVISION_CONFLICT', '目标记录已删除或未确认，请先核对');
   }

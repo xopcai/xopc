@@ -125,14 +125,6 @@ const NoteDeleteBodySchema = z
     'Expected an object',
   );
 
-const NoteAiEditBodySchema = z
-  .unknown()
-  .refine(
-    (raw): raw is Record<string, unknown> =>
-      raw !== null && typeof raw === 'object' && !Array.isArray(raw),
-    'Invalid JSON body',
-  );
-
 function noteNotFound() {
   return { error: 'Note not found', code: 'note_not_found' };
 }
@@ -723,35 +715,6 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
       try {
         return c.json(await invokeNote(c, 'xopc.notes.restore', { id, timestamp: body.timestamp, expectedRevision: body.expectedRevision ?? current.remoteVersion ?? 1 },
           readIdempotencyKey(c.req.header('idempotency-key'))));
-      } catch (error) {
-        return capabilityHttpError(c, error);
-      }
-    },
-  });
-
-  // POST /api/notes/:id/ai/edit — generate previewable markdown AI patch
-  defineGatewayRoute(authenticated, {
-    method: 'post',
-    path: '/api/notes/:id/ai/edit',
-    bundleId: BUNDLE_ID,
-    bodySchema: NoteAiEditBodySchema,
-    onInvalidRequest: (c) => capabilityHttpError(c, new CapabilityError('INVALID_INPUT', 'Invalid JSON body')),
-    handler: async ({ c, body }) => {
-      try {
-        const validated = await capabilities.call('xopc.notes.preview_edit', { ...body, id: c.req.param('id') }, capabilityHttpContext(c));
-        if (!service.currentConfig) return c.json(validated);
-        const contextObj = body.context && typeof body.context === 'object'
-          ? (body.context as { range?: { start: number; end: number } })
-          : undefined;
-        const modelResult = await service.notesServiceInstance.generateAiSelectionEdit(
-          c.req.param('id'),
-          typeof body.instruction === 'string' ? body.instruction : '',
-          typeof body.markdown === 'string' ? body.markdown : undefined,
-          contextObj?.range,
-          service.currentConfig,
-          c.req.raw.signal,
-        );
-        return c.json(modelResult ?? validated);
       } catch (error) {
         return capabilityHttpError(c, error);
       }

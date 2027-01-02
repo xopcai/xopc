@@ -247,7 +247,6 @@ extension NoteDetailView {
         focusAtEndOnEdit = false
         initialFocusBlock = nil
         showsDetailedMetadata = false
-        aiCreatedNoteBanner = nil
         if initialNoteID == nil {
             if startsRecording {
                 hasLoadedOnce = true
@@ -301,9 +300,10 @@ extension NoteDetailView {
                 title = loaded.title ?? ""
                 markdown = loaded.markdown
             }
+            let wasLoaded = hasLoadedOnce
             hasLoadedOnce = true
             externalEditorRevision += 1
-            if startsEditing {
+            if !wasLoaded, startsEditing {
                 isEditing = true
             }
         } catch {

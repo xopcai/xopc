@@ -1,4 +1,4 @@
-import { ENDPOINT_PROTOCOL_VERSION } from '@xopcai/endpoint-tools-protocol';
+import { ENDPOINT_PROTOCOL_VERSION, supportsExecutionPlane } from '@xopcai/endpoint-tools-protocol';
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 import { RealtimeConnectionError } from '@xopcai/realtime-client';
 import { localGatewayOrigin } from './gateway/local-connection.js';
@@ -29,6 +29,7 @@ export async function assertGatewayCompatibility(
   });
   if (!response.ok || body?.ok !== true
     || body.payload?.realtimeProtocolVersion !== REALTIME_PROTOCOL_VERSION
+    || !supportsExecutionPlane(body.payload?.executionPlane)
     || body.payload?.endpointProtocolVersion !== ENDPOINT_PROTOCOL_VERSION) {
     throw new RealtimeConnectionError(GATEWAY_PROTOCOL_INCOMPATIBLE, false);
   }

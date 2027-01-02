@@ -73,3 +73,19 @@ export {
   createBridgeArtifactDefinitions,
   type BridgeArtifactToolsOptions,
 } from './bridge-artifacts.js';
+export {
+  listExecutionDevices,
+  resolveExecutionTarget,
+  type ExecutionRouteCandidate,
+  type ExecutionRouteErrorCode,
+  type ExecutionRouteRequest,
+  type ExecutionRouteResult,
+} from './execution-router.js';
+export {
+  ExecutionJobService,
+  type CreateExecutionJobInput,
+  type ExecutionJobChangeListener,
+  type ExecutionJobChangeReason,
+  type ExecutionJobStore,
+  type RemoteCodingSnapshot,
+} from './execution-jobs.js';

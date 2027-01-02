@@ -38,7 +38,8 @@ export function ChatExecutionTargetPill({
         : target.kind === 'desktop'
           ? Laptop
           : Monitor;
-  const name = target.displayName ?? target.endpointId;
+  const baseName = target.displayName ?? target.endpointId;
+  const name = target.workspaceLabel ? `${baseName} / ${target.workspaceLabel}` : baseName;
   const statusHint = offline
     ? (zh ? '（离线，拒绝静默替身执行）' : ' (offline, fail-closed)')
     : wakeable

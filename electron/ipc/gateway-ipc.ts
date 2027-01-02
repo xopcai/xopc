@@ -10,6 +10,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 
+import { createLogger } from '../../src/utils/logger.js';
 import { getProviderAuthService } from '../../src/providers/provider-auth-service.js';
 import type { EmbeddedOutboundProxyConfig } from '../browser/profile-store.js';
 import type { EmbeddedBrowserService } from '../browser/browser-host.js';
@@ -86,6 +87,8 @@ import {
   assertTrustedRenderer,
   setTrustedDesktopOrigin,
 } from './trusted-renderer.js';
+
+const log = createLogger('GatewayIPC');
 
 export function shouldEmbedGateway(): boolean {
   if (process.env['ELECTRON_EMBED_GATEWAY'] === '1') return true;
@@ -176,6 +179,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     },
   });
   const localCodingRunner = new LocalCodingRunner({
+    verifyRemoteApprovalSignature: (input) => Boolean(desktopEndpointHost?.verifyRemoteApprovalSignature(input)),
     projectMountStore,
     jobsDir: () => join(app.getPath('userData'), 'coding-jobs'),
     onAudit: recordCompanionAudit,
@@ -211,6 +215,9 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
           ]
         : []),
       getStandbyProjects: () => projectMountStore.collectSummaries(),
+      onCompanionPaused: () => {
+        void localCodingRunner.cancelAll().catch(err => log.warn({ err }, 'Failed to stop companion coding jobs'));
+      },
       getCodingAgents: () => localCodingRunner.listAvailableAgentNames(),
       getChromeBridgeStatus: () => {
         const status = chromeBridgeRelay?.getStatus();

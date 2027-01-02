@@ -1443,6 +1443,9 @@ internal fun MainPinnedSpaceTabHost(
   onToggleBottomPin: (ai.xopc.mobile.gateway.SpaceSummary) -> Unit,
   onEditBottomTabs: () -> Unit,
   onRefreshSpaces: suspend () -> Unit,
+  onOpenSpace: (String) -> Unit = {},
+  onNavigatePath: (String) -> Unit = {},
+  externalReloadToken: Int = 0,
 ) {
   val pinnedSpace = spaces.firstOrNull {
     it.extensionId == spaceTab.spaceId || it.id == spaceTab.spaceId
@@ -1463,6 +1466,9 @@ internal fun MainPinnedSpaceTabHost(
     onToggleBottomPin = { onToggleBottomPin(pinnedSpace) },
     onEditBottomTabs = onEditBottomTabs,
     onRefreshSpaces = onRefreshSpaces,
+    onOpenSpace = onOpenSpace,
+    onNavigatePath = onNavigatePath,
+    externalReloadToken = externalReloadToken,
     modifier = sidebarGesture,
   )
 }

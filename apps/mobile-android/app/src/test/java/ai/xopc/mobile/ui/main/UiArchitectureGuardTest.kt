@@ -492,7 +492,7 @@ class UiArchitectureGuardTest {
     )
     val notes = File(uiMainDir(), "NotesScreen.kt").readText()
     val noteAttachmentSection = notes.substringAfter("val attachmentToPreview = previewAttachment")
-      .substringBefore("if (aiOpen)")
+      .substringBefore("if (attachmentSheetOpen)")
     assertTrue(
       "NotesScreen attachment preview must use MobilePreviewSheet drawer instead of AlertDialog",
       noteAttachmentSection.contains("MobilePreviewSheet(") && !noteAttachmentSection.contains("AlertDialog("),

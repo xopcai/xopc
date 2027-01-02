@@ -6,17 +6,8 @@ import { CapabilityError, defineReadCapability, type CapabilityDispatcher } from
 import type { NotesService } from '../service.js';
 import { LocalAppNoteOutputSchema, LocalAppNoteListSchema } from '../../local-apps/capabilities/projections.js';
 
-export function registerNoteReadCapabilities(dispatcher: CapabilityDispatcher, getNotes: () => Pick<NotesService, 'getNote' | 'listNotes' | 'listProjectSummaries' | 'listNoteHistory' | 'getNoteSnapshot' | 'createAiEditPatch'>): void {
+export function registerNoteReadCapabilities(dispatcher: CapabilityDispatcher, getNotes: () => Pick<NotesService, 'getNote' | 'listNotes' | 'listProjectSummaries' | 'listNoteHistory' | 'getNoteSnapshot'>): void {
   const policy = { majorVersion: 1, effect: 'read' as const, surfaces: ['http', 'agent', 'cli'] as const, scopes: ['workspace.read'] as const };
-  dispatcher.register(defineReadCapability({
-    ...policy, id: 'xopc.notes.preview_edit', description: 'Build a local edit suggestion without modifying the note or calling a model.',
-    ...ProductReadContracts['xopc.notes.preview_edit'],
-    async execute({ id, instruction, markdown, context }) {
-      const result = await getNotes().createAiEditPatch(id, instruction, markdown, context?.range);
-      if (!result) throw new CapabilityError('NOT_FOUND', 'Note not found');
-      return ProductReadContracts['xopc.notes.preview_edit'].output.parse(result);
-    },
-  }));
   dispatcher.register(defineReadCapability({
     ...policy, id: 'xopc.notes.project_summaries', description: 'List project note counts without rebuilding understanding.',
     ...ProductReadContracts['xopc.notes.project_summaries'],

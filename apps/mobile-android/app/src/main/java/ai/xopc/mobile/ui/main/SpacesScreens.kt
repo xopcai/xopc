@@ -118,6 +118,9 @@ internal fun SpaceContainerScreen(
   onToggleBottomPin: (() -> Unit)? = null,
   onEditBottomTabs: (() -> Unit)? = null,
   onRefreshSpaces: (suspend () -> Unit)? = null,
+  onOpenSpace: (String) -> Unit = {},
+  onNavigatePath: (String) -> Unit = {},
+  externalReloadToken: Int = 0,
   modifier: Modifier = Modifier,
   findInPage: String = "",
 ) {
@@ -148,6 +151,12 @@ internal fun SpaceContainerScreen(
   var seedClearing by remember(space.id) { mutableStateOf(false) }
   var reloadToken by remember { mutableIntStateOf(0) }
   var prepareToken by remember { mutableIntStateOf(0) }
+
+  LaunchedEffect(externalReloadToken) {
+    if (externalReloadToken > 0) {
+      reloadToken += 1
+    }
+  }
 
   val imagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
     val callback = pendingImagePick
@@ -181,6 +190,7 @@ internal fun SpaceContainerScreen(
         pendingCount = pending
       },
       onRequestApproval = { approval, callback ->
+        pendingApproval?.second?.invoke(false)
         pendingApproval = approval to callback
       },
       onShareText = { text ->
@@ -208,6 +218,8 @@ internal fun SpaceContainerScreen(
           callback(null)
         }
       },
+      onOpenSpace = onOpenSpace,
+      onNavigatePath = onNavigatePath,
     )
   }
 

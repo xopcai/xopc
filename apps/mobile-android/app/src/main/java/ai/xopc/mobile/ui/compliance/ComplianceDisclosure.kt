@@ -1,43 +1,60 @@
 package ai.xopc.mobile.ui.compliance
 
+import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.AigcCreationKind
+import ai.xopc.mobile.gateway.AigcMorseCuePlayer
+import ai.xopc.mobile.gateway.CompliancePolicySnapshot
 import ai.xopc.mobile.gateway.ComplianceStore
 import ai.xopc.mobile.gateway.GatewaySession
+import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalChatColors
+import ai.xopc.mobile.theme.LocalStatusColors
 import ai.xopc.mobile.theme.themedCorners
+import ai.xopc.mobile.ui.main.ActionIcon
+import ai.xopc.mobile.ui.main.XopcBottomSheet
+import ai.xopc.mobile.ui.main.XopcSheetPreset
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -48,6 +65,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -174,6 +192,7 @@ internal fun AigcBadgePill(
   }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun ComplianceSettingsSection(
   gatewayId: String?,
@@ -182,13 +201,21 @@ internal fun ComplianceSettingsSection(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val config by ComplianceStore.state.collectAsState()
+  val cuePlaying by AigcMorseCuePlayer.isPlaying.collectAsState()
   val policy = config.effective
   val isZh = LocalConfiguration.current.locales[0]?.language == "zh"
+  val scheme = MaterialTheme.colorScheme
+  val attention = LocalAttentionColors.current
+  val statusColors = LocalStatusColors.current
 
-  var showDisclosureDialog by remember { mutableStateOf(false) }
-  var showReportDialog by remember { mutableStateOf(false) }
+  var showDisclosureSheet by remember { mutableStateOf(false) }
+  var showReportSheet by remember { mutableStateOf(false) }
+  var reportCategory by remember { mutableStateOf("unlabeled") }
   var reportText by remember { mutableStateOf("") }
   var reportSubmitted by remember { mutableStateOf(false) }
+  var metadataExpanded by remember { mutableStateOf(false) }
+  var permissionDetailExpanded by remember { mutableStateOf(false) }
+  var activeMorseStep by remember { mutableIntStateOf(-1) }
 
   LaunchedEffect(gatewayId, session) {
     if (gatewayId != null && session != null) {
@@ -196,232 +223,987 @@ internal fun ComplianceSettingsSection(
     }
   }
 
+  LaunchedEffect(cuePlaying) {
+    if (!cuePlaying) {
+      activeMorseStep = -1
+      return@LaunchedEffect
+    }
+    val unitMs = policy.voice.audioCueUnitMs.toLong().coerceIn(100L, 150L)
+    activeMorseStep = 0
+    delay(unitMs)
+    activeMorseStep = -1
+    delay(unitMs)
+    activeMorseStep = 1
+    delay(unitMs * 3)
+    activeMorseStep = -1
+    delay(unitMs * 3)
+    activeMorseStep = 2
+    delay(unitMs)
+    activeMorseStep = -1
+    delay(unitMs)
+    activeMorseStep = 3
+    delay(unitMs)
+    activeMorseStep = -1
+  }
+
+  val isEditable = !config.locked && !config.readOnly && !config.saving && session != null && gatewayId != null
+
   Column(
     modifier = Modifier.fillMaxWidth().testTag("settings-compliance-section"),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    // Active summary card
+    // 1. Effective Policy Hero Card
     Column(
       modifier = Modifier
         .fillMaxWidth()
         .clip(themedCorners(16))
-        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-        .padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
+        .background(scheme.surface)
+        .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(
-          text = if (isZh) "当前生效档位" else "Active Profile",
-          style = MaterialTheme.typography.titleSmall,
-        )
-        Text(
-          text = policy.profile,
-          style = MaterialTheme.typography.labelLarge,
-          fontFamily = FontFamily.Monospace,
-          color = MaterialTheme.colorScheme.primary,
-        )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+      ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            text = if (isZh) "当前生效策略" else "Effective Policy",
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant,
+          )
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = complianceEffectiveTitle(policy.profile, isZh),
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = scheme.onSurface,
+            )
+            val (badgeBg, badgeFg) = when {
+              config.locked || policy.profile == "cn-gb45438" -> scheme.primaryContainer to scheme.primary
+              policy.profile == "minimal" -> statusColors.successSoft to statusColors.success
+              policy.profile == "off" && config.profile == "off" -> attention.fill to attention.foreground
+              else -> scheme.surfaceContainer to scheme.onSurfaceVariant
+            }
+            Box(
+              modifier = Modifier
+                .clip(CircleShape)
+                .background(badgeBg)
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+              Text(
+                text = complianceBadgeLabel(config.profile, policy.profile, config.source, config.locked, isZh),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = badgeFg,
+                maxLines = 1,
+              )
+            }
+          }
+        }
+        Spacer(Modifier.width(8.dp))
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+          modifier = Modifier.padding(top = 2.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(6.dp)
+              .clip(CircleShape)
+              .background(
+                when {
+                  config.saving -> scheme.primary
+                  config.readOnly -> scheme.onSurfaceVariant.copy(alpha = 0.55f)
+                  else -> statusColors.success
+                },
+              ),
+          )
+          Text(
+            text = when {
+              config.saving -> if (isZh) "同步中…" else "Syncing…"
+              config.readOnly -> if (isZh) "只读" else "Read-only"
+              else -> if (isZh) "已同步" else "Synced"
+            },
+            fontSize = 11.sp,
+            color = scheme.onSurfaceVariant,
+          )
+        }
       }
+
       Text(
-        text = (if (isZh) "来源：" else "Source: ") + config.source +
-          if (config.locked) (if (isZh) " · 已锁定" else " · Locked") else "",
+        text = complianceEffectiveSummary(config.profile, policy, config.locked, isZh),
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = scheme.onSurfaceVariant,
       )
+
+      // 2x2 Capability Matrix
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          val chatOn = policy.chat.persistentNotice != "off"
+          ComplianceCapabilityTile(
+            label = if (isZh) "对话底部提示" else "Chat Notice",
+            value = when (policy.chat.persistentNotice) {
+              "prominent" -> if (isZh) "常驻显式" else "Prominent"
+              "subtle" -> if (isZh) "柔和提示" else "Subtle"
+              else -> if (isZh) "关闭" else "Off"
+            },
+            enabled = chatOn,
+            modifier = Modifier.weight(1f),
+          )
+          val mediaOn = policy.media.explicitPreviewBadge || policy.media.explicitDownloadWatermark
+          ComplianceCapabilityTile(
+            label = if (isZh) "媒体预览徽章" else "Media Labels",
+            value = when {
+              policy.media.explicitPreviewBadge && policy.media.explicitDownloadWatermark ->
+                if (isZh) "预览 + 水印" else "Badge + Mark"
+              policy.media.explicitPreviewBadge -> if (isZh) "预览徽章" else "Preview Badge"
+              else -> if (isZh) "关闭" else "Off"
+            },
+            enabled = mediaOn,
+            modifier = Modifier.weight(1f),
+          )
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          val implicitOn = policy.media.embedImplicitMetadata != "off"
+          ComplianceCapabilityTile(
+            label = if (isZh) "隐式元数据" else "Implicit Meta",
+            value = when (policy.media.embedImplicitMetadata) {
+              "all", "full" -> if (isZh) "全量嵌入" else "Full Embed"
+              "generated", "upstream-only" -> if (isZh) "保留上游" else "Preserve"
+              else -> if (isZh) "关闭" else "Off"
+            },
+            enabled = implicitOn,
+            modifier = Modifier.weight(1f),
+          )
+          val voiceOn = policy.voice.audioOnlyCue != "off"
+          ComplianceCapabilityTile(
+            label = if (isZh) "锁屏语音提示" else "Lockscreen Cue",
+            value = if (voiceOn) (if (isZh) "800Hz 播报" else "800Hz Morse") else (if (isZh) "关闭" else "Off"),
+            enabled = voiceOn,
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
     }
 
-    // Profile selector (synced with Web via PATCH /api/config)
+    // Permission / Locked Banner (replaces raw HTTP 403 red error)
+    if (config.readOnly || config.locked) {
+      val isLockedBanner = config.locked
+      val bannerBg = if (isLockedBanner) attention.fill else scheme.surfaceContainer
+      val bannerTitleColor = if (isLockedBanner) attention.foreground else scheme.onSurface
+      val bannerSubColor = if (isLockedBanner) attention.foreground.copy(alpha = 0.88f) else scheme.onSurfaceVariant
+      val detailRotation by animateFloatAsState(
+        targetValue = if (permissionDetailExpanded) 180f else 0f,
+        label = "permission-detail-chevron",
+      )
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(themedCorners(14))
+          .background(bannerBg)
+          .padding(horizontal = 14.dp, vertical = 12.dp)
+          .testTag(if (isLockedBanner) "compliance-locked-banner" else "compliance-readonly-banner"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.Top,
+        ) {
+          ActionIcon(
+            resource = if (isLockedBanner) R.drawable.action_shield_check else R.drawable.settings_shield,
+            color = bannerTitleColor,
+            size = 18.dp,
+            modifier = Modifier.padding(top = 1.dp),
+          )
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = if (isLockedBanner) {
+                if (isZh) "合规档位已由环境变量锁定" else "Locked by deployment policy"
+              } else {
+                if (isZh) "仅管理员可调整合规档位" else "Admin access required to edit"
+              },
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              color = bannerTitleColor,
+            )
+            Text(
+              text = if (isLockedBanner) {
+                if (isZh) "部署环境已开启强制锁定，运行时无法降级或关闭合规标识。"
+                else "Runtime profile changes are disabled by XOPC_COMPLIANCE_LOCKED."
+              } else {
+                if (isZh) "当前账号为只读权限，仍可查看当前策略、试听提示音或提交内容反馈。"
+                else "Your account has read-only access. You can still inspect the policy, preview the audio cue, or report issues."
+              },
+              style = MaterialTheme.typography.bodySmall,
+              color = bannerSubColor,
+            )
+          }
+        }
+        if (!isLockedBanner && !config.permissionDetail.isNullOrBlank()) {
+          Row(
+            modifier = Modifier
+              .padding(start = 28.dp)
+              .clip(themedCorners(8))
+              .clickable { permissionDetailExpanded = !permissionDetailExpanded }
+              .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Text(
+              text = if (isZh) "查看权限详情" else "View permission details",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Medium,
+              color = scheme.primary,
+            )
+            ActionIcon(
+              resource = R.drawable.action_chevron_down,
+              color = scheme.primary,
+              size = 14.dp,
+              modifier = Modifier.rotate(detailRotation),
+            )
+          }
+          AnimatedVisibility(visible = permissionDetailExpanded) {
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 28.dp)
+                .clip(themedCorners(10))
+                .background(scheme.surface)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+              Text(
+                text = config.permissionDetail.orEmpty(),
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                color = scheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Profile Selector Section
+    ComplianceSectionHeader(
+      title = if (isZh) "合规档位" else "Compliance Profile",
+      trailing = when {
+        config.locked -> if (isZh) "已锁定" else "Locked"
+        config.readOnly -> if (isZh) "只读" else "Read-only"
+        else -> if (isZh) "多端实时同步" else "Synced across devices"
+      },
+    )
     Column(
       modifier = Modifier
         .fillMaxWidth()
         .clip(themedCorners(16))
-        .background(MaterialTheme.colorScheme.surfaceContainerLow),
+        .background(scheme.surface),
     ) {
       config.availableProfiles.forEachIndexed { idx, opt ->
         val selected = config.profile == opt.id
         val title = when (opt.id) {
-          "auto" -> if (isZh) "自动匹配（推荐）" else "Auto (Recommended)"
-          "cn-gb45438" -> if (isZh) "中国国标合规 (cn-gb45438)" else "China GB 45438"
-          "minimal" -> if (isZh) "基础透明 (minimal)" else "Minimal Transparency"
-          "off" -> if (isZh) "关闭 (off)" else "Off"
+          "auto" -> if (isZh) "自动匹配" else "Auto"
+          "cn-gb45438" -> if (isZh) "中国国标合规" else "China GB 45438"
+          "minimal" -> if (isZh) "基础透明" else "Minimal"
+          "off" -> if (isZh) "关闭" else "Off"
           else -> opt.label
         }
+        val tag = when (opt.id) {
+          "auto" -> if (isZh) "推荐" else "Recommended"
+          "cn-gb45438" -> "GB 45438"
+          "minimal" -> "minimal"
+          "off" -> "off"
+          else -> null
+        }
+        val isRecommended = opt.id == "auto"
         val desc = when (opt.id) {
-          "auto" -> if (isZh) "本地安装默认关闭；xopc Cloud 部署按区域自动匹配（中国区启用国标合规，海外区启用基础透明）。" else opt.description
+          "auto" -> if (isZh) "本地安装默认关闭；xopc Cloud 按部署区域自动匹配国标或基础透明。" else opt.description
           "cn-gb45438" -> if (isZh) "全场景显式标识、全量文件隐式元数据与锁屏 800Hz 语音提示音。" else opt.description
-          "minimal" -> if (isZh) "柔和对话提示与媒体预览徽章，不打扰推送与语音。" else opt.description
+          "minimal" -> if (isZh) "柔和对话提示与媒体预览徽章，不打扰推送与语音通话。" else opt.description
           "off" -> if (isZh) "关闭全部显式与隐式合规标识（仅限私有开发自用）。" else opt.description
           else -> opt.description
         }
+        val rowAlpha = if (!isEditable && !selected) 0.50f else 1f
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
-            .clickable(enabled = !config.locked && !config.saving && session != null && gatewayId != null) {
+            .heightIn(min = 60.dp)
+            .background(if (selected) scheme.primaryContainer.copy(alpha = 0.52f) else Color.Transparent)
+            .clickable(enabled = isEditable) {
               val activeSession = session ?: return@clickable
               val activeGatewayId = gatewayId ?: return@clickable
               scope.launch {
                 ComplianceStore.updateProfile(context, activeSession, activeGatewayId, opt.id)
               }
             }
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .alpha(rowAlpha)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag("compliance-profile-${opt.id}"),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = scheme.onSurface,
+              )
+              if (tag != null) {
+                Box(
+                  modifier = Modifier
+                    .clip(if (isRecommended) CircleShape else themedCorners(6))
+                    .background(
+                      when {
+                        isRecommended && selected -> scheme.surface
+                        isRecommended -> scheme.primaryContainer
+                        else -> scheme.surfaceContainer
+                      },
+                    )
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                ) {
+                  Text(
+                    text = tag,
+                    fontSize = 10.sp,
+                    fontWeight = if (isRecommended) FontWeight.Medium else FontWeight.Normal,
+                    fontFamily = if (isRecommended) FontFamily.Default else FontFamily.Monospace,
+                    color = if (isRecommended) scheme.primary else scheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+            Text(
+              text = desc,
+              style = MaterialTheme.typography.bodySmall,
+              color = scheme.onSurfaceVariant,
+            )
           }
-          Spacer(Modifier.width(10.dp))
-          Text(
-            text = if (selected) "●" else "○",
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        if (idx < config.availableProfiles.lastIndex) {
-          HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        }
-      }
-    }
-
-    // Metadata & audio cue preview
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .clip(themedCorners(16))
-        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-        .padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("ContentProducer", style = MaterialTheme.typography.bodyMedium)
-        Text(policy.identity.contentProducer, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-      }
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("ContentPropagator", style = MaterialTheme.typography.bodyMedium)
-        Text(policy.identity.contentPropagator, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-      }
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(if (isZh) "隐式元数据策略" else "Implicit Metadata", style = MaterialTheme.typography.bodyMedium)
-        Text(policy.media.embedImplicitMetadata, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-      }
-      OutlinedButton(
-        onClick = { ComplianceStore.playAudioCuePreview() },
-        modifier = Modifier.fillMaxWidth().testTag("compliance-audio-cue-preview"),
-      ) {
-        Text(if (isZh) "试听锁屏 800Hz \"AI\" 提示音" else "Preview 800Hz \"AI\" Lockscreen Cue")
-      }
-    }
-
-    // App Store / Market disclosure & report entries
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .clip(themedCorners(16))
-        .background(MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 52.dp)
-          .clickable { showDisclosureDialog = true }
-          .padding(horizontal = 16.dp)
-          .testTag("compliance-disclosure-doc"),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = if (isZh) "AI 生成内容标识说明" else "AIGC Labeling Disclosure",
-          modifier = Modifier.weight(1f),
-          style = MaterialTheme.typography.bodyLarge,
-        )
-        Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
-      }
-      HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 52.dp)
-          .clickable {
-            reportSubmitted = false
-            showReportDialog = true
-          }
-          .padding(horizontal = 16.dp)
-          .testTag("compliance-report-entry"),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = if (isZh) "举报不良或未标识 AI 内容" else "Report Unlabeled / Harmful AI Content",
-          modifier = Modifier.weight(1f),
-          style = MaterialTheme.typography.bodyLarge,
-        )
-        Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
-      }
-    }
-
-    config.error?.let { err ->
-      Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-    }
-  }
-
-  if (showDisclosureDialog) {
-    AlertDialog(
-      onDismissRequest = { showDisclosureDialog = false },
-      title = { Text(if (isZh) "AI 生成内容标识说明" else "AIGC Labeling Disclosure") },
-      text = {
-        Text(
-          if (isZh) {
-            "xopc 遵循《人工智能生成合成内容标识办法》及 GB 45438—2025 要求，在对话界面、生成媒体、实时语音与通话摘要中展示显式标识，并在导出文件元数据中嵌入 ContentProducer 与 ProduceID 隐式标识。AI 生成内容仅供参考，请勿去除或篡改标识。"
+          Spacer(Modifier.width(12.dp))
+          if (selected) {
+            ActionIcon(
+              resource = R.drawable.action_check_circle,
+              color = scheme.primary,
+              size = 20.dp,
+            )
           } else {
-            "xopc displays explicit AI disclosures across chats, generated media, live voice calls, and call summaries, and embeds GB 45438 implicit provenance metadata when enabled by the active compliance profile."
-          },
-        )
-      },
-      confirmButton = {
-        TextButton(onClick = { showDisclosureDialog = false }) {
-          Text(if (isZh) "知道了" else "OK")
-        }
-      },
-    )
-  }
-
-  if (showReportDialog) {
-    AlertDialog(
-      onDismissRequest = { showReportDialog = false },
-      title = { Text(if (isZh) "举报与反馈" else "Report & Feedback") },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(
-            if (reportSubmitted) {
-              if (isZh) "已记录您的反馈，我们会尽快核查处理。" else "Your report has been recorded."
-            } else {
-              if (isZh) "如发现缺少 AI 标识或不当生成内容，请简要说明页面和内容：" else "Describe the screen or content issue:"
-            },
-          )
-          if (!reportSubmitted) {
-            OutlinedTextField(
-              value = reportText,
-              onValueChange = { reportText = it },
-              minLines = 3,
-              modifier = Modifier.fillMaxWidth(),
+            Box(
+              modifier = Modifier
+                .size(20.dp)
+                .border(1.5.dp, scheme.outline, CircleShape),
             )
           }
         }
-      },
-      confirmButton = {
-        TextButton(onClick = {
-          if (reportSubmitted) {
-            showReportDialog = false
-          } else {
-            reportSubmitted = true
-            reportText = ""
-          }
-        }) {
-          Text(if (reportSubmitted) (if (isZh) "关闭" else "Close") else (if (isZh) "提交" else "Submit"))
+        if (idx < config.availableProfiles.lastIndex) {
+          HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            color = scheme.outlineVariant,
+          )
         }
-      },
-      dismissButton = if (!reportSubmitted) {
-        { TextButton(onClick = { showReportDialog = false }) { Text(if (isZh) "取消" else "Cancel") } }
-      } else null,
+      }
+    }
+
+    // 3. Audio Cue & Collapsible Technical Metadata Card
+    ComplianceSectionHeader(
+      title = if (isZh) "标识参数与听觉提示" else "Metadata & Audio Cue",
     )
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(themedCorners(16))
+        .background(scheme.surface),
+    ) {
+      // Audio Cue Preview Row
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+          Text(
+            text = if (isZh) "锁屏 800Hz \"AI\" 提示音" else "800Hz \"AI\" Lockscreen Cue",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = scheme.onSurface,
+          )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              modifier = Modifier
+                .clip(themedCorners(6))
+                .background(scheme.surfaceContainer)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+              MorseSegmentBar(isDash = false, active = activeMorseStep == 0)
+              MorseSegmentBar(isDash = true, active = activeMorseStep == 1)
+              Spacer(Modifier.width(3.dp))
+              MorseSegmentBar(isDash = false, active = activeMorseStep == 2)
+              MorseSegmentBar(isDash = false, active = activeMorseStep == 3)
+            }
+            Text(
+              text = if (policy.voice.audioOnlyCue != "off") {
+                if (isZh) "锁屏语音时自动播报" else "Active on lockscreen calls"
+              } else {
+                if (isZh) "当前档位未启用自动播报" else "Inactive in current profile"
+              },
+              fontSize = 11.sp,
+              color = scheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        Surface(
+          onClick = { ComplianceStore.playAudioCuePreview() },
+          shape = CircleShape,
+          color = if (cuePlaying) scheme.primaryContainer else scheme.surfaceContainer,
+          modifier = Modifier.testTag("compliance-audio-cue-preview"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+          ) {
+            ActionIcon(
+              resource = if (cuePlaying) R.drawable.action_waveform else R.drawable.action_play,
+              color = if (cuePlaying) scheme.primary else scheme.onSurface,
+              size = 14.dp,
+            )
+            Text(
+              text = if (cuePlaying) {
+                if (isZh) "播放中" else "Playing"
+              } else {
+                if (isZh) "试听" else "Preview"
+              },
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Medium,
+              color = if (cuePlaying) scheme.primary else scheme.onSurface,
+            )
+          }
+        }
+      }
+
+      HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        color = scheme.outlineVariant,
+      )
+
+      // Collapsible GB 45438 Technical Metadata
+      val metaChevronRotation by animateFloatAsState(
+        targetValue = if (metadataExpanded) 180f else 0f,
+        label = "metadata-chevron",
+      )
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 52.dp)
+          .clickable { metadataExpanded = !metadataExpanded }
+          .padding(horizontal = 16.dp, vertical = 10.dp)
+          .testTag("compliance-metadata-toggle"),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = if (isZh) "GB 45438 标识元数据" else "GB 45438 Provenance Metadata",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = scheme.onSurface,
+          )
+          Text(
+            text = "${policy.identity.contentProducer} · ${if (isZh) "隐式策略" else "Implicit"} ${policy.media.embedImplicitMetadata}",
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+            color = scheme.onSurfaceVariant,
+          )
+        }
+        ActionIcon(
+          resource = R.drawable.action_chevron_down,
+          color = scheme.onSurfaceVariant,
+          size = 16.dp,
+          modifier = Modifier.rotate(metaChevronRotation),
+        )
+      }
+
+      AnimatedVisibility(visible = metadataExpanded) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          ComplianceMetaRow("ContentProducer", policy.identity.contentProducer)
+          ComplianceMetaRow("ContentPropagator", policy.identity.contentPropagator)
+          ComplianceMetaRow(
+            if (isZh) "隐式元数据策略" else "Implicit Metadata",
+            policy.media.embedImplicitMetadata,
+          )
+          ComplianceMetaRow(
+            if (isZh) "策略来源" else "Resolution Source",
+            config.source,
+          )
+        }
+      }
+    }
+
+    // 4. App Store / Market Disclosure & Report Entries
+    ComplianceSectionHeader(
+      title = if (isZh) "说明与监督" else "Transparency & Reporting",
+    )
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(themedCorners(16))
+        .background(scheme.surface),
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 54.dp)
+          .clickable { showDisclosureSheet = true }
+          .padding(horizontal = 16.dp, vertical = 10.dp)
+          .testTag("compliance-disclosure-doc"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .size(32.dp)
+            .clip(themedCorners(9))
+            .background(scheme.surfaceContainer),
+          contentAlignment = Alignment.Center,
+        ) {
+          ActionIcon(R.drawable.material_description, color = scheme.onSurfaceVariant, size = 17.dp)
+        }
+        Text(
+          text = if (isZh) "AI 生成内容标识说明" else "AIGC Labeling Disclosure",
+          modifier = Modifier.weight(1f),
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.Medium,
+          color = scheme.onSurface,
+        )
+        ActionIcon(R.drawable.action_chevron_right, color = scheme.onSurfaceVariant.copy(alpha = 0.7f), size = 16.dp)
+      }
+      HorizontalDivider(
+        modifier = Modifier.padding(start = 60.dp, end = 16.dp),
+        color = scheme.outlineVariant,
+      )
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 54.dp)
+          .clickable {
+            reportSubmitted = false
+            showReportSheet = true
+          }
+          .padding(horizontal = 16.dp, vertical = 10.dp)
+          .testTag("compliance-report-entry"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .size(32.dp)
+            .clip(themedCorners(9))
+            .background(attention.fill),
+          contentAlignment = Alignment.Center,
+        ) {
+          ActionIcon(R.drawable.action_shield_alert, color = attention.foreground, size = 17.dp)
+        }
+        Text(
+          text = if (isZh) "举报不良或未标识 AI 内容" else "Report Unlabeled / Harmful AI Content",
+          modifier = Modifier.weight(1f),
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.Medium,
+          color = scheme.onSurface,
+        )
+        ActionIcon(R.drawable.action_chevron_right, color = scheme.onSurfaceVariant.copy(alpha = 0.7f), size = 16.dp)
+      }
+    }
+
+    // Non-403 operational errors (styled cleanly inside a soft danger card)
+    config.error?.let { err ->
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(themedCorners(14))
+          .background(statusColors.dangerSoft)
+          .padding(horizontal = 14.dp, vertical = 11.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        ActionIcon(R.drawable.ic_info_circle, color = scheme.error, size = 16.dp)
+        Text(
+          text = err,
+          color = scheme.error,
+          style = MaterialTheme.typography.bodySmall,
+          modifier = Modifier.weight(1f),
+        )
+      }
+    }
+  }
+
+  if (showDisclosureSheet) {
+    XopcBottomSheet(
+      preset = XopcSheetPreset.Medium,
+      onDismissRequest = { showDisclosureSheet = false },
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          text = if (isZh) "AI 生成内容标识说明" else "AIGC Labeling Disclosure",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = scheme.onSurface,
+        )
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(themedCorners(12))
+            .background(scheme.surfaceContainer)
+            .padding(12.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Text(
+            text = if (isZh) "遵循标准" else "Standards",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurface,
+          )
+          Text(
+            text = if (isZh) {
+              "《人工智能生成合成内容标识办法》及 GB 45438—2025 国家标准。"
+            } else {
+              "China AIGC Labeling Measures and GB 45438—2025 specification."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+          )
+        }
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(themedCorners(12))
+            .background(scheme.surfaceContainer)
+            .padding(12.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Text(
+            text = if (isZh) "显式与隐式标识" else "Explicit & Implicit Labels",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurface,
+          )
+          Text(
+            text = if (isZh) {
+              "开启合规档位后，xopc 将在对话底部、生成图片/视频/音频预览、实时语音及通话摘要中展示显式标识，并在导出文件元数据中嵌入 ContentProducer 与 ProduceID 隐式标识。"
+            } else {
+              "When enabled by the active profile, xopc displays explicit AI disclosures across chats, generated media, live voice calls, and call summaries, and embeds GB 45438 implicit provenance metadata."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+          )
+        }
+        Text(
+          text = if (isZh) {
+            "AI 生成内容仅供参考，请勿将其作为医疗、法律或财务等关键决策的唯一依据，亦请勿去除或篡改标识。"
+          } else {
+            "AI-generated outputs are for reference only. Please verify critical details and do not strip or tamper with provenance labels."
+          },
+          style = MaterialTheme.typography.bodySmall,
+          color = scheme.onSurfaceVariant,
+        )
+        Button(
+          onClick = { showDisclosureSheet = false },
+          shape = themedCorners(12),
+          modifier = Modifier.fillMaxWidth().height(44.dp),
+        ) {
+          Text(if (isZh) "知道了" else "Got it")
+        }
+        Spacer(Modifier.height(12.dp))
+      }
+    }
+  }
+
+  if (showReportSheet) {
+    val categories = listOf(
+      "unlabeled" to (if (isZh) "缺少或错误标识" else "Missing / wrong label"),
+      "harmful" to (if (isZh) "不当或违规内容" else "Harmful output"),
+      "misleading" to (if (isZh) "虚假或误导信息" else "Misleading info"),
+    )
+    XopcBottomSheet(
+      preset = XopcSheetPreset.Medium,
+      onDismissRequest = { showReportSheet = false },
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          text = if (isZh) "举报与反馈" else "Report & Feedback",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = scheme.onSurface,
+        )
+        if (reportSubmitted) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Box(
+              modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(statusColors.successSoft),
+              contentAlignment = Alignment.Center,
+            ) {
+              ActionIcon(R.drawable.action_check, color = statusColors.success, size = 22.dp)
+            }
+            Text(
+              text = if (isZh) "已记录你的反馈" else "Report recorded",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = scheme.onSurface,
+            )
+            Text(
+              text = if (isZh) "我们会尽快核查对应页面与生成内容标识情况。" else "Thank you. We will review the reported screen and content labeling.",
+              style = MaterialTheme.typography.bodySmall,
+              color = scheme.onSurfaceVariant,
+              textAlign = TextAlign.Center,
+            )
+          }
+        } else {
+          Text(
+            text = if (isZh) "问题类型" else "Category",
+            style = MaterialTheme.typography.labelMedium,
+            color = scheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            categories.forEach { (id, label) ->
+              val active = reportCategory == id
+              Surface(
+                onClick = { reportCategory = id },
+                shape = CircleShape,
+                color = if (active) scheme.primaryContainer else scheme.surfaceContainer,
+              ) {
+                Text(
+                  text = label,
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.Medium,
+                  color = if (active) scheme.primary else scheme.onSurfaceVariant,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+              }
+            }
+          }
+          Text(
+            text = if (isZh) "补充说明" else "Details",
+            style = MaterialTheme.typography.labelMedium,
+            color = scheme.onSurfaceVariant,
+          )
+          OutlinedTextField(
+            value = reportText,
+            onValueChange = { reportText = it },
+            minLines = 3,
+            placeholder = {
+              Text(if (isZh) "请描述出现问题的页面或内容…" else "Describe the screen or content issue…")
+            },
+            shape = themedCorners(12),
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+        Button(
+          onClick = {
+            if (reportSubmitted) {
+              showReportSheet = false
+            } else {
+              reportSubmitted = true
+              reportText = ""
+            }
+          },
+          shape = themedCorners(12),
+          modifier = Modifier.fillMaxWidth().height(44.dp),
+        ) {
+          Text(
+            if (reportSubmitted) (if (isZh) "完成" else "Done") else (if (isZh) "提交反馈" else "Submit Report"),
+          )
+        }
+        Spacer(Modifier.height(12.dp))
+      }
+    }
+  }
+}
+
+@Composable
+private fun ComplianceSectionHeader(
+  title: String,
+  trailing: String? = null,
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 0.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = title,
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (!trailing.isNullOrBlank()) {
+      Text(
+        text = trailing,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+      )
+    }
+  }
+}
+
+@Composable
+private fun ComplianceCapabilityTile(
+  label: String,
+  value: String,
+  enabled: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Row(
+    modifier = modifier
+      .clip(themedCorners(11))
+      .background(scheme.surfaceContainer)
+      .padding(horizontal = 10.dp, vertical = 9.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Box(
+      modifier = Modifier
+        .size(7.dp)
+        .clip(CircleShape)
+        .background(
+          if (enabled) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.35f),
+        ),
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+      Text(
+        text = label,
+        fontSize = 11.sp,
+        color = scheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = value,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        color = if (enabled) scheme.onSurface else scheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
+private fun MorseSegmentBar(isDash: Boolean, active: Boolean) {
+  val scheme = MaterialTheme.colorScheme
+  Box(
+    modifier = Modifier
+      .width(if (isDash) 12.dp else 4.dp)
+      .height(if (active) 6.dp else 4.dp)
+      .clip(CircleShape)
+      .background(if (active) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.45f)),
+  )
+}
+
+@Composable
+private fun ComplianceMetaRow(label: String, value: String) {
+  val scheme = MaterialTheme.colorScheme
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(label, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+    Text(value, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = scheme.onSurface)
+  }
+}
+
+private fun complianceEffectiveTitle(effectiveProfile: String, isZh: Boolean): String = when (effectiveProfile) {
+  "cn-gb45438" -> if (isZh) "中国国标合规" else "China GB 45438"
+  "minimal" -> if (isZh) "基础透明" else "Minimal"
+  "off" -> if (isZh) "已关闭" else "Off"
+  else -> effectiveProfile
+}
+
+private fun complianceBadgeLabel(
+  configuredProfile: String,
+  effectiveProfile: String,
+  source: String,
+  locked: Boolean,
+  isZh: Boolean,
+): String = when {
+  locked -> if (isZh) "已锁定" else "Locked"
+  source == "platform_region" -> if (isZh) "云端区域匹配" else "Cloud Region"
+  source == "env" -> if (isZh) "环境变量" else "Env Override"
+  effectiveProfile == "cn-gb45438" -> if (isZh) "GB 45438 全量" else "Full GB 45438"
+  effectiveProfile == "minimal" -> if (isZh) "轻量提示" else "Subtle"
+  configuredProfile == "off" -> if (isZh) "私有开发" else "Local Dev"
+  else -> if (isZh) "本地默认" else "Local Default"
+}
+
+private fun complianceEffectiveSummary(
+  configuredProfile: String,
+  policy: CompliancePolicySnapshot,
+  locked: Boolean,
+  isZh: Boolean,
+): String = when {
+  locked -> if (isZh) {
+    "合规策略已由部署环境强制锁定，当前按「${complianceEffectiveTitle(policy.profile, true)}」执行。"
+  } else {
+    "Locked by deployment environment under ${complianceEffectiveTitle(policy.profile, false)}."
+  }
+  policy.profile == "cn-gb45438" -> if (isZh) {
+    "全场景展示显式 AI 标识，导出文件嵌入隐式元数据并启用锁屏语音提示。"
+  } else {
+    "Explicit AI labels across all surfaces, full implicit metadata, and lockscreen audio cue."
+  }
+  policy.profile == "minimal" -> if (isZh) {
+    "保留柔和对话提示与媒体预览徽章，不打扰推送通知与语音通话。"
+  } else {
+    "Subtle chat notice and media preview badges without interrupting push or voice."
+  }
+  configuredProfile == "auto" -> if (isZh) {
+    "已选择「自动匹配」，本地安装默认关闭显式与隐式标识。"
+  } else {
+    "Auto profile selected; local installations keep compliance labels off by default."
+  }
+  else -> if (isZh) {
+    "已手动关闭全部显式与隐式合规标识，仅建议用于私有开发调试。"
+  } else {
+    "All explicit and implicit compliance labels are disabled for private local development."
   }
 }

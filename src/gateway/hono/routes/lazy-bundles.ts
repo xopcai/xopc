@@ -382,6 +382,18 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     ),
     () => import('./endpoint-artifacts.js').then((m) => m.registerAuthenticatedEndpointArtifactRoutes),
   ),
+  authBundle(
+    'execution-jobs',
+    templates(
+      '/api/execution/environments',
+      '/api/execution/jobs',
+      '/api/execution/jobs/:jobId',
+      '/api/execution/jobs/:jobId/cancel',
+      '/api/execution/jobs/:jobId/approvals/:approvalId',
+      '/api/execution/jobs/:jobId/finalize',
+    ),
+    () => import('./execution-jobs.js').then((m) => m.registerExecutionJobRoutes),
+  ),
 
   // ── Imports, Runtimes, Media, Files, Channels & Browser ─────────────────────
   authBundle(
@@ -589,6 +601,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     prefix('/api/user-model', '/api/memory-learning', '/api/turns'),
     () => import('./user-model.js').then((m) => m.registerUserModelRoutes),
   ),
+  authBundle('slack-private', prefix('/api/connectors/managed/slack-private'), () => import('./slack-private.js').then((m) => m.registerSlackPrivateRoutes)),
   authBundle('connectors', prefix('/api/connectors'), () => import('./connectors.js').then((m) => m.registerConnectorRoutes)),
   authBundle('capabilities', prefix('/api/capabilities'), () => import('./capabilities.js').then((m) => m.registerCapabilityRoutes)),
   authBundle(

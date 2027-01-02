@@ -2,10 +2,8 @@ import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   cloneNoteBlock,
-  combineAiAppendMarkdown,
   createEmptyNoteBlock,
   deriveNoteTitle,
-  extractAiAppendContent,
   insertAttachmentMarkdownAtBlock,
   parseNoteDocument,
   serializeNoteDocument,
@@ -15,7 +13,7 @@ import {
 import { normalizeNoteTags } from '../common/notePresentation';
 import { reconcileNoteSave, XopcNoteSaveReconciliation } from '../common/noteSync';
 import {
-  XopcNote, XopcNoteAiEditResult, XopcNoteDraft, XopcNoteHistoryEntry, XopcNoteIndexEntry, XopcNoteMetadataPatch,
+  XopcNote, XopcNoteDraft, XopcNoteHistoryEntry, XopcNoteIndexEntry, XopcNoteMetadataPatch,
   XopcNoteSnapshot, XopcNoteStatus, XopcNoteSyncState
 } from '../model/note';
 import { XopcNoteRepository } from '../repository/noteRepository';
@@ -27,9 +25,7 @@ import { XopcChatAttachment } from '../model/chat';
 const LOCAL_NOTE_PREFIX = 'local:';
 const AUTOSAVE_DELAY_MS = 650;
 
-export type XopcNoteAiApplyMode = 'replace' | 'append' | 'new_note';
-
-/** State machine for the native notes list, editor, conflict handling, history and AI preview. */
+/** State machine for the native notes list, editor, conflict handling, and history. */
 @ObservedV2
 export class XopcNoteViewModel {
   @Trace items: XopcNoteIndexEntry[] = [];
@@ -38,7 +34,6 @@ export class XopcNoteViewModel {
   @Trace remoteConflict?: XopcNote;
   @Trace history: XopcNoteHistoryEntry[] = [];
   @Trace snapshot?: XopcNoteSnapshot;
-  @Trace aiPreview?: XopcNoteAiEditResult;
   @Trace loading: boolean = false;
   @Trace loadingMore: boolean = false;
   @Trace saving: boolean = false;
@@ -50,7 +45,6 @@ export class XopcNoteViewModel {
   @Trace hasMore: boolean = false;
   @Trace editing: boolean = false;
   @Trace showingHistory: boolean = false;
-  @Trace showingAi: boolean = false;
   @Trace editorRevision: number = 0;
   @Trace selecting: boolean = false;
   @Trace selectedIds: string[] = [];
@@ -159,7 +153,7 @@ export class XopcNoteViewModel {
       const local = await this.drafts.load(id);
       if (!local) { this.error = 'NOTE_DRAFT_NOT_FOUND'; this.openingId = ''; return; }
       this.selected = undefined; this.draft = local; this.remoteConflict = undefined;
-      this.editing = true; this.history = []; this.snapshot = undefined; this.aiPreview = undefined;
+      this.editing = true; this.history = []; this.snapshot = undefined;
       this.openingId = '';
       this.editorRevision++;
       return;
@@ -180,7 +174,7 @@ export class XopcNoteViewModel {
       } else {
         this.draft = this.draftFromNote(note);
       }
-      this.editing = false; this.history = []; this.snapshot = undefined; this.aiPreview = undefined;
+      this.editing = false; this.history = []; this.snapshot = undefined;
       this.editorRevision++;
     } catch (error) {
       if (generation === this.generation) {
@@ -220,7 +214,7 @@ export class XopcNoteViewModel {
     const noteId = LOCAL_NOTE_PREFIX + this.crypto.uuid();
     this.selected = undefined;
     this.resetEditorUiState();
-    this.history = []; this.snapshot = undefined; this.aiPreview = undefined;
+    this.history = []; this.snapshot = undefined;
     this.draft = {
       noteId, projectId, title: '', markdown: '', baseRevision: 0, localVersion: 1, updatedAt: now,
       syncState: 'dirty', mutationId: this.crypto.uuid()
@@ -643,96 +637,6 @@ export class XopcNoteViewModel {
     this.snapshot = undefined; this.showingHistory = false; this.editing = true;
   }
 
-  async previewAi(instruction: string): Promise<void> {
-    const note = this.selected; const draft = this.draft;
-    if (!note || !draft || !instruction.trim()) return;
-    this.loading = true; this.error = '';
-    try { this.aiPreview = await this.repository.previewAiEdit(note, instruction, draft.markdown, this.selectedText); }
-    catch (error) { this.error = (error as Error).message; }
-    finally { this.loading = false; }
-  }
-
-  async applyAiPreview(mode: XopcNoteAiApplyMode = 'replace'): Promise<boolean> {
-    const preview = this.aiPreview; const draft = this.draft;
-    if (!preview || !draft || this.saving) return false;
-    let title = draft.title;
-    let tags: string[] | undefined = undefined;
-    let status: XopcNoteStatus | undefined = undefined;
-    preview.patch.operations.forEach((operation): void => {
-      if (operation.type !== 'updateMetadata') return;
-      if (operation.title !== undefined) title = operation.title;
-      if (operation.tags !== undefined) tags = operation.tags;
-      if (operation.status !== undefined) status = operation.status;
-    });
-    const generatedMarkdown = this.repository.applyAiEdit(draft.markdown, preview);
-
-    if (mode === 'new_note') {
-      this.saving = true; this.error = '';
-      try {
-        const newTitle = title && title !== draft.title
-          ? title
-          : (draft.title.trim() ? draft.title.trim() + ' (AI)' : deriveNoteTitle('', generatedMarkdown));
-        const newDraft: XopcNoteDraft = {
-          noteId: LOCAL_NOTE_PREFIX + this.crypto.uuid(),
-          projectId: draft.projectId ?? this.projectId,
-          title: newTitle,
-          markdown: generatedMarkdown,
-          baseRevision: 0,
-          localVersion: 1,
-          updatedAt: Date.now(),
-          syncState: 'saving',
-          mutationId: this.crypto.uuid(),
-        };
-        const created = await this.repository.create(newDraft);
-        const cleanDraft = this.draftFromNote(created);
-        await this.drafts.save(cleanDraft);
-        this.selected = created;
-        this.draft = cleanDraft;
-        this.remoteConflict = undefined;
-        this.replaceIndex(created);
-        this.aiPreview = undefined;
-        this.showingAi = false;
-        this.history = [];
-        this.snapshot = undefined;
-        this.editing = false;
-        this.resetEditorUiState();
-        this.editorRevision++;
-        return true;
-      } catch (error) {
-        this.error = (error as Error).message;
-        return false;
-      } finally {
-        this.saving = false;
-      }
-    }
-
-    if (mode === 'append') {
-      const addition = extractAiAppendContent(draft.markdown, generatedMarkdown, preview.patch.operations);
-      const combined = combineAiAppendMarkdown(draft.markdown, addition);
-      this.updateDraft(draft.title, combined);
-      this.editorRevision++;
-      this.aiPreview = undefined; this.showingAi = false; this.editing = true;
-      await this.saveNow();
-      return true;
-    }
-
-    this.updateDraft(title, generatedMarkdown);
-    this.editorRevision++;
-    this.aiPreview = undefined; this.showingAi = false; this.editing = true;
-    await this.saveNow();
-    if (tags !== undefined || status !== undefined) await this.updateMetadata({ tags, status });
-    return true;
-  }
-
-  aiPreviewMarkdown(): string {
-    const preview = this.aiPreview;
-    return preview ? this.repository.applyAiEdit(this.draft?.markdown ?? '', preview) : '';
-  }
-
-  aiOriginalMarkdown(): string { return this.draft?.markdown ?? ''; }
-
-  discardAiPreview(): void { this.aiPreview = undefined; }
-
   private async flushPending(excludedId: string = ''): Promise<void> {
     const pending = await this.drafts.pending();
     for (const draft of pending) {
@@ -813,7 +717,6 @@ export class XopcNoteViewModel {
     this.canUndo = false;
     this.canRedo = false;
     this.showingHistory = false;
-    this.showingAi = false;
   }
 
   private isConflict(error: Error): boolean { return error.message.includes('409') || error.message.includes('CONFLICT'); }

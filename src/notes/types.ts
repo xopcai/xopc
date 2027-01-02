@@ -2,21 +2,6 @@ export type NoteKind = 'thought' | 'todo' | 'voice' | 'media' | 'bookmark' | 'mi
 export type NoteStatus = 'inbox' | 'processed' | 'archived' | 'trashed';
 export type CaptureChannel = 'app' | 'web' | 'electron' | 'tui' | 'telegram' | 'wechat' | 'feishu';
 
-export type NotePatchOperation =
-  | { type: 'replaceRange'; from: number; to: number; markdown: string }
-  | { type: 'insertAt'; offset: number; markdown: string }
-  | { type: 'replaceSection'; sectionId: string; markdown: string }
-  | { type: 'appendSection'; heading: string; markdown: string }
-  | { type: 'prependSection'; heading: string; markdown: string }
-  | { type: 'updateFrontmatter'; patch: Record<string, unknown> }
-  | { type: 'updateMetadata'; title?: string; tags?: string[]; status?: NoteStatus };
-
-export interface NoteAiPatch {
-  id: string;
-  summary: string;
-  operations: NotePatchOperation[];
-}
-
 export interface NoteAttachment {
   id: string;
   type: 'image' | 'video' | 'audio' | 'file';

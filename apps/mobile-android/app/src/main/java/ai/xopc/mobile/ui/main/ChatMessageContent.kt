@@ -14,6 +14,7 @@ import ai.xopc.mobile.gateway.ConversationTarget
 import ai.xopc.mobile.gateway.MessageReplyTo
 import ai.xopc.mobile.gateway.XopcLinkLoopback
 import ai.xopc.mobile.theme.CHAT_MESSAGE_WIDTH
+import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.LocalStatusColors
 import androidx.compose.ui.graphics.Shape
@@ -1187,36 +1188,223 @@ internal fun filterVisibleMessageTargets(
   }
 }
 
+internal enum class ChatTaskStripTone { Accent, Success, Warning, Danger }
+
+internal data class ChatTaskStripPresentation(
+  val tone: ChatTaskStripTone,
+  val iconRes: Int,
+  val labelRes: Int,
+)
+
+internal fun resolveChatTaskStripPresentation(status: String?, operation: String?): ChatTaskStripPresentation {
+  val key = status?.trim()?.lowercase().orEmpty().ifBlank { operation?.trim()?.lowercase().orEmpty() }
+  return when (key) {
+    "completed", "done", "succeeded" -> ChatTaskStripPresentation(
+      ChatTaskStripTone.Success,
+      R.drawable.action_check_circle,
+      R.string.conversations_task_completed,
+    )
+    "failed", "error" -> ChatTaskStripPresentation(
+      ChatTaskStripTone.Danger,
+      R.drawable.action_shield_alert,
+      R.string.conversations_task_failed,
+    )
+    "cancelled", "canceled" -> ChatTaskStripPresentation(
+      ChatTaskStripTone.Danger,
+      R.drawable.action_shield_alert,
+      R.string.chat_task_cancelled,
+    )
+    "waiting_user", "needs_review", "review", "pending_review", "needs_attention" -> ChatTaskStripPresentation(
+      ChatTaskStripTone.Warning,
+      R.drawable.ic_info_circle,
+      R.string.task_status_waiting_user,
+    )
+    "waiting", "blocked", "paused" -> ChatTaskStripPresentation(
+      ChatTaskStripTone.Warning,
+      R.drawable.ic_info_circle,
+      R.string.conversations_task_waiting,
+    )
+    "inbox" -> ChatTaskStripPresentation(
+      ChatTaskStripTone.Warning,
+      R.drawable.ic_info_circle,
+      R.string.chat_task_inbox,
+    )
+    "queued" -> ChatTaskStripPresentation(
+      ChatTaskStripTone.Accent,
+      R.drawable.action_clock,
+      R.string.chat_task_queued,
+    )
+    "verifying" -> ChatTaskStripPresentation(
+      ChatTaskStripTone.Accent,
+      R.drawable.action_clock,
+      R.string.chat_task_verifying,
+    )
+    "running", "in_progress", "active", "started", "created", "updated" -> ChatTaskStripPresentation(
+      ChatTaskStripTone.Accent,
+      R.drawable.action_clock,
+      R.string.conversations_task_running,
+    )
+    else -> ChatTaskStripPresentation(
+      ChatTaskStripTone.Accent,
+      R.drawable.action_task_list,
+      R.string.chat_search_view_task,
+    )
+  }
+}
+
 @Composable
 private fun MessageTargets(items: List<ConversationTarget>, onOpen: (ConversationTarget) -> Unit) {
   items.take(6).forEach { item ->
-    MessageResultCapsule(
-      title = item.title,
-      icon = when (item.kind) {
-        "task", "project" -> R.drawable.tab_progress
-        "session" -> R.drawable.tab_conversations
-        else -> R.drawable.tab_notes
-      },
-      metadata = if (item.searchResult) {
-        val type = when (item.kind) {
-          "task" -> stringResource(R.string.chat_search_view_task)
-          "session" -> stringResource(R.string.chat_search_result_session)
-          "project" -> stringResource(R.string.chat_search_result_project)
-          else -> stringResource(R.string.chat_search_result_note)
-        }
-        listOfNotNull(type, item.projectTitle, item.summary).joinToString(" · ")
-      } else when (item.status) {
-        "running" -> stringResource(R.string.conversations_task_running)
-        "completed" -> stringResource(R.string.conversations_task_completed)
-        else -> null
-      },
-      enabled = "open" in item.capabilities,
-      modifier = Modifier.testTag("message-target-${item.kind}-${item.id}"),
-      onClick = { onOpen(if (item.kind == "task" && item.searchResult) item.copy(kind = "task-detail") else item) },
-    )
+    val enabled = "open" in item.capabilities
+    val targetModifier = Modifier.testTag("message-target-${item.kind}-${item.id}")
+    val openAction = { onOpen(if (item.kind == "task" && item.searchResult) item.copy(kind = "task-detail") else item) }
+    if (item.kind == "task") {
+      val presentation = resolveChatTaskStripPresentation(item.status, item.operation)
+      val detail = item.projectTitle?.takeIf(String::isNotBlank)
+        ?: item.summary?.takeIf(String::isNotBlank)
+        ?: stringResource(R.string.chat_task_label)
+      MessageTaskStrip(
+        title = item.title,
+        statusText = stringResource(presentation.labelRes),
+        statusIcon = presentation.iconRes,
+        detailText = detail,
+        tone = presentation.tone,
+        enabled = enabled,
+        modifier = targetModifier,
+        onClick = openAction,
+      )
+    } else {
+      MessageResultCapsule(
+        title = item.title,
+        icon = when (item.kind) {
+          "project" -> R.drawable.tab_progress
+          "session" -> R.drawable.tab_conversations
+          else -> R.drawable.tab_notes
+        },
+        metadata = if (item.searchResult) {
+          val type = when (item.kind) {
+            "session" -> stringResource(R.string.chat_search_result_session)
+            "project" -> stringResource(R.string.chat_search_result_project)
+            else -> stringResource(R.string.chat_search_result_note)
+          }
+          listOfNotNull(type, item.projectTitle, item.summary).joinToString(" · ")
+        } else when (item.status) {
+          "running" -> stringResource(R.string.conversations_task_running)
+          "completed" -> stringResource(R.string.conversations_task_completed)
+          else -> null
+        },
+        enabled = enabled,
+        modifier = targetModifier,
+        onClick = openAction,
+      )
+    }
     if (item.kind == "task" && item.searchResult && "continue_in_chat" in item.capabilities) {
       TextButton(onClick = { onOpen(item) }, modifier = Modifier.testTag("message-target-continue-${item.id}")) {
         Text(stringResource(R.string.chat_search_continue_task))
+      }
+    }
+  }
+}
+
+@Composable
+private fun MessageTaskStrip(
+  title: String,
+  statusText: String,
+  statusIcon: Int,
+  detailText: String?,
+  tone: ChatTaskStripTone,
+  enabled: Boolean,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit,
+) {
+  val chatColors = LocalChatColors.current
+  val statusColors = LocalStatusColors.current
+  val attentionColors = LocalAttentionColors.current
+  val toneColor = when (tone) {
+    ChatTaskStripTone.Accent -> chatColors.action
+    ChatTaskStripTone.Success -> statusColors.success
+    ChatTaskStripTone.Warning -> attentionColors.foreground
+    ChatTaskStripTone.Danger -> MaterialTheme.colorScheme.error
+  }
+  Surface(
+    onClick = onClick,
+    enabled = enabled,
+    modifier = modifier.widthIn(max = 320.dp).fillMaxWidth().heightIn(min = 44.dp),
+    shape = themedCorners(XopcDesignTokens.RadiusSm),
+    color = MaterialTheme.colorScheme.background,
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(IntrinsicSize.Min)
+        .padding(horizontal = 10.dp, vertical = 9.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Box(
+        modifier = Modifier
+          .width(3.dp)
+          .fillMaxHeight()
+          .heightIn(min = 30.dp)
+          .clip(CircleShape)
+          .background(toneColor),
+      )
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+          text = title,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Icon(
+            painter = painterResource(statusIcon),
+            contentDescription = null,
+            tint = toneColor,
+            modifier = Modifier.size(12.dp),
+          )
+          Text(
+            text = statusText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = toneColor,
+          )
+          if (!detailText.isNullOrBlank()) {
+            Text(
+              text = "·",
+              style = MaterialTheme.typography.labelMedium,
+              color = chatColors.tertiary,
+            )
+            Text(
+              text = detailText,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+          }
+        }
+      }
+      if (enabled) {
+        Box(
+          modifier = Modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surface),
+          contentAlignment = Alignment.Center,
+        ) {
+          ActionIcon(
+            R.drawable.action_chevron_right,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            size = 12.dp,
+          )
+        }
       }
     }
   }
@@ -1235,8 +1423,8 @@ private fun MessageResultCapsule(
     onClick = onClick,
     enabled = enabled,
     modifier = modifier.widthIn(max = 320.dp).fillMaxWidth().heightIn(min = 44.dp),
-    shape = themedCorners(18),
-    color = LocalChatColors.current.card,
+    shape = themedCorners(XopcDesignTokens.RadiusSm),
+    color = MaterialTheme.colorScheme.background,
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),

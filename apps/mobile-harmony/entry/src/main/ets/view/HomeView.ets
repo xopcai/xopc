@@ -289,6 +289,8 @@ export struct XopcHomeView {
   @Local spaceLabels: Record<string, string> = {};
   @Local pinnedSpacesForKeepAlive: XopcSpaceSummary[] = [];
   @Local tabEditorRequest: XopcBottomTabEditorRequest | null = null;
+  @Local spaceArrivalReloadTargetId: string = '';
+  @Local spaceArrivalReloadToken: number = 0;
   private tabEditorSaving: boolean = false;
   private tabEditorTokenCounter: number = 1;
   @Local tabTopEntries: Map<XopcMobileTab, number> = new Map<XopcMobileTab, number>();
@@ -735,6 +737,82 @@ export struct XopcHomeView {
         } catch (_bundleErr) {}
       }
     } catch (_err) {}
+  }
+
+  private openSpaceByExtensionId(extensionId: string, reloadArrival: boolean = false): void {
+    if (reloadArrival) {
+      this.spaceArrivalReloadTargetId = extensionId;
+      this.spaceArrivalReloadToken++;
+    }
+    const found = this.findSpaceById(extensionId);
+    if (found) {
+      this.openSpace(found);
+      return;
+    }
+    this.navigate({ page: 'space-detail', itemId: extensionId });
+  }
+
+  private openExtensionNavigationPath(path: string): void {
+    const hashIdx = path.indexOf('#');
+    const clean = hashIdx >= 0 ? path.slice(0, hashIdx) : path;
+    const queryIdx = clean.indexOf('?');
+    const pathname = queryIdx >= 0 ? clean.slice(0, queryIdx) : clean;
+    const query = queryIdx >= 0 ? clean.slice(queryIdx + 1) : '';
+    const segments = pathname.split('/').filter((s: string): boolean => s.length > 0);
+    const readParam = (name: string): string => {
+      if (!query) return '';
+      const pairs = query.split('&');
+      for (let i = 0; i < pairs.length; i++) {
+        const eq = pairs[i].indexOf('=');
+        const key = eq >= 0 ? pairs[i].slice(0, eq) : pairs[i];
+        if (key === name) {
+          return eq >= 0 ? decodeURIComponent(pairs[i].slice(eq + 1)) : '';
+        }
+      }
+      return '';
+    };
+    const root = segments[0] ?? '';
+    if (root === 'tasks') {
+      const taskId = readParam('task') || (segments[1] ? decodeURIComponent(segments[1]) : '');
+      if (taskId) {
+        this.navigate({ page: 'tasks', itemId: taskId });
+      } else {
+        this.navigate({ page: 'assistant-overview', itemId: '' });
+      }
+      return;
+    }
+    if (root === 'notes') {
+      const noteId = segments[1] ? decodeURIComponent(segments[1]) : '';
+      if (noteId) {
+        this.navigate({ page: 'notes', itemId: noteId });
+      } else if (this.visibleBottomTabs.includes('notes')) {
+        this.selectTab('notes');
+      } else {
+        this.navigate({ page: 'notes-list', itemId: '' });
+      }
+      return;
+    }
+    if (root === 'chat') {
+      const chatId = readParam('conversationId') || (segments[1] ? decodeURIComponent(segments[1]) : '');
+      if (chatId) {
+        this.openConversationTarget(chatId);
+      } else {
+        this.selectTab('conversations');
+      }
+      return;
+    }
+    if (root === 'projects') {
+      this.selectTab('conversations');
+      return;
+    }
+    if (root === 'apps' || root === 'extensions') {
+      const rawId = segments[1];
+      if (rawId) {
+        this.openSpaceByExtensionId(decodeURIComponent(rawId));
+      } else {
+        this.navigate({ page: 'spaces-hub', itemId: '' });
+      }
+    }
   }
 
   private openSpace(space: XopcSpaceSummary): void {
@@ -1947,7 +2025,12 @@ export struct XopcHomeView {
               );
               this.openBottomTabEditor(pinned && target ? ('space:' + target.extensionId) as XopcMobileTab : undefined);
             },
+            externalReloadToken: this.spaceArrivalReloadTargetId === this.findSpaceById((param as XopcMobileRoute).itemId)!.extensionId
+              ? this.spaceArrivalReloadToken
+              : 0,
             onRefreshSpaces: (): void => { void this.refreshSpaces(); },
+            onOpenSpace: (targetId: string): void => { this.openSpaceByExtensionId(targetId, true); },
+            onNavigatePath: (path: string): void => { this.openExtensionNavigationPath(path); },
           })
         } else {
           Column() {
@@ -2766,7 +2849,12 @@ export struct XopcHomeView {
             onEditBottomTabs: (): void => {
               this.openBottomTabEditor(('pinnedSpace:' + pinnedSpace.extensionId) as XopcMobileTab);
             },
+            externalReloadToken: this.spaceArrivalReloadTargetId === pinnedSpace.extensionId
+              ? this.spaceArrivalReloadToken
+              : 0,
             onRefreshSpaces: (): void => { void this.refreshSpaces(); },
+            onOpenSpace: (targetId: string): void => { this.openSpaceByExtensionId(targetId, true); },
+            onNavigatePath: (path: string): void => { this.openExtensionNavigationPath(path); },
           })
             .width('100%')
             .height('100%')

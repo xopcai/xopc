@@ -99,11 +99,17 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onClearAssistantUnread = { onResult -> gateway.markAssistantAllRead(onResult) },
             onLoadMoreRecentConversations = gateway::loadMoreRecentConversations,
             onLoadCapabilities = { gateway.loadCapabilities(it, catalogLocale) },
+            agentStoreActions = ai.xopc.mobile.ui.main.AgentStoreActions(
+              list = { query, page -> gateway.loadAgentStoreCatalog(query, page, catalogLocale) },
+              detail = { pkg -> gateway.loadAgentStoreDetail(pkg, catalogLocale) },
+              install = { pkg -> gateway.installStoreAgent(pkg, catalogLocale) },
+            ),
             onLoadCapabilityDevices = gateway::loadCapabilityDevices,
             onSetDeviceCapability = gateway::setDeviceCapabilityAccess,
             onUseConnectedComputer = gateway::useConnectedComputer,
             onShareDeviceConnectionFile = gateway::useLocalConnectionFile,
             onReselectConnectedComputer = gateway::reselectConnectedComputer,
+            companionRequest = gateway::companionRequest,
             onCapabilitySetupChat = { prompt, agentSetup ->
               gateway.startCapabilityChat(prompt, if (agentSetup) if (catalogLocale.startsWith("zh")) "zh-CN" else "en" else null)
             },
@@ -213,10 +219,6 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
                 onNoteDeletionHandled = gateway::noteDeletionHandled,
                 onShareNote = gateway::shareNote,
                 onDismissNoteShare = gateway::dismissNoteShare,
-                onNoteAiPreview = gateway::previewNoteAi,
-                onApplyNoteAi = gateway::applyNoteAi,
-                onApplyNoteAiAppend = gateway::applyNoteAiAppend,
-                onSaveNoteAiAsNew = gateway::saveNoteAiAsNew,
                 onAppendNoteTimestamp = gateway::appendNoteTimestamp,
                 onUpdateNoteItemMetadata = gateway::updateNoteItemMetadata,
                 onDeleteNoteItem = gateway::deleteNoteItem,

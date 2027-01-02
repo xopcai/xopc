@@ -69,6 +69,25 @@ describe('Hybrid Companion prompt context & project tools', () => {
     clearCloudCellCompanionHintsForTests();
   });
 
+  it('does not guess between identical labels and passes the pinned ID to the desktop', async () => {
+    const pinned = '22222222-2222-4222-8222-222222222222';
+    const projects = [PROJECT_ID, pinned].map(id => ({ id, label: 'sample', tier: 'dev_exec' }));
+    const runtime = createFakeRuntime({ invokeImpl: async req => ({
+      content: [{ type: 'json', value: { ok: true,
+        result: req.toolName === 'desktop.project.list_mounts' ? { projects } : req.arguments } }],
+    }) });
+    const read = createCompanionProjectTools({ runtime, getConversationId: () => 'conv-1' })
+      .find(t => t.name === 'companion_project_read')!;
+    const call = async (project: string) => JSON.parse(((await read.execute('read', {
+      project, relativePath: 'file.txt',
+    })).content[0] as { text: string }).text);
+    expect((await call('sample')).error).toBe('AMBIGUOUS_TARGET');
+    Object.assign(runtime, { targets: { get: () => ({ endpointId: 'mac-1:ep', principalId: 'mac-1',
+      workspaceId: pinned, expiresAt: Date.now() + 10_000 }) } });
+    expect((await call('sample')).result.projectId).toBe(pinned);
+    expect((await call(PROJECT_ID)).error).toBe('WORKSPACE_MISMATCH');
+  });
+
   it('builds Hybrid Execution Targets prompt context with mounted projects and fallback rules', () => {
     ingestCloudCellCompanionHint(
       encodeHint([
@@ -298,7 +317,7 @@ describe('Hybrid Companion prompt context & project tools', () => {
         getConversationId: () => 'conv-reconnect',
         requestClarification: async (_ctx, req) => {
           if (req.approvalKey) seenKeys.push(req.approvalKey);
-          return { status: 'waiting' as const };
+          return { status: 'waiting' as const, waitId: 'wait-for-command' };
         },
       });
       const execTool = tools.find((t) => t.name === 'companion_project_exec')!;

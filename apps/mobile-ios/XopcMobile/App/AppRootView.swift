@@ -35,6 +35,7 @@ struct AppRootView: View {
     @State private var pendingExternalPairingAfterSheetDismiss: String?
     @State private var externalPairingRequest: GatewayPairingRequest?
     @State private var tabEditorRequest: BottomTabEditorRequest?
+    @State private var spaceArrivalReloadTokens: [String: Int] = [:]
     @State private var sidebarOpen = false
     @StateObject private var sidebarStore = ChatSidebarStore()
     @StateObject private var connectSummaryStore = SidebarConnectSummaryStore()
@@ -576,7 +577,14 @@ struct AppRootView: View {
                                 },
                                 onEditBottomTabs: {
                                     tabEditorRequest = BottomTabEditorRequest(initialSelectedTab: spaceTab)
-                                }
+                                },
+                                onOpenSpace: { targetExtensionID in
+                                    openSpaceWithArrivalReload(targetExtensionID)
+                                },
+                                onNavigatePath: { path in
+                                    openExtensionNavigationPath(path, in: spaceTab)
+                                },
+                                externalReloadToken: spaceArrivalReloadTokens[space.extensionId] ?? 0
                             )
                         }
                     }
@@ -1856,7 +1864,14 @@ struct AppRootView: View {
                         tabEditorRequest = BottomTabEditorRequest(
                             initialSelectedTab: isPinned ? .pinnedSpace(space.extensionId) : nil
                         )
-                    }
+                    },
+                    onOpenSpace: { targetExtensionID in
+                        openSpaceWithArrivalReload(targetExtensionID)
+                    },
+                    onNavigatePath: { path in
+                        openExtensionNavigationPath(path, in: tab)
+                    },
+                    externalReloadToken: spaceArrivalReloadTokens[space.extensionId] ?? 0
                 ))
             } else {
                 return AnyView(Text("未找到该空间")
@@ -2625,6 +2640,53 @@ struct AppRootView: View {
         }
         let next = BottomTabLayoutEditor.pinSpace(layout: appState.spacesLayout, extensionID: space.extensionId)
         Task { try? await appState.applySpacesLayout(next) }
+    }
+
+    private func openSpaceWithArrivalReload(_ extensionID: String) {
+        spaceArrivalReloadTokens[extensionID, default: 0] += 1
+        appState.openSpace(extensionID: extensionID)
+    }
+
+    private func openExtensionNavigationPath(_ path: String, in tab: MobileTab) {
+        guard let components = URLComponents(string: "https://xopc.local\(path)") else { return }
+        let segments = components.path.split(separator: "/").map(String.init)
+        guard let root = segments.first else { return }
+        let queryValue: (String) -> String? = { name in
+            components.queryItems?.first(where: { $0.name == name })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        switch root {
+        case "tasks":
+            let taskID = queryValue("task").flatMap { $0.isEmpty ? nil : $0 } ?? (segments.count > 1 ? segments[1] : nil)
+            if let taskID, !taskID.isEmpty {
+                appState.openTaskChat(taskID: taskID, in: tab)
+            } else {
+                appState.push(.tasks, in: tab)
+            }
+        case "notes":
+            appState.push(.notes, in: tab)
+        case "projects":
+            if segments.count > 1, !segments[1].isEmpty {
+                appState.push(.projectDetail(segments[1]), in: tab)
+            } else {
+                appState.push(.projects, in: tab)
+            }
+        case "chat":
+            let chatID = queryValue("conversationId").flatMap { $0.isEmpty ? nil : $0 } ?? (segments.count > 1 ? segments[1] : nil)
+            if let chatID, !chatID.isEmpty {
+                appState.openConversation(id: chatID, title: "", agentId: defaultAgentID)
+            } else {
+                appState.selectedTab = .conversations
+            }
+        case "apps", "extensions":
+            let targetID = segments.count > 1 ? segments[1] : nil
+            if let targetID, !targetID.isEmpty {
+                appState.openSpace(extensionID: targetID)
+            } else {
+                appState.push(.spacesHub, in: tab)
+            }
+        default:
+            break
+        }
     }
 
     private func handleConversationDeleted(_ id: String) {

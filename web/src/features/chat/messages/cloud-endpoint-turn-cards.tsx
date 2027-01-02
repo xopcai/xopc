@@ -15,6 +15,7 @@ import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
+import { ExecutionJobCard } from './execution-job-card';
 
 export interface ExportedCloudArtifact {
   artifactUri: string;
@@ -50,6 +51,7 @@ export interface CloudEndpointTurnState {
   cloudWorkspaceStatus: 'running' | 'ready' | null;
   localCompanion: LocalCompanionExecutionNotice | null;
   offlineLocalCompanion: OfflineLocalCompanionNotice | null;
+  executionJobIds: string[];
   artifacts: ExportedCloudArtifact[];
   offlinePersonalEndpoint: OfflinePrivateEndpointNotice | null;
 }
@@ -70,9 +72,7 @@ const LOCAL_COMPANION_TOOLS = new Set([
   'companion_project_exec',
   'companion_coding_run',
   'companion_coding_status',
-  'companion_coding_respond',
   'companion_coding_diff',
-  'companion_coding_finalize',
   'companion_coding_cancel',
 ]);
 
@@ -159,6 +159,7 @@ export function extractCloudEndpointTurnState(
   let sawSandboxDone = false;
   let localCompanion = null as LocalCompanionExecutionNotice | null;
   let offlineLocalCompanion = null as OfflineLocalCompanionNotice | null;
+  const executionJobIds = new Set<string>();
   const artifactsBySha = new Map<string, ExportedCloudArtifact>();
   let offlinePersonalEndpoint: OfflinePrivateEndpointNotice | null = null;
 
@@ -168,6 +169,9 @@ export function extractCloudEndpointTurnState(
     const mergedDetails = { ...(asRecord(parsed.details) ?? {}), ...(liveDetails ?? {}) };
     const inferredKind = inferEndpointKindFromBlock(block, mergedDetails);
 
+    if (block.name === 'sandbox_exec_command' && typeof mergedDetails.jobId === 'string') {
+      executionJobIds.add(mergedDetails.jobId);
+    }
     const isCompanionStep = LOCAL_COMPANION_TOOLS.has(block.name) || mergedDetails.executionTarget === 'local_companion';
     if (isCompanionStep) {
       const deviceName = typeof mergedDetails.deviceName === 'string' ? mergedDetails.deviceName : undefined;
@@ -175,6 +179,9 @@ export function extractCloudEndpointTurnState(
       const projectLabel = typeof mergedDetails.projectLabel === 'string' ? mergedDetails.projectLabel : undefined;
       const worktreeBranch = typeof mergedDetails.worktreeBranch === 'string' ? mergedDetails.worktreeBranch : undefined;
       const driver = typeof mergedDetails.driver === 'string' ? mergedDetails.driver : undefined;
+      if (typeof mergedDetails.jobId === 'string' && mergedDetails.jobId.trim()) {
+        executionJobIds.add(mergedDetails.jobId.trim());
+      }
       const rawReason = mergedDetails.offlineReason;
       let parsedBodyOk: boolean | undefined;
       let parsedBodyError = '';
@@ -299,6 +306,7 @@ export function extractCloudEndpointTurnState(
     cloudWorkspaceStatus: sawSandboxRunning ? 'running' : sawSandboxDone ? 'ready' : null,
     localCompanion,
     offlineLocalCompanion,
+    executionJobIds: [...executionJobIds],
     artifacts: [...artifactsBySha.values()],
     offlinePersonalEndpoint,
   };
@@ -343,10 +351,15 @@ export const CloudEndpointTurnCards = memo(function CloudEndpointTurnCards({
   const offlineLocalCompanion = cloudMode ? state.offlineLocalCompanion : null;
   const cloudWorkspaceStatus = cloudMode ? state.cloudWorkspaceStatus : null;
 
+  const executionJobIds = state.executionJobIds;
+  const showLegacyCompanionStrip = Boolean(
+    localCompanion && (executionJobIds.length === 0 || localCompanion.needsFolderAuth),
+  );
   const hasContent = Boolean(
     cloudWorkspaceStatus
       || localCompanion
       || offlineLocalCompanion
+      || executionJobIds.length > 0
       || state.artifacts.length > 0
       || state.offlinePersonalEndpoint,
   );
@@ -452,7 +465,10 @@ export const CloudEndpointTurnCards = memo(function CloudEndpointTurnCards({
 
   return (
     <div className="flex flex-col gap-2" data-cloud-endpoint-turn-cards>
-      {localCompanion ? (
+      {executionJobIds.map((jobId) => (
+        <ExecutionJobCard key={jobId} jobId={jobId} readonly={readonly} />
+      ))}
+      {showLegacyCompanionStrip && localCompanion ? (
         <div className="flex flex-wrap items-center gap-2">
           <div
             data-local-companion-strip={localCompanion.status}

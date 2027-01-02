@@ -3,12 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   applyHighlightToText,
   applyMarkdownLineShortcut,
-  applyNotePatch,
-  combineAiAppendMarkdown,
   createEmptyNoteBlock,
   demoteOrMergeBlock,
   deriveNoteTitle,
-  extractAiAppendContent,
   insertAttachmentMarkdownAtBlock,
   noteEditorMarkdown,
   noteEditorSpans,
@@ -61,14 +58,6 @@ describe('Harmony native note Markdown bridge', () => {
     })))).toBe(markdown);
   });
 
-  it('applies offset operations from the end so original offsets remain stable', () => {
-    expect(applyNotePatch('one two three', [
-      { type: 'replaceRange', from: 0, to: 3, markdown: 'ONE' },
-      { type: 'replaceRange', from: 8, to: 13, markdown: 'THREE' },
-      { type: 'insertAt', offset: 7, markdown: '!' },
-    ])).toBe('ONE two! THREE');
-  });
-
   it('serializes native heading and inline styles back to Markdown', () => {
     expect(noteEditorMarkdown([
       { text: 'Title', fontSize: 30, fontWeight: 700, italic: false, code: false },
@@ -82,11 +71,7 @@ describe('Harmony native note Markdown bridge', () => {
     ])).toBe('`const value = 1`');
   });
 
-  it('applies section operations and derives a fallback title', () => {
-    expect(applyNotePatch('## Context\nold\n\n## End\nlast', [
-      { type: 'replaceSection', sectionId: 'context', markdown: 'new' },
-      { type: 'appendSection', heading: 'Next', markdown: '- item' },
-    ])).toBe('## Context\nnew\n## End\nlast\n\n## Next\n\n- item');
+  it('derives a fallback title from Markdown headings', () => {
     expect(deriveNoteTitle('', '\n# **Native Notes**\nBody')).toBe('Native Notes');
   });
 
@@ -240,34 +225,6 @@ describe('Harmony native note Markdown bridge', () => {
     expect(demoteOrMergeBlock(twoParas, 0).changed).toBe(false);
   });
 
-  it('extracts non-duplicating AI append content across operation types and empty base notes', () => {
-    const base = 'Original meeting notes';
-    const appendOps = [{ type: 'appendSection' as const, heading: 'Summary', markdown: '- Point A' }];
-    const appliedAppend = applyNotePatch(base, appendOps);
-    expect(combineAiAppendMarkdown(base, extractAiAppendContent(base, appliedAppend, appendOps)))
-      .toBe('Original meeting notes\n\n---\n\n## Summary\n\n- Point A');
-
-    // Selection replaceRange appends only the replacement, never duplicating the entire note
-    const selectionBase = 'Intro paragraph. Draft sentence here. Closing paragraph.';
-    const selOps = [{ type: 'replaceRange' as const, from: 17, to: 37, markdown: 'Polished sentence.' }];
-    const appliedSel = applyNotePatch(selectionBase, selOps);
-    expect(combineAiAppendMarkdown(selectionBase, extractAiAppendContent(selectionBase, appliedSel, selOps)))
-      .toBe('Intro paragraph. Draft sentence here. Closing paragraph.\n\n---\n\nPolished sentence.');
-
-    // Full rewrite that echoes original text strips the duplicated prefix
-    const echoOps = [{ type: 'replaceRange' as const, from: 0, to: base.length, markdown: base + '\n\nExtra insight' }];
-    expect(combineAiAppendMarkdown(base, extractAiAppendContent(base, base + '\n\nExtra insight', echoOps)))
-      .toBe('Original meeting notes\n\n---\n\nExtra insight');
-
-    // Empty base note never gets a leading --- divider
-    expect(combineAiAppendMarkdown('', extractAiAppendContent('', 'Fresh AI note', [])))
-      .toBe('Fresh AI note');
-
-    // Unchanged content never appends a duplicate or trailing divider
-    expect(combineAiAppendMarkdown(base, extractAiAppendContent(base, base, [])))
-      .toBe(base);
-  });
-
   it('keeps unified paper-first layout with zero bottom edit button and multi-clip recording strip', () => {
     const notesView = readFileSync(new URL('../entry/src/main/ets/view/NotesView.ets', import.meta.url), 'utf8');
     const editorView = readFileSync(new URL('../entry/src/main/ets/view/NativeNoteEditor.ets', import.meta.url), 'utf8');
@@ -284,8 +241,8 @@ describe('Harmony native note Markdown bridge', () => {
     expect(notesView).toContain('XopcNoteTranscriptSheet');
     expect(notesView).toContain("id('note-reading-trailing-tap')");
     expect(notesView).toContain("id('note-status-pill')");
-    expect(notesView).toContain("id('note-ai-apply-append')");
-    expect(notesView).toContain("id('note-ai-apply-new-note')");
+    expect(notesView).toContain("id('note-continue-chat')");
+    expect(notesView).not.toContain("id('note-ai-trigger')");
     expect(editorView).toContain("id('note-keyboard-accessory')");
     expect(editorView).toContain("id('note-format-drawer')");
     expect(editorView).toContain("id('note-tool-photo')");

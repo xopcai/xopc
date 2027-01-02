@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -126,17 +127,31 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
     "about" -> stringResource(R.string.settings_about_xopc)
     else -> stringResource(R.string.settings_title)
   }
+  val headerFadeColor = MaterialTheme.colorScheme.background
   XopcFloatingHeaderScaffold(
     modifier = Modifier.fillMaxSize().padding(insets).testTag("settings-screen"),
     header = {
-      XopcPageHeader("settings-back", onBack, title = headerTitle)
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(
+            Brush.verticalGradient(
+              0.0f to headerFadeColor,
+              0.72f to headerFadeColor.copy(alpha = 0.92f),
+              1.0f to Color.Transparent,
+            ),
+          )
+          .padding(bottom = 6.dp),
+      ) {
+        XopcPageHeader("settings-back", onBack, title = headerTitle)
+      }
     },
   ) { headerTopPadding ->
     AnimatedContent(targetState = section, modifier = Modifier.fillMaxSize(),
       transitionSpec = { xopcScreenTransition(motionAllowed) },
       label = "settings-section") { currentSection ->
       Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-        .padding(start = 16.dp, end = 16.dp, top = headerTopPadding + 12.dp, bottom = 24.dp),
+        .padding(start = 16.dp, end = 16.dp, top = headerTopPadding + 10.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (currentSection == "appearance") {
           SettingsSectionLabel(R.string.settings_display_mode)

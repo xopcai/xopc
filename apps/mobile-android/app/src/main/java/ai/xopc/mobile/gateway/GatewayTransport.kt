@@ -179,6 +179,8 @@ class GatewayTransport(
           value.matches(Regex("[0-9a-fA-F-]{36}"))
         "x-xopc-client-instance-id" ->
           value.matches(Regex("[A-Za-z0-9._-]{8,128}"))
+        "X-Xopc-Extension-Manifest", "X-Xopc-Extension-Grant" ->
+          value.matches(Regex("[A-Za-z0-9._:-]{1,128}"))
         else -> XopcClientMetadata.isValidHeader(name, value)
       }) { "INVALID_REQUEST_HEADER" }
       builder.header(name, value)

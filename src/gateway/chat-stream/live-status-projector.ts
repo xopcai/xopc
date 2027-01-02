@@ -1648,7 +1648,7 @@ export class LiveStatusProjector {
     const command = typeof input?.command === 'string' ? input.command.toLowerCase() : '';
     const isInspect = [
       'list', 'get', 'compare', 'get_card', 'history', 'list_milestones', 'list_updates',
-      'mail_sources', 'preview_edit', 'resolve_workspace',
+      'mail_sources', 'resolve_workspace',
     ].includes(command);
     const rawTitle = typeof input?.title === 'string' ? input.title : typeof input?.name === 'string' ? input.name : '';
     const safeTitle = rawTitle && !isSensitiveLiveStatusText(rawTitle) ? truncateText(redactSensitiveOutput(rawTitle), 14) : '';

@@ -22,6 +22,34 @@ struct ChatCapsuleLayoutTests {
         }
     }
 
+    @Test func taskStripFitsNarrowWidthsAndResolvesSemanticTones() {
+        let running = ChatTaskStripPresentation.resolve(status: nil, operation: "created")
+        #expect(running.tone == .accent)
+        let done = ChatTaskStripPresentation.resolve(status: "completed", operation: "updated")
+        #expect(done.tone == .success)
+        let review = ChatTaskStripPresentation.resolve(status: "waiting_user", operation: "updated")
+        #expect(review.tone == .warning)
+        let failed = ChatTaskStripPresentation.resolve(status: "failed", operation: "failed")
+        #expect(failed.tone == .danger)
+
+        for width in [160.0, 240.0, 320.0] {
+            for size in [DynamicTypeSize.large, .accessibility3, .accessibility5] {
+                let controller = UIHostingController(rootView:
+                    ChatTaskStripLabel(
+                        title: "端侧模型最新进展｜调研与对比笔记",
+                        statusText: running.statusText,
+                        statusIcon: running.statusIcon,
+                        detailText: "深度调研",
+                        tone: running.tone
+                    ).environment(\.dynamicTypeSize, size))
+                let fitted = controller.sizeThatFits(in: CGSize(width: width, height: 10000))
+                #expect(fitted.width <= width + 1)
+                #expect(fitted.height >= 44)
+                #expect(fitted.height < 400)
+            }
+        }
+    }
+
     @Test func userBubbleMeasuresMixedCjkLatinTextWithoutPrematureWrap() {
         let bodyFont = UIFont.systemFont(ofSize: MobileTextStyle.body.size)
         let quoteFont = UIFont.preferredFont(forTextStyle: .caption1)

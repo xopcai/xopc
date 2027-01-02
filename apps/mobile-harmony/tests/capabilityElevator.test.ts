@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildAgentStoreElevatorSections,
   buildConnectionElevatorSections,
   buildSkillStoreElevatorSections,
   resolveElevatorActiveSection,
 } from '../entry/src/main/ets/viewmodel/capabilityElevator.ets';
 import type { XopcCapabilityItem } from '../entry/src/main/ets/repository/capabilitiesRepository';
+import type { StoreAgentCatalogItem } from '../entry/src/main/ets/repository/agentStore';
 
 describe('capability elevator navigation (HarmonyOS)', () => {
   it('groups installed connectors first and keeps custom category last', () => {
@@ -66,5 +68,47 @@ describe('capability elevator navigation (HarmonyOS)', () => {
     expect(resolveElevatorActiveSection(ids, starts, 7, 11, 20)).toBe('productivity');
     expect(resolveElevatorActiveSection(ids, starts, 12, 19, 20)).toBe('device');
     expect(resolveElevatorActiveSection(ids, starts, 0, 3, 4)).toBe('docs');
+  });
+
+  it('groups agent store items by canonical category order and appends extras', () => {
+    const categories = [
+      { id: 'engineering', label: '工程研发' },
+      { id: 'research', label: '研究分析' },
+      { id: 'personal', label: '个人助理' },
+    ];
+    const makeItem = (name: string, categoryId: string): StoreAgentCatalogItem => ({
+      id: name,
+      name,
+      title: name,
+      description: '',
+      categoryId,
+      iconUrl: '',
+      emoji: '',
+      version: '1.0.0',
+      downloads: 10,
+      author: 'xopcai',
+      verified: true,
+      installed: false,
+      installedAgentId: '',
+      oneJob: '',
+      antiJobs: [],
+      playbooks: [],
+      routines: [],
+    });
+
+    const sections = buildAgentStoreElevatorSections(
+      [
+        makeItem('daily-briefing', 'personal'),
+        makeItem('pr-reviewer', 'engineering'),
+        makeItem('legal-helper', 'legal'),
+        makeItem('uncat', ''),
+      ],
+      categories,
+      '其他',
+    );
+    expect(sections.map((section) => section.id)).toEqual(['engineering', 'personal', 'legal', 'custom']);
+    expect(sections.map((section) => section.title)).toEqual(['工程研发', '个人助理', 'legal', '其他']);
+    expect(sections[0]?.items.map((item) => item.name)).toEqual(['pr-reviewer']);
+    expect(sections[1]?.items.map((item) => item.name)).toEqual(['daily-briefing']);
   });
 });

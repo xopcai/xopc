@@ -192,8 +192,14 @@ extension AssistantState {
     private nonisolated static func taskReceipts(from deliveries: [HistoryProductDelivery]?) -> [HistoryTaskReceipt] {
         (deliveries ?? []).compactMap { delivery -> HistoryTaskReceipt? in
             guard let product = delivery.primary, product.kind == "task" else { return nil }
-            return HistoryTaskReceipt(id: product.id, title: product.title, operation: delivery.operation,
-                                      canOpen: product.capabilities?.contains("open") == true)
+            return HistoryTaskReceipt(
+                id: product.id,
+                title: product.title,
+                operation: delivery.operation,
+                status: product.status,
+                projectTitle: product.projectTitle,
+                canOpen: product.capabilities?.contains("open") == true
+            )
         }
     }
 

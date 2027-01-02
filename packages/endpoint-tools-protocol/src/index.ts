@@ -14,6 +14,7 @@ export * from './execution.js';
 export * from './folders.js';
 export * from './project-mount.js';
 export * from './coding-agent.js';
+export * from './execution-plane.js';
 export { canonicalJson } from './canonical-json.js';
 export { ENDPOINT_FILE_OUTPUT_SCHEMA, ENDPOINT_CONTACT_RECORD_SCHEMA, ENDPOINT_CONTACT_OUTPUT_SCHEMA, ENDPOINT_CONTACT_LIST_OUTPUT_SCHEMA, DEVICE_EMPTY_INPUT_SCHEMA } from './shared-schemas.js';
 
@@ -92,6 +93,8 @@ export const endpointPrincipalRegistrationSchema = z.strictObject({
 
 export const endpointTaskTargetRequestSchema = z.strictObject({
   endpointId: identifierSchema,
+  workspaceId: identifierSchema.optional(),
+  workspaceLabel: z.string().min(1).max(120).optional(),
 });
 
 export const mobileDeviceChatToolSchema = z.enum([

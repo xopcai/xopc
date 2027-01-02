@@ -2,6 +2,7 @@ import { posix as pathPosix } from 'node:path';
 
 import { Type, type Static } from '@sinclair/typebox';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
+import { selectExecutionEndpoint } from '../../endpoint-tools/execution-router.js';
 import type { AgentToolWithMetadata } from './metadata.js';
 
 import {
@@ -23,16 +24,13 @@ function resolveStepEndpointId(
   conversationId: string,
   explicitEndpointId?: string,
 ): string {
-  const trimmed = explicitEndpointId?.trim();
-  if (trimmed) return trimmed;
+  const endpoints = [...runtime.registry.list(), ...(runtime.wakeProvider?.listWakeable() ?? [])];
+  const explicit = explicitEndpointId?.trim();
   const pinned = runtime.targets.get(conversationId);
-  if (pinned) return pinned.endpointId;
-  const fallback = runtime.targets.getDefaultEndpoint(conversationId);
-  if (fallback) return fallback;
-  const firstOnlineSandbox = runtime.registry.list().find(ep => ep.kind === 'sandbox');
-  if (firstOnlineSandbox) return firstOnlineSandbox.endpointId;
-  const firstWakeableSandbox = runtime.wakeProvider?.listWakeable()[0];
-  if (firstWakeableSandbox) return firstWakeableSandbox.endpointId;
+  const preferred = explicit || (!pinned ? runtime.targets.getDefaultEndpoint(conversationId) : undefined);
+  const candidates = endpoints.filter(ep => ep.kind === 'sandbox' || (preferred ?? pinned?.endpointId) === ep.endpointId);
+  const target = selectExecutionEndpoint(runtime, conversationId, candidates.map(ep => ep.endpointId), preferred);
+  if (target) return target;
   throw new Error('NO_EXECUTION_ENDPOINT: Configure a default sandbox endpoint or select a target endpoint first');
 }
 
@@ -132,6 +130,7 @@ export interface EndpointExportedArtifactDetail {
 export interface EndpointSandboxToolDetails {
   endpointId: string;
   endpointKind: string;
+  jobId?: string;
   artifact?: EndpointExportedArtifactDetail;
 }
 
@@ -148,6 +147,11 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
     const kindPrefix = endpointKindPrefix(deps.runtime, endpointId);
     const toolName = resolveToolName(kindPrefix);
     const descriptorRevision = resolveDescriptorRevision(deps.runtime, endpointId, toolName);
+    const ep = deps.runtime.registry.get(endpointId) ?? deps.runtime.wakeProvider?.getWakeable(endpointId);
+    const job = toolName === 'sandbox.command.run' && ep ? deps.runtime.jobs.create({
+      conversationId, endpointId, deviceId: ep.principalId, deviceName: ep.displayName,
+      kind: 'command', title: 'Sandbox command', initialStatus: 'running',
+    }) : undefined;
     try {
       const result = await deps.runtime.invocations.invoke({
         endpointId,
@@ -157,8 +161,15 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
         descriptorRevision,
         signal,
       });
-      return { endpointId, endpointKind: kindPrefix, payload: extractJsonPayload(result) };
+      const payload = extractJsonPayload(result);
+      if (job) {
+        const code = (payload as { exitCode?: number } | undefined)?.exitCode;
+        deps.runtime.jobs.transition(job.jobId, code === 0 ? 'succeeded' : 'failed',
+          code === 0 ? undefined : { error: 'COMMAND_EXIT_' + (code ?? 'UNKNOWN') });
+      }
+      return { endpointId, endpointKind: kindPrefix, payload, jobId: job?.jobId };
     } catch (error) {
+      if (job) deps.runtime.jobs.transition(job.jobId, 'unknown');
       if (error instanceof EndpointToolExecutionError && error.code === 'ENDPOINT_OFFLINE') {
         const active = deps.runtime.registry.get(endpointId);
         const wakeable = deps.runtime.wakeProvider?.getWakeable(endpointId);
@@ -252,7 +263,7 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
     parameters: SandboxExecSchema,
     async execute(toolCallId, raw, signal): Promise<AgentToolResult<EndpointSandboxToolDetails>> {
       const params = raw as Static<typeof SandboxExecSchema>;
-      const { endpointId, endpointKind, payload } = await invokeStep(
+      const { endpointId, endpointKind, payload, jobId } = await invokeStep(
         toolCallId,
         params.endpointId,
         () => 'sandbox.command.run',
@@ -265,7 +276,7 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
       );
       return {
         content: [{ type: 'text', text: JSON.stringify(payload) }],
-        details: { endpointId, endpointKind },
+        details: { endpointId, endpointKind, jobId },
       };
     },
   };

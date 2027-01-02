@@ -1,102 +1,14 @@
-import { DESKTOP_CHROME_CONTROL_TOOL_NAME } from '@xopcai/browser-control-contract';
+import type { ExecutionDevice } from '@xopcai/endpoint-tools-protocol';
 
-import {
-  getCloudCellCompanionHints,
-  type CloudCellCompanionDeviceHint,
-} from '../gateway/cloud-cell/cloud-cell-companion-hint.js';
+import { listExecutionDevices } from './execution-router.js';
 import { isCloudCellMode } from '../infra/cloud-cell-mode.js';
 import type { EndpointToolRuntime } from './runtime.js';
 
-export interface ResolvedCompanionDeviceView {
-  endpointId?: string;
-  principalId?: string;
-  deviceId: string;
-  displayName: string;
-  platform: string;
-  attached: boolean;
-  paused: boolean;
-  screenLocked: boolean;
-  unattendedMode: 'locked_block' | 'locked_projects_only';
-  chromeConnected: boolean;
-  chromeTabsCount: number;
-  codingAgents: string[];
-  hasProjectTools: boolean;
-  hasCodingTools: boolean;
-  projects: Array<{
-    id: string;
-    label: string;
-    tier: 'read_only' | 'code_edit' | 'dev_exec';
-    gitBranch?: string;
-    allowCodingAgent?: boolean;
-  }>;
+function companionDesktops(runtime: EndpointToolRuntime | undefined, nowMs?: number) {
+  return listExecutionDevices(runtime, nowMs).filter(device => device.kind === 'desktop');
 }
 
-/**
- * Merges live attached `EndpointRegistry` desktop connections with Edge-verified standby hints
- * so both the prompt builder and Hybrid routing tools have a single unified view of local devices.
- */
-export function resolveHybridCompanionViews(
-  runtime: EndpointToolRuntime | undefined,
-  nowMs = Date.now(),
-): ResolvedCompanionDeviceView[] {
-  const hints = getCloudCellCompanionHints(nowMs).filter((d) => d.kind === 'desktop');
-  const attachedDesktops = (runtime?.registry.list() ?? []).filter((ep) => ep.kind === 'desktop');
-
-  const views: ResolvedCompanionDeviceView[] = [];
-  const matchedHintIds = new Set<string>();
-
-  for (const ep of attachedDesktops) {
-    const hint = hints.find(
-      (h) => (h.principalId && h.principalId === ep.principalId) || h.deviceId === ep.principalId,
-    );
-    if (hint) matchedHintIds.add(hint.deviceId);
-    const hasProjectTools = ep.tools.some((t) => t.descriptor.name === 'desktop.project.list_mounts');
-    const hasCodingTools = ep.tools.some((t) => t.descriptor.name === 'desktop.coding.start');
-    const hasChromeRelay = ep.tools.some((t) => t.descriptor.name === DESKTOP_CHROME_CONTROL_TOOL_NAME);
-
-    views.push({
-      endpointId: ep.endpointId,
-      principalId: ep.principalId,
-      deviceId: hint?.deviceId ?? ep.principalId,
-      displayName: hint?.displayName ?? ep.displayName,
-      platform: hint?.platform ?? ep.platform,
-      attached: true,
-      paused: hint?.paused ?? false,
-      screenLocked: hint?.screenLocked ?? false,
-      unattendedMode: hint?.unattendedMode ?? 'locked_block',
-      chromeConnected: hasChromeRelay || Boolean(hint?.chromeConnected),
-      chromeTabsCount: hint?.chromeTabsCount ?? 0,
-      codingAgents: hint?.codingAgents ?? [],
-      hasProjectTools,
-      hasCodingTools,
-      projects: hint?.projects ?? [],
-    });
-  }
-
-  for (const hint of hints) {
-    if (matchedHintIds.has(hint.deviceId)) continue;
-    views.push({
-      principalId: hint.principalId,
-      deviceId: hint.deviceId,
-      displayName: hint.displayName,
-      platform: hint.platform,
-      attached: false,
-      paused: hint.paused,
-      screenLocked: hint.screenLocked,
-      unattendedMode: hint.unattendedMode,
-      chromeConnected: hint.chromeConnected,
-      chromeTabsCount: hint.chromeTabsCount,
-      codingAgents: hint.codingAgents,
-      hasProjectTools: hint.capabilities.includes('desktop.workspace') || hint.projects.length > 0,
-      hasCodingTools: hint.codingAgents.length > 0 || hint.capabilities.includes('desktop.coding'),
-      projects: hint.projects,
-    });
-  }
-
-  return views;
-}
-
-function formatDeviceStatus(view: ResolvedCompanionDeviceView): string {
+function formatDeviceStatus(view: ExecutionDevice): string {
   if (view.paused) return 'paused (Kill Switch active)';
   if (view.screenLocked && view.unattendedMode === 'locked_block') {
     return 'screen-locked (remote access blocked by user policy)';
@@ -110,7 +22,7 @@ function formatDeviceStatus(view: ResolvedCompanionDeviceView): string {
 }
 
 /**
- * Builds a bounded (<= 1.8 KiB) dynamic system prompt section describing connected Local Companions,
+ * Builds a bounded (<= 2,600 characters) dynamic system prompt section describing connected Local Companions,
  * their mounted projects, local coding agents, and Cloud Sandbox fallback routing rules.
  * Returns `undefined` outside Cloud Cell mode.
  */
@@ -120,8 +32,7 @@ export function buildHybridCompanionPromptContext(
 ): string | undefined {
   const cloudMode = options?.forceCloudMode ?? isCloudCellMode();
   if (!cloudMode) return undefined;
-  const views = resolveHybridCompanionViews(runtime, options?.nowMs);
-  const relevant = views;
+  const relevant = companionDesktops(runtime, options?.nowMs);
 
   const lines: string[] = ['## Hybrid Execution Targets (Live Snapshot)'];
 
@@ -134,13 +45,13 @@ export function buildHybridCompanionPromptContext(
         ? `, local_chrome: connected${dev.chromeTabsCount > 0 ? ` (${dev.chromeTabsCount} tabs)` : ''}`
         : '';
       lines.push(`- Local Companion "${dev.displayName}" (${dev.platform}, ${formatDeviceStatus(dev)}${agentsLabel}${chromeLabel})`);
-      if (dev.projects.length > 0) {
-        for (const p of dev.projects.slice(0, 8)) {
+      if (dev.workspaces.length > 0) {
+        for (const p of dev.workspaces.slice(0, 8)) {
           const branch = p.gitBranch ? `, branch: ${p.gitBranch}` : '';
           const coding = p.allowCodingAgent ? ', coding_agent: allowed' : '';
-          lines.push(`  - Project \`${p.label}\` (id: ${p.id}, tier: ${p.tier}${branch}${coding})`);
+          lines.push(`  - Project \`${p.label}\` (id: ${p.workspaceId}, tier: ${p.tier}${branch}${coding})`);
         }
-      } else if (dev.attached && dev.hasProjectTools) {
+      } else if (dev.attached && dev.capabilities.includes('read')) {
         lines.push('  - Projects: call `companion_project_list` to discover mounted local project folders.');
       }
     }
@@ -171,18 +82,19 @@ export function getHybridCompanionContextVersion(
   runtime: EndpointToolRuntime | undefined,
   nowMs = Date.now(),
 ): string {
-  const views = resolveHybridCompanionViews(runtime, nowMs);
+  const views = companionDesktops(runtime, nowMs);
   return JSON.stringify(
     views.map((v) => ({
       e: v.endpointId ?? '',
       d: v.deviceId,
+      name: v.displayName,
       a: v.attached,
       p: v.paused,
       l: v.screenLocked,
       u: v.unattendedMode,
       c: v.chromeConnected,
       ca: v.codingAgents,
-      pr: v.projects.map((p) => `${p.id}:${p.tier}:${p.gitBranch ?? ''}:${p.allowCodingAgent ? 1 : 0}`),
+      pr: v.workspaces.map((p) => `${p.workspaceId}:${p.label}:${p.tier}:${p.gitBranch ?? ''}:${p.allowCodingAgent ? 1 : 0}`),
     })),
   );
 }

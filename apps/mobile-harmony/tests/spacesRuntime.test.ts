@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  validateExtensionNavigationPath,
+  XopcSpaceBusinessArrivalStore,
+} from '../entry/src/main/ets/common/spaceBridgeHelpers.ets';
+import {
   pinnedSpaceTabId,
   XopcMobileTabNavState,
 } from '../entry/src/main/ets/common/mobileTabNavigation.ets';
@@ -327,7 +331,30 @@ describe('HarmonyOS Spaces runtime', () => {
     expect(home).toContain('prefetchPinnedSpaceBundles');
     expect(bridgeSource).toContain("method === 'automation.reviewProposal'");
     expect(bridgeSource).toContain("method === 'apps.reviewRequest'");
+    expect(bridgeSource).toContain("method === 'records.review'");
+    expect(bridgeSource).toContain("method === 'context.getMemorySlice'");
+    expect(bridgeSource).toContain("method === 'business.handoff'");
+    expect(bridgeSource).toContain("method === 'business.arrival'");
+    expect(bridgeSource).toContain("method === 'ui.navigate'");
+    expect(bridgeSource).not.toContain("method === 'approval.request'");
     expect(bridgeSource).toContain('pendingMutations:');
+
+    expect(validateExtensionNavigationPath('meeting-notes', '/tasks?task=t-1')).toBe('/tasks?task=t-1');
+    expect(validateExtensionNavigationPath('meeting-notes', 'apps/meeting-notes/detail')).toBe('/apps/meeting-notes/detail');
+    expect(validateExtensionNavigationPath('meeting-notes', 'https://evil.example')).toBeNull();
+    expect(validateExtensionNavigationPath('meeting-notes', '/tasks/../settings')).toBeNull();
+    expect(validateExtensionNavigationPath('meeting-notes', '/tasks/%2e%2e/settings')).toBeNull();
+    expect(validateExtensionNavigationPath('meeting-notes', '/tasks\\secret')).toBeNull();
+    expect(validateExtensionNavigationPath('meeting-notes', '/tasks\n/evil')).toBeNull();
+    expect(validateExtensionNavigationPath('meeting-notes', '/apps/other')).toBeNull();
+
+    const arrivals = new XopcSpaceBusinessArrivalStore();
+    arrivals.record('acct-1', 'invoice-tracker', 'rec-42', 1000);
+    expect(arrivals.consume('acct-2', 'invoice-tracker', 2000)).toBeNull();
+    expect(arrivals.consume('acct-1', 'invoice-tracker', 2000)).toBe('rec-42');
+    expect(arrivals.consume('acct-1', 'invoice-tracker', 2000)).toBeNull();
+    arrivals.record('acct-1', 'invoice-tracker', 'rec-99', 1000);
+    expect(arrivals.consume('acct-1', 'invoice-tracker', 62000)).toBeNull();
     expect(container).toContain('onShowNotification');
     expect(container).toContain(".id('space-reload')");
     expect(container).toContain(".id('space-settings')");

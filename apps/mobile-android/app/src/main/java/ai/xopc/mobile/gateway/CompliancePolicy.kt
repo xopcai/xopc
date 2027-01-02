@@ -120,8 +120,16 @@ internal data class ComplianceConfigState(
   val availableProfiles: List<ComplianceProfileOption> = DEFAULT_COMPLIANCE_PROFILES,
   val loaded: Boolean = false,
   val saving: Boolean = false,
+  val readOnly: Boolean = false,
+  val permissionDetail: String? = null,
   val error: String? = null,
 )
+
+internal fun isComplianceForbiddenError(err: Throwable): Boolean {
+  if (err is GatewayHttpException && err.status == 403) return true
+  val msg = err.message?.lowercase().orEmpty()
+  return msg.contains("http 403") || msg.contains("gateway.admin") || msg.contains("forbidden")
+}
 
 internal val DEFAULT_COMPLIANCE_PROFILES = listOf(
   ComplianceProfileOption("auto", "Auto", "Off by default for local installs; xopc Cloud deployments auto-select by region (GB 45438 in China, Minimal elsewhere)."),
@@ -274,13 +282,21 @@ internal object ComplianceStore {
       withContext(Dispatchers.IO) { session.request("/api/config", "GET", "") }
     }.getOrElse { err ->
       if (activeGatewayId == gatewayId) {
-        mutableState.value = mutableState.value.copy(error = err.message)
+        mutableState.value = if (isComplianceForbiddenError(err)) {
+          mutableState.value.copy(
+            readOnly = true,
+            permissionDetail = err.message,
+            error = null,
+          )
+        } else {
+          mutableState.value.copy(error = err.message)
+        }
       }
       return
     }
     val parsed = ComplianceConfigParser.parseFromConfigResponse(raw) ?: return
     if (activeGatewayId != gatewayId) return
-    mutableState.value = parsed
+    mutableState.value = parsed.copy(readOnly = false, permissionDetail = null, error = null)
     context.applicationContext
       .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
       .edit()
@@ -291,14 +307,24 @@ internal object ComplianceStore {
   suspend fun updateProfile(context: Context, session: GatewaySession, gatewayId: String?, profile: String) {
     if (gatewayId.isNullOrBlank()) return
     val current = mutableState.value
-    if (current.locked || current.saving) return
+    if (current.locked || current.readOnly || current.saving) return
     mutableState.value = current.copy(saving = true, error = null)
     val body = JSONObject().put("compliance", JSONObject().put("profile", profile)).toString()
     val patchResult = runCatching {
       withContext(Dispatchers.IO) { session.request("/api/config", "PATCH", body) }
     }
     if (patchResult.isFailure) {
-      mutableState.value = mutableState.value.copy(saving = false, error = patchResult.exceptionOrNull()?.message)
+      val err = patchResult.exceptionOrNull()
+      mutableState.value = if (err != null && isComplianceForbiddenError(err)) {
+        mutableState.value.copy(
+          saving = false,
+          readOnly = true,
+          permissionDetail = err.message,
+          error = null,
+        )
+      } else {
+        mutableState.value.copy(saving = false, error = err?.message)
+      }
       return
     }
     refresh(context, session, gatewayId)
@@ -330,6 +356,8 @@ internal object ComplianceStore {
 internal object AigcMorseCuePlayer {
   private const val SAMPLE_RATE = 16_000
   private val playing = AtomicBoolean(false)
+  private val playingFlow = MutableStateFlow(false)
+  val isPlaying: StateFlow<Boolean> = playingFlow.asStateFlow()
 
   fun synthesizePcm16(
     frequencyHz: Double = 800.0,
@@ -375,6 +403,7 @@ internal object AigcMorseCuePlayer {
     relativeDb: Double = -1.5,
   ) {
     if (!playing.compareAndSet(false, true)) return
+    playingFlow.value = true
     Thread {
       try {
         runCatching {
@@ -409,6 +438,7 @@ internal object AigcMorseCuePlayer {
         }
       } finally {
         playing.set(false)
+        playingFlow.value = false
       }
     }.start()
   }

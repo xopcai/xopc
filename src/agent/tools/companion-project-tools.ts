@@ -5,10 +5,9 @@ import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 
 import {
   EndpointToolExecutionError,
-  endpointToolRevision,
   type EndpointToolRuntime,
 } from '../../endpoint-tools/index.js';
-import { resolveHybridCompanionViews } from '../../endpoint-tools/hybrid-companion-context.js';
+import { matchingWorkspaces, resolveExecutionTarget } from '../../endpoint-tools/execution-router.js';
 import { consumeClarificationApproval } from '../../storage/sqlite/clarification-wait-repository.js';
 import { getEmbeddedExecutionRunId } from '../embedded/execution-context.js';
 import type { GatewayClarifyRequestFn } from './clarify-tool.js';
@@ -28,6 +27,7 @@ export interface CompanionProjectToolDetails {
   deviceId?: string;
   deviceName?: string;
   endpointId?: string;
+  jobId?: string;
   projectId?: string;
   projectLabel?: string;
   authorizedProjectCount?: number;
@@ -47,8 +47,6 @@ interface MountedProjectRef {
   summary?: string;
 }
 
-const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-
 function extractJsonValue(result: { content: Array<{ type: string; value?: unknown; text?: string }> }): Record<string, unknown> | undefined {
   const first = result.content[0];
   if (!first) return undefined;
@@ -58,72 +56,92 @@ function extractJsonValue(result: { content: Array<{ type: string; value?: unkno
   return undefined;
 }
 
-function buildOfflineGuidance(runtime: EndpointToolRuntime): {
-  code: 'COMPANION_OFFLINE' | 'COMPANION_PAUSED' | 'COMPANION_SCREEN_LOCKED';
-  offlineReason: 'offline' | 'paused' | 'screen_locked';
-  deviceId?: string;
-  deviceName?: string;
-  suggestedActions: Array<'resume_companion' | 'fallback_cloud_sandbox' | 'retry'>;
-  message: string;
-  fallbackHint: string;
-} {
-  const views = resolveHybridCompanionViews(runtime);
-  const paused = views.find((v) => v.paused);
-  if (paused) {
-    return {
-      code: 'COMPANION_PAUSED',
-      offlineReason: 'paused',
-      deviceId: paused.deviceId,
-      deviceName: paused.displayName,
-      suggestedActions: ['resume_companion', 'fallback_cloud_sandbox'],
-      message: `Local Companion "${paused.displayName}" is currently paused (Kill Switch enabled).`,
-      fallbackHint: 'Resume the Companion bridge from desktop/mobile or fall back to Cloud Sandbox for portable tasks.',
-    };
-  }
-  const locked = views.find((v) => v.screenLocked && v.unattendedMode === 'locked_block');
-  if (locked) {
-    return {
-      code: 'COMPANION_SCREEN_LOCKED',
-      offlineReason: 'screen_locked',
-      deviceId: locked.deviceId,
-      deviceName: locked.displayName,
-      suggestedActions: ['fallback_cloud_sandbox', 'retry'],
-      message: `Local Companion "${locked.displayName}" is screen-locked and unattended project access is disabled.`,
-      fallbackHint: 'Enable "Unattended mode while locked" on your desktop to allow remote project access when away, or use Cloud Sandbox for portable work.',
-    };
-  }
-  return {
-    code: 'COMPANION_OFFLINE',
-    offlineReason: 'offline',
-    suggestedActions: ['fallback_cloud_sandbox', 'retry'],
-    message: 'No online Local Companion desktop is currently attached to this Cloud workspace.',
-    fallbackHint: 'For portable scripts, public repos, or general tasks, seamlessly fall back to Cloud Sandbox tools (`exec_command`, `read`, `write`). For uncommitted local code, inform the user their Mac is offline.',
-  };
-}
+const offlineHint = 'Wait for the selected desktop to reconnect. Use Cloud Sandbox only for portable tasks.';
 
 function resolveOnlineDesktopEndpoint(
   runtime: EndpointToolRuntime,
+  conversationId: string,
   preferredDevice?: string,
+  preferredWorkspace?: string,
   requiredTool = 'desktop.project.list_mounts',
-): { endpointId: string; displayName: string; principalId: string } | null {
-  const desktops = runtime.registry
-    .list()
-    .filter((ep) => ep.kind === 'desktop' && ep.tools.some((t) => t.descriptor.name === requiredTool));
-  if (desktops.length === 0) return null;
-  if (preferredDevice?.trim()) {
-    const q = preferredDevice.trim().toLowerCase();
-    const matched = desktops.find(
-      (ep) =>
-        ep.endpointId === preferredDevice.trim()
-        || ep.principalId === preferredDevice.trim()
-        || ep.displayName.toLowerCase().includes(q),
-    );
-    if (matched) {
-      return { endpointId: matched.endpointId, displayName: matched.displayName, principalId: matched.principalId };
-    }
+):
+  | { ok: true; endpointId: string; displayName: string; principalId: string; deviceId: string; workspaceId?: string }
+  | {
+      ok: false;
+      code: string;
+      offlineReason?: 'offline' | 'paused' | 'screen_locked';
+      deviceId?: string;
+      deviceName?: string;
+      suggestedActions: Array<'resume_companion' | 'fallback_cloud_sandbox' | 'retry'>;
+      message: string;
+      fallbackHint: string;
+      candidates?: Array<{ deviceId: string; endpointId?: string; displayName: string; workspaceId?: string; workspaceLabel?: string }>;
+    } {
+  const routed = resolveExecutionTarget(runtime, {
+    conversationId,
+    explicitDevice: preferredDevice,
+    explicitWorkspace: preferredWorkspace,
+    requiredTool,
+    portable: false,
+  });
+  if (routed.ok) {
+    return {
+      ok: true,
+      endpointId: routed.endpointId,
+      workspaceId: routed.workspaceId,
+      displayName: routed.device.displayName,
+      principalId: routed.device.principalId ?? routed.device.deviceId,
+      deviceId: routed.device.deviceId,
+    };
   }
-  const first = desktops[0]!;
-  return { endpointId: first.endpointId, displayName: first.displayName, principalId: first.principalId };
+  if (routed.code === 'AMBIGUOUS_TARGET') {
+    return {
+      ok: false,
+      code: 'AMBIGUOUS_TARGET',
+      message: routed.message,
+      fallbackHint: 'Ask the user to pick a specific computer or workspace in the chat execution environment selector.',
+      suggestedActions: ['retry'],
+      candidates: routed.candidates,
+    };
+  }
+  if (routed.code === 'DEVICE_PAUSED') {
+    return {
+      ok: false,
+      code: 'COMPANION_PAUSED',
+      offlineReason: 'paused',
+      deviceId: routed.device?.deviceId,
+      deviceName: routed.device?.displayName,
+      suggestedActions: ['resume_companion', 'fallback_cloud_sandbox'],
+      message: routed.message,
+      fallbackHint: 'Resume the Companion bridge from desktop/mobile or fall back to Cloud Sandbox for portable tasks.',
+    };
+  }
+  if (routed.code === 'DEVICE_SCREEN_LOCKED') {
+    return {
+      ok: false,
+      code: 'COMPANION_SCREEN_LOCKED',
+      offlineReason: 'screen_locked',
+      deviceId: routed.device?.deviceId,
+      deviceName: routed.device?.displayName,
+      suggestedActions: ['fallback_cloud_sandbox', 'retry'],
+      message: routed.message,
+      fallbackHint: 'Enable "Unattended mode while locked" on your desktop to allow remote project access when away, or use Cloud Sandbox for portable work.',
+    };
+  }
+  if (routed.code === 'CAPABILITY_UNSUPPORTED') {
+    return { ok: false, code: routed.code, message: routed.message, suggestedActions: ['retry'],
+      fallbackHint: 'Check the selected desktop’s capabilities and permissions.' };
+  }
+  return {
+    ok: false,
+    code: routed.code === 'DEVICE_STANDBY' ? 'COMPANION_STANDBY' : 'COMPANION_OFFLINE',
+    offlineReason: 'offline',
+    deviceId: routed.device?.deviceId,
+    deviceName: routed.device?.displayName,
+    suggestedActions: ['retry', 'fallback_cloud_sandbox'],
+    message: routed.message,
+    fallbackHint: offlineHint,
+  };
 }
 
 async function invokeDesktopTool(
@@ -160,12 +178,14 @@ async function fetchMountedProjects(
   return raw.filter((item): item is MountedProjectRef => Boolean(item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string'));
 }
 
-async function resolveProjectOnDesktop(
+export async function resolveProjectOnDesktop(
   runtime: EndpointToolRuntime,
+  conversationId: string,
   projectRef: string,
   toolCallId: string,
   preferredDevice?: string,
   signal?: AbortSignal,
+  requiredTool?: string,
 ): Promise<
   | { ok: true; endpointId: string; principalId: string; deviceName: string; project: MountedProjectRef }
   | {
@@ -178,45 +198,38 @@ async function resolveProjectOnDesktop(
       deviceId?: string;
       deviceName?: string;
       suggestedActions?: Array<'resume_companion' | 'fallback_cloud_sandbox' | 'retry'>;
+      candidates?: Array<{ deviceId: string; endpointId?: string; displayName: string; workspaceId?: string; workspaceLabel?: string }>;
     }
 > {
-  const desktop = resolveOnlineDesktopEndpoint(runtime, preferredDevice);
-  if (!desktop) {
-    const offline = buildOfflineGuidance(runtime);
+  const desktop = resolveOnlineDesktopEndpoint(runtime, conversationId, preferredDevice, projectRef, requiredTool);
+  if (!desktop.ok) {
     return {
       ok: false,
-      error: offline.code,
-      message: offline.message,
-      fallbackHint: offline.fallbackHint,
-      offlineReason: offline.offlineReason,
-      ...(offline.deviceId ? { deviceId: offline.deviceId } : {}),
-      ...(offline.deviceName ? { deviceName: offline.deviceName } : {}),
-      suggestedActions: offline.suggestedActions,
+      error: desktop.code,
+      message: desktop.message,
+      fallbackHint: desktop.fallbackHint,
+      ...(desktop.offlineReason ? { offlineReason: desktop.offlineReason } : {}),
+      ...(desktop.deviceId ? { deviceId: desktop.deviceId } : {}),
+      ...(desktop.deviceName ? { deviceName: desktop.deviceName } : {}),
+      suggestedActions: desktop.suggestedActions,
+      ...(desktop.candidates ? { candidates: desktop.candidates } : {}),
     };
   }
 
   const trimmed = projectRef.trim();
-  const views = resolveHybridCompanionViews(runtime);
-  const hintView = views.find((v) => v.endpointId === desktop.endpointId);
-
-  // Fast path: match UUID or exact label from Edge standby hint first
-  if (hintView && hintView.projects.length > 0) {
-    const byId = UUID_RE.test(trimmed) ? hintView.projects.find((p) => p.id.toLowerCase() === trimmed.toLowerCase()) : undefined;
-    const byLabel = !byId ? hintView.projects.find((p) => p.label.toLowerCase() === trimmed.toLowerCase()) : undefined;
-    const found = byId ?? byLabel;
-    if (found) {
-      return { ok: true, endpointId: desktop.endpointId, principalId: desktop.principalId, deviceName: desktop.displayName, project: found };
-    }
-  }
-
-  // Authoritative path: query live desktop.project.list_mounts
   const mounts = await fetchMountedProjects(runtime, desktop.endpointId, toolCallId, signal);
-  const byId = UUID_RE.test(trimmed) ? mounts.find((p) => p.id.toLowerCase() === trimmed.toLowerCase()) : undefined;
-  const byExact = !byId ? mounts.find((p) => p.label.toLowerCase() === trimmed.toLowerCase()) : undefined;
-  const byPartial = !byId && !byExact
-    ? mounts.filter((p) => p.label.toLowerCase().includes(trimmed.toLowerCase()))
-    : [];
-  const chosen = byId ?? byExact ?? (byPartial.length === 1 ? byPartial[0] : undefined);
+  const matches = desktop.workspaceId
+    ? mounts.filter(m => m.id === desktop.workspaceId)
+    : matchingWorkspaces(mounts, trimmed, m => m.id);
+  if (matches.length > 1) {
+    return { ok: false, error: 'AMBIGUOUS_TARGET', message: 'Choose a specific workspace ID.',
+      candidates: matches.map(m => ({ deviceId: desktop.deviceId, displayName: desktop.displayName,
+        workspaceId: m.id, workspaceLabel: m.label })) };
+  }
+  const chosen = matches[0];
+  if (chosen && desktop.workspaceId && !matchingWorkspaces([chosen], trimmed, m => m.id).length) {
+    return { ok: false, error: 'WORKSPACE_MISMATCH', message: 'Requested project conflicts with the selected workspace.' };
+  }
   if (!chosen) {
     const available = mounts.map((m) => `${m.label} (${m.tier})`).join(', ') || 'none';
     return {
@@ -228,6 +241,20 @@ async function resolveProjectOnDesktop(
     };
   }
   return { ok: true, endpointId: desktop.endpointId, principalId: desktop.principalId, deviceName: desktop.displayName, project: chosen };
+}
+
+export function projectRouteFailure(
+  failure: Extract<Awaited<ReturnType<typeof resolveProjectOnDesktop>>, { ok: false }>,
+): AgentToolResult<CompanionProjectToolDetails> {
+  return formatToolResult(failure, {
+    executionTarget: 'local_companion',
+    fallbackHint: failure.fallbackHint,
+    offlineReason: failure.offlineReason,
+    deviceId: failure.deviceId,
+    deviceName: failure.deviceName,
+    suggestedActions: failure.suggestedActions,
+    ...(failure.error === 'PROJECT_NOT_FOUND' ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK } : {}),
+  });
 }
 
 const COMPANION_AUTH_GUIDANCE_ERRORS = new Set([
@@ -363,24 +390,10 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
             },
           );
         }
-        const offline = buildOfflineGuidance(deps.runtime);
         return formatToolResult(
-          {
-            ok: false,
-            error: offline.code,
-            message: error.message || offline.message,
-            settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
-            fallbackHint: offline.fallbackHint,
-          },
-          {
-            executionTarget: 'local_companion',
-            settingsLink: COMPANION_DEVICES_SETTINGS_LINK,
-            fallbackHint: offline.fallbackHint,
-            offlineReason: offline.offlineReason,
-            ...(offline.deviceId ? { deviceId: offline.deviceId } : {}),
-            ...(offline.deviceName ? { deviceName: offline.deviceName } : {}),
-            suggestedActions: offline.suggestedActions,
-          },
+          { ok: false, error: 'COMPANION_OFFLINE', message: error.message, fallbackHint: offlineHint },
+          { executionTarget: 'local_companion', fallbackHint: offlineHint, offlineReason: 'offline',
+            suggestedActions: ['retry', 'fallback_cloud_sandbox'] },
         );
       }
       throw error;
@@ -397,19 +410,24 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
       return wrapExecution(async () => {
         const params = raw as Static<typeof ListSchema>;
         if (!params.project?.trim()) {
-          const desktop = resolveOnlineDesktopEndpoint(deps.runtime, params.device);
-          if (!desktop) {
-            const offline = buildOfflineGuidance(deps.runtime);
+          const desktop = resolveOnlineDesktopEndpoint(deps.runtime, deps.getConversationId(), params.device);
+          if (!desktop.ok) {
             return formatToolResult(
-              { ok: false, error: offline.code, message: offline.message, fallbackHint: offline.fallbackHint },
               {
-            executionTarget: 'local_companion',
-            fallbackHint: offline.fallbackHint,
-            offlineReason: offline.offlineReason,
-            ...(offline.deviceId ? { deviceId: offline.deviceId } : {}),
-            ...(offline.deviceName ? { deviceName: offline.deviceName } : {}),
-            suggestedActions: offline.suggestedActions,
-          },
+                ok: false,
+                error: desktop.code,
+                message: desktop.message,
+                fallbackHint: desktop.fallbackHint,
+                ...(desktop.candidates ? { candidates: desktop.candidates } : {}),
+              },
+              {
+                executionTarget: 'local_companion',
+                fallbackHint: desktop.fallbackHint,
+                ...(desktop.offlineReason ? { offlineReason: desktop.offlineReason } : {}),
+                ...(desktop.deviceId ? { deviceId: desktop.deviceId } : {}),
+                ...(desktop.deviceName ? { deviceName: desktop.deviceName } : {}),
+                suggestedActions: desktop.suggestedActions,
+              },
             );
           }
           const projects = await fetchMountedProjects(deps.runtime, desktop.endpointId, toolCallId, signal);
@@ -438,20 +456,8 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
           );
         }
 
-        const resolved = await resolveProjectOnDesktop(deps.runtime, params.project, toolCallId, params.device, signal);
-        if (!resolved.ok) {
-          return formatToolResult(resolved, {
-            executionTarget: 'local_companion',
-            fallbackHint: resolved.fallbackHint,
-            ...(resolved.error === 'PROJECT_NOT_FOUND'
-              ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK }
-              : {}),
-            ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
-            ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
-            ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
-            ...(resolved.suggestedActions ? { suggestedActions: resolved.suggestedActions } : {}),
-          });
-        }
+        const resolved = await resolveProjectOnDesktop(deps.runtime, deps.getConversationId(), params.project, toolCallId, params.device, signal);
+        if (!resolved.ok) return projectRouteFailure(resolved);
         const payload = await invokeDesktopTool(
           deps.runtime,
           resolved.endpointId,
@@ -483,20 +489,8 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
     async execute(toolCallId, raw, signal) {
       return wrapExecution(async () => {
         const params = raw as Static<typeof ReadSchema>;
-        const resolved = await resolveProjectOnDesktop(deps.runtime, params.project, toolCallId, params.device, signal);
-        if (!resolved.ok) {
-          return formatToolResult(resolved, {
-            executionTarget: 'local_companion',
-            fallbackHint: resolved.fallbackHint,
-            ...(resolved.error === 'PROJECT_NOT_FOUND'
-              ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK }
-              : {}),
-            ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
-            ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
-            ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
-            ...(resolved.suggestedActions ? { suggestedActions: resolved.suggestedActions } : {}),
-          });
-        }
+        const resolved = await resolveProjectOnDesktop(deps.runtime, deps.getConversationId(), params.project, toolCallId, params.device, signal);
+        if (!resolved.ok) return projectRouteFailure(resolved);
         const payload = await invokeDesktopTool(
           deps.runtime,
           resolved.endpointId,
@@ -529,20 +523,8 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
     async execute(toolCallId, raw, signal) {
       return wrapExecution(async () => {
         const params = raw as Static<typeof GrepSchema>;
-        const resolved = await resolveProjectOnDesktop(deps.runtime, params.project, toolCallId, params.device, signal);
-        if (!resolved.ok) {
-          return formatToolResult(resolved, {
-            executionTarget: 'local_companion',
-            fallbackHint: resolved.fallbackHint,
-            ...(resolved.error === 'PROJECT_NOT_FOUND'
-              ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK }
-              : {}),
-            ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
-            ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
-            ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
-            ...(resolved.suggestedActions ? { suggestedActions: resolved.suggestedActions } : {}),
-          });
-        }
+        const resolved = await resolveProjectOnDesktop(deps.runtime, deps.getConversationId(), params.project, toolCallId, params.device, signal);
+        if (!resolved.ok) return projectRouteFailure(resolved);
         const payload = await invokeDesktopTool(
           deps.runtime,
           resolved.endpointId,
@@ -577,20 +559,8 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
     async execute(toolCallId, raw, signal) {
       return wrapExecution(async () => {
         const params = raw as Static<typeof GitSchema>;
-        const resolved = await resolveProjectOnDesktop(deps.runtime, params.project, toolCallId, params.device, signal);
-        if (!resolved.ok) {
-          return formatToolResult(resolved, {
-            executionTarget: 'local_companion',
-            fallbackHint: resolved.fallbackHint,
-            ...(resolved.error === 'PROJECT_NOT_FOUND'
-              ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK }
-              : {}),
-            ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
-            ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
-            ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
-            ...(resolved.suggestedActions ? { suggestedActions: resolved.suggestedActions } : {}),
-          });
-        }
+        const resolved = await resolveProjectOnDesktop(deps.runtime, deps.getConversationId(), params.project, toolCallId, params.device, signal);
+        if (!resolved.ok) return projectRouteFailure(resolved);
         const payload = await invokeDesktopTool(
           deps.runtime,
           resolved.endpointId,
@@ -623,20 +593,8 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
     async execute(toolCallId, raw, signal) {
       return wrapExecution(async () => {
         const params = raw as Static<typeof EditSchema>;
-        const resolved = await resolveProjectOnDesktop(deps.runtime, params.project, toolCallId, params.device, signal);
-        if (!resolved.ok) {
-          return formatToolResult(resolved, {
-            executionTarget: 'local_companion',
-            fallbackHint: resolved.fallbackHint,
-            ...(resolved.error === 'PROJECT_NOT_FOUND'
-              ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK }
-              : {}),
-            ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
-            ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
-            ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
-            ...(resolved.suggestedActions ? { suggestedActions: resolved.suggestedActions } : {}),
-          });
-        }
+        const resolved = await resolveProjectOnDesktop(deps.runtime, deps.getConversationId(), params.project, toolCallId, params.device, signal);
+        if (!resolved.ok) return projectRouteFailure(resolved);
         const isPatch = params.mode === 'patch';
         const payload = await invokeDesktopTool(
           deps.runtime,
@@ -678,20 +636,8 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
     async execute(toolCallId, raw, signal) {
       return wrapExecution(async () => {
         const params = raw as Static<typeof ExecSchema>;
-        const resolved = await resolveProjectOnDesktop(deps.runtime, params.project, toolCallId, params.device, signal);
-        if (!resolved.ok) {
-          return formatToolResult(resolved, {
-            executionTarget: 'local_companion',
-            fallbackHint: resolved.fallbackHint,
-            ...(resolved.error === 'PROJECT_NOT_FOUND'
-              ? { needsFolderAuth: true, settingsLink: COMPANION_DEVICES_SETTINGS_LINK }
-              : {}),
-            ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
-            ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
-            ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
-            ...(resolved.suggestedActions ? { suggestedActions: resolved.suggestedActions } : {}),
-          });
-        }
+        const resolved = await resolveProjectOnDesktop(deps.runtime, deps.getConversationId(), params.project, toolCallId, params.device, signal);
+        if (!resolved.ok) return projectRouteFailure(resolved);
 
         const baseArgs: Record<string, unknown> = {
           projectId: resolved.project.id,
@@ -702,143 +648,167 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
 
         const conversationId = deps.getConversationId();
         const approvalHash = computeCommandApprovalHash(resolved.project.id, params.argv, params.relativeCwd);
-        // Bind approvalKey to durable `principalId` (not transient `endpointId`) so approvals survive
-        // brief desktop reconnects while the user reviews the card on mobile.
         const approvalKey = createHash('sha256')
           .update(JSON.stringify(['companion.project.exec', resolved.principalId, approvalHash]))
           .digest('hex');
-
-        const signAndRunApproved = async (suffix: string) => {
-          const approvalId = randomUUID();
-          const approvedAt = Date.now();
-          const signature = deps.runtime.registry.signRemoteApproval(resolved.endpointId, {
-            approvalId,
-            argsHash: approvalHash,
-            approvedAt,
-          });
-          if (!signature) {
-            return {
-              ok: false,
-              error: 'COMPANION_OFFLINE',
-              message: 'Desktop connection dropped before remote approval could be signed.',
-            } as Record<string, unknown>;
-          }
-          return invokeDesktopTool(
-            deps.runtime,
-            resolved.endpointId,
-            `${toolCallId}:${suffix}`,
-            'desktop.project.run_command',
-            {
-              ...baseArgs,
-              remoteApproval: {
-                approvalId,
-                approved: true,
-                argsHash: approvalHash,
-                approvedAt,
-                signature,
-              },
-            },
-            signal,
-          );
-        };
-
-        // Check if this resumed turn already carries a persisted approval decision from mobile/web
         const resumedDecision = consumeClarificationApproval(conversationId, approvalKey);
-        if (resumedDecision === 'denied') {
-          return formatToolResult(
-            { ok: false, error: 'PROJECT_COMMAND_DENIED', message: 'Command execution was denied by the user.' },
-            {
-              executionTarget: 'local_companion',
-              deviceName: resolved.deviceName,
-              endpointId: resolved.endpointId,
-              projectId: resolved.project.id,
-              projectLabel: resolved.project.label,
-            },
-          );
-        }
-
-        let payload = resumedDecision === 'approved'
-          ? await signAndRunApproved('resumed-approved')
-          : await invokeDesktopTool(
+        const waiting = resumedDecision && deps.runtime.jobs?.list({ conversationId, status: 'awaiting_approval' })
+          .find(j => j.kind === 'command' && j.pendingApproval?.approvalId === approvalKey);
+        const commandJob = waiting || deps.runtime.jobs?.create({
+          kind: 'command', conversationId, runId: getEmbeddedExecutionRunId(), deviceId: resolved.principalId,
+          deviceName: resolved.deviceName, endpointId: resolved.endpointId, workspaceId: resolved.project.id,
+          workspaceLabel: resolved.project.label, title: 'Local command · ' + params.argv[0], initialStatus: 'running',
+        });
+        if (waiting) deps.runtime.jobs.resolveApproval(waiting.jobId, approvalKey, resumedDecision!);
+        try {
+          const signAndRunApproved = async (suffix: string) => {
+            const approvalId = randomUUID();
+            const approvedAt = Date.now();
+            const signature = deps.runtime.registry.signRemoteApproval(resolved.endpointId, {
+              approvalId,
+              argsHash: approvalHash,
+              approvedAt,
+            });
+            if (!signature) {
+              return {
+                ok: false,
+                error: 'COMPANION_OFFLINE',
+                message: 'Desktop connection dropped before remote approval could be signed.',
+              } as Record<string, unknown>;
+            }
+            return invokeDesktopTool(
               deps.runtime,
               resolved.endpointId,
-              toolCallId,
+              `${toolCallId}:${suffix}`,
               'desktop.project.run_command',
-              baseArgs,
-              signal,
-            );
-
-        // Bridge unattended remote approval back to the user's active mobile/web chat as a native Approval Card
-        if (
-          payload.ok === false
-          && (payload.error === 'PROJECT_REMOTE_APPROVAL_REQUIRED' || payload.error === 'PROJECT_COMMAND_CONFIRMATION_REQUIRED')
-          && deps.requestClarification
-        ) {
-          const runId = getEmbeddedExecutionRunId();
-          if (runId) {
-            const cmdPreview = params.argv.join(' ').slice(0, 200);
-            const reason = typeof payload.message === 'string' && payload.message.trim()
-              ? payload.message.trim()
-              : 'Command is outside the auto-run allowlist.';
-            const clarification = await deps.requestClarification(
-              { conversationId, runId, toolCallId },
               {
-                kind: 'approval',
-                approvalKey,
-                question: `Allow running \`${cmdPreview}\` on ${resolved.deviceName} (${resolved.project.label})?`,
-                approval: {
-                  operation: 'Run local command',
-                  target: `${resolved.deviceName} · ${resolved.project.label}`,
-                  impact: `${cmdPreview} — ${reason}`.slice(0, 500),
-                  riskTier: 'tier2',
-                  allowedDecisions: ['approve', 'deny'],
+                ...baseArgs,
+                remoteApproval: {
+                  approvalId,
+                  approved: true,
+                  argsHash: approvalHash,
+                  approvedAt,
+                  signature,
                 },
               },
+              signal,
             );
-            if (clarification.status === 'waiting') {
-              return formatToolResult(
+          };
+
+          // Check if this resumed turn already carries a persisted approval decision from mobile/web
+          if (resumedDecision === 'denied') {
+            if (commandJob) deps.runtime.jobs.transition(commandJob.jobId, 'failed', { error: 'PROJECT_COMMAND_DENIED' });
+            return formatToolResult(
+              { ok: false, error: 'PROJECT_COMMAND_DENIED', message: 'Command execution was denied by the user.' },
+              {
+                executionTarget: 'local_companion',
+                deviceName: resolved.deviceName,
+                endpointId: resolved.endpointId,
+                projectId: resolved.project.id,
+                projectLabel: resolved.project.label,
+              },
+            );
+          }
+
+          let payload = resumedDecision === 'approved'
+            ? await signAndRunApproved('resumed-approved')
+            : await invokeDesktopTool(
+                deps.runtime,
+                resolved.endpointId,
+                toolCallId,
+                'desktop.project.run_command',
+                baseArgs,
+                signal,
+              );
+
+          // Bridge unattended remote approval back to the user's active mobile/web chat as a native Approval Card
+          if (
+            payload.ok === false
+            && (payload.error === 'PROJECT_REMOTE_APPROVAL_REQUIRED' || payload.error === 'PROJECT_COMMAND_CONFIRMATION_REQUIRED')
+            && deps.requestClarification
+          ) {
+            const runId = getEmbeddedExecutionRunId();
+            if (runId) {
+              const cmdPreview = params.argv.join(' ').slice(0, 200);
+              const reason = typeof payload.message === 'string' && payload.message.trim()
+                ? payload.message.trim()
+                : 'Command is outside the auto-run allowlist.';
+              const clarification = await deps.requestClarification(
+                { conversationId, runId, toolCallId },
                 {
-                  ok: false,
-                  error: 'APPROVAL_WAITING',
-                  message: `Waiting for user approval on mobile/web before running "${cmdPreview}" on ${resolved.deviceName}. End this turn now; once approved, re-invoke companion_project_exec with the same arguments.`,
-                },
-                {
-                  executionTarget: 'local_companion',
-                  deviceName: resolved.deviceName,
-                  endpointId: resolved.endpointId,
-                  projectId: resolved.project.id,
-                  projectLabel: resolved.project.label,
+                  kind: 'approval',
+                  approvalKey,
+                  question: `Allow running \`${cmdPreview}\` on ${resolved.deviceName} (${resolved.project.label})?`,
+                  approval: {
+                    operation: 'Run local command',
+                    target: `${resolved.deviceName} · ${resolved.project.label}`,
+                    impact: `${cmdPreview} — ${reason}`.slice(0, 500),
+                    riskTier: 'tier2',
+                    allowedDecisions: ['approve', 'deny'],
+                  },
                 },
               );
+              if (clarification.status === 'waiting') {
+                if (commandJob) deps.runtime.jobs.requestApproval(commandJob.jobId, {
+                  approvalId: approvalKey, deviceId: resolved.principalId, workspaceId: resolved.project.id,
+                  action: 'project_exec', argsHash: approvalHash, summary: cmdPreview, decision: 'pending', requestedAt: Date.now(),
+                });
+                return formatToolResult(
+                  {
+                    ok: false,
+                    error: 'APPROVAL_WAITING',
+                    message: `Waiting for user approval on mobile/web before running "${cmdPreview}" on ${resolved.deviceName}. End this turn now; once approved, re-invoke companion_project_exec with the same arguments.`,
+                  },
+                  {
+                    executionTarget: 'local_companion',
+                    deviceName: resolved.deviceName,
+                    endpointId: resolved.endpointId,
+                    projectId: resolved.project.id,
+                    projectLabel: resolved.project.label,
+                  },
+                );
+              }
+              const approved = clarification.status === 'answered'
+                && (clarification.answer === 'approve'
+                  || clarification.answer === 'approve_once'
+                  || clarification.answer === 'approve_session'
+                  || clarification.answer === 'allow');
+              if (!approved) {
+                if (commandJob) deps.runtime.jobs.transition(commandJob.jobId, 'failed', { error: 'PROJECT_COMMAND_DENIED' });
+                return formatToolResult(
+                  { ok: false, error: 'PROJECT_COMMAND_DENIED', message: 'Command execution was denied by the user.' },
+                  {
+                    executionTarget: 'local_companion',
+                    deviceName: resolved.deviceName,
+                    endpointId: resolved.endpointId,
+                    projectId: resolved.project.id,
+                    projectLabel: resolved.project.label,
+                  },
+                );
+              }
+              payload = await signAndRunApproved('approved');
             }
-            const approved = clarification.status === 'answered'
-              && (clarification.answer === 'approve'
-                || clarification.answer === 'approve_once'
-                || clarification.answer === 'approve_session'
-                || clarification.answer?.toLowerCase().includes('allow'));
-            if (!approved) {
-              return formatToolResult(
-                { ok: false, error: 'PROJECT_COMMAND_DENIED', message: 'Command execution was denied by the user.' },
-                {
-                  executionTarget: 'local_companion',
-                  deviceName: resolved.deviceName,
-                  endpointId: resolved.endpointId,
-                  projectId: resolved.project.id,
-                  projectLabel: resolved.project.label,
-                },
-              );
-            }
-            payload = await signAndRunApproved('approved');
+          }
+
+          const code = (payload.result as { exitCode?: number } | undefined)?.exitCode;
+          if (typeof code === 'number' && code !== 0) payload = { ...payload, ok: false, error: 'COMMAND_EXIT_' + code };
+          if (commandJob) {
+            deps.runtime.jobs.transition(commandJob.jobId, payload.ok === true && code === 0 ? 'succeeded' : 'failed',
+              payload.ok === true ? undefined : { error: String(payload.error ?? 'COMMAND_FAILED') });
+          }
+          return formatToolResult(payload, {
+            executionTarget: 'local_companion',
+            deviceName: resolved.deviceName,
+            endpointId: resolved.endpointId,
+            projectId: resolved.project.id,
+            projectLabel: resolved.project.label,
+            jobId: commandJob?.jobId,
+          });
+        } finally {
+          if (commandJob && deps.runtime.jobs.get(commandJob.jobId)?.status === 'running') {
+            deps.runtime.jobs.transition(commandJob.jobId, 'unknown');
           }
         }
-
-        return formatToolResult(payload, {
-          executionTarget: 'local_companion',
-          deviceName: resolved.deviceName,
-          endpointId: resolved.endpointId,
-          projectId: resolved.project.id,
-          projectLabel: resolved.project.label,
-        });
       });
     },
   };

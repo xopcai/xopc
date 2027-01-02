@@ -63,6 +63,65 @@ internal fun buildAndroidSpaceEntryUrl(extensionId: String, releaseId: String, e
   return "https://$extensionId$SPACE_VIRTUAL_HOST_SUFFIX/$releaseId/$cleanEntry"
 }
 
+private val EXTENSION_NAV_SCHEME_REGEX = Regex("^[a-z][a-z0-9+.-]*:", RegexOption.IGNORE_CASE)
+private val EXTENSION_NAV_UNSAFE_REGEX = Regex("[\\u0000-\\u001F\\u007F\\\\]")
+private val EXTENSION_NAV_ENCODED_TRAVERSAL_REGEX = Regex("%2e|%2f|%5c", RegexOption.IGNORE_CASE)
+
+internal fun validateExtensionNavigationPath(extensionId: String, rawPath: String): String? {
+  val trimmed = rawPath.trim()
+  if (trimmed.isEmpty()) return ""
+  if (EXTENSION_NAV_SCHEME_REGEX.containsMatchIn(trimmed) ||
+    EXTENSION_NAV_UNSAFE_REGEX.containsMatchIn(trimmed) ||
+    trimmed.startsWith("//") ||
+    trimmed.contains("..")
+  ) {
+    return null
+  }
+  val normalized = if (trimmed.startsWith("/")) trimmed else "/$trimmed"
+  val pathname = normalized.substringBefore('?').substringBefore('#')
+  if (EXTENSION_NAV_ENCODED_TRAVERSAL_REGEX.containsMatchIn(pathname)) return null
+  val encoded = java.net.URLEncoder.encode(extensionId, "UTF-8").replace("+", "%20")
+  val allowedPrefixes = listOf(
+    "/chat",
+    "/notes",
+    "/tasks",
+    "/projects",
+    "/extensions/$extensionId",
+    "/extensions/$encoded",
+    "/apps/$extensionId",
+    "/apps/$encoded",
+  )
+  val allowed = allowedPrefixes.any { prefix -> pathname == prefix || pathname.startsWith("$prefix/") }
+  return if (allowed) normalized else null
+}
+
+internal object SpaceBusinessArrivalStore {
+  private data class Entry(val accountScope: String, val extensionId: String, val recordId: String, val expiresAtMs: Long)
+  private var current: Entry? = null
+
+  @Synchronized
+  fun record(accountScope: String, extensionId: String, recordId: String, nowMs: Long = System.currentTimeMillis()) {
+    current = Entry(accountScope, extensionId, recordId, nowMs + 60_000L)
+  }
+
+  @Synchronized
+  fun consume(accountScope: String, extensionId: String, nowMs: Long = System.currentTimeMillis()): String? {
+    val entry = current ?: return null
+    if (entry.expiresAtMs < nowMs) {
+      current = null
+      return null
+    }
+    if (entry.accountScope != accountScope || entry.extensionId != extensionId) return null
+    current = null
+    return entry.recordId
+  }
+
+  @Synchronized
+  fun clear() {
+    current = null
+  }
+}
+
 internal class SpaceNativeBridge(
   private val context: Context,
   private val scope: CoroutineScope,
@@ -80,6 +139,8 @@ internal class SpaceNativeBridge(
   private val onShareText: (String) -> Unit,
   private val onShowNotification: (SpaceToastNotification) -> Unit = {},
   private val onPickImage: (String, (SpacePickedImage?) -> Unit) -> Unit = { _, cb -> cb(null) },
+  private val onOpenSpace: (String) -> Unit = {},
+  private val onNavigatePath: (String) -> Unit = {},
 ) {
   companion object {
     const val JS_INTERFACE_NAME = "XopcAndroidSpaceBridge"
@@ -286,7 +347,63 @@ internal class SpaceNativeBridge(
             sendError(requestId, 4002, "collection is required")
             return
           }
-          handleRecordsList(requestId, collection)
+          val reviewState = params.optString("reviewState").takeIf { it.isNotEmpty() }
+          val limit = if (params.has("limit") && !params.isNull("limit")) params.optInt("limit") else null
+          val offset = if (params.has("offset") && !params.isNull("offset")) params.optInt("offset") else null
+          handleRecordsList(requestId, collection, reviewState, limit, offset)
+        }
+        "records.review" -> {
+          val collection = params.optString("collection")
+          val recordId = params.optString("recordId")
+          val decision = params.optString("decision")
+          if (collection.isEmpty() || recordId.isEmpty() || decision.isEmpty()) {
+            sendError(requestId, 4002, "collection, recordId, and decision are required")
+            return
+          }
+          val body = JSONObject().put("decision", decision)
+          params.optJSONObject("patchData")?.let { body.put("patchData", it) }
+          if (params.has("expectedVersion") && !params.isNull("expectedVersion")) {
+            body.put("expectedVersion", params.optInt("expectedVersion"))
+          }
+          params.optString("clientMutationId").takeIf { it.isNotEmpty() }?.let { body.put("clientMutationId", it) }
+          val result = spacesAccess.reviewRecord(profile, space.extensionId, collection, recordId, body)
+          markConnectivity(offline = false)
+          sendSuccess(requestId, result)
+        }
+        "context.getMemorySlice" -> {
+          val slicesArr = params.optJSONArray("slices")
+          val slices = buildList {
+            if (slicesArr != null) {
+              for (i in 0 until slicesArr.length()) {
+                val item = slicesArr.optString(i).trim()
+                if (item.isNotEmpty()) add(item)
+              }
+            }
+          }
+          val result = spacesAccess.fetchMemorySlices(profile, space.extensionId, slices)
+          sendSuccess(requestId, result)
+        }
+        "business.arrival" -> {
+          val recordId = SpaceBusinessArrivalStore.consume(accountScope, space.extensionId)
+          sendSuccess(
+            requestId,
+            if (recordId != null) JSONObject().put("recordId", recordId) else JSONObject.NULL,
+          )
+        }
+        "business.handoff" -> {
+          handleBusinessHandoff(requestId, params)
+        }
+        "ui.navigate" -> {
+          val rawPath = params.optString("path")
+          val validated = validateExtensionNavigationPath(space.extensionId, rawPath)
+          if (validated == null) {
+            sendError(requestId, 4002, "Navigation target is not allowed for extension")
+            return
+          }
+          if (validated.isNotEmpty()) {
+            mainHandler.post { onNavigatePath(validated) }
+          }
+          sendSuccess(requestId, JSONObject.NULL)
         }
         "records.upsert" -> {
           val collection = params.optString("collection")
@@ -463,20 +580,73 @@ internal class SpaceNativeBridge(
     }
   }
 
-  private suspend fun handleRecordsList(requestId: String, collection: String) {
+  private suspend fun handleRecordsList(
+    requestId: String,
+    collection: String,
+    reviewState: String? = null,
+    limit: Int? = null,
+    offset: Int? = null,
+  ) {
+    if (!reviewState.isNullOrBlank() && reviewState != "accepted") {
+      try {
+        val raw = spacesAccess.fetchRecordsRaw(
+          profile = profile,
+          appOrExtensionId = space.extensionId,
+          collection = collection,
+          reviewState = reviewState,
+          limit = limit,
+          offset = offset,
+        )
+        markConnectivity(offline = false)
+        sendSuccess(requestId, raw)
+      } catch (error: Throwable) {
+        sendError(requestId, 4004, error.message ?: "Bridge error")
+      }
+      return
+    }
     try {
-      val remote = spacesAccess.fetchRecords(profile, space.extensionId, collection)
-      recordsStore.saveServerRecords(accountScope, remote.records)
-      markConnectivity(offline = false)
-      val merged = recordsStore.listRecords(accountScope, space.extensionId, collection)
-      sendSuccess(
-        requestId,
-        JSONObject()
-          .put("collection", collection)
-          .put("records", JSONArray().apply { merged.forEach { put(recordToJson(it)) } })
-          .put("cursorMs", remote.cursorMs)
-          .put("offline", false),
+      val raw = spacesAccess.fetchRecordsRaw(
+        profile = profile,
+        appOrExtensionId = space.extensionId,
+        collection = collection,
+        reviewState = reviewState,
+        limit = limit,
+        offset = offset,
       )
+      val arr = raw.optJSONArray("records") ?: JSONArray()
+      val remoteRecords = List(arr.length()) { index ->
+        val item = arr.getJSONObject(index)
+        SpaceRecordDTO(
+          extensionId = item.optString("extensionId", space.extensionId),
+          collection = item.optString("collection", collection),
+          recordId = item.getString("recordId"),
+          dataJson = item.optJSONObject("data")?.toString() ?: "{}",
+          version = item.optInt("version", 1),
+          updatedAtMs = item.optLong("updatedAtMs", System.currentTimeMillis()),
+          updatedBy = item.optString("updatedBy", "user"),
+          deletedAtMs = if (item.has("deletedAtMs") && !item.isNull("deletedAtMs")) item.optLong("deletedAtMs") else null,
+        )
+      }
+      recordsStore.saveServerRecords(accountScope, remoteRecords)
+      markConnectivity(offline = false)
+      val hasMore = raw.optBoolean("hasMore", false)
+      val nextOffset = if (raw.has("nextOffset") && !raw.isNull("nextOffset")) raw.optInt("nextOffset") else null
+      val cursorMs = raw.optLong("cursorMs", System.currentTimeMillis())
+      if ((offset ?: 0) > 0) {
+        val pageResponse = JSONObject(raw.toString()).put("offline", false)
+        sendSuccess(requestId, pageResponse)
+        return
+      }
+      val merged = recordsStore.listRecords(accountScope, space.extensionId, collection)
+      val result = JSONObject()
+        .put("collection", collection)
+        .put("records", JSONArray().apply { merged.forEach { put(recordToJson(it)) } })
+        .put("cursorMs", cursorMs)
+        .put("offline", false)
+      if (hasMore && nextOffset != null) {
+        result.put("hasMore", true).put("nextOffset", nextOffset)
+      }
+      sendSuccess(requestId, result)
     } catch (_: Throwable) {
       markConnectivity(offline = true)
       val cached = recordsStore.listRecords(accountScope, space.extensionId, collection)
@@ -489,6 +659,82 @@ internal class SpaceNativeBridge(
           .put("offline", true),
       )
     }
+  }
+
+  private fun strictPositiveInt(raw: Any?): Int? = when (raw) {
+    is Int -> raw.takeIf { it > 0 }
+    is Long -> raw.takeIf { it > 0L && it <= Int.MAX_VALUE }?.toInt()
+    is Double -> if (raw.isFinite() && raw > 0.0 && raw <= Int.MAX_VALUE && raw % 1.0 == 0.0) raw.toInt() else null
+    else -> null
+  }
+
+  private suspend fun handleBusinessHandoff(requestId: String, params: JSONObject) {
+    val recordId = params.optString("recordId").trim()
+    val version = strictPositiveInt(params.opt("version"))
+    val target = params.optString("target").trim()
+    if (recordId.isEmpty() || version == null || target !in setOf("time_entries", "deliverables", "payments")) {
+      sendError(requestId, 4002, "交接参数无效")
+      return
+    }
+    val grant = refreshUiGrant()
+    if (grant == null || !grant.granted || grant.manifestDigest.isNullOrEmpty() || grant.grantRevision.isNullOrEmpty()) {
+      sendError(requestId, 4001, "应用授权不可用，请重新打开")
+      return
+    }
+    val payload = JSONObject()
+      .put("recordId", recordId)
+      .put("version", version)
+      .put("target", target)
+    params.optJSONObject("work")?.let { payload.put("work", it) }
+
+    val preview = spacesAccess.businessHandoff(
+      profile = profile,
+      extensionId = space.extensionId,
+      manifestDigest = grant.manifestDigest,
+      grantRevision = grant.grantRevision,
+      body = payload,
+    )
+    val label = preview.optString("label").trim()
+    val summary = preview.optString("summary").trim()
+    val existing = preview.optBoolean("existing", false)
+    val confirmation = preview.optString("confirmation").trim()
+    if (label.isEmpty() || confirmation.isEmpty()) {
+      sendError(requestId, 4004, "交接预览响应无效，请重试")
+      return
+    }
+    val approved = requestApproval(
+      kind = SpaceApprovalKind.ResourceRequest,
+      title = if (existing) "打开「$label」" else "确认交接到「$label」",
+      summary = if (existing) "已生成对应记录，打开「$label」查看？" else "确认在「$label」创建以下记录？",
+      details = listOfNotNull(summary.takeIf { it.isNotBlank() }),
+    )
+    if (!approved) {
+      sendSuccess(requestId, JSONObject().put("cancelled", true))
+      return
+    }
+    val refreshed = refreshUiGrant()
+    if (refreshed == null || !refreshed.granted ||
+      refreshed.manifestDigest != grant.manifestDigest ||
+      refreshed.grantRevision != grant.grantRevision
+    ) {
+      sendError(requestId, 4001, "授权已变化，请重新打开")
+      return
+    }
+    val confirmBody = JSONObject(payload.toString()).put("confirmation", confirmation)
+    val result = spacesAccess.businessHandoff(
+      profile = profile,
+      extensionId = space.extensionId,
+      manifestDigest = grant.manifestDigest,
+      grantRevision = grant.grantRevision,
+      body = confirmBody,
+    )
+    val targetExtId = result.optString("extensionId")
+    val targetRecordId = result.optString("recordId")
+    if (targetExtId.isNotEmpty() && targetRecordId.isNotEmpty()) {
+      SpaceBusinessArrivalStore.record(accountScope, targetExtId, targetRecordId)
+      mainHandler.post { onOpenSpace(targetExtId) }
+    }
+    sendSuccess(requestId, JSONObject().put("opened", true))
   }
 
   private suspend fun requestApproval(

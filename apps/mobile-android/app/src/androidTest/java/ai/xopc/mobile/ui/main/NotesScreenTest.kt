@@ -8,7 +8,6 @@ import ai.xopc.mobile.gateway.NoteMetadataPatch
 import ai.xopc.mobile.gateway.NoteHistoryEntry
 import ai.xopc.mobile.gateway.NoteSnapshot
 import ai.xopc.mobile.gateway.NoteShare
-import ai.xopc.mobile.gateway.NoteAiPreview
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,37 +35,28 @@ class NotesScreenTest {
   private val note = NoteSummary("note-1", "Idea", "A short idea", "inbox", "thought",
     2000L, true, listOf("mobile"))
 
-  @Test fun aiEditRequiresPreviewBeforeApplyingToTheDraft() {
+  @Test fun editModeChatButtonOpensBoundConversation() {
     val detail = NoteDetail("note-1", "Idea", "Body", "inbox", "thought",
       2000L, false, emptyList(), 3L)
     var state by mutableStateOf(NotesUiState(gatewayId = "test", items = listOf(note), detail = detail))
-    var applied = 0
+    var openedConversationId = ""
     composeTestRule.setContent {
       NotesScreen(state, androidx.compose.foundation.layout.PaddingValues(), { _, _ -> }, {},
         { id -> state = state.copy(selectedId = id) },
         onEditNote = { state = state.copy(draft = NoteDraft(detail.id, detail.title,
           detail.markdown, "00000000-0000-0000-0000-000000000003", 1, 3)) },
-        onAiPreview = { instruction ->
-          assertEquals("Improve", instruction)
-          NoteAiPreview("patch-1", "Updated body", "", "Body", "Improved body",
-            null, null, null)
-        }, onApplyAi = { preview ->
-          applied++
-          state = state.copy(draft = state.draft!!.copy(markdown = preview.proposedMarkdown))
-        })
+        onContinueChat = { id, _ ->
+          assertEquals("note-1", id)
+          "conv-note-1"
+        },
+        onOpenChat = { cid -> openedConversationId = cid })
     }
     composeTestRule.onNodeWithTag("note-note-1").performClick()
     composeTestRule.onNodeWithTag("note-detail-more").performClick()
-    composeTestRule.onNodeWithTag("note-detail-ai").performClick()
-    composeTestRule.onNodeWithTag("note-ai-instruction").performTextInput("Improve")
-    composeTestRule.onNodeWithTag("note-ai-generate").performClick()
-    composeTestRule.waitUntil(5_000) {
-      composeTestRule.onAllNodesWithTag("note-ai-apply").fetchSemanticsNodes().isNotEmpty()
-    }
-    assertEquals(0, applied)
-    composeTestRule.onNodeWithTag("note-ai-apply").performClick()
-    assertEquals(1, applied)
-    composeTestRule.onNodeWithTag("notes-draft-body").assertTextContains("Improved body")
+    composeTestRule.onNodeWithTag("note-edit").performClick()
+    composeTestRule.onNodeWithTag("note-detail-chat").performClick()
+    composeTestRule.waitUntil(5_000) { openedConversationId == "conv-note-1" }
+    assertEquals("conv-note-1", openedConversationId)
   }
 
   @Test fun noteShareRequiresExplicitMenuActionAndShowsConfirmedLink() {

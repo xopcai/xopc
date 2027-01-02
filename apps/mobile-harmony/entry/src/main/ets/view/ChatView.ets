@@ -1,3 +1,4 @@
+import { CompanionJobsButton } from './CompanionJobs';
 import { capabilityText, capabilityDisplayOffset, capabilityWireOffset, editCapabilityText, XopcCapabilityText } from '../common/capabilityText';
 import { loadDesktopChatTarget, reselectDesktopChatTarget, XopcDesktopChatTarget } from '../repository/deviceConnectionsRepository';
 import { XopcConversationShare } from './ConversationShare';
@@ -4230,6 +4231,10 @@ export struct XopcChatView {
           ForEach(this.sessionSideChats, (entry: XopcSideChatView, index: number) => {
             this.sideChatCollarChip(entry, index)
           }, (entry: XopcSideChatView): string => entry.id)
+          if (!this.assistantConversation && !this.chat.localDraft && this.chat.selectedId) {
+            CompanionJobsButton({ conversationId: this.chat.selectedId, active: this.activePage,
+              running: !!this.chat.runId, zh: this.nextTurnLocale === 'zh' })
+          }
           if (this.desktopChatTarget?.deviceName) { this.desktopTargetCollarChip() }
         }.padding({ top: ROOT_DOCK_TOP_PADDING_VP, bottom: ROOT_DOCK_TOP_PADDING_VP }).alignItems(VerticalAlign.Center)
       }.id('chat-context-collar').width(`calc(100% - ${ROOT_DOCK_HORIZONTAL_PADDING_VP * 2}vp)`)
@@ -4746,7 +4751,7 @@ export struct XopcChatView {
     }
     if (this.embedded) return false;
     const hasSideChats = this.sessionSideChats.length > 0;
-    const hasContent = !!this.taskId || !!this.headerContextStrip || hasSideChats
+    const hasContent = (!!this.chat.selectedId && !this.chat.localDraft) || !!this.taskId || !!this.headerContextStrip || hasSideChats
       || !!this.desktopChatTarget?.deviceName || this.showsDraftQuickSetupCollar();
     if (!hasContent) return false;
     const hasAttention = !!this.headerContextStrip?.needsAttention

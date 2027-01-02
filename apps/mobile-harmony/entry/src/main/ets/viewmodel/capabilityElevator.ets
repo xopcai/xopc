@@ -1,5 +1,6 @@
 import { XopcCapabilityItem } from '../repository/capabilitiesRepository';
 import { SkillCategory } from '../repository/skillLibrary';
+import { StoreAgentCatalogItem, StoreAgentCategory } from '../repository/agentStore';
 
 export const ELEVATOR_SECTION_INSTALLED = 'mine';
 export const ELEVATOR_SECTION_DEVICE = 'device';
@@ -17,6 +18,12 @@ export interface CapabilityCategorySection {
   id: string;
   title: string;
   items: XopcCapabilityItem[];
+}
+
+export interface AgentStoreCategorySection {
+  id: string;
+  title: string;
+  items: StoreAgentCatalogItem[];
 }
 
 const INSTALLED_GROUP_PRIORITY: Map<string, number> = new Map<string, number>([
@@ -130,6 +137,53 @@ export function buildSkillStoreElevatorSections(
     const rows = grouped.get(id) ?? [];
     if (rows.length > 0) {
       sections.push({ id, title: extraLabels.get(id) ?? id, items: rows });
+    }
+  }
+  const fallbackRows = grouped.get(ELEVATOR_FALLBACK_CATEGORY) ?? [];
+  if (fallbackRows.length > 0 && !knownIds.has(ELEVATOR_FALLBACK_CATEGORY)) {
+    sections.push({ id: ELEVATOR_FALLBACK_CATEGORY, title: fallbackCategoryTitle, items: fallbackRows });
+  }
+  return sections;
+}
+
+export function buildAgentStoreElevatorSections(
+  items: StoreAgentCatalogItem[],
+  categories: StoreAgentCategory[],
+  fallbackCategoryTitle: string,
+): AgentStoreCategorySection[] {
+  const hasStoreCategories = items.some((item: StoreAgentCatalogItem): boolean =>
+    item.categoryId.trim().length > 0);
+  if (!hasStoreCategories) return [];
+
+  const knownIds: Set<string> = new Set<string>(categories.map((cat: StoreAgentCategory): string => cat.id));
+  const grouped: Map<string, StoreAgentCatalogItem[]> = new Map<string, StoreAgentCatalogItem[]>();
+  const extraOrder: string[] = [];
+
+  for (const item of items) {
+    const rawId = item.categoryId.trim();
+    const id = rawId.length > 0 ? rawId : ELEVATOR_FALLBACK_CATEGORY;
+    if (!knownIds.has(id) && id !== ELEVATOR_FALLBACK_CATEGORY && !grouped.has(id)) {
+      extraOrder.push(id);
+    }
+    let bucket = grouped.get(id);
+    if (!bucket) {
+      bucket = [];
+      grouped.set(id, bucket);
+    }
+    bucket.push(item);
+  }
+
+  const sections: AgentStoreCategorySection[] = [];
+  for (const category of categories) {
+    const rows = grouped.get(category.id) ?? [];
+    if (rows.length > 0) {
+      sections.push({ id: category.id, title: category.label, items: rows });
+    }
+  }
+  for (const id of extraOrder) {
+    const rows = grouped.get(id) ?? [];
+    if (rows.length > 0) {
+      sections.push({ id, title: id, items: rows });
     }
   }
   const fallbackRows = grouped.get(ELEVATOR_FALLBACK_CATEGORY) ?? [];

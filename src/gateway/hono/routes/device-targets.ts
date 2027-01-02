@@ -87,6 +87,10 @@ export function registerDeviceTargetRoutes(app: Hono, deps: AuthenticatedRouteDe
         parsed.data.endpointId,
         Date.now(),
         deviceExecutionPrincipalId(gatewayPrincipal),
+        undefined,
+        parsed.data.workspaceId || parsed.data.workspaceLabel
+          ? { workspaceId: parsed.data.workspaceId, workspaceLabel: parsed.data.workspaceLabel }
+          : undefined,
       );
       return c.json({ ok: true, payload: target });
     } catch (error) {

@@ -86,6 +86,27 @@ it('routes each ticketed chat attachment type to its existing authenticated bund
 });
 
 describe('lazy route bundles', () => {
+  it('routes execution-jobs endpoints without capturing neighboring paths', () => {
+    for (const path of [
+      '/api/execution/environments',
+      '/api/execution/jobs',
+      '/api/execution/jobs/job-1',
+      '/api/execution/jobs/job-1/cancel',
+      '/api/execution/jobs/job-1/approvals/apr-1',
+      '/api/execution/jobs/job-1/finalize',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('execution-jobs');
+    }
+    for (const path of [
+      '/api/execution',
+      '/api/execution/jobs/job-1/other',
+      '/api/execution/jobs/job-1/approvals',
+      '/api/endpoint-tools/targets/conv-1',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('execution-jobs');
+    }
+  });
+
   it('registers task-scoped external actions without reviving the old outbox routes', () => {
     for (const path of ['/api/tasks/t1/external-actions', '/api/tasks/t1/external-actions/a1/decision']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('task-external-actions');
@@ -693,8 +714,8 @@ describe('lazy route bundles', () => {
     for (const path of ['/api/automation-runs', '/api/automation-runs/product-events', '/api/automation-runs/run-1', '/api/automation-runs/run-1/read', '/api/automations/draft', '/api/automations/simulate', '/api/automation-runs/run/repair-draft', '/api/automation-events', '/api/automation-events/event-1/replay', '/api/automation-deliveries', '/api/automation-deliveries/run-1/gateway_event/retry']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('automations');
     }
-    expect(findAuthenticatedLazyRouteBundle('/api/notes/note/ai/edit')?.id).toBe('notes');
-    for (const path of ['/api/automations-other/draft', '/api/automation-runs-other', '/api/notes-other/note/ai/edit']) {
+    expect(findAuthenticatedLazyRouteBundle('/api/notes/note/chat')?.id).toBe('notes');
+    for (const path of ['/api/automations-other/draft', '/api/automation-runs-other', '/api/notes-other/note/chat']) {
       expect(findAuthenticatedLazyRouteBundle(path)).toBeUndefined();
     }
   });
@@ -722,6 +743,10 @@ describe('lazy route bundles', () => {
     }
     expect(findAuthenticatedLazyRouteBundle('/api/capabilities/connectors')?.id).toBe('capabilities');
     expect(findAuthenticatedLazyRouteBundle('/api/capabilities/connectors/recommended')?.id).toBe('capabilities');
+    for (const action of ['available', 'gesture', 'request']) {
+      expect(findAuthenticatedLazyRouteBundle('/api/connectors/managed/slack-private/' + action)?.id).toBe('slack-private');
+    }
+    expect(findAuthenticatedLazyRouteBundle('/api/connectors/managed/slack-private-other')?.id).toBe('connectors');
     expect(findAuthenticatedLazyRouteBundle('/api/connectors/installed')?.id).toBe('connectors');
     expect(findAuthenticatedLazyRouteBundle('/api/capabilities/operations-other')?.id).not.toBe('capability-operations');
   });

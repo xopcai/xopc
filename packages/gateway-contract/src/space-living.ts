@@ -33,10 +33,6 @@ export const SpaceBlueprintExportSchema = z.strictObject({
   description: z.string().trim().max(500).default(''),
   icon: z.string().trim().max(16).optional(),
   collections: z.array(z.record(z.string(), z.json())).max(20).default([]),
-  // Blueprints from earlier installations may contain retired declarations.
-  // Accept these keys on import without registering or propagating them.
-  feeds: z.array(z.record(z.string(), z.json())).max(10).default([]).overwrite(() => []),
-  recipes: z.array(z.record(z.string(), z.json())).max(10).default([]).overwrite(() => []),
   uiFiles: z.array(SpaceBlueprintUiFileSchema).min(1).max(3),
   sampleRecords: z.record(
     SpaceCollectionNameSchema,
@@ -57,8 +53,6 @@ export const SpaceBlueprintImportResponseSchema = z.strictObject({
   extensionId: z.string().min(1),
   name: z.string().min(1),
   seededSampleCount: z.number().int().nonnegative(),
-  registeredFeedCount: z.number().int().nonnegative(),
-  registeredRecipeCount: z.number().int().nonnegative(),
   openRoute: z.string().min(1),
 });
 
@@ -106,7 +100,6 @@ export const SpacePromoteResponseSchema = z.strictObject({
   name: z.string().min(1),
   mode: z.enum(['store_installed', 'generated_scaffold']),
   seededRecordCount: z.number().int().nonnegative(),
-  configuredFeedCount: z.number().int().nonnegative(),
   openRoute: z.string().min(1),
   jobId: z.string().min(1).optional(),
 });

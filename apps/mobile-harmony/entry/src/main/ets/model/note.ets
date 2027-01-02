@@ -185,45 +185,8 @@ export interface XopcNoteSyncResult {
   note: XopcNote;
 }
 
-/** Replaces a Markdown range. */
-export interface XopcNoteReplaceRangeOperation { type: 'replaceRange'; from: number; to: number; markdown: string; }
-/** Inserts Markdown at an offset. */
-export interface XopcNoteInsertOperation { type: 'insertAt'; offset: number; markdown: string; }
-/** Replaces a heading section. */
-export interface XopcNoteReplaceSectionOperation { type: 'replaceSection'; sectionId: string; markdown: string; }
-/** Appends a heading section. */
-export interface XopcNoteAppendSectionOperation { type: 'appendSection'; heading: string; markdown: string; }
-/** Prepends a heading section. */
-export interface XopcNotePrependSectionOperation { type: 'prependSection'; heading: string; markdown: string; }
-/** Updates note metadata. */
-export interface XopcNoteUpdateMetadataOperation {
-  type: 'updateMetadata'; title?: string; tags?: string[]; status?: XopcNoteStatus;
-}
-/** A single AI patch operation. */
-export type XopcNotePatchOperation = XopcNoteReplaceRangeOperation | XopcNoteInsertOperation
-  | XopcNoteReplaceSectionOperation | XopcNoteAppendSectionOperation | XopcNotePrependSectionOperation
-  | XopcNoteUpdateMetadataOperation;
-
 /** Mutable note metadata accepted by the update endpoint. */
 export interface XopcNoteMetadataPatch { pinned?: boolean; status?: XopcNoteStatus; tags?: string[]; }
-
-/** Previewable AI edit proposal. */
-export interface XopcNoteAiPatch {
-  /** Stable patch identifier. */
-  id: string;
-  /** Human-readable summary. */
-  summary: string;
-  /** Deterministic operations applied outside the editor engine. */
-  operations: XopcNotePatchOperation[];
-}
-
-/** AI edit endpoint response. */
-export interface XopcNoteAiEditResult {
-  /** Assistant explanation. */
-  message: string;
-  /** Previewable patch. */
-  patch: XopcNoteAiPatch;
-}
 
 /** History list entry. */
 export interface XopcNoteHistoryEntry {

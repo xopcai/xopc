@@ -634,6 +634,10 @@ export class GatewayService {
     this.endpointTools.targets.onChange(conversationId => {
       if (!this.stopping) this.realtime.broker.publish('sessions', 'session.endpoint.target.changed', { conversationId });
     });
+    this.endpointTools.jobs.onChange(() => {
+      // A global invalidation carries no identifiers or job contents. REST checks the reader on each fetch.
+      if (!this.stopping) this.realtime.broker.publish('gateway', 'execution.job.updated', {});
+    });
     this.endpointTools.registry.onChange(() => {
       if (!this.stopping) this.realtime.broker.publish('gateway', 'endpoint.registry.changed', {});
     });

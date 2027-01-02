@@ -1,6 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { appendFile, mkdir } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { appendFile, mkdir, readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { EndpointToolDefinition } from '@xopcai/endpoint-tools-client';
@@ -13,6 +13,7 @@ import {
   type DesktopCodingPermissionMode,
 } from '@xopcai/endpoint-tools-protocol';
 
+import { writeTextAtomic } from '../../src/infra/write-file-atomic.js';
 import type { ProjectAuditEntry, ProjectMountStore } from '../files/project-mount-store.js';
 import { applyLoginShellPath, resolveLoginShellPath } from '../infra/login-shell-path.js';
 
@@ -33,13 +34,24 @@ export interface LocalCodingEvent {
 }
 
 export interface LocalCodingPendingPermission {
+  driverRequestId: string;
   requestId: string;
   toolName: string;
   summary: string;
+  argsHash: string;
+  expiresAt: number;
   rawInput?: Record<string, unknown>;
 }
 
-interface ActiveCodingJob {
+export interface LocalCodingCancelReceipt {
+  confirmed: boolean;
+  requestedAt: number;
+  confirmedAt?: number;
+  signal?: string;
+  exitCode?: number | null;
+}
+
+interface PersistedCodingJobState {
   jobId: string;
   projectId: string;
   projectLabel: string;
@@ -52,21 +64,31 @@ interface ActiveCodingJob {
   startedAt: number;
   finishedAt?: number;
   externalSessionId?: string;
-  events: LocalCodingEvent[];
   nextSeq: number;
-  pendingPermission?: LocalCodingPendingPermission;
   summaryChunks: string[];
   gitDiffStat?: string;
   changedFiles?: string[];
   error?: string;
+  cancelReceipt?: LocalCodingCancelReceipt;
+}
+
+interface ActiveCodingJob extends PersistedCodingJobState {
+  events: LocalCodingEvent[];
+  pendingPermission?: LocalCodingPendingPermission;
   child?: ChildProcess;
+  exitPromise?: Promise<number | null>;
   timeoutTimer?: ReturnType<typeof setTimeout>;
+  writes?: Promise<void>;
   finalized?: boolean;
   journalPath: string;
+  statePath: string;
   waiters: Set<() => void>;
 }
 
 export interface LocalCodingRunnerOptions {
+  verifyRemoteApprovalSignature?: (input: {
+    approvalId: string; argsHash: string; approvedAt: number; signature: string;
+  }) => boolean;
   projectMountStore: ProjectMountStore;
   jobsDir: () => string;
   onAudit?: (entry: ProjectAuditEntry) => void;
@@ -74,6 +96,8 @@ export interface LocalCodingRunnerOptions {
   resolveBinary?: (driver: DesktopCodingDriver) => Promise<{ available: boolean; command: string; version?: string }>;
   spawnImpl?: typeof spawn;
   jobTimeoutMs?: number;
+  /** Milliseconds to wait for process termination confirmation on cancel (default 3000ms). */
+  cancelReceiptWaitMs?: number;
 }
 
 function jsonOk(result: Record<string, unknown>) {
@@ -146,12 +170,102 @@ export class LocalCodingRunner {
   private readonly resolveBinary: NonNullable<LocalCodingRunnerOptions['resolveBinary']>;
   private readonly spawnFn: typeof spawn;
   private readonly jobTimeoutMs: number;
+  private readonly cancelReceiptWaitMs: number;
+  private hydration?: Promise<void>;
+  private mutations = Promise.resolve();
+  private generation = 0;
+
+  private serialize<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.mutations.then(work);
+    this.mutations = next.then(() => {}, () => {});
+    return next;
+  }
   private cachedProbedAgents?: { ts: number; agents: Array<{ id: DesktopCodingDriver; available: boolean; version?: string }> };
 
   constructor(private readonly options: LocalCodingRunnerOptions) {
     this.resolveBinary = options.resolveBinary ?? defaultResolveBinary;
     this.spawnFn = options.spawnImpl ?? spawn;
     this.jobTimeoutMs = options.jobTimeoutMs ?? DEFAULT_JOB_TIMEOUT_MS;
+    this.cancelReceiptWaitMs = options.cancelReceiptWaitMs ?? 3_000;
+  }
+
+  private ensureHydrated(): Promise<void> {
+    return this.hydration ??= this.hydrate();
+  }
+
+  private async hydrate(): Promise<void> {
+    const dir = this.options.jobsDir();
+    let entries: string[];
+    try {
+      entries = await readdir(dir);
+    } catch {
+      return;
+    }
+    for (const file of entries) {
+      if (!file.endsWith('.state.json')) continue;
+      const statePath = join(dir, file);
+      try {
+        const raw = JSON.parse(await readFile(statePath, 'utf8')) as PersistedCodingJobState;
+        if (!raw || typeof raw.jobId !== 'string' || this.jobs.has(raw.jobId)) continue;
+        const journalPath = join(dir, `${raw.jobId}.jsonl`);
+        const events: LocalCodingEvent[] = [];
+        try {
+          const lines = (await readFile(journalPath, 'utf8')).split('\n').filter(Boolean);
+          for (const line of lines.slice(-MAX_EVENTS_IN_MEMORY)) {
+            const parsed = JSON.parse(line) as LocalCodingEvent;
+            if (typeof parsed.seq === 'number' && typeof parsed.text === 'string') {
+              events.push(parsed);
+            }
+          }
+        } catch {
+          /* journal optional */
+        }
+        const wasInFlight = raw.status === 'running' || raw.status === 'waiting_permission' || raw.status === 'cancelling';
+        const status: DesktopCodingJobStatus = wasInFlight ? 'unknown' : raw.status;
+        const error = wasInFlight
+          ? (raw.error ?? 'Desktop restarted while coding job was in progress; inspect worktree before continuing.')
+          : raw.error;
+        this.jobs.set(raw.jobId, {
+          ...raw,
+          nextSeq: Math.max(raw.nextSeq, (events.at(-1)?.seq ?? -1) + 1),
+          status,
+          ...(error ? { error } : {}),
+          events,
+          journalPath,
+          statePath,
+          finalized: !wasInFlight,
+          waiters: new Set(),
+        });
+      } catch {
+        /* ignore corrupted state files */
+      }
+    }
+  }
+
+  private persistJobState(job: ActiveCodingJob): void {
+    const snapshot: PersistedCodingJobState = {
+      jobId: job.jobId,
+      projectId: job.projectId,
+      projectLabel: job.projectLabel,
+      repoRoot: job.repoRoot,
+      driver: job.driver,
+      status: job.status,
+      cwd: job.cwd,
+      ...(job.worktreeBranch ? { worktreeBranch: job.worktreeBranch } : {}),
+      ...(job.gitBaselineSha ? { gitBaselineSha: job.gitBaselineSha } : {}),
+      startedAt: job.startedAt,
+      ...(job.finishedAt !== undefined ? { finishedAt: job.finishedAt } : {}),
+      ...(job.externalSessionId ? { externalSessionId: job.externalSessionId } : {}),
+      nextSeq: job.nextSeq,
+      summaryChunks: job.summaryChunks.slice(-20),
+      ...(job.gitDiffStat ? { gitDiffStat: job.gitDiffStat } : {}),
+      ...(job.changedFiles ? { changedFiles: job.changedFiles } : {}),
+      ...(job.error ? { error: job.error } : {}),
+      ...(job.cancelReceipt ? { cancelReceipt: job.cancelReceipt } : {}),
+    };
+    const data = JSON.stringify(snapshot);
+    job.writes = (job.writes ?? Promise.resolve()).then(() => writeTextAtomic(job.statePath, data, { mode: 0o600 }));
+    void job.writes.catch(() => { job.error = 'CODING_STATE_WRITE_FAILED'; });
   }
 
   async probeAgents(force = false): Promise<Array<{ id: DesktopCodingDriver; available: boolean; version?: string }>> {
@@ -194,7 +308,9 @@ export class LocalCodingRunner {
     if (job.events.length > MAX_EVENTS_IN_MEMORY) {
       job.events.splice(0, job.events.length - MAX_EVENTS_IN_MEMORY);
     }
-    void appendFile(job.journalPath, `${JSON.stringify(evt)}\n`, 'utf8').catch(() => {});
+    job.writes = (job.writes ?? Promise.resolve()).then(() =>
+      appendFile(job.journalPath, JSON.stringify(evt) + '\n', { mode: 0o600 }));
+    void job.writes.catch(() => { job.error = 'CODING_JOURNAL_WRITE_FAILED'; });
     this.wakeWaiters(job);
   }
 
@@ -214,45 +330,49 @@ export class LocalCodingRunner {
 
   private async readGitHead(cwd: string): Promise<string | undefined> {
     try {
-      const { stdout } = await this.execGit(cwd, ['rev-parse', '--short', 'HEAD'], { timeout: 4_000 });
+      const { stdout } = await this.execGit(cwd, ['rev-parse', 'HEAD'], { timeout: 4_000 });
       return stdout.trim() || undefined;
     } catch {
       return undefined;
     }
   }
 
-  private async maybeCreateWorktree(
+  private async createIsolatedWorktree(
     repoRoot: string,
     jobId: string,
-  ): Promise<{ cwd: string; branch?: string } | null> {
-    const head = await this.readGitHead(repoRoot);
-    if (!head) return null;
+    head?: string,
+  ): Promise<{ ok: true; cwd: string; branch: string } | { ok: false; reason: string }> {
+    if (!head) {
+      return { ok: false, reason: 'Repository does not have a valid Git HEAD commit for worktree isolation.' };
+    }
     const shortId = jobId.slice(0, 8);
     const branch = `xopc/coding-${shortId}`;
     const worktreeRoot = join(this.options.jobsDir(), 'worktrees', shortId);
     await mkdir(join(this.options.jobsDir(), 'worktrees'), { recursive: true });
     try {
-      await execFileAsync('git', ['worktree', 'add', '-b', branch, worktreeRoot, 'HEAD'], {
-        cwd: repoRoot,
+      await this.execGit(repoRoot, ['worktree', 'add', '-b', branch, worktreeRoot, head], {
         timeout: 15_000,
       });
-      return { cwd: worktreeRoot, branch };
-    } catch {
-      return null;
+      return { ok: true, cwd: worktreeRoot, branch };
+    } catch (err) {
+      return {
+        ok: false,
+        reason: err instanceof Error ? err.message : String(err),
+      };
     }
   }
 
-  private async captureGitDiff(cwd: string): Promise<{ diffStat?: string; changedFiles?: string[] }> {
+  private async captureGitDiff(cwd: string, baseline?: string): Promise<{ diffStat?: string; changedFiles?: string[] }> {
     try {
-      const [statusRes, diffRes] = await Promise.all([
-        execFileAsync('git', ['status', '--short'], { cwd, timeout: 6_000, maxBuffer: 64 * 1024 }).catch(() => ({ stdout: '' })),
-        execFileAsync('git', ['diff', '--stat'], { cwd, timeout: 6_000, maxBuffer: 64 * 1024 }).catch(() => ({ stdout: '' })),
+      const [statusRes, diffRes, names] = await Promise.all([
+        this.execGit(cwd, ['status', '--short'], { timeout: 6_000, maxBuffer: 64 * 1024 }).catch(() => ({ stdout: '' })),
+        this.execGit(cwd, ['diff', '--stat', baseline ?? 'HEAD'], { timeout: 6_000, maxBuffer: 64 * 1024 }).catch(() => ({ stdout: '' })),
+        this.execGit(cwd, ['diff', '--name-only', baseline ?? 'HEAD'], { timeout: 6_000, maxBuffer: 64 * 1024 }).catch(() => ({ stdout: '' })),
       ]);
-      const changedFiles = statusRes.stdout
-        .split('\n')
-        .map((l) => l.trim().replace(/^[A-Z?]{1,2}\s+/, ''))
-        .filter(Boolean)
-        .slice(0, 100);
+      const changedFiles = [...new Set([
+        ...statusRes.stdout.split('\n').map(l => l.slice(3)),
+        ...names.stdout.split('\n'),
+      ].filter(Boolean))].slice(0, 100);
       const diffStat = (diffRes.stdout.trim() || statusRes.stdout.trim()).slice(0, 8_192) || undefined;
       return {
         ...(diffStat ? { diffStat } : {}),
@@ -276,8 +396,10 @@ export class LocalCodingRunner {
       job.externalSessionId = frame.session_id.trim().slice(0, 200);
     }
 
-    if (type === 'control_request') {
-      const requestId = typeof frame.request_id === 'string' ? frame.request_id : randomUUID();
+    if (type === 'control_request' && job.status === 'running') {
+      if (typeof frame.request_id !== 'string' || !frame.request_id) return;
+      const driverRequestId = frame.request_id;
+      const requestId = randomUUID();
       const reqObj = frame.request && typeof frame.request === 'object'
         ? (frame.request as Record<string, unknown>)
         : {};
@@ -287,8 +409,13 @@ export class LocalCodingRunner {
         : undefined;
       const summary = summarizeToolInput(toolName, input);
       job.status = 'waiting_permission';
-      job.pendingPermission = { requestId, toolName, summary, rawInput: input };
+      const expiresAt = Date.now() + 300_000;
+      const argsHash = createHash('sha256').update(JSON.stringify([
+        'coding_agent_tool', job.jobId, job.projectId, requestId, toolName, input, expiresAt, randomUUID(),
+      ])).digest('hex');
+      job.pendingPermission = { driverRequestId, requestId, argsHash, expiresAt, toolName, summary, rawInput: input };
       this.pushEvent(job, 'permission_request', summary, toolName);
+      this.persistJobState(job);
       return;
     }
 
@@ -363,7 +490,24 @@ export class LocalCodingRunner {
     }
   }
 
-  private async handleStart(args: Record<string, unknown>) {
+  private async validWorktree(job: ActiveCodingJob): Promise<boolean> {
+    if (!job.worktreeBranch || job.cwd === job.repoRoot) return false;
+    try {
+      const [root, cwd, branch, common, original] = await Promise.all([
+        realpath(job.repoRoot), realpath(job.cwd), this.execGit(job.cwd, ['branch', '--show-current']),
+        this.execGit(job.cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+        this.execGit(job.repoRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+      ]);
+      return root !== cwd && cwd === await realpath(join(this.options.jobsDir(), 'worktrees', job.worktreeBranch.slice(-8)))
+        && branch.stdout.trim() === job.worktreeBranch && common.stdout.trim() === original.stdout.trim();
+    } catch {
+      return false;
+    }
+  }
+
+  private async handleStart(args: Record<string, unknown>, generation: number) {
+    await this.ensureHydrated();
+    if (generation !== this.generation) return jsonErr('CODING_START_INTERRUPTED');
     const mount = await this.options.projectMountStore.getVerifiedMount(String(args.projectId ?? ''));
     if (mount.tier !== 'dev_exec' || mount.allowCodingAgent !== true) {
       return jsonErr(
@@ -373,7 +517,7 @@ export class LocalCodingRunner {
     }
 
     const activeCount = [...this.jobs.values()].filter(
-      (j) => j.status === 'running' || j.status === 'waiting_permission',
+      (j) => j.status === 'running' || j.status === 'waiting_permission' || j.status === 'cancelling',
     ).length;
     if (activeCount >= MAX_CONCURRENT_JOBS) {
       return jsonErr('CODING_AGENT_BUSY', `Maximum ${MAX_CONCURRENT_JOBS} concurrent local coding jobs already running.`);
@@ -390,9 +534,16 @@ export class LocalCodingRunner {
       ? args.resumeSessionId.trim()
       : undefined;
     const model = typeof args.model === 'string' && args.model.trim() ? args.model.trim() : undefined;
-    const isolateWorktree = typeof args.isolateWorktree === 'boolean'
-      ? args.isolateWorktree
-      : mount.isolateWorktree ?? true;
+    const isolateWorktree = mount.isolateWorktree !== false || args.isolateWorktree === true;
+    const previous = resumeSessionId ? [...this.jobs.values()]
+      .filter(j => j.externalSessionId === resumeSessionId)
+      .sort((a, b) => b.startedAt - a.startedAt)[0] : undefined;
+    if (resumeSessionId && (!previous || previous.projectId !== mount.id || previous.driver !== driver
+      || previous.repoRoot !== mount.path || !previous.finishedAt || previous.status === 'unknown'
+      || (isolateWorktree && !previous.worktreeBranch)
+      || (previous.worktreeBranch && !await this.validWorktree(previous)))) {
+      return jsonErr('WORKTREE_ISOLATION_FAILED', 'Cannot verify the original session and checkout.');
+    }
 
     const binInfo = await this.resolveBinary(driver);
     if (!binInfo.available) {
@@ -402,24 +553,37 @@ export class LocalCodingRunner {
       );
     }
 
-    const jobId = randomUUID();
+    const jobId = String(args.jobId ?? randomUUID());
+    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId) || this.jobs.has(jobId)) {
+      return jsonErr('CODING_JOB_ID_INVALID_OR_USED');
+    }
     await mkdir(this.options.jobsDir(), { recursive: true });
     const journalPath = join(this.options.jobsDir(), `${jobId}.jsonl`);
-    const gitBaselineSha = await this.readGitHead(mount.path);
+    const statePath = join(this.options.jobsDir(), `${jobId}.state.json`);
+    const gitBaselineSha = previous?.gitBaselineSha ?? await this.readGitHead(mount.path);
 
-    let cwd = mount.path;
-    let worktreeBranch: string | undefined;
+    // Safety Invariant #2: Worktree isolation MUST fail closed and never silently fall back to main tree.
+    let cwd = previous?.cwd ?? mount.path;
+    let worktreeBranch = previous?.worktreeBranch;
+    if (previous && [...this.jobs.values()].some(j => j.cwd === cwd && !j.finishedAt)) {
+      return jsonErr('CODING_AGENT_BUSY');
+    }
     if (isolateWorktree && !resumeSessionId) {
-      const wt = await this.maybeCreateWorktree(mount.path, jobId);
-      if (wt) {
-        cwd = wt.cwd;
-        worktreeBranch = wt.branch;
+      const wt = await this.createIsolatedWorktree(mount.path, jobId, gitBaselineSha);
+      if (!wt.ok) {
+        return jsonErr(
+          'WORKTREE_ISOLATION_FAILED',
+          `Refusing to modify main workspace "${mount.label}" because isolated worktree creation failed: ${wt.reason}`,
+        );
       }
+      cwd = wt.cwd;
+      worktreeBranch = wt.branch;
     }
 
     const startedAt = Date.now();
     const job: ActiveCodingJob = {
       jobId,
+      externalSessionId: resumeSessionId,
       projectId: mount.id,
       projectLabel: mount.label,
       repoRoot: mount.path,
@@ -433,16 +597,12 @@ export class LocalCodingRunner {
       nextSeq: 0,
       summaryChunks: [],
       journalPath,
+      statePath,
       waiters: new Set(),
     };
     this.jobs.set(jobId, job);
     this.pushEvent(job, 'status', `Started ${driver} in ${mount.label}${worktreeBranch ? ` (worktree ${worktreeBranch})` : ''}`);
-
-    const codexSandboxArgs = permissionMode === 'plan'
-      ? ['--sandbox', 'read-only']
-      : permissionMode === 'auto_edit'
-        ? ['--full-auto', '--sandbox', 'workspace-write']
-        : ['--sandbox', 'workspace-write'];
+    this.persistJobState(job);
 
     const spawnArgs = driver === 'claude'
       ? [
@@ -455,32 +615,40 @@ export class LocalCodingRunner {
           ...(model ? ['--model', model] : []),
           ...(resumeSessionId ? ['--resume', resumeSessionId] : []),
         ]
-      : resumeSessionId
-        ? [
-            'exec',
-            'resume',
-            resumeSessionId,
-            '--json',
-            ...codexSandboxArgs,
-            ...(model ? ['--model', model] : []),
-            prompt,
-          ]
-        : [
-            'exec',
-            '--json',
-            ...codexSandboxArgs,
-            ...(model ? ['--model', model] : []),
-            prompt,
-          ];
+      : [
+          'exec', '--json', '--sandbox', permissionMode === 'plan' ? 'read-only' : 'workspace-write',
+          ...(model ? ['--model', model] : []),
+          ...(resumeSessionId ? ['resume', resumeSessionId] : []),
+          '--', prompt,
+        ];
 
     const loginPath = await resolveLoginShellPath().catch(() => undefined);
-    const child = this.spawnFn(binInfo.command, spawnArgs, {
-      cwd,
-      shell: false,
-      env: buildCodingChildEnv(cwd, loginPath),
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    let child: ChildProcess;
+    try {
+      await job.writes;
+      const current = await this.options.projectMountStore.getVerifiedMount(mount.id);
+      if (current.path !== mount.path || current.tier !== 'dev_exec' || !current.allowCodingAgent
+        || (current.isolateWorktree !== false && !worktreeBranch)) throw new Error('CODING_AGENT_FORBIDDEN');
+      if (generation !== this.generation || job.status !== 'running' || job.cancelReceipt || this.jobs.get(jobId) !== job) {
+        throw new Error('CODING_START_INTERRUPTED');
+      }
+      child = this.spawnFn(binInfo.command, spawnArgs, {
+        cwd,
+        shell: false,
+        env: buildCodingChildEnv(cwd, loginPath),
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      job.status = 'failed';
+      job.finishedAt = Date.now();
+      job.error = err instanceof Error ? err.message : String(err);
+      this.pushEvent(job, 'error', job.error);
+      this.persistJobState(job);
+      return jsonErr('CODING_START_FAILED', job.error);
+    }
     job.child = child;
+    child.stdin?.on('error', (error) => { job.error = error.message.slice(0, 1000); });
+    if (driver === 'codex') child.stdin?.end();
 
     if (driver === 'claude' && child.stdin) {
       const userFrame = JSON.stringify({
@@ -519,41 +687,37 @@ export class LocalCodingRunner {
       }
       job.child = undefined;
       job.pendingPermission = undefined;
-      if (job.status !== 'cancelled') {
+      if (job.status === 'cancelling') {
+        job.status = 'cancelled';
+        const now = Date.now();
+        job.cancelReceipt = {
+          confirmed: true,
+          requestedAt: job.cancelReceipt?.requestedAt ?? now,
+          confirmedAt: now,
+          signal: job.cancelReceipt?.signal ?? 'SIGTERM',
+          exitCode,
+        };
+      } else {
+        const diff = await this.captureGitDiff(job.cwd, job.gitBaselineSha);
+        job.gitDiffStat = diff.diffStat;
+        job.changedFiles = diff.changedFiles;
         job.status = exitCode === 0 && !job.error ? 'completed' : 'failed';
         if (job.status === 'failed' && !job.error) {
           job.error = `Local ${driver} exited with code ${exitCode ?? -1}`;
         }
       }
       job.finishedAt = Date.now();
-      const diff = await this.captureGitDiff(job.cwd);
-      job.gitDiffStat = diff.diffStat;
-      job.changedFiles = diff.changedFiles;
-      // Prune empty/unmodified isolated worktrees on failed or cancelled jobs so the user's repo stays clean
-      if (
-        job.worktreeBranch
-        && job.cwd !== job.repoRoot
-        && (job.status === 'failed' || job.status === 'cancelled')
-        && (!diff.changedFiles || diff.changedFiles.length === 0)
-      ) {
-        await execFileAsync('git', ['worktree', 'remove', '--force', job.cwd], {
-          cwd: job.repoRoot,
-          timeout: 10_000,
-        }).catch(() => {});
-        await execFileAsync('git', ['branch', '-D', job.worktreeBranch], {
-          cwd: job.repoRoot,
-          timeout: 5_000,
-        }).catch(() => {});
-      }
+      // Keep failed worktrees until explicit delivery. A clean status can still contain new commits.
       // Evict oldest finished jobs to bound in-memory history
       const finishedJobs = [...this.jobs.values()]
-        .filter((j) => j.finishedAt !== undefined)
+        .filter(j => j.finishedAt !== undefined && (!j.worktreeBranch || j.cwd === j.repoRoot))
         .sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
       while (finishedJobs.length > MAX_RETAINED_FINISHED_JOBS) {
         const oldest = finishedJobs.shift();
         if (oldest) this.jobs.delete(oldest.jobId);
       }
       this.pushEvent(job, 'status', `Finished (${job.status})`);
+      this.persistJobState(job);
       this.options.onAudit?.({
         ts: Date.now(),
         toolName: 'desktop.coding.start',
@@ -575,16 +739,19 @@ export class LocalCodingRunner {
     }, this.jobTimeoutMs);
     job.timeoutTimer.unref?.();
 
-    child.once('error', (err) => {
-      job.error = err.message.slice(0, 1_000);
-      void finalize(-1);
-    });
-    child.once('close', (code) => {
-      if (stdoutBuffer.trim()) {
-        if (driver === 'claude') this.handleClaudeJsonFrame(job, stdoutBuffer.trim());
-        else this.handleCodexJsonFrame(job, stdoutBuffer.trim());
-      }
-      void finalize(code);
+    job.exitPromise = new Promise<number | null>((resolve) => {
+      child.once('error', (err) => {
+        job.error = err.message.slice(0, 1_000);
+        // A failed kill emits error too. Only close confirms termination.
+        this.pushEvent(job, 'error', job.error);
+      });
+      child.once('close', (code) => {
+        if (stdoutBuffer.trim()) {
+          if (driver === 'claude') this.handleClaudeJsonFrame(job, stdoutBuffer.trim());
+          else this.handleCodexJsonFrame(job, stdoutBuffer.trim());
+        }
+        void finalize(code).catch(() => { job.error = 'CODING_FINALIZE_FAILED'; }).finally(() => resolve(code));
+      });
     });
 
     return jsonOk({
@@ -599,6 +766,7 @@ export class LocalCodingRunner {
   }
 
   private async handleStatus(args: Record<string, unknown>, signal?: AbortSignal) {
+    await this.ensureHydrated();
     const jobId = String(args.jobId ?? '');
     const job = this.jobs.get(jobId);
     if (!job) return jsonErr('CODING_JOB_NOT_FOUND', `Unknown coding job ${jobId}`);
@@ -631,7 +799,17 @@ export class LocalCodingRunner {
       });
     }
 
-    const events = job.events.filter((e) => e.seq >= sinceSeq).slice(0, 100);
+    let source = job.events;
+    if (sinceSeq < (job.events[0]?.seq ?? job.nextSeq)) {
+      await job.writes;
+      source = (await readFile(job.journalPath, 'utf8')).split('\n').filter(Boolean)
+        .map(line => JSON.parse(line) as LocalCodingEvent);
+    }
+    const events = source.filter(e => e.seq >= sinceSeq).slice(0, 100);
+    if (events.some((e, i) => e.seq !== sinceSeq + i) || (!events.length && sinceSeq < job.nextSeq)) {
+      return jsonErr('CODING_EVENT_GAP');
+    }
+    const cursor = sinceSeq + events.length;
     const summary = job.summaryChunks.length > 0
       ? job.summaryChunks.join('\n\n').slice(-16_384)
       : undefined;
@@ -640,12 +818,16 @@ export class LocalCodingRunner {
       jobId: job.jobId,
       driver: job.driver,
       status: job.status,
-      nextSeq: job.nextSeq,
+      nextSeq: cursor,
+      latestSeq: job.nextSeq,
+      hasMore: cursor < job.nextSeq,
       events,
       ...(job.pendingPermission
         ? {
             pendingPermission: {
               requestId: job.pendingPermission.requestId,
+              argsHash: job.pendingPermission.argsHash,
+              expiresAt: job.pendingPermission.expiresAt,
               toolName: job.pendingPermission.toolName,
               summary: job.pendingPermission.summary,
             },
@@ -658,44 +840,57 @@ export class LocalCodingRunner {
       ...(job.changedFiles ? { changedFiles: job.changedFiles } : {}),
       ...(job.error ? { error: job.error } : {}),
       ...(job.finishedAt !== undefined ? { finishedAt: job.finishedAt } : {}),
+      ...(job.cancelReceipt ? { cancelReceipt: job.cancelReceipt } : {}),
     });
   }
 
+  private async handleList(args: Record<string, unknown>) {
+    await this.ensureHydrated();
+    const activeOnly = args.activeOnly === true;
+    const jobs = [...this.jobs.values()]
+      .filter((j) => !activeOnly || (j.status === 'running' || j.status === 'waiting_permission' || j.status === 'cancelling' || j.status === 'unknown'))
+      .sort((a, b) => b.startedAt - a.startedAt)
+      .slice(0, 50)
+      .map((j) => ({
+        jobId: j.jobId,
+        projectId: j.projectId,
+        projectLabel: j.projectLabel,
+        driver: j.driver,
+        status: j.status,
+        nextSeq: j.nextSeq,
+        ...(j.worktreeBranch ? { worktreeBranch: j.worktreeBranch } : {}),
+        startedAt: j.startedAt,
+        ...(j.finishedAt !== undefined ? { finishedAt: j.finishedAt } : {}),
+        ...(j.error ? { error: j.error } : {}),
+      }));
+    return jsonOk({ jobs });
+  }
+
   private async handleDiff(args: Record<string, unknown>) {
+    await this.ensureHydrated();
     const jobId = String(args.jobId ?? '');
     const job = this.jobs.get(jobId);
     if (!job) return jsonErr('CODING_JOB_NOT_FOUND', `Unknown coding job ${jobId}`);
 
+    const mount = await this.options.projectMountStore.getVerifiedMount(job.projectId);
+    if (!mount.allowCodingAgent || mount.tier !== 'dev_exec' || mount.path !== job.repoRoot) {
+      return jsonErr('CODING_AGENT_FORBIDDEN');
+    }
+    if (job.worktreeBranch && !await this.validWorktree(job)) return jsonErr('WORKTREE_ISOLATION_FAILED');
+
     try {
-      const [statusRes, statRes, diffRes] = await Promise.all([
-        this.execGit(job.cwd, ['status', '--short'], { timeout: 6_000, maxBuffer: 64 * 1024 }).catch(() => ({ stdout: '' })),
-        this.execGit(job.cwd, ['diff', '--stat', 'HEAD'], { timeout: 6_000, maxBuffer: 64 * 1024 }).catch(() => ({ stdout: '' })),
-        this.execGit(job.cwd, ['diff', 'HEAD'], { timeout: 8_000, maxBuffer: 256 * 1024 }).catch(() => ({ stdout: '' })),
+      const [summary, patch] = await Promise.all([
+        this.captureGitDiff(job.cwd, job.gitBaselineSha),
+        this.execGit(job.cwd, ['diff', job.gitBaselineSha ?? 'HEAD'], { maxBuffer: 256 * 1024 }),
       ]);
-      let rawDiff = diffRes.stdout;
-      if (!rawDiff.trim() && job.gitBaselineSha) {
-        const committed = await this.execGit(job.cwd, ['diff', `${job.gitBaselineSha}..HEAD`], {
-          timeout: 8_000,
-          maxBuffer: 256 * 1024,
-        }).catch(() => ({ stdout: '' }));
-        rawDiff = committed.stdout;
-      }
-      const maxChars = 60_000;
-      const truncated = rawDiff.length > maxChars;
-      const diff = truncated ? `${rawDiff.slice(0, maxChars)}\n... (diff truncated)` : rawDiff;
-      const changedFiles = statusRes.stdout
-        .split('\n')
-        .map((l) => l.trim().replace(/^[A-Z?]{1,2}\s+/, ''))
-        .filter(Boolean)
-        .slice(0, 100);
-      const gitDiffStat = (statRes.stdout.trim() || job.gitDiffStat || '').slice(0, 8_192) || undefined;
+      const truncated = patch.stdout.length > 60_000;
       return jsonOk({
-        jobId: job.jobId,
+        jobId,
         ...(job.worktreeBranch ? { worktreeBranch: job.worktreeBranch } : {}),
-        ...(gitDiffStat ? { gitDiffStat } : {}),
-        diff,
+        ...(summary.diffStat ? { gitDiffStat: summary.diffStat } : {}),
+        ...(summary.changedFiles ? { changedFiles: summary.changedFiles } : {}),
+        diff: truncated ? patch.stdout.slice(0, 60_000) + '\n... (diff truncated)' : patch.stdout,
         truncated,
-        ...(changedFiles.length > 0 ? { changedFiles } : job.changedFiles ? { changedFiles: job.changedFiles } : {}),
       });
     } catch (err) {
       return jsonErr('CODING_DIFF_FAILED', err instanceof Error ? err.message : String(err));
@@ -703,13 +898,15 @@ export class LocalCodingRunner {
   }
 
   private async handleFinalize(args: Record<string, unknown>) {
+    await this.ensureHydrated();
     const jobId = String(args.jobId ?? '');
     const action = String(args.action ?? '');
     const job = this.jobs.get(jobId);
     if (!job) return jsonErr('CODING_JOB_NOT_FOUND', `Unknown coding job ${jobId}`);
-    if (job.status === 'running' || job.status === 'waiting_permission') {
+    if (job.status === 'unknown' || job.status === 'running' || job.status === 'waiting_permission' || job.status === 'cancelling') {
       return jsonErr('CODING_JOB_STILL_ACTIVE', 'Wait for or cancel the coding job before finalizing its worktree.');
     }
+    if (action === 'merge_to_current' && job.status !== 'completed') return jsonErr('CODING_JOB_NOT_SUCCESSFUL');
     if (!job.worktreeBranch || job.cwd === job.repoRoot) {
       return jsonOk({
         jobId: job.jobId,
@@ -719,30 +916,29 @@ export class LocalCodingRunner {
       });
     }
 
+    const mount = await this.options.projectMountStore.getVerifiedMount(job.projectId);
+    if (!mount.allowCodingAgent || mount.tier !== 'dev_exec' || mount.path !== job.repoRoot
+      || !await this.validWorktree(job)
+      || [...this.jobs.values()].some(j => j !== job && j.cwd === job.cwd && (!j.finishedAt || j.startedAt >= job.startedAt))) {
+      return jsonErr('WORKTREE_ISOLATION_FAILED');
+    }
     const branch = job.worktreeBranch;
+    const approvedAt = Number(args.approvedAt);
+    const now = Date.now();
+    const argsHash = createHash('sha256').update(JSON.stringify(['worktree', jobId, job.projectId, branch, action])).digest('hex');
+    if (!Number.isSafeInteger(approvedAt) || approvedAt > now + 5_000 || now - approvedAt > 60_000
+      || !this.options.verifyRemoteApprovalSignature?.({
+        approvalId: jobId, approvedAt, argsHash, signature: String(args.signature ?? ''),
+      })) return jsonErr('CODING_APPROVAL_INVALID');
     if (action === 'discard') {
-      await this.execGit(job.repoRoot, ['worktree', 'remove', '--force', job.cwd], { timeout: 10_000 }).catch(() => {});
-      await this.execGit(job.repoRoot, ['branch', '-D', branch], { timeout: 5_000 }).catch(() => {});
+      await this.execGit(job.repoRoot, ['worktree', 'remove', '--force', job.cwd], { timeout: 10_000 });
+      await this.execGit(job.repoRoot, ['branch', '-D', branch], { timeout: 5_000 });
       job.cwd = job.repoRoot;
+      this.persistJobState(job);
       return jsonOk({ jobId: job.jobId, action, applied: true, branch, message: `Removed worktree and deleted branch ${branch}.` });
     }
 
-    if (action === 'keep_branch') {
-      // Auto-commit uncommitted worktree changes onto the isolated branch before removing worktree dir
-      const wtStatus = await this.execGit(job.cwd, ['status', '--porcelain'], { timeout: 6_000 }).catch(() => ({ stdout: '' }));
-      if (wtStatus.stdout.trim()) {
-        await this.execGit(job.cwd, ['add', '-A'], { timeout: 6_000 });
-        await this.execGit(
-          job.cwd,
-          ['-c', 'commit.gpgsign=false', '-c', 'user.name=xopc', '-c', 'user.email=xopc@local', 'commit', '-m', `xopc: coding job ${job.jobId.slice(0, 8)}`],
-          { timeout: 10_000 },
-        );
-      }
-      await this.execGit(job.repoRoot, ['worktree', 'remove', '--force', job.cwd], { timeout: 10_000 }).catch(() => {});
-      job.cwd = job.repoRoot;
-      return jsonOk({ jobId: job.jobId, action, applied: true, branch, message: `Saved changes on branch ${branch} and cleaned temporary worktree.` });
-    }
-
+    if (action !== 'keep_branch' && action !== 'merge_to_current') return jsonErr('CODING_INVALID_ACTION');
     if (action === 'merge_to_current') {
       const mainStatus = await this.execGit(job.repoRoot, ['status', '--porcelain'], { timeout: 6_000 });
       if (mainStatus.stdout.trim()) {
@@ -751,51 +947,104 @@ export class LocalCodingRunner {
           `Main repository "${job.projectLabel}" has uncommitted changes. Commit or stash them, or choose keep_branch instead.`,
         );
       }
-      const wtStatus = await this.execGit(job.cwd, ['status', '--porcelain'], { timeout: 6_000 }).catch(() => ({ stdout: '' }));
-      if (wtStatus.stdout.trim()) {
-        await this.execGit(job.cwd, ['add', '-A'], { timeout: 6_000 });
-        await this.execGit(
-          job.cwd,
-          ['-c', 'commit.gpgsign=false', '-c', 'user.name=xopc', '-c', 'user.email=xopc@local', 'commit', '-m', `xopc: coding job ${job.jobId.slice(0, 8)}`],
-          { timeout: 10_000 },
-        );
-      }
+    }
+    const wtStatus = await this.execGit(job.cwd, ['status', '--porcelain'], { timeout: 6_000 });
+    if (wtStatus.stdout.trim()) {
+      await this.execGit(job.cwd, ['add', '-A'], { timeout: 6_000 });
+      await this.execGit(
+        job.cwd,
+        ['-c', 'commit.gpgsign=false', '-c', 'user.name=xopc', '-c', 'user.email=xopc@local', 'commit', '-m', `xopc: coding job ${job.jobId.slice(0, 8)}`],
+        { timeout: 10_000 },
+      );
+    }
+
+    if (action === 'merge_to_current') {
       try {
         await this.execGit(job.repoRoot, ['-c', 'commit.gpgsign=false', 'merge', '--no-edit', branch], { timeout: 15_000 });
       } catch (mergeErr) {
         await this.execGit(job.repoRoot, ['merge', '--abort'], { timeout: 5_000 }).catch(() => {});
         return jsonErr(
           'CODING_MERGE_CONFLICT',
-          `Merging ${branch} into current branch failed (${mergeErr instanceof Error ? mergeErr.message : String(mergeErr)}). Reverted merge cleanly; branch ${branch} is preserved.`,
+          `Merging ${branch} into current branch failed (${mergeErr instanceof Error ? mergeErr.message : String(mergeErr)}). Branch ${branch} is preserved.`,
         );
       }
-      await this.execGit(job.repoRoot, ['worktree', 'remove', '--force', job.cwd], { timeout: 10_000 }).catch(() => {});
-      await this.execGit(job.repoRoot, ['branch', '-d', branch], { timeout: 5_000 }).catch(() => {});
-      job.cwd = job.repoRoot;
-      return jsonOk({ jobId: job.jobId, action, applied: true, branch, message: `Merged ${branch} into current branch and cleaned up worktree.` });
     }
 
-    return jsonErr('CODING_INVALID_ACTION');
+    // Only an explicit discard may force removal if files changed during delivery.
+    await this.execGit(job.repoRoot, ['worktree', 'remove', job.cwd], { timeout: 10_000 });
+    if (action === 'merge_to_current') {
+      await this.execGit(job.repoRoot, ['branch', '-d', branch], { timeout: 5_000 }).catch(() => {});
+    }
+    job.cwd = job.repoRoot;
+    this.persistJobState(job);
+    const message = action === 'merge_to_current' ? 'Merged ' + branch + ' into current branch.' : 'Saved changes on ' + branch + '.';
+    return jsonOk({ jobId, action, applied: true, branch, message });
   }
 
-  private handleControl(args: Record<string, unknown>) {
+  private async handleControl(args: Record<string, unknown>) {
+    await this.ensureHydrated();
     const jobId = String(args.jobId ?? '');
     const action = String(args.action ?? '');
     const job = this.jobs.get(jobId);
     if (!job) return jsonErr('CODING_JOB_NOT_FOUND', `Unknown coding job ${jobId}`);
 
     if (action === 'cancel') {
-      job.status = 'cancelled';
+      const requestedAt = job.cancelReceipt?.requestedAt ?? Date.now();
+      if (job.status === 'cancelled' && job.cancelReceipt?.confirmed) {
+        return jsonOk({ jobId, status: 'cancelled', applied: true, cancelReceipt: job.cancelReceipt });
+      }
+      if (job.finalized || job.status === 'completed' || job.status === 'failed' || job.status === 'cancelling') {
+        return jsonOk({ jobId, status: job.status, applied: false });
+      }
+      if (!job.child || job.status === 'unknown') {
+        job.status = 'unknown';
+        job.cancelReceipt = { confirmed: false, requestedAt };
+        this.persistJobState(job);
+        return jsonOk({ jobId, status: job.status, applied: false, cancelReceipt: job.cancelReceipt });
+      }
+      // Safety Invariant #4: Enter `cancelling` first and only confirm `cancelled` once the child exits.
+      job.status = 'cancelling';
       job.pendingPermission = undefined;
+      job.cancelReceipt = { confirmed: false, requestedAt, signal: 'SIGTERM' };
+      this.pushEvent(job, 'status', 'Stop requested; terminating local process...');
+      this.persistJobState(job);
+
       if (job.child) {
         try {
           job.child.kill('SIGTERM');
         } catch {
           /* ignore */
         }
+        const escalateTimer = setTimeout(() => {
+          if (job.child && !job.finalized) {
+            if (job.cancelReceipt) job.cancelReceipt.signal = 'SIGKILL';
+            try {
+              job.child.kill('SIGKILL');
+            } catch {
+              /* ignore */
+            }
+          }
+        }, Math.min(2_000, Math.max(25, Math.floor(this.cancelReceiptWaitMs * 0.65))));
+        escalateTimer.unref?.();
+
+        if (job.exitPromise) {
+          await Promise.race([
+            job.exitPromise,
+            new Promise<void>((resolve) => {
+              const t = setTimeout(resolve, this.cancelReceiptWaitMs);
+              t.unref?.();
+            }),
+          ]);
+        }
+        if (job.finalized) clearTimeout(escalateTimer);
       }
-      this.pushEvent(job, 'status', 'Cancelled by user');
-      return jsonOk({ jobId, status: job.status, applied: true });
+
+      return jsonOk({
+        jobId,
+        status: job.status,
+        applied: true,
+        ...(job.cancelReceipt ? { cancelReceipt: job.cancelReceipt } : {}),
+      });
     }
 
     if (action === 'approve_permission' || action === 'deny_permission') {
@@ -807,12 +1056,23 @@ export class LocalCodingRunner {
         return jsonOk({ jobId, status: job.status, applied: false });
       }
       const allow = action === 'approve_permission';
+      const approvedAt = Number(args.approvedAt);
+      const now = Date.now();
+      if (job.status !== 'waiting_permission' || !job.child?.stdin?.writable || now >= pending.expiresAt
+        || !Number.isSafeInteger(approvedAt) || approvedAt > now + 5_000 || now - approvedAt > 60_000
+        || !this.options.verifyRemoteApprovalSignature?.({
+          approvalId: pending.requestId, approvedAt, argsHash: pending.argsHash + '.' + action,
+          signature: String(args.signature ?? ''),
+        })) return jsonErr('CODING_APPROVAL_INVALID');
+      const mount = await this.options.projectMountStore.getVerifiedMount(job.projectId);
+      if (mount.path !== job.repoRoot || !mount.allowCodingAgent || mount.tier !== 'dev_exec'
+        || job.pendingPermission !== pending || Date.now() >= pending.expiresAt) return jsonErr('CODING_APPROVAL_INVALID');
       if (job.driver === 'claude' && job.child?.stdin && !job.child.stdin.destroyed) {
         const responseFrame = JSON.stringify({
           type: 'control_response',
           response: {
             subtype: 'success',
-            request_id: pending.requestId,
+            request_id: pending.driverRequestId,
             response: allow
               ? { behavior: 'allow', updatedInput: pending.rawInput ?? {} }
               : { behavior: 'deny', message: 'Denied remotely by user' },
@@ -823,6 +1083,7 @@ export class LocalCodingRunner {
       job.pendingPermission = undefined;
       job.status = 'running';
       this.pushEvent(job, 'status', allow ? `Approved ${pending.toolName}` : `Denied ${pending.toolName}`);
+      this.persistJobState(job);
       return jsonOk({ jobId, status: job.status, applied: true });
     }
 
@@ -853,15 +1114,27 @@ export class LocalCodingRunner {
 
     return [
       wrap('desktop.coding.probe', async () => jsonOk({ agents: await this.probeAgents() })),
-      wrap('desktop.coding.start', (args) => this.handleStart(args)),
+      wrap('desktop.coding.start', (args) => {
+        const generation = this.generation;
+        return this.serialize(() => this.handleStart(args, generation));
+      }),
       wrap('desktop.coding.status', (args, signal) => this.handleStatus(args, signal)),
       wrap('desktop.coding.control', (args) => this.handleControl(args)),
       wrap('desktop.coding.diff', (args) => this.handleDiff(args)),
-      wrap('desktop.coding.finalize', (args) => this.handleFinalize(args)),
+      wrap('desktop.coding.finalize', (args) => this.serialize(() => this.handleFinalize(args))),
+      wrap('desktop.coding.list', (args) => this.handleList(args)),
     ];
   }
 
+  async cancelAll(): Promise<void> {
+    // Invalidate starts queued before the kill switch, including starts awaiting binary discovery.
+    this.generation++;
+    const active = [...this.jobs.values()].filter(job => job.child && !job.finalized);
+    await Promise.all(active.map(job => this.handleControl({ jobId: job.jobId, action: 'cancel' })));
+  }
+
   dispose(): void {
+    this.generation++;
     for (const job of this.jobs.values()) {
       if (job.timeoutTimer) clearTimeout(job.timeoutTimer);
       this.wakeWaiters(job);

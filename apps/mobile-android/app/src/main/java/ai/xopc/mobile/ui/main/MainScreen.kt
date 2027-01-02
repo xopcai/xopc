@@ -39,7 +39,6 @@ import ai.xopc.mobile.gateway.CameraCaptureStore
 import ai.xopc.mobile.gateway.CameraTakePictureContract
 import ai.xopc.mobile.gateway.ChatAttachment
 import ai.xopc.mobile.gateway.NoteMetadataPatch
-import ai.xopc.mobile.gateway.NoteAiPreview
 import ai.xopc.mobile.gateway.VoiceCallConnection
 import ai.xopc.mobile.gateway.ManagedFile
 import ai.xopc.mobile.gateway.ManagedFileSpace
@@ -205,10 +204,6 @@ internal class NoteEditorActions(
   val onNoteDeletionHandled: (String) -> Unit = {},
   val onShareNote: () -> Unit = {},
   val onDismissNoteShare: () -> Unit = {},
-  val onNoteAiPreview: suspend (String) -> NoteAiPreview = { throw IllegalStateException("AI_UNAVAILABLE") },
-  val onApplyNoteAi: (NoteAiPreview) -> Unit = {},
-  val onApplyNoteAiAppend: (NoteAiPreview) -> Unit = {},
-  val onSaveNoteAiAsNew: suspend (NoteAiPreview) -> String = { throw IllegalStateException("AI_UNAVAILABLE") },
   val onAppendNoteTimestamp: (String, String) -> Unit = { _, _ -> },
   val onUpdateNoteItemMetadata: (String, NoteMetadataPatch) -> Unit = { _, _ -> },
   val onDeleteNoteItem: (String) -> Unit = {},
@@ -245,6 +240,7 @@ internal fun MainScreen(
   onClearAssistantUnread: (((Boolean) -> Unit)) -> Unit = { cb -> cb(true) },
   onLoadMoreRecentConversations: () -> Unit = {},
   onLoadCapabilities: suspend (String) -> CapabilityPage = { CapabilityPage(emptyList()) },
+  agentStoreActions: AgentStoreActions = AgentStoreActions(),
   onCapabilitySetupChat: (String, Boolean) -> Unit = { _, _ -> },
   onCapabilityPanel: suspend (String, String, JSONObject?) -> JSONObject = { _, _, _ -> JSONObject() },
   onSetDeviceCapability: suspend (String, Boolean, String) -> Unit = { _, _, _ -> },
@@ -252,6 +248,7 @@ internal fun MainScreen(
   onUseConnectedComputer: suspend (String) -> Unit = {},
   onShareDeviceConnectionFile: suspend (Uri) -> Unit = {},
   onReselectConnectedComputer: () -> Unit = {},
+  companionRequest: CompanionRequest? = null,
   onCreateAgentConversation: (String) -> Unit = {},
   onLoadMoreConversations: () -> Unit = {},
   onLoadOlderHistory: () -> Unit = {},
@@ -621,9 +618,11 @@ internal fun MainScreen(
     onClearAssistantUnread = onClearAssistantUnread,
     onLoadMoreRecentConversations = onLoadMoreRecentConversations,
     onLoadCapabilities = onLoadCapabilities, onCapabilityPanel = onCapabilityPanel,
+    agentStoreActions = agentStoreActions,
     onCapabilitySetupChat = onCapabilitySetupChat,
     onLoadCapabilityDevices = onLoadCapabilityDevices, onSetDeviceCapability = onSetDeviceCapability, onUseConnectedComputer = onUseConnectedComputer,
     onShareDeviceConnectionFile = onShareDeviceConnectionFile, onReselectConnectedComputer = onReselectConnectedComputer,
+    companionRequest = companionRequest,
     onCreateAgentConversation = onCreateAgentConversation,
     onLoadMoreConversations = onLoadMoreConversations, onLoadOlderHistory = onLoadOlderHistory,
     onSelectConversation = onSelectConversation,
@@ -937,6 +936,7 @@ internal fun MainContent(
   onClearAssistantUnread: (((Boolean) -> Unit)) -> Unit = { cb -> cb(true) },
   onLoadMoreRecentConversations: () -> Unit = {},
   onLoadCapabilities: suspend (String) -> CapabilityPage = { CapabilityPage(emptyList()) },
+  agentStoreActions: AgentStoreActions = AgentStoreActions(),
   onCapabilitySetupChat: (String, Boolean) -> Unit = { _, _ -> },
   onCapabilityPanel: suspend (String, String, JSONObject?) -> JSONObject = { _, _, _ -> JSONObject() },
   onSetDeviceCapability: suspend (String, Boolean, String) -> Unit = { _, _, _ -> },
@@ -944,6 +944,7 @@ internal fun MainContent(
   onUseConnectedComputer: suspend (String) -> Unit = {},
   onShareDeviceConnectionFile: suspend (Uri) -> Unit = {},
   onReselectConnectedComputer: () -> Unit = {},
+  companionRequest: CompanionRequest? = null,
   onCreateAgentConversation: (String) -> Unit = {},
   onLoadMoreConversations: () -> Unit = {},
   onLoadOlderHistory: () -> Unit = {},
@@ -1145,6 +1146,7 @@ internal fun MainContent(
     onClearAssistantUnread = onClearAssistantUnread,
     onLoadMoreRecentConversations = onLoadMoreRecentConversations,
     onLoadCapabilities = onLoadCapabilities,
+    agentStoreActions = agentStoreActions,
     onCapabilitySetupChat = onCapabilitySetupChat,
     onCapabilityPanel = onCapabilityPanel,
     onSetDeviceCapability = onSetDeviceCapability,
@@ -1152,6 +1154,7 @@ internal fun MainContent(
     onUseConnectedComputer = onUseConnectedComputer,
     onShareDeviceConnectionFile = onShareDeviceConnectionFile,
     onReselectConnectedComputer = onReselectConnectedComputer,
+    companionRequest = companionRequest,
     onCreateAgentConversation = onCreateAgentConversation,
     onLoadMoreConversations = onLoadMoreConversations,
     onLoadOlderHistory = onLoadOlderHistory,
@@ -1344,6 +1347,7 @@ private class MainContentScope(
   val onClearAssistantUnread: (((Boolean) -> Unit)) -> Unit = { cb -> cb(true) },
   val onLoadMoreRecentConversations: () -> Unit = {},
   val onLoadCapabilities: suspend (String) -> CapabilityPage = { CapabilityPage(emptyList()) },
+  val agentStoreActions: AgentStoreActions = AgentStoreActions(),
   val onCapabilitySetupChat: (String, Boolean) -> Unit = { _, _ -> },
   val onCapabilityPanel: suspend (String, String, JSONObject?) -> JSONObject = { _, _, _ -> JSONObject() },
   val onSetDeviceCapability: suspend (String, Boolean, String) -> Unit = { _, _, _ -> },
@@ -1351,6 +1355,7 @@ private class MainContentScope(
   val onUseConnectedComputer: suspend (String) -> Unit = {},
   val onShareDeviceConnectionFile: suspend (Uri) -> Unit = {},
   val onReselectConnectedComputer: () -> Unit = {},
+  val companionRequest: CompanionRequest? = null,
   val onCreateAgentConversation: (String) -> Unit = {},
   val onLoadMoreConversations: () -> Unit = {},
   val onLoadOlderHistory: () -> Unit = {},
@@ -2162,6 +2167,60 @@ private class MainContentScope(
     navState.openTaskChat(taskId = taskId)
   }
 
+  var spaceArrivalReloadTokens by remember(gatewayId) { mutableStateOf<Map<String, Int>>(emptyMap()) }
+
+  fun openSpaceWithArrivalReload(targetId: String) {
+    spaceArrivalReloadTokens = spaceArrivalReloadTokens + (targetId to ((spaceArrivalReloadTokens[targetId] ?: 0) + 1))
+    navState.openSpace(targetId)
+  }
+
+  fun openExtensionNavigationPath(path: String) {
+    val uri = android.net.Uri.parse("https://xopc.local$path")
+    val segments = uri.pathSegments
+    when (segments.firstOrNull()) {
+      "tasks" -> {
+        val taskId = uri.getQueryParameter("task")?.takeIf(String::isNotBlank)
+          ?: segments.getOrNull(1)?.takeIf(String::isNotBlank)
+        if (taskId != null) {
+          openTaskConversation(taskId)
+        } else {
+          navState.openPushTarget(PushNavTarget.AdaHome)
+          onOpenAssistant()
+        }
+      }
+      "notes" -> {
+        val noteId = segments.getOrNull(1)?.takeIf(String::isNotBlank)
+        if (noteId != null) {
+          navState.push(MobileRoute.NoteDetail(noteId))
+        } else if (MobileTab.Notes in resolvedSpaceLayout.visibleBottomTabs) {
+          navState.selectTab(MobileTab.Notes)
+        } else {
+          navState.push(MobileRoute.NotesBrowse)
+        }
+      }
+      "chat" -> {
+        val chatId = uri.getQueryParameter("conversationId")?.takeIf(String::isNotBlank)
+          ?: segments.getOrNull(1)?.takeIf(String::isNotBlank)
+        if (chatId != null) {
+          openConversationRoute(chatId)
+        } else {
+          navState.selectTab(MobileTab.Conversations)
+        }
+      }
+      "projects" -> {
+        navState.selectTab(MobileTab.Conversations)
+      }
+      "apps", "extensions" -> {
+        val targetId = segments.getOrNull(1)
+        if (!targetId.isNullOrBlank()) {
+          navState.openSpace(targetId)
+        } else {
+          navState.push(MobileRoute.SpacesHub)
+        }
+      }
+    }
+  }
+
   fun openProjectChat(id: String, projectId: String) {
     navState.openProjectChat(projectId = projectId, conversationId = id, returnConversationId = connection.selectedConversationId)
     onSelectProjectConversation(id, projectId)
@@ -2839,6 +2898,10 @@ private class MainContentScope(
               bottomContextStrip == null &&
               (bottomSelectedSummary?.isLocalDraft == true) &&
               activeChatConnection.messages.isEmpty()
+            val executionSession = activeChatConnection.selectedConversationId?.takeIf {
+              !isAssistantBottom && !isAutomationBottom && bottomSelectedSummary?.isLocalDraft != true &&
+                companionRequest != null
+            }
             val bottomDesktopTarget = activeChatConnection.desktopChatTarget
             val desktopTargetNeedsAttention = bottomDesktopTarget?.state in setOf("offline", "authorization_required", "reselect")
             val activeTaskRecord = if (isTaskChatBottom) {
@@ -2872,7 +2935,7 @@ private class MainContentScope(
               (hasActiveIdeaSlots || (!imeVisible && assistantComposerValue.text.isBlank()))
             val hasCollarContent = showsAssistantIdeasCollar ||
               (!isTaskChatBottom && (bottomContextStrip != null || showsDraftCollar)) ||
-              sessionSideChats.isNotEmpty() || bottomDesktopTarget != null || starterContextBinding != null
+              executionSession != null || sessionSideChats.isNotEmpty() || bottomDesktopTarget != null || starterContextBinding != null
             val hasAttentionContext = hasActiveIdeaSlots ||
               bottomContextStrip?.needsAttention == true ||
               sideChatAttention || desktopTargetNeedsAttention || starterContextBinding != null
@@ -3020,6 +3083,12 @@ private class MainContentScope(
                       chatStarters?.clearFocusedContextBinding()
                     },
                   )
+                }
+                if (executionSession != null && companionRequest != null) {
+                  androidx.compose.runtime.key(gatewayId, executionSession) {
+                    CompanionJobsButton(gatewayId, executionSession, dockLocaleIsZh,
+                      activeChatConnection.activeRunId != null, companionRequest)
+                  }
                 }
                 bottomDesktopTarget?.let { target ->
                   DesktopTargetCollarChip(
@@ -3634,10 +3703,6 @@ private class MainContentScope(
                 onDeletionHandled = noteActions.onNoteDeletionHandled,
                 onShareNote = noteActions.onShareNote,
                 onDismissShare = noteActions.onDismissNoteShare,
-                onAiPreview = noteActions.onNoteAiPreview,
-                onApplyAi = noteActions.onApplyNoteAi,
-                onApplyAiAppend = noteActions.onApplyNoteAiAppend,
-                onSaveAiAsNew = noteActions.onSaveNoteAiAsNew,
                 onAppendNoteTimestamp = noteActions.onAppendNoteTimestamp,
                 onUpdateNoteItemMetadata = noteActions.onUpdateNoteItemMetadata,
                 onDeleteNoteItem = noteActions.onDeleteNoteItem,
@@ -3728,6 +3793,9 @@ private class MainContentScope(
                 onToggleBottomPin = ::toggleSpaceBottomPin,
                 onEditBottomTabs = { tabEditorRequest = BottomTabEditorRequest(initialSelectedTab = target.tab) },
                 onRefreshSpaces = refreshSpaces,
+                onOpenSpace = ::openSpaceWithArrivalReload,
+                onNavigatePath = ::openExtensionNavigationPath,
+                externalReloadToken = spaceArrivalReloadTokens[(target.tab as MobileTab.PinnedSpace).spaceId] ?: 0,
               )
             }
           } else {
@@ -4056,10 +4124,6 @@ private class MainContentScope(
                 onDeletionHandled = noteActions.onNoteDeletionHandled,
                 onShareNote = noteActions.onShareNote,
                 onDismissShare = noteActions.onDismissNoteShare,
-                onAiPreview = noteActions.onNoteAiPreview,
-                onApplyAi = noteActions.onApplyNoteAi,
-                onApplyAiAppend = noteActions.onApplyNoteAiAppend,
-                onSaveAiAsNew = noteActions.onSaveNoteAiAsNew,
                 onAppendNoteTimestamp = noteActions.onAppendNoteTimestamp,
                 onUpdateNoteItemMetadata = noteActions.onUpdateNoteItemMetadata,
                 onDeleteNoteItem = noteActions.onDeleteNoteItem,
@@ -4116,6 +4180,9 @@ private class MainContentScope(
                       )
                     },
                     onRefreshSpaces = refreshSpaces,
+                    onOpenSpace = ::openSpaceWithArrivalReload,
+                    onNavigatePath = ::openExtensionNavigationPath,
+                    externalReloadToken = spaceArrivalReloadTokens[detailSpace.extensionId] ?: 0,
                   )
                 }
               }
@@ -4166,6 +4233,7 @@ private class MainContentScope(
                 me = connection.me,
                 agentAvatars = connection.agentAvatars,
                 onLoad = onLoadCapabilities,
+                agentStoreActions = agentStoreActions,
                 onOpenAgent = { item ->
                   if (item.isAssistant) {
                     navState.openPushTarget(PushNavTarget.AdaHome)

@@ -156,7 +156,6 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (path.startsWith('/api/tasks')) return methodScope(method, 'tasks.read', 'tasks.write');
   if (path === '/api/task-runs' || path.startsWith('/api/task-runs/')) return methodScope(method, 'tasks.read', 'tasks.write');
   if (method === 'POST' && path === '/api/automations/simulate') return 'automations.read';
-  if (method === 'POST' && /^\/api\/notes\/[^/]+\/ai\/edit$/.test(path)) return 'workspace.read';
   if (path.startsWith('/api/automations') || path.startsWith('/api/automation-runs')) {
     return methodScope(method, 'automations.read', 'automations.write');
   }
@@ -277,6 +276,15 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (/^\/api\/local-apps\/[^/]+\/records\/[^/]+\/[^/]+$/.test(path)) {
     if (method === 'PATCH' || method === 'DELETE') return 'workspace.write';
     return 'gateway.admin';
+  }
+  if (method === 'POST' && /^\/api\/local-apps\/[^/]+\/records\/[^/]+\/[^/]+\/review$/.test(path)) {
+    return 'workspace.write';
+  }
+  if (method === 'GET' && /^\/api\/local-apps\/[^/]+\/memory-slices$/.test(path)) {
+    return 'workspace.read';
+  }
+  if (method === 'POST' && /^\/api\/local-apps\/[^/]+\/business-handoff$/.test(path)) {
+    return 'workspace.write';
   }
   if (method === 'POST' && /^\/api\/local-apps\/[^/]+\/mobile-refine$/.test(path)) {
     return 'workspace.write';

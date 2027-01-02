@@ -8,6 +8,8 @@ export const desktopProjectMountSummarySchema = z.strictObject({
   id: z.string().uuid(),
   label: z.string().min(1).max(120),
   tier: desktopProjectPermissionTierSchema,
+  allowCodingAgent: z.boolean().optional(),
+  isolateWorktree: z.boolean().optional(),
   gitBranch: z.string().max(120).optional(),
   summary: z.string().max(4_096).optional(),
 });
@@ -90,6 +92,8 @@ export function desktopProjectDescriptors(): EndpointToolDescriptor[] {
               id: projectIdSchema,
               label: { type: 'string', maxLength: 120 },
               tier: { enum: ['read_only', 'code_edit', 'dev_exec'] },
+              allowCodingAgent: { type: 'boolean' },
+              isolateWorktree: { type: 'boolean' },
               gitBranch: { type: 'string', maxLength: 120 },
               summary: { type: 'string', maxLength: 4096 },
             },

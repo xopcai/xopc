@@ -161,6 +161,12 @@ export function defaultComplianceConfigState(): XopcComplianceConfigState {
   };
 }
 
+export function isComplianceForbiddenError(status: number, message: string): boolean {
+  if (status === 403) return true;
+  const lower = message.toLowerCase();
+  return lower.includes('http_403') || lower.includes('http 403') || lower.includes('gateway.admin') || lower.includes('forbidden');
+}
+
 export function formatAigcMediaLabel(
   kind: XopcAigcCreationKind,
   policy: XopcCompliancePolicySnapshot,

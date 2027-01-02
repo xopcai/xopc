@@ -83,4 +83,12 @@ final class CompliancePolicyTests: XCTestCase {
         XCTAssertFalse(CompliancePolicySnapshot.default.media.explicitPreviewBadge)
         XCTAssertEqual(CompliancePolicySnapshot.default.media.embedImplicitMetadata, "off")
     }
+
+    @MainActor
+    func testClassifiesHttp403AsReadOnlyPermissionError() {
+        XCTAssertTrue(ComplianceStore.isForbiddenError(GatewayClientError.http(statusCode: 403, message: "Missing required scope: gateway.admin")))
+        XCTAssertTrue(ComplianceStore.isForbiddenError(GatewayClientError.server("Gateway HTTP 403:Forbidden: Missing required scope: gateway.admin")))
+        XCTAssertFalse(ComplianceStore.isForbiddenError(GatewayClientError.http(statusCode: 500, message: "Internal error")))
+        XCTAssertFalse(ComplianceStore.isForbiddenError(GatewayClientError.transport))
+    }
 }

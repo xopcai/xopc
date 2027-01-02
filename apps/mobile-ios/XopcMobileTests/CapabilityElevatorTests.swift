@@ -131,4 +131,49 @@ struct CapabilityElevatorTests {
         ]
         #expect(CapabilityElevatorLogic.resolveActiveSection(orderedIDs: order, frames: nonScrollableShortList, viewportHeight: 700) == "docs")
     }
+
+    @Test func agentStoreSectionsFollowCanonicalCategoryOrderAndAppendExtras() {
+        let categories = [
+            StoreAgentCategory(id: "engineering", label: "工程研发"),
+            StoreAgentCategory(id: "research", label: "研究分析"),
+            StoreAgentCategory(id: "personal", label: "个人助理")
+        ]
+        let items = [
+            StoreAgentCatalogItem(
+                id: "1", name: "daily-briefing", description: "Briefing", localizations: nil, downloads: 10,
+                author: nil, latestVersion: "1.0.0", category: "personal", categories: ["personal"],
+                branding: nil, agentMeta: nil, verified: true, installed: false,
+                installedAgentId: nil, installedVersion: nil, updateAvailable: false
+            ),
+            StoreAgentCatalogItem(
+                id: "2", name: "pr-reviewer", description: "Review PRs", localizations: nil, downloads: 50,
+                author: nil, latestVersion: "1.2.0", category: "engineering", categories: ["engineering"],
+                branding: nil, agentMeta: nil, verified: true, installed: true,
+                installedAgentId: "pr-reviewer", installedVersion: "1.2.0", updateAvailable: false
+            ),
+            StoreAgentCatalogItem(
+                id: "3", name: "extra-agent", description: "Extra", localizations: nil, downloads: 5,
+                author: nil, latestVersion: "1.0.0", category: "legal", categories: ["legal"],
+                branding: nil, agentMeta: nil, verified: false, installed: false,
+                installedAgentId: nil, installedVersion: nil, updateAvailable: false
+            ),
+            StoreAgentCatalogItem(
+                id: "4", name: "uncat-agent", description: "Uncat", localizations: nil, downloads: 1,
+                author: nil, latestVersion: "1.0.0", category: nil, categories: nil,
+                branding: nil, agentMeta: nil, verified: true, installed: false,
+                installedAgentId: nil, installedVersion: nil, updateAvailable: false
+            )
+        ]
+
+        let sections = AgentStoreElevatorLogic.sections(
+            items: items,
+            categories: categories,
+            fallbackCategoryTitle: "其他"
+        )
+
+        #expect(sections.map(\.id) == ["engineering", "personal", "legal", "custom"])
+        #expect(sections.map(\.title) == ["工程研发", "个人助理", "legal", "其他"])
+        #expect(sections[0].items.map(\.name) == ["pr-reviewer"])
+        #expect(sections[1].items.map(\.name) == ["daily-briefing"])
+    }
 }

@@ -54,21 +54,28 @@ describe('Living Spaces gateway contracts', () => {
     expect(review.decision).toBe('accept');
   });
 
-  it('imports v1 blueprints without carrying retired declarations forward', () => {
+  it('validates v1 blueprints strictly and rejects unknown keys', () => {
     expect(z.toJSONSchema(SpaceBlueprintExportSchema).type).toBe('object');
     const blueprint = SpaceBlueprintExportSchema.parse({
       schemaVersion: 1,
       format: 'xopc-space-blueprint',
       slug: 'expenses',
       name: 'Expenses',
-      feeds: [{ id: 'receipts', title: 'Receipts' }],
-      recipes: [{ id: 'report', title: 'Monthly report' }],
       uiFiles: [{ path: 'ui/index.html', content: '<main>Expenses</main>' }],
       exportedAtMs: 1_700_000_000_000,
     });
-    expect(blueprint.feeds).toEqual([]);
-    expect(blueprint.recipes).toEqual([]);
     expect(blueprint.uiFiles[0]?.content).toContain('Expenses');
+    expect(() =>
+      SpaceBlueprintExportSchema.parse({
+        schemaVersion: 1,
+        format: 'xopc-space-blueprint',
+        slug: 'expenses',
+        name: 'Expenses',
+        feeds: [],
+        uiFiles: [{ path: 'ui/index.html', content: '<main>Expenses</main>' }],
+        exportedAtMs: 1_700_000_000_000,
+      }),
+    ).toThrow();
   });
 
   it('validates promote requests and quick captures', () => {

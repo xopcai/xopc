@@ -847,7 +847,6 @@ export class AgentToolsFactory {
             }),
             ...createCompanionCodingTools({
               runtime: this.deps.endpointTools,
-              requestClarification: this.deps.gatewayClarify?.requestClarification,
               getConversationId: () => {
                 const id = getEmbeddedExecutionSession() ?? currentConversationId();
                 if (!id) throw new Error('Companion coding tools require an active conversation');

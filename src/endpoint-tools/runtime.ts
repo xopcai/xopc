@@ -5,6 +5,7 @@ import {
   type ClientEndpointMessage,
   type EndpointHelloPayload,
   type EndpointDesktopExecutionAuthority,
+  type ExecutionJob,
 } from '@xopcai/endpoint-tools-protocol';
 
 import { recordDeviceGrantEvent } from '../storage/sqlite/device-grant-audit-repository.js';
@@ -17,6 +18,7 @@ import {
   touchEndpointPrincipal,
   deleteBrowserTabBindingsByEndpoint,
 } from '../storage/sqlite/index.js';
+import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { DurableState } from '../storage/sqlite/durable-state.js';
 import { getSessionMetadata } from '../storage/sqlite/session-repository.js';
 import { getEndpointDeviceSettings } from '../storage/sqlite/endpoint-device-settings-repository.js';
@@ -43,6 +45,8 @@ import { LocationSharingService } from './location-sharing.js';
 import { DesktopTerminalGatewayBroker } from './terminal-broker.js';
 import { ProviderOperationStatusService } from './provider-operation-status.js';
 import { EndpointProviderCatalog } from './provider-catalog.js';
+import { ExecutionMonitor } from './execution-monitor.js';
+import { ExecutionJobService, type ExecutionJobStore } from './execution-jobs.js';
 import { currentDeviceExecutionActor } from './execution-actor.js';
 import type { EndpointWakeProvider } from './wake-provider.js';
 import type { ArtifactBroker } from './artifact-broker.js';
@@ -58,6 +62,8 @@ export class EndpointToolRuntime {
   readonly invocations: EndpointInvocationService;
   readonly uploads: EndpointUploadService;
   readonly targets: EndpointTaskTargetService;
+  readonly jobs: ExecutionJobService;
+  readonly executionMonitor: ExecutionMonitor;
   readonly terminals: DesktopTerminalGatewayBroker;
   readonly providers: EndpointProviderCatalog;
   readonly providerOperations: ProviderOperationStatusService;
@@ -92,6 +98,15 @@ export class EndpointToolRuntime {
       new DurableState<EndpointExecutionTarget>('device.task-targets'),
       endpointId => this.wakeProvider?.getWakeable(endpointId),
     );
+    const durableJobs = new DurableState<ExecutionJob>('execution.jobs');
+    const memoryJobs = new Map<string, ExecutionJob>();
+    const jobStore: ExecutionJobStore = {
+      get: (key) => (isXopcDatabaseOpen() ? durableJobs.get(key) : memoryJobs.get(key)),
+      set: (key, value) => (isXopcDatabaseOpen() ? durableJobs.set(key, value) : memoryJobs.set(key, value)),
+      delete: (key) => (isXopcDatabaseOpen() ? durableJobs.delete(key) : memoryJobs.delete(key)),
+      entries: () => (isXopcDatabaseOpen() ? durableJobs.entries() : memoryJobs.entries()),
+    };
+    this.jobs = new ExecutionJobService(jobStore);
     this.authenticator = new EndpointAuthenticator(options.auth ?? {
       getPrincipal: getEndpointPrincipal,
       bindEndpoint: bindEndpointPrincipal,
@@ -125,6 +140,7 @@ export class EndpointToolRuntime {
       registry: this.registry,
       hasActiveLease: (endpointId) => this.targets.hasActiveResourcesForEndpoint(endpointId),
     });
+    this.executionMonitor = new ExecutionMonitor(this);
     this.registry.onChange((endpointId, reason) => {
       if (reason === 'authorization') this.invocations.invalidateContracts(endpointId);
     });
@@ -252,6 +268,11 @@ export class EndpointToolRuntime {
     this.providerOperations.disconnect(endpointId, connectionId);
     this.grants.revokeEndpoint(endpointId, principalId);
     this.invocations.failEndpoint(endpointId);
+    try {
+      this.jobs.markEndpointDisconnected(endpointId);
+    } catch {
+      /* ignore if storage is unavailable during shutdown */
+    }
     deleteBrowserTabBindingsByEndpoint(endpointId);
     log.info({ endpointId, connectionId }, 'Endpoint disconnected');
   }
@@ -264,6 +285,7 @@ export class EndpointToolRuntime {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.executionMonitor.close();
     this.providerMessageBudget.clear();
     this.terminals.close();
     this.providerOperations.close();

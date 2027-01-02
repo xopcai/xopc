@@ -1,4 +1,5 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { SlackPrivateDialog, slackPrivateAvailable } from './connections/slack-private-dialog';
 import { MoreHorizontal } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -56,6 +57,8 @@ export function ChatSessionMenu({
   const [shareOpen, setShareOpen] = useState<boolean | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [pinning, setPinning] = useState(false);
+  const [slackEnabled, setSlackEnabled] = useState(false);
+  const [slackOpen, setSlackOpen] = useState(false);
   const canEdit = pinned !== undefined;
 
   const scheduleAfterClose = useCallback((action: () => void) => {
@@ -107,7 +110,9 @@ export function ChatSessionMenu({
 
   return (
     <>
-      <DropdownMenu.Root modal={false}>
+      <DropdownMenu.Root modal={false} onOpenChange={open => {
+        if (open && canEdit && !archived && !projectId) void slackPrivateAvailable(conversationId).then(setSlackEnabled);
+      }}>
         <DropdownMenu.Trigger asChild>
           <button
             ref={triggerRef}
@@ -139,6 +144,10 @@ export function ChatSessionMenu({
             collisionPadding={8}
             className={SESSION_MENU_CONTENT_CLASS}
           >
+            {slackEnabled && <DropdownMenu.Item className="cursor-pointer rounded-lg px-3 py-2 text-sm text-fg outline-none focus:bg-surface-hover"
+              onSelect={() => scheduleAfterClose(() => setSlackOpen(true))}>
+              {language === 'zh' ? '搜索 Slack 公开频道' : 'Search public Slack channels'}
+            </DropdownMenu.Item>}
             <SessionMenuItems
               surface="header"
               conversationId={conversationId}
@@ -172,6 +181,7 @@ export function ChatSessionMenu({
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
+      {slackOpen && <SlackPrivateDialog key={conversationId} conversationId={conversationId} zh={language === 'zh'} onClose={() => setSlackOpen(false)} />}
       {canEdit && renameOpen ? (
         <SessionRenameDialog
           conversationId={conversationId}

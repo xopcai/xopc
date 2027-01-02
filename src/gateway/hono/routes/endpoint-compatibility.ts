@@ -1,4 +1,10 @@
-import { ENDPOINT_PROTOCOL_VERSION } from '@xopcai/endpoint-tools-protocol';
+import {
+  ENDPOINT_PROTOCOL_VERSION,
+  EXECUTION_PLANE_CAPABILITY,
+  type ExecutionPlaneCompatibility,
+  EXECUTION_PLANE_MIN_PROTOCOL_VERSION,
+  EXECUTION_PLANE_PROTOCOL_VERSION,
+} from '@xopcai/endpoint-tools-protocol';
 import { REALTIME_CAPABILITIES, REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 import type { Hono } from 'hono';
 
@@ -32,6 +38,12 @@ export function registerEndpointCompatibilityRoutes(authenticated: Hono): void {
       embeddedBrowserControlV1: true,
       ...(principal.kind === 'device' ? { deviceId: principal.deviceId } : {}),
       endpointProtocolVersion: ENDPOINT_PROTOCOL_VERSION,
+      executionPlane: {
+        control: principal.kind !== 'device' || principal.scopes.includes('gateway.admin'),
+        version: EXECUTION_PLANE_PROTOCOL_VERSION,
+        minVersion: EXECUTION_PLANE_MIN_PROTOCOL_VERSION,
+        capabilities: [EXECUTION_PLANE_CAPABILITY],
+      } satisfies ExecutionPlaneCompatibility,
     } });
   });
 }

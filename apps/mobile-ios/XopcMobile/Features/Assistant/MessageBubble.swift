@@ -893,7 +893,7 @@ struct MessageBubble: View {
         default: "note.text"
         }
         let kindLabel = switch result.kind {
-        case "task": AppLocalization.resolve("查看任务")
+        case "task": AppLocalization.resolve("任务")
         case "session": AppLocalization.resolve("对话")
         case "project": AppLocalization.resolve("项目")
         default: AppLocalization.resolve("笔记")
@@ -901,7 +901,21 @@ struct MessageBubble: View {
         let status = [kindLabel, result.projectTitle, result.summary].compactMap(\.self).joined(separator: " · ")
         if let url = result.url(taskView: isTask ? "detail" : nil) {
             Link(destination: url) {
-                ChatResultCapsuleLabel(title: result.title, systemImage: icon, status: status)
+                if isTask {
+                    let presentation = ChatTaskStripPresentation.resolve(status: result.status, operation: nil)
+                    let detail = [result.projectTitle, result.summary]
+                        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .first { !$0.isEmpty } ?? kindLabel
+                    ChatTaskStripLabel(
+                        title: result.title,
+                        statusText: presentation.statusText,
+                        statusIcon: presentation.statusIcon,
+                        detailText: detail,
+                        tone: presentation.tone
+                    )
+                } else {
+                    ChatResultCapsuleLabel(title: result.title, systemImage: icon, status: status)
+                }
             }.buttonStyle(.plain)
         }
         if isTask, result.capabilities?.contains("continue_in_chat") == true, let url = result.url(taskView: "chat") {
@@ -913,13 +927,16 @@ struct MessageBubble: View {
     }
 
     private func taskReceiptLabel(_ receipt: HistoryTaskReceipt) -> some View {
-        ChatResultCapsuleLabel(
+        let presentation = ChatTaskStripPresentation.resolve(status: receipt.status, operation: receipt.operation)
+        let trimmedProject = receipt.projectTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = (trimmedProject?.isEmpty == false ? trimmedProject : nil)
+            ?? AppLocalization.resolve("任务")
+        return ChatTaskStripLabel(
             title: receipt.title,
-            systemImage: "checklist",
-            status: receipt.operation == "completed" ? String(localized: "已完成")
-                : receipt.operation == "failed" ? String(localized: "失败")
-                : receipt.operation == "started" ? String(localized: "正在进行")
-                : String(localized: "查看任务"),
+            statusText: presentation.statusText,
+            statusIcon: presentation.statusIcon,
+            detailText: detail,
+            tone: presentation.tone,
             canOpen: receipt.canOpen
         )
         .accessibilityIdentifier("chat-task-receipt-\(receipt.id)")
@@ -1156,6 +1173,7 @@ private extension MessageBubble {
         ForEach(message.taskReceipts) { receipt in
             if let url = receipt.url {
                 Link(destination: url) { taskReceiptLabel(receipt) }
+                    .buttonStyle(.plain)
             } else {
                 taskReceiptLabel(receipt)
             }

@@ -10,7 +10,7 @@ import { XopcNoteRecording } from '../model/noteRecording';
 import { XopcHistoryMedia } from '../model/chat';
 import { XopcShareResult } from '../model/share';
 import { shareService } from '../service/shareService';
-import { XopcNoteAiApplyMode, XopcNoteViewModel } from '../viewmodel/noteViewModel';
+import { XopcNoteViewModel } from '../viewmodel/noteViewModel';
 import { XopcNoteRecordingViewModel } from '../viewmodel/noteRecordingViewModel';
 import { XopcMarkdownView } from './MarkdownView';
 import {
@@ -40,7 +40,7 @@ import {
 } from '../common/notePresentation';
 import { appSettings } from '../service/settings';
 
-type XopcNoteSheet = 'history' | 'ai' | 'share' | 'tags' | 'more' | 'attachment' | 'reading' | 'transcript';
+type XopcNoteSheet = 'history' | 'share' | 'tags' | 'more' | 'attachment' | 'reading' | 'transcript';
 
 interface XopcNoteReadingEntry {
   index: number;
@@ -62,7 +62,6 @@ export struct XopcNotesView {
   @Event onOpenConversation: (id: string, prompt?: string) => void = (_id: string, _prompt?: string): void => {};
   @Local model: XopcNoteViewModel = new XopcNoteViewModel();
   @Local recordings: XopcNoteRecordingViewModel = new XopcNoteRecordingViewModel();
-  @Local aiInstruction: string = '';
   @Local draftTags: string[] = [];
   @Local tagInput: string = '';
   @Local showMetaSummary: boolean = false;
@@ -83,6 +82,8 @@ export struct XopcNotesView {
   private startTask?: Promise<void>;
   private visible: boolean = false;
   private startingRecording: boolean = false;
+  private pendingOpenChat: boolean = false;
+  private pendingChatPrompt: string = '';
 
   aboutToAppear(): void {
     this.visible = true;
@@ -99,6 +100,8 @@ export struct XopcNotesView {
 
   aboutToDisappear(): void {
     this.visible = false;
+    this.pendingOpenChat = false;
+    this.pendingChatPrompt = '';
     if (this.playback.noteId && this.playback.noteId === this.model.selected?.id) void this.playback.stop();
     this.recordings.clear();
     void this.model.saveNow();
@@ -140,7 +143,8 @@ export struct XopcNotesView {
       this.readingQuery = '';
       this.showMetaSummary = false;
       this.sheetOpen = false;
-      this.aiInstruction = '';
+      this.pendingOpenChat = false;
+      this.pendingChatPrompt = '';
       await this.model.open(id);
     }
   }
@@ -153,7 +157,6 @@ export struct XopcNotesView {
   private sheetHeight(): number | string {
     if (this.activeSheet === 'history' || this.activeSheet === 'reading') return '88%';
     if (this.activeSheet === 'transcript') return '82%';
-    if (this.activeSheet === 'ai') return '82%';
     if (this.activeSheet === 'share') return '92%';
     if (this.activeSheet === 'tags') return 420;
     if (this.activeSheet === 'attachment') return 440;
@@ -231,16 +234,6 @@ export struct XopcNotesView {
     void generatedMusicPlayback.pause();
     const context = this.getUIContext().getHostContext() as common.Context;
     void this.playback.seekAndPlay(context, matched, seconds);
-  }
-
-  private async applyAi(mode: XopcNoteAiApplyMode): Promise<void> {
-    const ok = await this.model.applyAiPreview(mode);
-    if (ok) {
-      this.sheetOpen = false;
-      if (mode === 'new_note') {
-        xopcToast(this.getUIContext(), $r('app.string.note_ai_saved_new_toast'));
-      }
-    }
   }
 
   private showSyncBadge(): boolean {
@@ -324,8 +317,22 @@ export struct XopcNotesView {
   }
 
   private async continueInChat(prompt: string = ''): Promise<void> {
+    if (this.model.editing) {
+      this.pendingOpenChat = true;
+      this.pendingChatPrompt = prompt;
+      this.getUIContext().getFocusController().clearFocus();
+      this.editorFlush++;
+      return;
+    }
+    await this.finishContinueInChat(prompt);
+  }
+
+  private async finishContinueInChat(prompt: string = ''): Promise<void> {
     const conversationId = await this.model.openConversation();
-    if (conversationId) this.onOpenConversation(conversationId, prompt || undefined);
+    if (conversationId) {
+      this.model.editing = false;
+      this.onOpenConversation(conversationId, prompt || undefined);
+    }
   }
 
   private attachmentMedia(note: XopcNote, attachment: XopcNoteAttachment): XopcHistoryMedia {
@@ -399,12 +406,14 @@ export struct XopcNotesView {
         }.id('note-redo').width(40).height(40).padding(0).backgroundColor(this.colors.panel)
           .hitTestBehavior(HitTestMode.Default).enabled(this.model.canRedo).clickEffect(xopcClickEffect())
           .accessibilityText($r('app.string.note_redo')).onClick((): void => { this.redoRevision++; })
-        if (this.model.selected) {
+        if (this.model.selected || (this.model.draft && (this.model.draft.title.trim() || this.model.draft.markdown.trim()))) {
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.star')).fontSize(17).fontColor([this.colors.accent])
-          }.id('note-ai-trigger').width(40).height(40).padding(0).backgroundColor(this.colors.panel)
-            .hitTestBehavior(HitTestMode.Default).clickEffect(xopcClickEffect())
-            .accessibilityText($r('app.string.note_ai_edit')).onClick((): void => { this.openSheet('ai'); })
+            SymbolGlyph($r('sys.symbol.message')).fontSize(17).fontColor([this.colors.accent])
+          }.id('note-continue-chat').width(40).height(40).padding(0).backgroundColor(this.colors.panel)
+            .hitTestBehavior(HitTestMode.Default)
+            .enabled(!this.model.openingConversation && !this.model.saving && this.model.draft?.syncState !== 'conflict')
+            .clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.note_continue_chat')).onClick((): void => { void this.continueInChat(); })
         }
         Button($r('app.string.note_done'), { type: ButtonType.Normal })
           .id('note-done').height(38).padding({ left: 14, right: 14 }).fontSize(14).fontWeight(FontWeight.Medium)
@@ -520,6 +529,13 @@ export struct XopcNotesView {
         insertCommandRevision: this.insertCommandRevision,
         initialFocusBlock: this.model.initialFocusBlock,
         onFlushed: (): void => {
+          if (this.pendingOpenChat) {
+            const prompt = this.pendingChatPrompt;
+            this.pendingOpenChat = false;
+            this.pendingChatPrompt = '';
+            void this.finishContinueInChat(prompt);
+            return;
+          }
           void this.model.closeEditor().then((): void => {
             if (!this.model.editing && !this.model.selected && !this.model.draft) this.onExit();
           });
@@ -704,8 +720,6 @@ export struct XopcNotesView {
         Column({ space: 8 }) {
           XopcHubRow({ heading: $r('app.string.note_reading_tools'), symbol: $r('sys.symbol.magnifyingglass'), compact: true,
             onOpen: (): void => { this.openSheet('reading'); } })
-          XopcHubRow({ heading: $r('app.string.note_ai_edit'), symbol: $r('sys.symbol.star'), compact: true,
-            onOpen: (): void => { this.openSheet('ai'); } })
           XopcHubRow({ heading: $r('app.string.note_version_history'), symbol: $r('sys.symbol.clock'), compact: true,
             onOpen: (): void => { this.openHistory(); } })
           XopcHubRow({ heading: $r('app.string.note_continue_chat'), symbol: $r('sys.symbol.message'), compact: true,
@@ -767,95 +781,6 @@ export struct XopcNotesView {
                 symbol: $r('sys.symbol.clock'), onOpen: (): void => { void this.model.loadSnapshot(entry.timestamp); } }) }
             }, (entry: XopcNoteHistoryEntry): string => entry.timestamp.toString())
           }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
-        }
-      }.width('100%').layoutWeight(1).padding({ left: 20, right: 20, top: 4, bottom: 20 }).alignItems(HorizontalAlign.Start)
-    }.width('100%').height('100%').backgroundColor(this.colors.surface).alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  aiSheet() {
-    Column() {
-      XopcSheetHeader({ heading: $r('app.string.note_ai_edit'), onClose: (): void => { this.sheetOpen = false; } })
-      Column({ space: 12 }) {
-        if (this.model.selectedText.trim().length > 0) {
-          Row({ space: 6 }) {
-            SymbolGlyph($r('sys.symbol.star')).fontSize(12).fontColor([this.colors.accent])
-            Text($r('app.string.note_ai_selection_badge'))
-              .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
-          }.id('note-ai-selection-badge')
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .borderRadius(999).backgroundColor(this.colors.accentSoft)
-        }
-        if (this.model.aiPreview) {
-          Text(this.model.aiPreview?.patch.summary ?? '').fontSize(14).lineHeight(20).fontColor(this.colors.secondary).width('100%')
-          Scroll() {
-            Column({ space: 12 }) {
-              Text($r('app.string.note_ai_before')).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.tertiary).width('100%')
-              Column() { XopcMarkdownView({ content: this.model.aiOriginalMarkdown() }) }
-                .width('100%').padding(14).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.panel)
-              Text($r('app.string.note_ai_after')).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.accent).width('100%')
-              Column() { XopcMarkdownView({ content: this.model.aiPreviewMarkdown() }) }
-                .width('100%').padding(14).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.accentSoft)
-            }.width('100%').alignItems(HorizontalAlign.Start)
-          }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
-          Column({ space: 8 }) {
-            Button($r('app.string.note_ai_apply_replace'), { type: ButtonType.Normal })
-              .id('note-ai-apply-replace').width('100%').height(44).fontSize(15).fontWeight(FontWeight.Medium)
-              .borderRadius(22).backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
-              .enabled(!this.model.saving).clickEffect(xopcClickEffect())
-              .onClick((): void => { void this.applyAi('replace'); })
-            Row({ space: 8 }) {
-              Button($r('app.string.note_ai_apply_append'), { type: ButtonType.Normal })
-                .id('note-ai-apply-append').layoutWeight(1).height(40).fontSize(13).fontWeight(FontWeight.Medium)
-                .borderRadius(20).backgroundColor(this.colors.panel).fontColor(this.colors.foreground)
-                .enabled(!this.model.saving).clickEffect(xopcClickEffect())
-                .onClick((): void => { void this.applyAi('append'); })
-              Button($r('app.string.note_ai_apply_new_note'), { type: ButtonType.Normal })
-                .id('note-ai-apply-new-note').layoutWeight(1).height(40).fontSize(13).fontWeight(FontWeight.Medium)
-                .borderRadius(20).backgroundColor(this.colors.panel).fontColor(this.colors.foreground)
-                .enabled(!this.model.saving).clickEffect(xopcClickEffect())
-                .onClick((): void => { void this.applyAi('new_note'); })
-              Button($r('app.string.cancel'), { type: ButtonType.Normal })
-                .id('note-ai-discard').height(40).padding({ left: 14, right: 14 }).fontSize(13)
-                .borderRadius(20).backgroundColor(this.colors.input).fontColor(this.colors.secondary)
-                .clickEffect(xopcClickEffect())
-                .onClick((): void => { this.model.discardAiPreview(); })
-            }.width('100%')
-          }.width('100%')
-        } else {
-          Scroll() {
-            Row({ space: 8 }) {
-              Button($r('app.string.note_ai_summary'), { type: ButtonType.Normal }).height(36).padding({ left: 14, right: 14 })
-                .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
-                .borderRadius(18).clickEffect(xopcClickEffect()).onClick((): void => {
-                  this.aiInstruction = appSettings.effectiveLanguage().startsWith('zh')
-                    ? '总结并提炼核心观点'
-                    : 'Summarize and extract key takeaways';
-                })
-              Button($r('app.string.note_ai_polish'), { type: ButtonType.Normal }).height(36).padding({ left: 14, right: 14 })
-                .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
-                .borderRadius(18).clickEffect(xopcClickEffect()).onClick((): void => {
-                  this.aiInstruction = appSettings.effectiveLanguage().startsWith('zh')
-                    ? '润色并优化结构'
-                    : 'Polish wording and improve structure';
-                })
-              Button($r('app.string.note_ai_todos'), { type: ButtonType.Normal }).height(36).padding({ left: 14, right: 14 })
-                .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
-                .borderRadius(18).clickEffect(xopcClickEffect()).onClick((): void => {
-                  this.aiInstruction = appSettings.effectiveLanguage().startsWith('zh')
-                    ? '提取待办事项'
-                    : 'Extract actionable to-do items';
-                })
-            }
-          }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
-          TextArea({ text: this.aiInstruction, placeholder: $r('app.string.note_ai_instruction') }).height(150)
-            .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(14)).fontColor(this.colors.foreground)
-            .onChange((value: string): void => { this.aiInstruction = value; })
-          Button($r('app.string.note_generate_preview'), { type: ButtonType.Normal }).width('100%').height(46)
-            .fontSize(15).fontWeight(FontWeight.Medium).borderRadius(23)
-            .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent).clickEffect(xopcClickEffect())
-            .enabled(!this.model.loading && Boolean(this.aiInstruction.trim()))
-            .onClick((): void => { void this.model.previewAi(this.aiInstruction); })
         }
       }.width('100%').layoutWeight(1).padding({ left: 20, right: 20, top: 4, bottom: 20 }).alignItems(HorizontalAlign.Start)
     }.width('100%').height('100%').backgroundColor(this.colors.surface).alignItems(HorizontalAlign.Start)
@@ -1104,7 +1029,6 @@ export struct XopcNotesView {
         })
       }
       else if (this.activeSheet === 'history') { this.historySheet() }
-      else if (this.activeSheet === 'ai') { this.aiSheet() }
       else if (this.activeSheet === 'share') { this.shareSheet() }
       else if (this.activeSheet === 'tags') { this.tagsSheet() }
       else if (this.activeSheet === 'attachment') { this.attachmentSheet() }
@@ -1155,7 +1079,9 @@ export struct XopcNotesView {
     if (this.embedded) {
       this.page()
     } else {
-      NavDestination() { this.page() }.hideTitleBar(true).backgroundColor(this.colors.surface).onBackPressed((): boolean => { this.back(); return true; })
+      NavDestination() { this.page() }.hideTitleBar(true).backgroundColor(this.colors.surface)
+        .onShown((): void => { void this.model.refreshSelected(); })
+        .onBackPressed((): boolean => { this.back(); return true; })
     }
   }
 }

@@ -43,12 +43,15 @@ export struct XopcSpaceContainerView {
   @Param isPinnedToBottomBar: boolean = false;
   @Param canPinToBottomBar: boolean = false;
   @Param findInPage: string = '';
+  @Param externalReloadToken: number = 0;
   @Event onOpenSidebar: () => void = (): void => {};
   @Event onBack: () => void = (): void => {};
   @Event onOpenHub: () => void = (): void => {};
   @Event onToggleBottomPin: () => void = (): void => {};
   @Event onEditBottomTabs: () => void = (): void => {};
   @Event onRefreshSpaces: () => void = (): void => {};
+  @Event onOpenSpace: (extensionId: string) => void = (_extensionId: string): void => {};
+  @Event onNavigatePath: (path: string) => void = (_path: string): void => {};
 
   @Local colors: XopcThemeColors = appThemeColors;
   @Local loading: boolean = true;
@@ -86,6 +89,13 @@ export struct XopcSpaceContainerView {
 
   aboutToAppear(): void {
     void this.prepareSpaceRuntime(false);
+  }
+
+  @Monitor('externalReloadToken')
+  private onExternalReloadTokenChanged(): void {
+    if (this.externalReloadToken > 0) {
+      this.reloadToken++;
+    }
   }
 
   @Monitor('space')
@@ -138,6 +148,9 @@ export struct XopcSpaceContainerView {
           this.conflicts = recordsHolder.store.conflicts(scope, this.space.extensionId);
         },
         onRequestApproval: (approval: XopcSpacePendingApproval, respond: (approved: boolean) => void): void => {
+          if (this.approvalRespond) {
+            this.approvalRespond(false);
+          }
           this.pendingApproval = approval;
           this.approvalRespond = respond;
         },
@@ -146,6 +159,12 @@ export struct XopcSpaceContainerView {
             ? notification.title + ' · ' + notification.message
             : notification.title;
           xopcToast(this.getUIContext(), text);
+        },
+        onOpenSpace: (targetExtensionId: string): void => {
+          this.onOpenSpace(targetExtensionId);
+        },
+        onNavigatePath: (path: string): void => {
+          this.onNavigatePath(path);
         },
       },
     );

@@ -81,26 +81,6 @@ export function deliveryForXopcResult(
       },
     };
   }
-  if (mode === 'note' && command === 'preview_edit') {
-    const patch = record(resultRecord.patch);
-    if (!patch || !Array.isArray(patch.operations)) return undefined;
-    let remaining = 16000;
-    let truncated = patch.operations.length > 20;
-    const edits = patch.operations.slice(0, 20).flatMap(value => {
-      const edit = record(value);
-      if (!edit || edit.type !== 'replaceRange' || !Number.isSafeInteger(edit.from) || !Number.isSafeInteger(edit.to)
-        || (edit.from as number) < 0 || (edit.to as number) < (edit.from as number) || typeof edit.markdown !== 'string') return [];
-      const text = edit.markdown.slice(0, remaining);
-      truncated ||= text.length < edit.markdown.length;
-      remaining -= text.length;
-      return [{ from: edit.from as number, to: edit.to as number, text }];
-    });
-    return {
-      version: PRODUCT_DELIVERY_VERSION,
-      operation: 'opened',
-      presentation: { kind: 'diff', title: String(patch.summary ?? '').slice(0, 2000), edits, truncated },
-    };
-  }
 
   let source: Record<string, unknown> | undefined;
   let primary: ProductReference | undefined;

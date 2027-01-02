@@ -13,6 +13,7 @@ import {
 } from '@xopcai/browser-control-contract/embedded';
 
 import type { Config } from '../../config/schema.js';
+import { selectExecutionEndpoint } from '../../endpoint-tools/execution-router.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import { isCloudCellMode } from '../../infra/cloud-cell-mode.js';
 import { resolveGatewayHttpProxySettings } from '../../infra/http-proxy-env.js';
@@ -107,10 +108,15 @@ export interface LaunchUnifiedSessionOptions {
   navigationOrigin?: string;
 }
 
-export function findDesktopManagedBrowserEndpoint(endpointTools?: EndpointToolRuntime): string | undefined {
-  return endpointTools?.registry.list().find((ep) =>
-    ep.kind === 'desktop' && ep.tools.some((t) => t.descriptor.name === DESKTOP_MANAGED_BROWSER_TOOL),
-  )?.endpointId;
+export function findDesktopManagedBrowserEndpoint(endpointTools?: EndpointToolRuntime, conversationId?: string): string | undefined {
+  if (!endpointTools) return;
+  const candidates = endpointTools.registry.list().filter(ep =>
+    ep.kind === 'desktop' && ep.tools.some(t => t.descriptor.name === DESKTOP_MANAGED_BROWSER_TOOL),
+  ).map(ep => ep.endpointId);
+  if (!conversationId) return candidates.length === 1 ? candidates[0] : undefined;
+  const pin = endpointTools.targets?.get(conversationId);
+  if (pin && !candidates.includes(pin.endpointId)) return;
+  return selectExecutionEndpoint(endpointTools, conversationId, candidates);
 }
 
 export interface ResolvedChromeBrowserEndpoint {
@@ -121,6 +127,7 @@ export interface ResolvedChromeBrowserEndpoint {
 export function findChromeBrowserEndpointWithTool(
   endpointTools?: EndpointToolRuntime,
   preferredEndpointId?: string,
+  conversationId?: string,
 ): ResolvedChromeBrowserEndpoint | undefined {
   const endpoints = endpointTools?.registry.list() ?? [];
   const check = (ep: (typeof endpoints)[number]): ResolvedChromeBrowserEndpoint | undefined => {
@@ -136,11 +143,10 @@ export function findChromeBrowserEndpointWithTool(
     const explicit = endpoints.find((ep) => ep.endpointId === preferredEndpointId);
     return explicit ? check(explicit) : undefined;
   }
-  for (const ep of endpoints) {
-    const match = check(ep);
-    if (match) return match;
-  }
-  return undefined;
+  const matches = endpoints.map(check).filter(item => item !== undefined);
+  if (!conversationId || !endpointTools) return matches.length === 1 ? matches[0] : undefined;
+  const target = selectExecutionEndpoint(endpointTools, conversationId, matches.map(m => m.endpointId));
+  return matches.find(m => m.endpointId === target);
 }
 
 export function findChromeBrowserEndpoint(endpointTools?: EndpointToolRuntime): string | undefined {
@@ -223,7 +229,8 @@ export async function launchUnifiedPlaywrightSession(
 
   if (wantChrome) {
     const preferredEndpointId = options.attachedTab?.endpointId ?? options.chromeEndpointId;
-    const resolvedChrome = findChromeBrowserEndpointWithTool(endpointTools, preferredEndpointId);
+    const resolvedChrome = findChromeBrowserEndpointWithTool(endpointTools, preferredEndpointId, conversationId);
+    if (preferredEndpointId && !resolvedChrome) throw new Error('Requested Chrome endpoint is offline.');
     if (resolvedChrome && endpointTools) {
       const constraint: CdpAttachedTabConstraint | undefined = options.attachedTab
         ? {
@@ -280,6 +287,7 @@ export async function launchUnifiedPlaywrightSession(
     if (options.browserTarget === 'chrome') {
       // Zero-extension native fallback: check if user enabled chrome://inspect/#remote-debugging.
       const nativeEndpoints = await discoverUserChromeDebugEndpoints();
+      if (nativeEndpoints.length > 1) throw new Error('AMBIGUOUS_TARGET');
       if (nativeEndpoints.length > 0) {
         const attached = await connectUserChromeSession({
           sessionId,
@@ -351,7 +359,7 @@ export async function launchUnifiedPlaywrightSession(
 
   // 3. Managed Real Chrome (Default built-in engine when Chrome/Edge/Brave/Chromium is available).
   // Falls through silently to Electron embedded browser when no local Chrome binary exists.
-  const desktopEndpointId = findDesktopManagedBrowserEndpoint(endpointTools);
+  const desktopEndpointId = findDesktopManagedBrowserEndpoint(endpointTools, conversationId);
   if (config.driver.kind === 'managed_chrome') {
     const binary = await findManagedChromeBinaryForConfig(config);
     if (binary) {

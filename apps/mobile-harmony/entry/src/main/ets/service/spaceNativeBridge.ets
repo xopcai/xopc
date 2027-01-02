@@ -3,6 +3,10 @@ import { systemShare } from '@kit.ShareKit';
 import { uniformTypeDescriptor as utd } from '@kit.ArkData';
 import { vibrator } from '@kit.SensorServiceKit';
 import {
+  spaceBusinessArrivalStore,
+  validateExtensionNavigationPath,
+} from '../common/spaceBridgeHelpers';
+import {
   XopcSpaceApprovalKind,
   XopcSpacePendingApproval,
   XopcSpaceRecordDTO,
@@ -102,6 +106,16 @@ interface RecordsListResult {
   records: SerializedSpaceRecord[];
   cursorMs: number;
   offline: boolean;
+  hasMore?: boolean;
+  nextOffset?: number;
+}
+
+interface RawRecordsPageEnvelope {
+  collection?: string;
+  records?: Object[];
+  cursorMs?: number;
+  hasMore?: boolean;
+  nextOffset?: number;
 }
 
 interface RecordUpsertResult {
@@ -136,6 +150,45 @@ interface CapabilityListEnvelope {
   capabilities?: Object[];
 }
 
+interface BusinessArrivalResult {
+  recordId: string;
+}
+
+interface BusinessHandoffPreview {
+  label?: string;
+  summary?: string;
+  existing?: boolean;
+  confirmation?: string;
+}
+
+interface BusinessHandoffComplete {
+  extensionId?: string;
+  recordId?: string;
+}
+
+interface BusinessHandoffCancelledResult {
+  cancelled: boolean;
+}
+
+interface BusinessHandoffOpenedResult {
+  opened: boolean;
+}
+
+interface RecordReviewRequestBody {
+  decision: string;
+  patchData?: Object;
+  expectedVersion?: number;
+  clientMutationId?: string;
+}
+
+interface BusinessHandoffRequestBody {
+  recordId: string;
+  version: number;
+  target: string;
+  work?: Object;
+  confirmation?: string;
+}
+
 export interface XopcSpaceNotificationPayload {
   type: string;
   title: string;
@@ -147,6 +200,8 @@ export interface XopcSpaceBridgeCallbacks {
   onConnectivityChanged: (offline: boolean, pendingCount: number) => void;
   onRequestApproval: (approval: XopcSpacePendingApproval, respond: (approved: boolean) => void) => void;
   onShowNotification?: (notification: XopcSpaceNotificationPayload) => void;
+  onOpenSpace?: (extensionId: string) => void;
+  onNavigatePath?: (path: string) => void;
 }
 
 export function buildSpaceBridgeBootstrapScript(
@@ -469,17 +524,31 @@ export class XopcSpaceNativeBridge {
     summary: string,
     details: string[],
   ): void {
-    const approval: XopcSpacePendingApproval = {
-      id: id || ('apr_' + Date.now().toString()),
-      kind,
-      title,
-      summary,
-      details,
-      extensionId: this.space.extensionId,
-    };
-    this.callbacks.onRequestApproval(approval, (approved: boolean): void => {
+    void this.requestApprovalAsync(id, kind, title, summary, details).then((approved: boolean): void => {
       const res: ApprovalResult = { approved };
       this.respondOk(id, res);
+    });
+  }
+
+  private requestApprovalAsync(
+    id: string,
+    kind: XopcSpaceApprovalKind,
+    title: string,
+    summary: string,
+    details: string[],
+  ): Promise<boolean> {
+    return new Promise<boolean>((resolve: (value: boolean) => void): void => {
+      const approval: XopcSpacePendingApproval = {
+        id: id || ('apr_' + Date.now().toString()),
+        kind,
+        title,
+        summary,
+        details,
+        extensionId: this.space.extensionId,
+      };
+      this.callbacks.onRequestApproval(approval, (approved: boolean): void => {
+        resolve(approved);
+      });
     });
   }
 
@@ -534,11 +603,35 @@ export class XopcSpaceNativeBridge {
           this.respondError(id, 4002, 'collection is required');
           return;
         }
+        const reviewState = typeof params['reviewState'] === 'string' && String(params['reviewState']).length > 0
+          ? String(params['reviewState'])
+          : undefined;
+        const limit = typeof params['limit'] === 'number' ? Number(params['limit']) : undefined;
+        const offset = typeof params['offset'] === 'number' ? Number(params['offset']) : undefined;
+        if (reviewState && reviewState !== 'accepted') {
+          const rawJson = await this.repo.listRecordsRaw(this.space.extensionId, collection, reviewState, limit, offset);
+          this.setOfflineState(false);
+          this.respondRawJson(id, rawJson);
+          return;
+        }
+        let hasMore = false;
+        let nextOffset: number | undefined = undefined;
+        let rawPageJson = '';
         try {
-          const remote = await this.repo.listRecords(this.space.id, collection);
+          rawPageJson = await this.repo.listRecordsRaw(this.space.extensionId, collection, reviewState, limit ?? 200, offset);
+          const parsedPage = JSON.parse(rawPageJson) as RawRecordsPageEnvelope;
+          const remote = this.repo.parseRecordsListJson(rawPageJson, collection);
           this.recordsHolder.store.saveServerRecords(this.accountScope, remote.records);
           await this.recordsHolder.persist();
           this.setOfflineState(false);
+          hasMore = parsedPage.hasMore === true;
+          if (typeof parsedPage.nextOffset === 'number') {
+            nextOffset = parsedPage.nextOffset;
+          }
+          if (offset !== undefined && offset > 0) {
+            this.respondRawJson(id, rawPageJson);
+            return;
+          }
         } catch (_err) {
           this.setOfflineState(true);
         }
@@ -551,7 +644,143 @@ export class XopcSpaceNativeBridge {
           cursorMs: Date.now(),
           offline: this.offline,
         };
+        if (!this.offline && hasMore && nextOffset !== undefined) {
+          res.hasMore = true;
+          res.nextOffset = nextOffset;
+        }
         this.respondOk(id, res);
+        return;
+      }
+
+      if (method === 'records.review') {
+        const collection = String(params['collection'] ?? '');
+        const recordId = String(params['recordId'] ?? '');
+        const decision = String(params['decision'] ?? '');
+        if (!collection || !recordId || !decision) {
+          this.respondError(id, 4002, 'collection, recordId, and decision are required');
+          return;
+        }
+        const body: RecordReviewRequestBody = { decision };
+        if (params['patchData'] !== undefined) body.patchData = params['patchData'];
+        if (typeof params['expectedVersion'] === 'number') body.expectedVersion = Number(params['expectedVersion']);
+        if (typeof params['clientMutationId'] === 'string' && String(params['clientMutationId']).length > 0) {
+          body.clientMutationId = String(params['clientMutationId']);
+        }
+        const rawJson = await this.repo.reviewRecordRaw(this.space.extensionId, collection, recordId, JSON.stringify(body));
+        this.setOfflineState(false);
+        this.respondRawJson(id, rawJson);
+        return;
+      }
+
+      if (method === 'context.getMemorySlice') {
+        const slices: string[] = [];
+        if (Array.isArray(params['slices'])) {
+          const rawSlices = params['slices'] as Object[];
+          for (let i = 0; i < rawSlices.length; i++) {
+            const val = String(rawSlices[i] ?? '').trim();
+            if (val.length > 0) slices.push(val);
+          }
+        }
+        const rawJson = await this.repo.fetchMemorySlicesRaw(this.space.extensionId, slices);
+        this.respondRawJson(id, rawJson);
+        return;
+      }
+
+      if (method === 'business.arrival') {
+        const recordId = spaceBusinessArrivalStore.consume(this.accountScope, this.space.extensionId);
+        if (recordId) {
+          const arrivalRes: BusinessArrivalResult = { recordId };
+          this.respondOk(id, arrivalRes);
+        } else {
+          this.respondOk(id, null);
+        }
+        return;
+      }
+
+      if (method === 'business.handoff') {
+        const recordId = String(params['recordId'] ?? '').trim();
+        const rawVersion = params['version'];
+        const version = typeof rawVersion === 'number' && Number.isInteger(Number(rawVersion))
+          ? Number(rawVersion)
+          : 0;
+        const target = String(params['target'] ?? '').trim();
+        if (!recordId || version <= 0 || (target !== 'time_entries' && target !== 'deliverables' && target !== 'payments')) {
+          this.respondError(id, 4002, '交接参数无效');
+          return;
+        }
+        const grant = await this.ensureAuthorizedGrant();
+        const body: BusinessHandoffRequestBody = { recordId, version, target };
+        if (params['work'] !== undefined) body.work = params['work'];
+        const previewRaw = await this.repo.businessHandoffRaw(
+          this.space.extensionId,
+          grant.manifestDigest!,
+          grant.grantRevision!,
+          JSON.stringify(body),
+        );
+        const preview = JSON.parse(previewRaw) as BusinessHandoffPreview;
+        const label = (preview.label ?? '').trim();
+        const summaryText = (preview.summary ?? '').trim();
+        const existing = preview.existing === true;
+        const confirmation = (preview.confirmation ?? '').trim();
+        if (!label || !confirmation) {
+          this.respondError(id, 4004, '交接预览响应无效，请重试');
+          return;
+        }
+        const approved = await this.requestApprovalAsync(
+          id,
+          'resourceRequest',
+          existing ? '打开「' + label + '」' : '确认交接到「' + label + '」',
+          existing ? '已生成对应记录，打开「' + label + '」查看？' : '确认在「' + label + '」创建以下记录？',
+          summaryText.length > 0 ? [summaryText] : [],
+        );
+        if (!approved) {
+          const cancelledRes: BusinessHandoffCancelledResult = { cancelled: true };
+          this.respondOk(id, cancelledRes);
+          return;
+        }
+        const refreshed = await this.refreshUiGrant();
+        if (!refreshed || !refreshed.granted ||
+          refreshed.manifestDigest !== grant.manifestDigest ||
+          refreshed.grantRevision !== grant.grantRevision) {
+          this.respondError(id, 4001, '授权已变化，请重新打开');
+          return;
+        }
+        const confirmBody: BusinessHandoffRequestBody = {
+          recordId,
+          version,
+          target,
+          confirmation: preview.confirmation ?? '',
+        };
+        if (params['work'] !== undefined) confirmBody.work = params['work'];
+        const completeRaw = await this.repo.businessHandoffRaw(
+          this.space.extensionId,
+          grant.manifestDigest!,
+          grant.grantRevision!,
+          JSON.stringify(confirmBody),
+        );
+        const complete = JSON.parse(completeRaw) as BusinessHandoffComplete;
+        if (complete.extensionId && complete.recordId) {
+          spaceBusinessArrivalStore.record(this.accountScope, complete.extensionId, complete.recordId);
+          if (this.callbacks.onOpenSpace) {
+            this.callbacks.onOpenSpace(complete.extensionId);
+          }
+        }
+        const openedRes: BusinessHandoffOpenedResult = { opened: true };
+        this.respondOk(id, openedRes);
+        return;
+      }
+
+      if (method === 'ui.navigate') {
+        const rawPath = typeof params['path'] === 'string' ? String(params['path']) : '';
+        const validated = validateExtensionNavigationPath(this.space.extensionId, rawPath);
+        if (validated === null) {
+          this.respondError(id, 4002, 'Navigation target is not allowed for extension');
+          return;
+        }
+        if (validated.length > 0 && this.callbacks.onNavigatePath) {
+          this.callbacks.onNavigatePath(validated);
+        }
+        this.respondOk(id, null);
         return;
       }
 
@@ -787,24 +1016,6 @@ export class XopcSpaceNativeBridge {
           '审批外部资源调用',
           '「' + this.space.name + '」请求调用已授权的外部连接器或文件导出。',
           ['请求编号：' + reqId, '点击批准后将交由主机安全执行。'],
-        );
-        return;
-      }
-
-      if (method === 'approval.request') {
-        const kindRaw = String(params['kind'] ?? 'permission');
-        const kind: XopcSpaceApprovalKind = kindRaw === 'automationProposal'
-          ? 'automationProposal'
-          : (kindRaw === 'resourceRequest' ? 'resourceRequest' : 'permission');
-        const details = Array.isArray(params['details'])
-          ? (params['details'] as Object[]).map((d: Object): string => String(d))
-          : [];
-        this.requestApproval(
-          id,
-          kind,
-          String(params['title'] ?? '权限确认'),
-          String(params['summary'] ?? '该应用请求执行敏感操作'),
-          details,
         );
         return;
       }

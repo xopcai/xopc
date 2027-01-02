@@ -157,16 +157,86 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
     appOrExtensionId: String,
     collection: String,
     sinceMs: Long? = null,
-  ): SpaceRecordsListDTO = scoped(profile) {
-    val suffix = if (sinceMs != null) "?sinceMs=$sinceMs&includeDeleted=1" else ""
-    val root = JSONObject(
-      gateway.request("/api/local-apps/${encode(appOrExtensionId)}/records/${encode(collection)}$suffix"),
-    )
+    reviewState: String? = null,
+    limit: Int? = null,
+    offset: Int? = null,
+  ): SpaceRecordsListDTO {
+    val root = fetchRecordsRaw(profile, appOrExtensionId, collection, sinceMs, reviewState, limit, offset)
     val arr = root.optJSONArray("records") ?: JSONArray()
-    SpaceRecordsListDTO(
+    return SpaceRecordsListDTO(
       collection = root.getString("collection"),
       records = List(arr.length()) { parseRecord(arr.getJSONObject(it)) },
       cursorMs = root.optLong("cursorMs", System.currentTimeMillis()),
+    )
+  }
+
+  suspend fun fetchRecordsRaw(
+    profile: GatewayProfile,
+    appOrExtensionId: String,
+    collection: String,
+    sinceMs: Long? = null,
+    reviewState: String? = null,
+    limit: Int? = null,
+    offset: Int? = null,
+  ): JSONObject = scoped(profile) {
+    val query = buildList {
+      if (sinceMs != null) {
+        add("sinceMs=$sinceMs")
+        add("includeDeleted=1")
+      }
+      if (!reviewState.isNullOrBlank()) add("reviewState=${encode(reviewState)}")
+      if (limit != null) add("limit=$limit")
+      if (offset != null) add("offset=$offset")
+    }
+    val suffix = if (query.isNotEmpty()) "?${query.joinToString("&")}" else ""
+    JSONObject(
+      gateway.request("/api/local-apps/${encode(appOrExtensionId)}/records/${encode(collection)}$suffix"),
+    )
+  }
+
+  suspend fun reviewRecord(
+    profile: GatewayProfile,
+    appOrExtensionId: String,
+    collection: String,
+    recordId: String,
+    body: JSONObject,
+  ): JSONObject = scoped(profile) {
+    JSONObject(
+      gateway.request(
+        "/api/local-apps/${encode(appOrExtensionId)}/records/${encode(collection)}/${encode(recordId)}/review",
+        "POST",
+        body.toString(),
+      ),
+    )
+  }
+
+  suspend fun fetchMemorySlices(
+    profile: GatewayProfile,
+    appOrExtensionId: String,
+    slices: List<String>,
+  ): JSONObject = scoped(profile) {
+    val suffix = if (slices.isNotEmpty()) "?slices=${encode(slices.joinToString(","))}" else ""
+    JSONObject(gateway.request("/api/local-apps/${encode(appOrExtensionId)}/memory-slices$suffix"))
+  }
+
+  suspend fun businessHandoff(
+    profile: GatewayProfile,
+    extensionId: String,
+    manifestDigest: String,
+    grantRevision: String,
+    body: JSONObject,
+  ): JSONObject = scoped(profile) {
+    val headers = mapOf(
+      "X-Xopc-Extension-Manifest" to manifestDigest,
+      "X-Xopc-Extension-Grant" to grantRevision,
+    )
+    JSONObject(
+      gateway.request(
+        "/api/local-apps/${encode(extensionId)}/business-handoff",
+        "POST",
+        body.toString(),
+        headers = headers,
+      ),
     )
   }
 

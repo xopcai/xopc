@@ -88,6 +88,7 @@ extension SpaceContainerView {
             pendingMutations = pending
         }
         activeBridge.onRequestApproval = { approval, callback in
+            approvalCallback?(false)
             pendingApproval = approval
             approvalCallback = callback
         }
@@ -116,6 +117,12 @@ extension SpaceContainerView {
                     showFirstPinPrompt = true
                 }
             }
+        }
+        activeBridge.onOpenSpace = { targetExtensionID in
+            onOpenSpace?(targetExtensionID)
+        }
+        activeBridge.onNavigatePath = { path in
+            onNavigatePath?(path)
         }
         return activeBridge
     }

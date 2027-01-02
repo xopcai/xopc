@@ -21,6 +21,9 @@ struct SpaceContainerView: View {
     var isPinnedToBottomBar: Bool = false
     var onToggleBottomPin: (() -> Void)?
     var onEditBottomTabs: (() -> Void)?
+    var onOpenSpace: ((String) -> Void)?
+    var onNavigatePath: ((String) -> Void)?
+    var externalReloadToken: Int = 0
 
     @State var entryURL: URL?
     @State var loading = true
@@ -119,6 +122,11 @@ struct SpaceContainerView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
+        .onChange(of: externalReloadToken) { _, token in
+            if token > 0 {
+                reloadToken += 1
+            }
+        }
         .onChange(of: selectedPhotoItem) { _, item in
             guard let item else { return }
             Task { await completeImagePick(item: item) }

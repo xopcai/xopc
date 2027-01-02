@@ -6,7 +6,6 @@ import ai.xopc.mobile.gateway.ManagedFile
 import ai.xopc.mobile.gateway.ManagedFileSpace
 import ai.xopc.mobile.gateway.NoteSyncResult
 import ai.xopc.mobile.gateway.NoteMetadataPatch
-import ai.xopc.mobile.gateway.NoteAiPreview
 import ai.xopc.mobile.gateway.NoteDraft
 import android.app.Application
 import android.net.Uri
@@ -316,88 +315,6 @@ fun GatewayViewModel.changeNoteDraft(title: String, markdown: String) {
   }
 }
 
-suspend fun GatewayViewModel.previewNoteAi(instruction: String): NoteAiPreview {
-  val notes = mutableState.value.notes
-  val note = requireNotNull(notes.detail?.takeIf { it.id == notes.selectedId }) { "NOTE_UNAVAILABLE" }
-  val markdown = notes.draft?.takeIf { it.id == note.id }?.markdown ?: note.markdown
-  return runInterruptible(Dispatchers.IO) { noteRepository.previewAiEdit(note, instruction, markdown) }
-}
-
-fun GatewayViewModel.applyNoteAi(preview: NoteAiPreview) {
-  val notes = mutableState.value.notes
-  val draft = notes.draft ?: return
-  if (draft.id != notes.selectedId || draft.markdown != preview.originalMarkdown) return
-  changeNoteDraft(preview.title ?: draft.title, preview.proposedMarkdown)
-  if (preview.tags != null || preview.status != null) viewModelScope.launch {
-    val synced = withTimeoutOrNull(30_000) { state.first { current ->
-      val active = current.notes.draft
-      current.profile?.gatewayId == notes.gatewayId && current.notes.selectedId == draft.id &&
-        active?.id == draft.id && active.version == current.notes.draftSyncedVersion &&
-        !current.notes.draftSaving && !current.notes.metadataBusy
-    } }
-    if (synced != null) updateNoteMetadata(NoteMetadataPatch(tags = preview.tags,
-      status = preview.status))
-  }
-}
-
-fun GatewayViewModel.applyNoteAiAppend(preview: NoteAiPreview) {
-  val notes = mutableState.value.notes
-  val draft = notes.draft ?: return
-  if (draft.id != notes.selectedId || draft.markdown != preview.originalMarkdown) return
-  val combined = buildNoteAiAppendMarkdown(draft.markdown, preview.proposedMarkdown)
-  changeNoteDraft(draft.title, combined)
-}
-
-suspend fun GatewayViewModel.saveNoteAiAsNew(preview: NoteAiPreview): String {
-  val gatewayId = mutableState.value.profile?.gatewayId
-  val notes = mutableState.value.notes
-  val activeDraft = notes.draft?.takeIf { it.id == notes.selectedId }
-  val baseTitle = deriveAiNewNoteTitle(
-    previewTitle = preview.title,
-    currentTitle = activeDraft?.title?.takeIf { it.isNotBlank() } ?: notes.detail?.title,
-    proposedMarkdown = preview.proposedMarkdown,
-  )
-  val newDraft = NoteDraft(
-    id = "local-${UUID.randomUUID()}",
-    title = baseTitle,
-    markdown = preview.proposedMarkdown,
-    mutationId = UUID.randomUUID().toString(),
-    version = 1,
-  )
-  val created = runInterruptible(Dispatchers.IO) { noteRepository.create(newDraft) }
-  if (gatewayId != null && mutableState.value.profile?.gatewayId == gatewayId) {
-    val cleanPreviousDraft = notes.draft?.takeIf { it.id == notes.selectedId && it.version == notes.draftSyncedVersion }
-    if (cleanPreviousDraft != null) {
-      withContext(Dispatchers.IO) {
-        noteDraftLock.withLock { noteDraftStore.remove(gatewayId, cleanPreviousDraft.id) }
-      }
-    }
-    ++noteDetailRevision
-    noteDetailJob?.cancel()
-    mutableState.update { state ->
-      val current = state.notes
-      val clearDraft = cleanPreviousDraft != null &&
-        current.draft?.id == cleanPreviousDraft.id &&
-        current.draft.version == current.draftSyncedVersion
-      state.copy(
-        notes = current.copy(
-          selectedId = created.id,
-          detail = created,
-          detailLoading = false,
-          detailError = false,
-          draft = if (clearDraft) null else current.draft,
-          draftSavedVersion = if (clearDraft) 0 else current.draftSavedVersion,
-          draftSyncedVersion = if (clearDraft) 0 else current.draftSyncedVersion,
-          draftConflict = if (clearDraft) null else current.draftConflict,
-          drafts = if (clearDraft) current.drafts.filterNot { it.id == cleanPreviousDraft!!.id } else current.drafts,
-        ),
-      )
-    }
-  }
-  loadNotes()
-  return created.id
-}
-
 fun GatewayViewModel.appendNoteTimestamp(noteId: String, token: String) {
   val gatewayId = mutableState.value.profile?.gatewayId ?: return
   val notes = mutableState.value.notes
@@ -545,8 +462,114 @@ fun GatewayViewModel.deleteNoteItem(noteId: String) {
 
 suspend fun GatewayViewModel.openNoteConversation(id: String, prompt: String? = null): String {
   draftWriteJob?.join()
+  val gatewayId = mutableState.value.profile?.gatewayId
+  if (mutableState.value.notes.draftSaving) {
+    withTimeoutOrNull(10_000) { state.first { !it.notes.draftSaving } }
+  }
+  val notes = mutableState.value.notes
+  if (notes.draft?.id == id && notes.draftConflict != null) {
+    throw IllegalStateException("NOTE_CONFLICT")
+  }
+  val pendingDraft = notes.draft?.takeIf { it.id == id }
+  var targetId = id
+  if (pendingDraft != null) {
+    if (pendingDraft.id.startsWith("local-") && pendingDraft.isBlankLocalDraft()) {
+      throw IllegalStateException("EMPTY_NOTE")
+    }
+    if (pendingDraft.version != notes.draftSyncedVersion) {
+      noteAutoSaveJob?.cancel()
+      noteDraftJob?.cancelAndJoin()
+      if (gatewayId != null && mutableState.value.profile?.gatewayId == gatewayId) {
+        mutableState.update { it.copy(notes = it.notes.copy(draftSaving = true, draftError = false)) }
+      }
+      try {
+        val syncResult = runInterruptible(Dispatchers.IO) {
+          if (pendingDraft.id.startsWith("local-")) NoteSyncResult(noteRepository.create(pendingDraft), false)
+          else noteRepository.sync(pendingDraft)
+        }
+        if (syncResult.conflict) {
+          if (gatewayId != null && mutableState.value.profile?.gatewayId == gatewayId) {
+            mutableState.update { it.copy(notes = it.notes.copy(draftSaving = false, draftConflict = syncResult.note)) }
+          }
+          throw IllegalStateException("NOTE_CONFLICT")
+        }
+        targetId = syncResult.note.id
+        var keptNewerDraft: NoteDraft? = null
+        if (gatewayId != null) {
+          withContext(Dispatchers.IO) {
+            noteDraftLock.withLock {
+              val latest = mutableState.value.notes.draft?.takeIf { it.id == pendingDraft.id }
+              if (latest != null && latest.version > pendingDraft.version) {
+                val rebased = latest.copy(
+                  id = targetId,
+                  baseRemoteVersion = syncResult.note.remoteVersion ?: latest.baseRemoteVersion,
+                )
+                if (pendingDraft.id != targetId) noteDraftStore.remove(gatewayId, pendingDraft.id)
+                noteDraftStore.save(gatewayId, rebased)
+                keptNewerDraft = rebased
+              } else {
+                noteDraftStore.remove(gatewayId, pendingDraft.id)
+              }
+            }
+          }
+        }
+        if (gatewayId != null && mutableState.value.profile?.gatewayId == gatewayId) {
+          mutableState.update { current ->
+            val cur = current.notes
+            val remainingDrafts = cur.drafts.filterNot { it.id == pendingDraft.id || it.id == targetId }
+            current.copy(notes = cur.copy(
+              selectedId = targetId,
+              detail = syncResult.note,
+              draft = keptNewerDraft,
+              draftSaving = false,
+              draftSavedVersion = keptNewerDraft?.version ?: 0,
+              draftSyncedVersion = 0,
+              drafts = keptNewerDraft?.let { listOf(it) + remainingDrafts } ?: remainingDrafts,
+            ))
+          }
+          loadNotes()
+        }
+      } catch (cancelled: CancellationException) {
+        if (gatewayId != null && mutableState.value.profile?.gatewayId == gatewayId) {
+          mutableState.update { it.copy(notes = it.notes.copy(draftSaving = false)) }
+        }
+        throw cancelled
+      } catch (error: Exception) {
+        if (gatewayId != null && mutableState.value.profile?.gatewayId == gatewayId) {
+          mutableState.update { it.copy(notes = it.notes.copy(draftSaving = false, draftError = it.notes.draftConflict == null)) }
+        }
+        throw error
+      }
+    } else {
+      var cleared = false
+      if (gatewayId != null) {
+        withContext(Dispatchers.IO) {
+          noteDraftLock.withLock {
+            val latest = mutableState.value.notes.draft?.takeIf { it.id == pendingDraft.id }
+            if (latest == null || latest.version == pendingDraft.version) {
+              noteDraftStore.remove(gatewayId, pendingDraft.id)
+              cleared = true
+            }
+          }
+        }
+      }
+      if (cleared && gatewayId != null && mutableState.value.profile?.gatewayId == gatewayId) {
+        mutableState.update { current ->
+          val cur = current.notes
+          if (cur.draft?.id == pendingDraft.id && cur.draft.version == pendingDraft.version) {
+            current.copy(notes = cur.copy(
+              draft = null,
+              draftSavedVersion = 0,
+              draftSyncedVersion = 0,
+              drafts = cur.drafts.filterNot { it.id == pendingDraft.id },
+            ))
+          } else current
+        }
+      }
+    }
+  }
   val conversationId = runInterruptible(Dispatchers.IO) {
-    noteRepository.openConversation(id).also { cid ->
+    noteRepository.openConversation(targetId).also { cid ->
       if (!prompt.isNullOrBlank()) {
         conversations.saveComposerDraft(cid, prompt)
       }

@@ -76,7 +76,7 @@ describe('resolveGatewayStartupMode', () => {
       if (req.url === '/api/endpoint-tools/compatibility' && req.headers.authorization === `Bearer ${token}`) {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ ok: true, payload: { realtimeProtocolVersion: REALTIME_PROTOCOL_VERSION,
-          endpointProtocolVersion: ENDPOINT_PROTOCOL_VERSION } }));
+          executionPlane: { control: true, version: 1, minVersion: 1, capabilities: ['execution.plane.v1'] }, endpointProtocolVersion: ENDPOINT_PROTOCOL_VERSION } }));
         return;
       }
       res.writeHead(401);
@@ -97,7 +97,7 @@ describe('resolveGatewayStartupMode', () => {
     ).resolves.toBe('spawn');
   });
 
-  it.each(['missing', 'old-realtime', 'old-endpoint', 'html'])('rejects %s gateways before reuse and after spawn', async (variant) => {
+  it.each(['missing', 'old-realtime', 'old-endpoint', 'old-plane', 'html'])('rejects %s gateways before reuse and after spawn', async (variant) => {
     const server = createServer((req, res) => {
       if (req.url === '/api/config') { res.end('{}'); return; }
       if (req.url === '/api/health') { res.end('{"ready":true}'); return; }
@@ -106,6 +106,7 @@ describe('resolveGatewayStartupMode', () => {
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ ok: true, payload: {
         realtimeProtocolVersion: variant === 'old-realtime' ? -1 : REALTIME_PROTOCOL_VERSION,
+        executionPlane: { control: true, version: 1, minVersion: variant === 'old-plane' ? 2 : 1, capabilities: ['execution.plane.v1'] },
         endpointProtocolVersion: variant === 'old-endpoint' ? -1 : ENDPOINT_PROTOCOL_VERSION,
       } }));
     });
@@ -141,7 +142,7 @@ it('reports authenticated readiness promptly without skipping compatibility chec
     if (url.endsWith('/api/health')) return Response.json({ ready: readyResponse });
     expect(url).toContain('/api/endpoint-tools/compatibility');
     return Response.json({ ok: true, payload: { realtimeProtocolVersion: REALTIME_PROTOCOL_VERSION,
-      endpointProtocolVersion: ENDPOINT_PROTOCOL_VERSION } });
+      executionPlane: { control: true, version: 1, minVersion: 1, capabilities: ['execution.plane.v1'] }, endpointProtocolVersion: ENDPOINT_PROTOCOL_VERSION } });
   });
   vi.stubGlobal('fetch', fetch);
   const pending = waitForGatewayReady(12345, 'readiness-test', { pid: 123, exitCode: null, signalCode: null }, 2000)
@@ -192,7 +193,7 @@ describe('gateway connection', () => {
       if (request.headers.authorization !== `Bearer ${token}`) { response.writeHead(401).end(); return; }
       response.setHeader('Content-Type', 'application/json');
       response.end(JSON.stringify(request.url === '/api/config' ? {} : { ok: true, payload: {
-        realtimeProtocolVersion: REALTIME_PROTOCOL_VERSION, endpointProtocolVersion: ENDPOINT_PROTOCOL_VERSION,
+        realtimeProtocolVersion: REALTIME_PROTOCOL_VERSION, executionPlane: { control: true, version: 1, minVersion: 1, capabilities: ['execution.plane.v1'] }, endpointProtocolVersion: ENDPOINT_PROTOCOL_VERSION,
       } }));
     });
     const port = await listen(server);

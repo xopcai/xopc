@@ -10,6 +10,9 @@ final class ComplianceStore {
     private(set) var config: ComplianceConfigState = .default
     private(set) var loaded = false
     private(set) var saving = false
+    private(set) var readOnly = false
+    private(set) var permissionDetail: String?
+    private(set) var playingCue = false
     private(set) var lastError: String?
 
     private var activeScope: String?
@@ -37,6 +40,14 @@ final class ComplianceStore {
         }
     }
 
+    static func isForbiddenError(_ error: Error) -> Bool {
+        if case .http(statusCode: 403, _) = error as? GatewayClientError {
+            return true
+        }
+        let desc = error.localizedDescription.lowercased()
+        return desc.contains("403") || desc.contains("gateway.admin") || desc.contains("forbidden")
+    }
+
     func refresh(configuration: GatewayConfiguration) async {
         hydrateCache(for: configuration)
         let scope = cacheKey(for: configuration)
@@ -45,19 +56,27 @@ final class ComplianceStore {
                 guard activeScope == scope else { return }
                 config = remote
                 loaded = true
+                readOnly = false
+                permissionDetail = nil
                 lastError = nil
                 writeCache(remote, forKey: scope)
             }
         } catch is CancellationError {
         } catch {
             if activeScope == scope {
-                lastError = error.localizedDescription
+                if Self.isForbiddenError(error) {
+                    readOnly = true
+                    permissionDetail = error.localizedDescription
+                    lastError = nil
+                } else {
+                    lastError = error.localizedDescription
+                }
             }
         }
     }
 
     func updateProfile(_ profile: String, configuration: GatewayConfiguration) async {
-        guard !config.locked, !saving else { return }
+        guard !config.locked, !readOnly, !saving else { return }
         saving = true
         lastError = nil
         defer { saving = false }
@@ -66,10 +85,18 @@ final class ComplianceStore {
             if let updated = try await GatewayClient(configuration: configuration).patchComplianceConfig(profile: profile) {
                 config = updated
                 loaded = true
+                readOnly = false
+                permissionDetail = nil
                 writeCache(updated, forKey: scope)
             }
         } catch {
-            lastError = error.localizedDescription
+            if Self.isForbiddenError(error) {
+                readOnly = true
+                permissionDetail = error.localizedDescription
+                lastError = nil
+            } else {
+                lastError = error.localizedDescription
+            }
         }
     }
 
@@ -95,7 +122,16 @@ final class ComplianceStore {
             player.prepareToPlay()
             player.play()
             cuePlayer = player
+            playingCue = true
+            let durationNs = UInt64(max(0.4, player.duration + 0.12) * 1_000_000_000)
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: durationNs)
+                if self?.cuePlayer === player {
+                    self?.playingCue = false
+                }
+            }
         } catch {
+            playingCue = false
             // Audio cue playback is best-effort and must never interrupt voice UX.
         }
     }

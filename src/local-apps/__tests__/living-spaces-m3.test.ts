@@ -41,24 +41,6 @@ function seedApp(tempDir: string, id: string, extensionId: string, name: string)
             fields: [{ key: 'body', type: 'string', required: true }],
           },
         ],
-        feeds: [
-          {
-            id: 'flight-watch',
-            title: '机票盯盘',
-            sourceKind: 'web_watch',
-            targetCollection: 'itinerary',
-            defaultUrl: 'https://flights.example.com/tyo?secret_token=private123',
-            defaultMode: 'inbox',
-          },
-        ],
-        recipes: [
-          {
-            id: 'analyze-trip',
-            title: '预算统计',
-            kind: 'records_analysis',
-            targetCollection: 'itinerary',
-          },
-        ],
       },
     }),
     'utf8',
@@ -152,9 +134,6 @@ describe('Living Spaces M3: sanitized blueprint Remix and lightweight shares', (
     const serialized = JSON.stringify(exported);
     expect(serialized).not.toContain('PNR-998877');
     expect(serialized).not.toContain('8888');
-    expect(serialized).not.toContain('secret_token=private123');
-    expect(exported.feeds).toEqual([]);
-    expect(exported.recipes).toEqual([]);
     expect(exported.sampleRecords.itinerary).toHaveLength(1);
 
     // Reject malicious blueprint containing inline script.
@@ -177,7 +156,5 @@ describe('Living Spaces M3: sanitized blueprint Remix and lightweight shares', (
       autoPinDesktop: true,
     });
     expect(imported.seededSampleCount).toBe(2);
-    expect(imported.registeredFeedCount).toBe(0);
-    expect(imported.registeredRecipeCount).toBe(0);
   });
 });

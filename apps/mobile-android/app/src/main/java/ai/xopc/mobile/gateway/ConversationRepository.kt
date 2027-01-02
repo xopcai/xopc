@@ -107,7 +107,7 @@ data class ConversationReference(val kind: String, val sourceId: String, val ver
   val title: String, val url: String? = null)
 data class ConversationTarget(val kind: String, val id: String, val title: String,
   val summary: String? = null, val status: String? = null, val capabilities: List<String> = emptyList(),
-  val searchResult: Boolean = false, val projectTitle: String? = null)
+  val searchResult: Boolean = false, val projectTitle: String? = null, val operation: String? = null)
 data class ConversationArtifact(val artifactId: String, val title: String, val kind: String,
   val mimeType: String?, val sizeBytes: Long?, val availability: String, val location: String,
   val capabilities: List<String>, val uri: String?, val workspaceRelativePath: String?, val shareUrl: String?)
@@ -2882,7 +2882,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     private fun parseMessageTargets(deliveries: JSONArray?): List<ConversationTarget> {
       if (deliveries == null) return emptyList()
       val out = mutableListOf<ConversationTarget>()
-      fun add(row: JSONObject?, searchResult: Boolean = false) {
+      fun add(row: JSONObject?, searchResult: Boolean = false, operation: String? = null) {
         row ?: return
         val kind = row.optString("kind").take(80)
         val id = row.optString("id").take(1_024)
@@ -2894,11 +2894,12 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         out += ConversationTarget(kind, id, title,
           row.optString("summary").takeIf(String::isNotBlank)?.take(500),
           row.optString("status").takeIf(String::isNotBlank)?.take(120), capabilities, searchResult,
-          row.optString("projectTitle").takeIf(String::isNotBlank)?.take(240))
+          row.optString("projectTitle").takeIf(String::isNotBlank)?.take(240), operation)
       }
       for (index in 0 until minOf(deliveries.length(), 20)) {
         val delivery = deliveries.optJSONObject(index) ?: continue
-        add(delivery.optJSONObject("primary"))
+        val operation = delivery.optString("operation").takeIf(String::isNotBlank)?.take(80)
+        add(delivery.optJSONObject("primary"), operation = operation)
         delivery.optJSONArray("related")?.let { related ->
           for (relatedIndex in 0 until minOf(related.length(), 50)) add(related.optJSONObject(relatedIndex))
         }

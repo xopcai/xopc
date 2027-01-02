@@ -145,7 +145,7 @@ describe('businessHandoff', () => {
     expect(deduped.record?.recordId).toBe(created.record?.recordId);
   });
 
-  it('rejects handoff with REVISION_CONFLICT when a legacy sourceRef target record was deleted or is pending', () => {
+  it('rejects handoff with REVISION_CONFLICT when the deduped target record was deleted', () => {
     const timesheet = makeApp('timesheet', 'time_entries');
     const delivery = makeApp('delivery-review', 'deliverables');
     const service = createService([timesheet, delivery]);
@@ -155,7 +155,7 @@ describe('businessHandoff', () => {
       'time_entries',
       {
         data: {
-          title: 'Legacy item',
+          title: 'Design milestone',
           project: 'Website',
           client: 'Acme',
           date: '2026-12-01',
@@ -167,26 +167,19 @@ describe('businessHandoff', () => {
       'user',
     );
 
-    const { record: legacy } = records.upsert(
-      delivery.extensionId,
-      'deliverables',
-      {
-        data: { title: 'Legacy item', sourceRef: `time_entries:${source.recordId}` },
-        reviewState: 'pending',
-      },
-      'user',
-    );
+    const preview = businessHandoff(service, timesheet.extensionId, {
+      recordId: source.recordId,
+      version: source.version,
+      target: 'deliverables',
+    });
+    const created = businessHandoff(service, timesheet.extensionId, {
+      recordId: source.recordId,
+      version: source.version,
+      target: 'deliverables',
+      confirmation: preview.preview!.confirmation,
+    });
 
-    expect(() =>
-      businessHandoff(service, timesheet.extensionId, {
-        recordId: source.recordId,
-        version: source.version,
-        target: 'deliverables',
-      }),
-    ).toThrow(CapabilityError);
-
-    records.review(delivery.extensionId, 'deliverables', legacy.recordId, { decision: 'accept' });
-    records.delete(delivery.extensionId, 'deliverables', legacy.recordId, 'user');
+    records.delete(delivery.extensionId, 'deliverables', created.record!.recordId, 'user');
 
     expect(() =>
       businessHandoff(service, timesheet.extensionId, {

@@ -3,12 +3,14 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { gatewaySession } from './gatewaySession';
 import { realtimeClient } from './realtimeClient';
+import { XopcHttpError } from './transport';
 import { XopcEvent } from '../model/realtime';
 import {
   XopcComplianceConfigState,
   XopcCompliancePolicySnapshot,
   buildMorseAiWavBuffer,
   defaultComplianceConfigState,
+  isComplianceForbiddenError,
   parseComplianceConfigResponse,
 } from '../model/compliance';
 
@@ -25,6 +27,9 @@ export class XopcComplianceStore {
   @Trace config: XopcComplianceConfigState = defaultComplianceConfigState();
   @Trace loaded: boolean = false;
   @Trace saving: boolean = false;
+  @Trace readOnly: boolean = false;
+  @Trace permissionDetail: string = '';
+  @Trace playingCue: boolean = false;
   @Trace error: string = '';
 
   private boundRealtime: boolean = false;
@@ -62,17 +67,29 @@ export class XopcComplianceStore {
       if (parsed) {
         this.config = parsed;
         this.loaded = true;
+        this.readOnly = false;
+        this.permissionDetail = '';
         this.error = '';
       }
     } catch (err) {
       if (this.activeGatewayId === targetId) {
-        this.error = (err as Error).message || '';
+        const status = err instanceof XopcHttpError ? err.status : 0;
+        const msg = (err as Error).message || '';
+        const body = err instanceof XopcHttpError ? err.body : '';
+        const detail = body ? `${msg}: ${body}` : msg;
+        if (isComplianceForbiddenError(status, detail)) {
+          this.readOnly = true;
+          this.permissionDetail = detail;
+          this.error = '';
+        } else {
+          this.error = msg;
+        }
       }
     }
   }
 
   async updateProfile(profileId: string): Promise<void> {
-    if (this.config.locked || this.saving) return;
+    if (this.config.locked || this.readOnly || this.saving) return;
     if (!gatewaySession.currentProfile()) return;
     this.saving = true;
     this.error = '';
@@ -81,13 +98,24 @@ export class XopcComplianceStore {
       await gatewaySession.request('/api/config', 'PATCH', JSON.stringify(body));
       await this.refresh();
     } catch (err) {
-      this.error = (err as Error).message || '';
+      const status = err instanceof XopcHttpError ? err.status : 0;
+      const msg = (err as Error).message || '';
+      const body = err instanceof XopcHttpError ? err.body : '';
+      const detail = body ? `${msg}: ${body}` : msg;
+      if (isComplianceForbiddenError(status, detail)) {
+        this.readOnly = true;
+        this.permissionDetail = detail;
+        this.error = '';
+      } else {
+        this.error = msg;
+      }
     } finally {
       this.saving = false;
     }
   }
 
   async playAudioCuePreview(context: common.Context): Promise<void> {
+    this.playingCue = true;
     try {
       const voice = this.policy.voice;
       const wav = buildMorseAiWavBuffer(
@@ -108,6 +136,7 @@ export class XopcComplianceStore {
       const cleanup = (): void => {
         if (cleaned) return;
         cleaned = true;
+        this.playingCue = false;
         void player.release().catch((_e: Error): void => {});
         if (readFile) {
           try {
@@ -132,6 +161,7 @@ export class XopcComplianceStore {
       readFile = fs.openSync(path, fs.OpenMode.READ_ONLY);
       player.fdSrc = { fd: readFile.fd, offset: 0, length: wav.byteLength };
     } catch (_) {
+      this.playingCue = false;
       // Best-effort cue preview
     }
   }

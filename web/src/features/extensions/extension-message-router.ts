@@ -735,9 +735,7 @@ export class ExtensionMessageRouter {
     if (!handler) {
       this.postResponse(iframe, event, requestId, undefined, {
         code: ExtensionErrorCode.MethodNotFound,
-        message: /^(feeds|recipes|decisions)\./.test(method)
-          ? `Local App capability no longer available: ${method}`
-          : `Unknown method: ${method}`,
+        message: `Unknown method: ${method}`,
       });
       return;
     }

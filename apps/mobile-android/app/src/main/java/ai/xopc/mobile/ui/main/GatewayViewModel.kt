@@ -2736,6 +2736,33 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
   }
 
+  suspend fun loadAgentStoreCatalog(query: String, page: Int, locale: String): ai.xopc.mobile.gateway.StoreAgentCatalogPage {
+    return runInterruptible(Dispatchers.IO) {
+      ai.xopc.mobile.gateway.AgentStoreRepository(session).list(query, page, locale)
+    }
+  }
+
+  suspend fun loadAgentStoreDetail(packageName: String, locale: String): ai.xopc.mobile.gateway.StoreAgentDetail {
+    return runInterruptible(Dispatchers.IO) {
+      ai.xopc.mobile.gateway.AgentStoreRepository(session).detail(packageName, locale)
+    }
+  }
+
+  suspend fun installStoreAgent(packageName: String, locale: String): ai.xopc.mobile.gateway.StoreAgentInstallResult {
+    return runInterruptible(Dispatchers.IO) {
+      ai.xopc.mobile.gateway.AgentStoreRepository(session).install(packageName, locale, includeRoutines = false)
+    }
+  }
+
+  internal suspend fun companionRequest(gatewayId: String, path: String, method: String, body: String): JSONObject =
+    runInterruptible(Dispatchers.IO) {
+      check(path.startsWith("/api/execution/") || path.startsWith("/api/endpoint-tools/targets/") ||
+        path == "/api/endpoint-tools/compatibility")
+      val response = JSONObject(session.request(path, method, body, expectedGatewayId = gatewayId))
+      check(response.optBoolean("ok"))
+      response.optJSONObject("payload") ?: JSONObject()
+    }
+
   internal fun refreshDesktopTarget(conversationId: String) {
     desktopTargetJob?.cancel()
     val profile = mutableState.value.profile ?: return

@@ -394,4 +394,22 @@ extension GatewayClient {
             queryItems: queryItems
         )
     }
+
+    func businessHandoff(
+        extensionID: String,
+        manifestDigest: String,
+        grantRevision: String,
+        body: Data
+    ) async throws -> AnyCodableJSON {
+        let escapedExt = extensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? extensionID
+        return try await request(
+            path: "/api/local-apps/\(escapedExt)/business-handoff",
+            method: "POST",
+            body: body,
+            extraHeaders: [
+                "X-Xopc-Extension-Manifest": manifestDigest,
+                "X-Xopc-Extension-Grant": grantRevision
+            ]
+        )
+    }
 }

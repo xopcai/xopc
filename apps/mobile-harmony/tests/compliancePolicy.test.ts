@@ -3,6 +3,7 @@ import {
   buildMorseAiWavBuffer,
   defaultComplianceConfigState,
   formatAigcMediaLabel,
+  isComplianceForbiddenError,
   parseComplianceConfigResponse,
 } from '../entry/src/main/ets/model/compliance.ets';
 
@@ -64,5 +65,12 @@ describe('HarmonyOS compliance policy model', () => {
     expect(String.fromCharCode(...bytes.slice(36, 40))).toBe('data');
     expect(defaultComplianceConfigState().effective.profile).toBe('off');
     expect(defaultComplianceConfigState().effective.chat.persistentNotice).toBe('off');
+  });
+
+  it('classifies HTTP 403 / missing gateway.admin scope as read-only permission state', () => {
+    expect(isComplianceForbiddenError(403, 'HTTP_403')).toBe(true);
+    expect(isComplianceForbiddenError(0, 'Gateway HTTP 403:Forbidden: Missing required scope: gateway.admin')).toBe(true);
+    expect(isComplianceForbiddenError(500, 'HTTP_500')).toBe(false);
+    expect(isComplianceForbiddenError(0, 'Network timeout')).toBe(false);
   });
 });

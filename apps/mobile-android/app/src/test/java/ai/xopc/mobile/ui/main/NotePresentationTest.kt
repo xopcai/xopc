@@ -140,48 +140,6 @@ class NotePresentationTest {
   }
 
   @Test
-  fun buildNoteAiAppendMarkdownAvoidsDuplicatingOriginalNote() {
-    val original = "# Plan\n\nExisting paragraph."
-
-    // Case 1: appendSection / insertAt(end) already includes original prefix
-    val appendedPatch = "$original\n\n## Action Items\n- Ship fix"
-    assertEquals(
-      "$original\n\n---\n\n## Action Items\n- Ship fix",
-      buildNoteAiAppendMarkdown(original, appendedPatch),
-    )
-
-    // Case 2: prependSection / insertAt(0) already includes original suffix
-    val prependedPatch = "## TL;DR\nSummary line\n\n$original"
-    assertEquals(
-      "$original\n\n---\n\n## TL;DR\nSummary line",
-      buildNoteAiAppendMarkdown(original, prependedPatch),
-    )
-
-    // Case 3: full rewrite appends cleanly after divider
-    val rewrite = "Concise summary of the plan."
-    assertEquals(
-      "$original\n\n---\n\n$rewrite",
-      buildNoteAiAppendMarkdown(original, rewrite),
-    )
-
-    // Case 4: empty original does not prepend divider
-    assertEquals("## New\nBody", buildNoteAiAppendMarkdown("   ", "## New\nBody"))
-
-    // Case 5: identical or blank proposal does not duplicate
-    assertEquals(original, buildNoteAiAppendMarkdown(original, original))
-    assertEquals(original, buildNoteAiAppendMarkdown(original, "   "))
-  }
-
-  @Test
-  fun deriveAiNewNoteTitleHandlesPreviewCurrentHeadingAndFallback() {
-    assertEquals("Custom AI Title", deriveAiNewNoteTitle("Custom AI Title", "Orig", "# Heading"))
-    assertEquals("Meeting (AI)", deriveAiNewNoteTitle(null, "Meeting", "Body"))
-    assertEquals("Meeting (AI)", deriveAiNewNoteTitle("", "Meeting (AI)", "Body"))
-    assertEquals("Extracted Heading", deriveAiNewNoteTitle(null, "", "Intro\n# Extracted Heading\nBody"))
-    assertEquals("AI Note", deriveAiNewNoteTitle(null, "  ", "Plain body without heading"))
-  }
-
-  @Test
   fun recordingTimestampRefFormatAndParseRoundTrip() {
     val zh = formatRecordingTimestampRef(clipIndex = 1, elapsedMs = 84_000L, isChinese = true)
     assertEquals("[录音1 · 01:24]", zh)

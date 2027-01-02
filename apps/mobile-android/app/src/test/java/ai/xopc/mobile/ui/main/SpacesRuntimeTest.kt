@@ -317,6 +317,35 @@ class SpacesRuntimeTest {
     assertEquals(listOf(MobileTab.Library, MobileTab.Ada, MobileTab.More), resolved.visibleBottomTabs)
   }
 
+  @Test
+  fun extensionNavigationValidatorAllowsExpectedRoutesAndBlocksUnsafeTargets() {
+    assertEquals("/tasks?task=t-1", validateExtensionNavigationPath("meeting-notes", "/tasks?task=t-1"))
+    assertEquals("/apps/meeting-notes/detail", validateExtensionNavigationPath("meeting-notes", "apps/meeting-notes/detail"))
+    assertEquals("", validateExtensionNavigationPath("meeting-notes", "   "))
+    assertNull(validateExtensionNavigationPath("meeting-notes", "https://evil.example/phish"))
+    assertNull(validateExtensionNavigationPath("meeting-notes", "javascript:alert(1)"))
+    assertNull(validateExtensionNavigationPath("meeting-notes", "//evil.example"))
+    assertNull(validateExtensionNavigationPath("meeting-notes", "/tasks/../settings"))
+    assertNull(validateExtensionNavigationPath("meeting-notes", "/tasks/%2e%2e/settings"))
+    assertNull(validateExtensionNavigationPath("meeting-notes", "/tasks\\secret"))
+    assertNull(validateExtensionNavigationPath("meeting-notes", "/tasks\n/evil"))
+    assertNull(validateExtensionNavigationPath("meeting-notes", "/settings"))
+    assertNull(validateExtensionNavigationPath("meeting-notes", "/apps/other-app"))
+  }
+
+  @Test
+  fun businessArrivalStoreMatchesAccountAndExtensionAndExpires() {
+    SpaceBusinessArrivalStore.clear()
+    SpaceBusinessArrivalStore.record("acct-1", "invoice-tracker", "rec-42", nowMs = 1_000L)
+    assertNull(SpaceBusinessArrivalStore.consume("acct-2", "invoice-tracker", nowMs = 2_000L))
+    assertNull(SpaceBusinessArrivalStore.consume("acct-1", "timesheet", nowMs = 2_000L))
+    assertEquals("rec-42", SpaceBusinessArrivalStore.consume("acct-1", "invoice-tracker", nowMs = 2_000L))
+    assertNull(SpaceBusinessArrivalStore.consume("acct-1", "invoice-tracker", nowMs = 2_000L))
+
+    SpaceBusinessArrivalStore.record("acct-1", "invoice-tracker", "rec-99", nowMs = 1_000L)
+    assertNull(SpaceBusinessArrivalStore.consume("acct-1", "invoice-tracker", nowMs = 62_000L))
+  }
+
   private fun sha256Hex(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }

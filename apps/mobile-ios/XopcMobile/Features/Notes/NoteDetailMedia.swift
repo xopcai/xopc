@@ -187,6 +187,7 @@ extension NoteDetailView {
         isOpeningChat = true
         defer { isOpeningChat = false }
         await flushAutoSave()
+        guard conflictingNote == nil else { return }
         guard let targetID = await ensureNoteExistsForAction() else { return }
         do {
             let conversationID = try await GatewayClient(configuration: configuration).openNoteConversation(id: targetID)
@@ -199,6 +200,7 @@ extension NoteDetailView {
             if showsCloseButton {
                 dismiss()
             }
+            isEditing = false
             let locale = AppLocalization.selectedLocale
             let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
             let trimmedNoteTitle = note?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -316,47 +318,7 @@ extension NoteDetailView {
         }
     }
 
-    // MARK: - AI Apply & Recording Timestamp Anchors
-
-    @MainActor
-    func applyAiProposal(operations: [NotePatchOperation], mode: NoteAiApplyMode) async throws {
-        let merged = NoteMarkdownCodec.mergeAiProposal(
-            original: markdown,
-            operations: operations,
-            mode: mode
-        )
-        switch mode {
-        case .replace, .append:
-            markdown = merged
-            externalEditorRevision += 1
-            aiEditOpen = false
-            autoSaveTask?.cancel()
-            Task { await flushAutoSave() }
-        case .saveAsNew:
-            let newTitle = NoteMarkdownCodec.deriveAiNewNoteTitle(
-                currentTitle: title,
-                noteTitle: note?.title,
-                updatedMarkdown: merged
-            )
-            let created = try await GatewayClient(configuration: configuration).createNote(
-                title: newTitle,
-                markdown: merged,
-                projectID: projectID
-            )
-            aiEditOpen = false
-            MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
-                aiCreatedNoteBanner = created
-            }
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(6))
-                if aiCreatedNoteBanner?.id == created.id {
-                    MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) {
-                        aiCreatedNoteBanner = nil
-                    }
-                }
-            }
-        }
-    }
+    // MARK: - Recording Timestamp Anchors
 
     @MainActor
     func insertRecordingTimestamp() {

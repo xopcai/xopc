@@ -42,12 +42,13 @@ extension NoteDetailView {
                     .opacity(canRedo ? 1 : MobileDesignTokens.disabledOpacity)
                     .accessibilityIdentifier("note-toolbar-redo")
 
-                    MobileHeaderIconButton("AI 编辑", systemImage: "sparkles", size: 36) {
-                        aiEditOpen = true
+                    MobileHeaderIconButton("继续对话", systemImage: "bubble.left", size: 36) {
+                        Task { await openNoteChat() }
                     }
+                    .disabled(isOpeningChat)
                     .tint(mobileTheme.action)
                     .foregroundStyle(mobileTheme.action)
-                    .accessibilityIdentifier("note-toolbar-ai")
+                    .accessibilityIdentifier("note-toolbar-chat")
 
                     Button {
                         finishEditing()
@@ -97,7 +98,6 @@ extension NoteDetailView {
                             Button("分享笔记", systemImage: "square.and.arrow.up") {
                                 Task { await publishNoteShare(note) }
                             }
-                            Button("AI 编辑", systemImage: "sparkles") { aiEditOpen = true }
                             Button("管理标签", systemImage: "tag") { tagsSheetOpen = true }
                             Button("编辑正文", systemImage: "square.and.pencil") { enterEditing(blockIndex: 0) }
                             Divider()

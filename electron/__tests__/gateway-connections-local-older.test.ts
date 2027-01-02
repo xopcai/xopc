@@ -24,7 +24,7 @@ it('uses an authenticated compatible older Gateway catalog without upgrading or 
     res.setHeader('Content-Type', 'application/json');
     if (req.headers.authorization !== 'Bearer test-owner') { res.writeHead(401).end('{}'); return; }
     const value = req.url === '/api/endpoint-tools/compatibility' ? { ok: true, payload: {
-      realtimeProtocolVersion: REALTIME_PROTOCOL_VERSION, endpointProtocolVersion: ENDPOINT_PROTOCOL_VERSION,
+      realtimeProtocolVersion: REALTIME_PROTOCOL_VERSION, executionPlane: { control: true, version: 1, minVersion: 1, capabilities: ['execution.plane.v1'] }, endpointProtocolVersion: ENDPOINT_PROTOCOL_VERSION,
     } } : req.url === '/api/agents' ? { ok: true, payload: { defaultId: 'main', agents: [{ id: 'main', workspace }] } } : { ok: true };
     res.end(JSON.stringify(value));
   });
