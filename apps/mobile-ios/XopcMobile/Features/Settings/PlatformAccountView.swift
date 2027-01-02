@@ -5,6 +5,7 @@ import SwiftUI
 struct PlatformAccountView: View {
     @Environment(\.locale) private var locale
     @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @Environment(PlatformAccountSession.self) private var session
     @Environment(AppState.self) private var appState
@@ -382,7 +383,7 @@ private extension PlatformAccountView {
                 .padding(.horizontal, 8)
 
             Button {
-                withAnimation(.easeOut(duration: 0.2)) {
+                MobileMotion.perform(0.2, reduceMotion: reduceMotion) {
                     companionGuideExpanded.toggle()
                 }
             } label: {

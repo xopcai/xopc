@@ -6,6 +6,7 @@ struct ComplianceSettingsView: View {
     let configuration: GatewayConfiguration
 
     @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
     @State private var showDisclosureSheet = false
     @State private var showReportSheet = false
@@ -119,7 +120,7 @@ struct ComplianceSettingsView: View {
 
                         if !config.locked, let detail = store.permissionDetail, !detail.isEmpty {
                             Button {
-                                withAnimation(.easeOut(duration: 0.18)) {
+                                MobileMotion.perform(0.18, reduceMotion: reduceMotion) {
                                     permissionDetailExpanded.toggle()
                                 }
                             } label: {
