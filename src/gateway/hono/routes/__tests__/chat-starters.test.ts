@@ -11,10 +11,15 @@ import { flushPulseDigestBatch, saveProactiveItem } from '../../../../proactive-
 import { TaskRepository } from '../../../../tasks/task-repository.js';
 import * as userProfile from '../../../../user-model/profile.js';
 import { setGatewayPrincipal } from '../../../security/gateway-principal.js';
+import { resetChatStartersStoreCatalogCacheForTest } from '../../../chat-starters/store-catalog.js';
 import { registerChatStarterRoutes } from '../chat-starters.js';
 
 describe('Chat starter routes', () => {
-  beforeEach(() => { openXopcDatabase({ path: ':memory:' }); });
+  beforeEach(() => {
+    openXopcDatabase({ path: ':memory:' });
+    resetChatStartersStoreCatalogCacheForTest();
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline in unit test'));
+  });
   afterEach(() => {
     closeXopcDatabase();
     vi.restoreAllMocks();
@@ -282,5 +287,101 @@ describe('Chat starter routes', () => {
       if (prevCloudCell === undefined) delete process.env.XOPC_CLOUD_CELL;
       else process.env.XOPC_CLOUD_CELL = prevCloudCell;
     }
+  });
+
+  it('serves P0 Store explore cards + P2 personalized starters for established users and supports POST /api/chat/starters/refresh', async () => {
+    vi.spyOn(userProfile, 'getUserProfileSnapshot').mockReturnValue({
+      callName: 'micjoyce',
+      role: 'Senior Engineer',
+      timezone: 'Asia/Shanghai',
+    });
+    vi.spyOn(proactiveHub, 'listProactiveInboxItems').mockReturnValue([]);
+    vi.spyOn(proactiveHub, 'listPulseDigests').mockReturnValue([]);
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({
+        version: '2027.01.02',
+        items: [
+          {
+            id: 'store:ai-architecture-sprint',
+            intentKey: 'ai_architecture_sprint',
+            tier: 'explore',
+            deploymentMode: 'all',
+            iconKind: 'code_change',
+            title: '商店精选：梳理系统架构瓶颈',
+            teaser: '针对当前项目识别性能与可靠性风险',
+            summary: '结合 {{projectName}} 梳理系统架构中的关键瓶颈与最小优化路线。',
+            ctaLabel: '评估架构',
+            prefillPrompt: '围绕 {{projectName}} 帮我评估架构瓶颈和演进优先级。',
+            requiredCapabilities: [],
+            graduateWhen: [],
+            audienceTags: ['engineering'],
+            priority: 95,
+          },
+        ],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    );
+
+    const config = ConfigSchema.parse({
+      gateway: { skillsStoreBaseUrl: 'https://store.example.test' },
+      mcp: { servers: { github: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'] } } },
+      tools: { web: { search: { providers: [{ type: 'tavily', apiKey: 'tvly-test-key' }] } } },
+    });
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      setGatewayPrincipal(c, { kind: 'owner', principalId: 'local-owner', scopes: ['gateway.admin'] });
+      await next();
+    });
+    registerChatStarterRoutes(app, {
+      service: {
+        currentConfig: config,
+        notesServiceInstance: { listNotes: vi.fn(async () => ({ items: [{ title: 'Design Memo' }], total: 1 })) },
+        localApps: { list: vi.fn(() => []) },
+        projects: {
+          list: vi.fn(() => ({ items: [{ id: 'proj-xopc', name: 'xopc', status: 'active', updatedAt: Date.now() }], total: 1 })),
+          getWithDetails: vi.fn((id: string) => (id === 'proj-xopc' ? { id, name: 'xopc' } : undefined)),
+        },
+        marketplace: { getSkillsApi: () => ({ catalog: [] }) },
+      } as never,
+      strictRateLimitMiddleware: (async (_c, next) => {
+        await next();
+      }) as never,
+    } as never);
+
+    const res = await app.request('/api/chat/starters?locale=zh&limit=5');
+    expect(res.status).toBe(200);
+    const payload = MobileChatStartersResponseSchema.parse(
+      ((await res.json()) as { payload: unknown }).payload,
+    );
+    expect(payload.isColdStart).toBe(false);
+    expect(payload.catalogSource).toBe('store');
+    expect(payload.personalizedCount).toBeGreaterThanOrEqual(1);
+    expect(payload.cards.some((c) => c.id === 'personalized:project-next:proj-xopc')).toBe(true);
+    expect(payload.cards.some((c) => c.id === 'store:ai-architecture-sprint' && c.prefillPrompt.includes('xopc'))).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Dismissing all 3 initially surfaced explore cards must backfill with remaining un-dismissed explore cards
+    for (const card of payload.cards) {
+      const fb = await app.request('/api/chat/starters/feedback', {
+        method: 'POST',
+        body: JSON.stringify({ cardId: card.id, action: 'less_like_this' }),
+      });
+      expect(fb.status).toBe(200);
+    }
+    const afterDismissRes = await app.request('/api/chat/starters?locale=zh&limit=5');
+    const afterDismissPayload = MobileChatStartersResponseSchema.parse(
+      ((await afterDismissRes.json()) as { payload: unknown }).payload,
+    );
+    expect(afterDismissPayload.cards.length).toBeGreaterThan(0);
+    expect(afterDismissPayload.cards.every((c) => !payload.cards.some((old) => old.id === c.id))).toBe(true);
+
+    // Refresh forces a fresh pull from Store and rotates the explore batch
+    const refreshRes = await app.request('/api/chat/starters/refresh?locale=zh&limit=5', { method: 'POST' });
+    expect(refreshRes.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const refreshedPayload = MobileChatStartersResponseSchema.parse(
+      ((await refreshRes.json()) as { payload: unknown }).payload,
+    );
+    expect(refreshedPayload.cards.length).toBeGreaterThan(0);
   });
 });

@@ -177,6 +177,10 @@ class ChatStartersRepositoryTest {
       "/api/chat/starters?locale=en&limit=1",
       buildStartersRequestPath(locale = "en", projectId = "../bad?id=1", limit = 0),
     )
+    assertEquals(
+      "/api/chat/starters/refresh?locale=zh&projectId=proj-xopc&limit=5",
+      buildStartersRequestPath(locale = "zh-CN", projectId = "proj-xopc", limit = 5, refresh = true),
+    )
   }
 
   @Test

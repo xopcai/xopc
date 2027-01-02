@@ -42,24 +42,3 @@ export async function openDeviceConnectionChat(endpointId: string): Promise<stri
   if (!response.ok || !response.payload?.conversationId) throw new Error('DEVICE_CHAT_UNAVAILABLE');
   return response.payload.conversationId;
 }
-
-export interface XopcDesktopChatTarget {
-  deviceName?: string; deviceState?: string; reselectEndpointId?: string;
-}
-interface XopcDesktopChatTargetEnvelope { ok: boolean; payload?: XopcDesktopChatTarget; }
-
-export async function loadDesktopChatTarget(conversationId: string): Promise<XopcDesktopChatTarget | undefined> {
-  const revision = gatewaySession.connectionRevision();
-  const path = '/api/endpoint-tools/targets/' + encodeURIComponent(conversationId);
-  const response = JSON.parse(await gatewaySession.request(path)) as XopcDesktopChatTargetEnvelope;
-  gatewaySession.assertConnection(revision);
-  return response.ok && response.payload?.deviceName ? response.payload : undefined;
-}
-
-export async function reselectDesktopChatTarget(conversationId: string, endpointId: string): Promise<void> {
-  const revision = gatewaySession.connectionRevision();
-  const input: XopcDeviceConnectionChatInput = { endpointId };
-  const path = '/api/endpoint-tools/targets/' + encodeURIComponent(conversationId);
-  await gatewaySession.request(path, 'PUT', JSON.stringify(input));
-  gatewaySession.assertConnection(revision);
-}

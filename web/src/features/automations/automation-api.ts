@@ -3,6 +3,10 @@ import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import type {
   AutomationAction,
+  AutomationIdeaActivateRequest,
+  AutomationIdeaCategory,
+  AutomationIdeaFeedbackRequest,
+  AutomationIdeasResponse,
   AutomationRunStatus,
   AutomationTrigger,
   TaskStatus,
@@ -10,6 +14,11 @@ import type {
 
 export type {
   AutomationAction,
+  AutomationIdea,
+  AutomationIdeaActivateRequest,
+  AutomationIdeaCategory,
+  AutomationIdeaFeedbackRequest,
+  AutomationIdeasResponse,
   AutomationRunStatus,
   AutomationSchedule,
   AutomationTrigger,
@@ -345,4 +354,45 @@ export const automationApi = {
     fetchJson<{ count: number }>(apiUrl(`/api/automation-runs/read-all${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`), {
       method: 'POST',
     }),
+  ideas: (params: {
+    locale: 'zh' | 'en';
+    projectId?: string;
+    limit?: number;
+    category?: AutomationIdeaCategory;
+    q?: string;
+    includeGraduated?: boolean;
+  }) => {
+    const query = new URLSearchParams({
+      locale: params.locale,
+      limit: String(params.limit ?? 6),
+    });
+    if (params.projectId) query.set('projectId', params.projectId);
+    if (params.category) query.set('category', params.category);
+    if (params.q?.trim()) query.set('q', params.q.trim());
+    if (params.includeGraduated) query.set('includeGraduated', '1');
+    return fetchJson<{ ok: true; payload: AutomationIdeasResponse }>(
+      apiUrl(`/api/automations/ideas?${query.toString()}`),
+    ).then((res) => res.payload);
+  },
+  ideaFeedback: (input: AutomationIdeaFeedbackRequest) =>
+    fetchJson<{ ok: true }>(apiUrl('/api/automations/ideas/feedback'), {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  activateIdea: (input: AutomationIdeaActivateRequest) =>
+    fetchJson<{ ok: true; automation: Automation }>(apiUrl('/api/automations/ideas/activate'), {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  refreshIdeas: (params: { locale: 'zh' | 'en'; projectId?: string; limit?: number }) => {
+    const query = new URLSearchParams({
+      locale: params.locale,
+      limit: String(params.limit ?? 6),
+    });
+    if (params.projectId) query.set('projectId', params.projectId);
+    return fetchJson<{ ok: true; payload: AutomationIdeasResponse }>(
+      apiUrl(`/api/automations/ideas/refresh?${query.toString()}`),
+      { method: 'POST' },
+    ).then((res) => res.payload);
+  },
 };

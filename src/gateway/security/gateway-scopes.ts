@@ -175,6 +175,7 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (method === 'GET' && /^\/api\/capabilities\/mobile-actions\/(?:skills|(?:agent|plugin)\/[^/]+)$/.test(path)) return 'agents.read';
   if (method === 'POST' && /^\/api\/capabilities\/mobile-actions\/(?:skills|mcp(?:\/[^/]+)?|(?:agent|plugin)\/[^/]+)$/.test(path)) return 'sessions.write';
   if (method === 'POST' && path === '/api/chat/starters/feedback') return 'tasks.write';
+  if (method === 'POST' && path === '/api/chat/starters/refresh') return 'sessions.write';
   if (method === 'GET' && (path === '/api/chat/welcome-readiness' || path === '/api/chat/starters')) return 'sessions.read';
   if (method === 'GET' && path === '/api/chat/skills') return 'agents.read';
   if (path.startsWith('/api/commands') || path.startsWith('/api/skills')) {

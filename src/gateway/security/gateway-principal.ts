@@ -60,8 +60,5 @@ export function getAssistantOwnerId(c: Context): string | null {
 }
 
 export function canSetSessionFullAccess(c: Context): boolean {
-  const { scopes } = getGatewayPrincipal(c);
-  return hasGatewayScope(scopes, 'gateway.admin')
-    || (hasGatewayScope(scopes, 'agents.run') && hasGatewayScope(scopes, 'workspace.write')
-      && getAssistantOwnerId(c) === 'local-owner');
+  return hasGatewayScope(getGatewayPrincipal(c).scopes, 'gateway.admin');
 }

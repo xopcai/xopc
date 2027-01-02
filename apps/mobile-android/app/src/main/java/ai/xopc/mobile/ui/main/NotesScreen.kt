@@ -273,7 +273,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       onSearch(query.trim(), state.status)
     }
   }
-  var selectedId by rememberSaveable(state.gatewayId) { mutableStateOf(initialNoteId) }
+  var selectedId by rememberSaveable(state.gatewayId, initialNoteId) { mutableStateOf(initialNoteId) }
   var voiceCapture by rememberSaveable(state.gatewayId) { mutableStateOf(initialVoiceCapture) }
   var voiceCaptureNoteId by rememberSaveable(state.gatewayId) { mutableStateOf(initialNoteId) }
   var recordings by remember(state.gatewayId, selectedId) { mutableStateOf<List<NoteRecording>>(emptyList()) }
@@ -2813,6 +2813,7 @@ internal fun NotesDetailContent(
   scroll: ScrollState = rememberScrollState(),
 ) {
   val note = state.detail.takeIf { it?.id == id }
+  val matchesSelected = state.selectedId == null || state.selectedId == id
   val canEdit = note != null && note.remoteVersion != null && !state.metadataBusy && !state.deleteBusy
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
   Box(modifier = modifier.fillMaxWidth().testTag("note-detail")) {
@@ -2823,29 +2824,29 @@ internal fun NotesDetailContent(
         .padding(top = headerTopPadding + 8.dp, bottom = 36.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-      if (state.detailLoading && note == null) BrandLoadingPanel(
+      if (state.detailLoading && note == null && matchesSelected) BrandLoadingPanel(
         modifier = Modifier.testTag("note-detail-loading"),
       )
-      if (state.detailError) OutlinedButton(
+      if (state.detailError && matchesSelected) OutlinedButton(
         onClick = onRetry,
         modifier = Modifier.testTag("note-detail-retry"),
       ) {
         Text(stringResource(R.string.progress_load_failed))
       }
-      if (state.metadataError) Text(
+      if (state.metadataError && matchesSelected) Text(
         stringResource(R.string.notes_metadata_error),
         color = MaterialTheme.colorScheme.error,
         modifier = Modifier.testTag("note-metadata-error"),
       )
-      if (state.deleteError) Text(
+      if (state.deleteError && matchesSelected) Text(
         stringResource(R.string.notes_delete_error),
         color = MaterialTheme.colorScheme.error,
         modifier = Modifier.testTag("note-delete-error"),
       )
-      if (state.metadataBusy) BrandLoadingIndicator(
+      if (state.metadataBusy && matchesSelected) BrandLoadingIndicator(
         modifier = Modifier.fillMaxWidth().testTag("note-metadata-busy"),
       )
-      if (state.deleteBusy) BrandLoadingIndicator(
+      if (state.deleteBusy && matchesSelected) BrandLoadingIndicator(
         modifier = Modifier.fillMaxWidth().testTag("note-delete-busy"),
       )
       if (note != null) {

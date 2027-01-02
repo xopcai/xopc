@@ -188,18 +188,14 @@ struct AssistantIdeasSheetView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            MobileSheetHeader(
-                title: isZh ? "灵感与场景" : "Ideas & Scenarios",
-                subtitle: isZh ? "下滑浏览全部分类，点选快速填入" : "Scroll all categories, tap to fill composer",
-                closeID: "ada-ideas-sheet-close",
-                onClose: { dismiss() }
-            )
-
             ScrollViewReader { listProxy in
-                elevatorTabBar(listProxy: listProxy)
+                compactHeaderBar(listProxy: listProxy)
+
+                Divider()
+                    .overlay(mobileTheme.border.opacity(0.7))
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 14) {
                         ForEach(floors) { floor in
                             floorSection(floor)
                                 .id(floor.id)
@@ -221,10 +217,11 @@ struct AssistantIdeasSheetView: View {
                         floorFrames[CapabilityElevatorLogic.contentBoundsID] = frame
                         updateActiveFloorFromScroll()
                     }
-                    .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
-                    .padding(.top, 8)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
                     .padding(.bottom, 24)
                 }
+                .background(mobileTheme.canvas)
                 .coordinateSpace(name: "ada-ideas-elevator")
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollViewportHeight = $0 }
                 .accessibilityIdentifier("ada-ideas-sheet-scroll")
@@ -238,76 +235,98 @@ struct AssistantIdeasSheetView: View {
         }
     }
 
-    private func elevatorTabBar(listProxy: ScrollViewProxy) -> some View {
-        ScrollViewReader { tabProxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(floors) { floor in
-                        let isSelected = resolvedActiveFloorID == floor.id
-                        Button {
-                            jumpToFloor(floor.id, listProxy: listProxy)
-                        } label: {
-                            Text(verbatim: floor.label)
-                                .font(.caption.weight(isSelected ? .semibold : .medium))
-                                .foregroundStyle(isSelected ? mobileTheme.actionFg : mobileTheme.secondary)
-                                .lineLimit(1)
-                                .padding(.horizontal, 13)
-                                .frame(minHeight: 32)
-                                .contentShape(Capsule())
+    private func compactHeaderBar(listProxy: ScrollViewProxy) -> some View {
+        HStack(spacing: 4) {
+            ScrollViewReader { tabProxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(floors) { floor in
+                            let isSelected = resolvedActiveFloorID == floor.id
+                            Button {
+                                jumpToFloor(floor.id, listProxy: listProxy)
+                            } label: {
+                                Text(verbatim: floor.label)
+                                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? mobileTheme.actionFg : mobileTheme.secondary)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 32)
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(MobilePressStyle(
+                                radius: 16,
+                                restingBackground: isSelected ? mobileTheme.accentSoft : .clear
+                            ))
+                            .id(floor.id)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .accessibilityIdentifier("ada-ideas-tab-\(floor.id)")
                         }
-                        .buttonStyle(MobilePressStyle(
-                            radius: 16,
-                            restingBackground: isSelected ? mobileTheme.accentSoft : mobileTheme.grouped
-                        ))
-                        .id(floor.id)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityIdentifier("ada-ideas-tab-\(floor.id)")
+                    }
+                    .padding(.leading, 14)
+                    .padding(.trailing, 8)
+                    .padding(.vertical, 6)
+                }
+                .onChange(of: resolvedActiveFloorID) { _, nextID in
+                    MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                        tabProxy.scrollTo(nextID, anchor: .center)
                     }
                 }
-                .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
-                .padding(.vertical, 6)
             }
-            .onChange(of: resolvedActiveFloorID) { _, nextID in
-                MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
-                    tabProxy.scrollTo(nextID, anchor: .center)
-                }
+            .accessibilityIdentifier("ada-ideas-elevator-bar")
+
+            MobileCloseButton(accessibilityID: "ada-ideas-sheet-close") {
+                dismiss()
             }
+            .padding(.trailing, 8)
         }
-        .accessibilityIdentifier("ada-ideas-elevator-bar")
+        .padding(.top, 8)
+        .padding(.bottom, 2)
+        .background(mobileTheme.panel)
     }
 
     private func floorSection(_ floor: AssistantIdeaFloor) -> some View {
-        let isActive = resolvedActiveFloorID == floor.id
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(isActive ? mobileTheme.action : mobileTheme.tertiary.opacity(0.4))
-                    .frame(width: 6, height: 6)
-                    .accessibilityHidden(true)
+        let groupRadius = mobileTheme.corner(MobileDesignTokens.radiusMd)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
                 Text(verbatim: floor.label)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(mobileTheme.foreground)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(mobileTheme.secondary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
                 Spacer(minLength: 8)
                 Text(verbatim: floor.subtitle)
                     .font(.caption2)
                     .foregroundStyle(mobileTheme.tertiary)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, 4)
 
-            VStack(spacing: 9) {
-                ForEach(floor.items) { item in
-                    scenarioCard(item)
+            VStack(spacing: 0) {
+                ForEach(Array(floor.items.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 {
+                        Divider()
+                            .overlay(mobileTheme.border.opacity(0.6))
+                            .padding(.leading, 52)
+                            .padding(.trailing, 12)
+                    }
+                    scenarioRow(item)
                 }
             }
+            .background(
+                mobileTheme.panel,
+                in: RoundedRectangle(cornerRadius: groupRadius, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: groupRadius, style: .continuous)
+                    .strokeBorder(mobileTheme.border.opacity(0.55), lineWidth: 0.5)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: groupRadius, style: .continuous))
         }
         .accessibilityIdentifier("ada-ideas-floor-\(floor.id)")
     }
 
-    // swiftlint:disable:next function_body_length
-    private func scenarioCard(_ item: AssistantIdeaItem) -> some View {
-        let cardRadius = mobileTheme.corner(MobileDesignTokens.radiusMd)
-        return ZStack(alignment: .topTrailing) {
+    private func scenarioRow(_ item: AssistantIdeaItem) -> some View {
+        ZStack(alignment: .trailing) {
             Button {
                 if let href = item.navigateHref {
                     onNavigate(href)
@@ -316,43 +335,36 @@ struct AssistantIdeasSheetView: View {
                 }
                 dismiss()
             } label: {
-                VStack(alignment: .leading, spacing: 9) {
-                    HStack(alignment: .center, spacing: 10) {
-                        iconBadge(for: item)
+                HStack(alignment: .center, spacing: 10) {
+                    iconBadge(for: item)
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: item.title)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(mobileTheme.foreground)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(verbatim: item.subtitle)
-                                .font(.caption)
-                                .foregroundStyle(mobileTheme.secondary)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.trailing, item.directSend ? 38 : 0)
-
-                        if !item.directSend, item.navigateHref != nil {
-                            Image(systemName: "arrow.up.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(mobileTheme.tertiary)
-                                .frame(width: 28, height: 28)
-                                .accessibilityHidden(true)
-                        }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: item.title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(mobileTheme.foreground)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Text(verbatim: item.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(mobileTheme.secondary)
+                            .lineLimit(1)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, item.directSend ? 38 : 0)
 
-                    if item.navigateHref == nil {
-                        promptPreview(item.prompt)
+                    if !item.directSend, item.navigateHref != nil {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(mobileTheme.tertiary)
+                            .accessibilityHidden(true)
                     }
                 }
-                .padding(MobileDesignTokens.cardPaddingCompact)
+                .padding(.vertical, 11)
+                .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+                .contentShape(Rectangle())
             }
-            .buttonStyle(MobilePressStyle(radius: cardRadius, restingBackground: mobileTheme.grouped))
+            .buttonStyle(MobilePressStyle(radius: 0))
             .accessibilityIdentifier("ada-ideas-card-\(item.id)")
 
             if item.directSend {
@@ -363,12 +375,11 @@ struct AssistantIdeasSheetView: View {
                     Image(systemName: "arrow.up")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(mobileTheme.actionFg)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 30, height: 30)
                         .contentShape(Circle())
                 }
-                .buttonStyle(MobilePressStyle(radius: 16, restingBackground: mobileTheme.panel))
-                .padding(.top, MobileDesignTokens.cardPaddingCompact)
-                .padding(.trailing, MobileDesignTokens.cardPaddingCompact)
+                .buttonStyle(MobilePressStyle(radius: 15, restingBackground: mobileTheme.accentSoft))
+                .padding(.trailing, 12)
                 .accessibilityLabel(isZh ? "直接发送" : "Send now")
                 .accessibilityIdentifier("ada-ideas-direct-\(item.id)")
             }
@@ -378,7 +389,7 @@ struct AssistantIdeasSheetView: View {
     private func iconBadge(for item: AssistantIdeaItem) -> some View {
         let background: Color = switch item.tone {
         case .accent: mobileTheme.accentSoft
-        case .neutral: mobileTheme.input
+        case .neutral: mobileTheme.grouped
         case .warning: mobileTheme.warningFill
         case .success: mobileTheme.successSoft
         }
@@ -389,49 +400,22 @@ struct AssistantIdeasSheetView: View {
         case .success: mobileTheme.success
         }
         return Image(systemName: AssistantIdeasCatalog.symbolName(for: item.iconKind))
-            .font(.subheadline.weight(.medium))
+            .font(.footnote.weight(.medium))
             .foregroundStyle(foreground)
-            .frame(width: 34, height: 34)
+            .frame(width: 30, height: 30)
             .background(
                 background,
-                in: RoundedRectangle(cornerRadius: mobileTheme.corner(10), style: .continuous)
+                in: RoundedRectangle(cornerRadius: mobileTheme.corner(9), style: .continuous)
             )
             .accessibilityHidden(true)
-    }
-
-    private func promptPreview(_ prompt: String) -> some View {
-        let placeholder = isZh ? "待填入" : "fill in"
-        let segments = AssistantIdeasCatalog.parsePromptSegments(prompt, emptyPlaceholder: placeholder)
-        var attributed = AttributedString()
-        for segment in segments {
-            var part = AttributedString(segment.text)
-            if segment.isSlot {
-                part.foregroundColor = mobileTheme.actionFg
-                part.font = .caption.weight(.medium)
-            } else {
-                part.foregroundColor = mobileTheme.secondary
-                part.font = .caption
-            }
-            attributed.append(part)
-        }
-        return Text(attributed)
-            .lineSpacing(2)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                mobileTheme.panel,
-                in: RoundedRectangle(cornerRadius: mobileTheme.corner(10), style: .continuous)
-            )
     }
 
     private func sheetFooter(listProxy: ScrollViewProxy) -> some View {
         let totalCount = floors.reduce(0) { $0 + $1.items.count }
         return VStack(spacing: 10) {
             Text(verbatim: isZh
-                ? "已浏览全部 \(totalCount) 个场景 · 也可以直接告诉 Ada 你想做什么"
-                : "Browsed all \(totalCount) scenarios · or just tell Ada what you need")
+                ? "共 \(totalCount) 个场景 · 也可直接告诉 Ada 你想做什么"
+                : "\(totalCount) scenarios · or just tell Ada what you need")
                 .font(.caption)
                 .foregroundStyle(mobileTheme.tertiary)
                 .multilineTextAlignment(.center)
@@ -447,7 +431,7 @@ struct AssistantIdeasSheetView: View {
                         .frame(minHeight: MobileDesignTokens.buttonHeightSm)
                         .contentShape(Capsule())
                 }
-                .buttonStyle(MobilePressStyle(radius: 18, restingBackground: mobileTheme.grouped))
+                .buttonStyle(MobilePressStyle(radius: 18, restingBackground: mobileTheme.panel))
                 .accessibilityIdentifier("ada-ideas-back-to-top")
             }
         }

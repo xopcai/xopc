@@ -384,7 +384,7 @@ export function auth(config?: AuthConfig) {
       : undefined;
     if (deviceIdentity) {
       const device = getDevice(deviceIdentity.deviceId);
-      if (remoteIngress && (!device || deviceIdentity.scopes.includes('gateway.admin'))) {
+      if (remoteIngress && !device) {
         return c.json({ error: 'Forbidden', code: 'device_credential_required' }, 403);
       }
       if (browserExtensionOrigin && (

@@ -38,5 +38,8 @@
   {"name":"gateways_empty","value":"暂未添加本地电脑。"},
   {"name":"gateways_working","value":"正在更新连接…"},
   {"name":"gateways_switch_failed","value":"暂时无法连接该目标，请点右侧 ⓘ 检查网络或重新配对。"},
+  {"name":"gateways_switch_cloud_auth_expired","value":"XOPC Cloud 登录已过期，请重新登录。"},
+  {"name":"cloud_session_expired","value":"登录已过期"},
+  {"name":"cloud_sign_in_again","value":"重新登录"},
   {"name":"gateways_failed","value":"操作未完成，请重试。"}
 ]}

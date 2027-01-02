@@ -1,12 +1,28 @@
 import { randomUUID } from 'node:crypto';
 import type { Context, Hono } from 'hono';
-import { AutomationCancelOutputSchema, AutomationReadOutputSchema, AutomationReadAllOutputSchema, AutomationDeleteOutputSchema, AutomationMutationOutputSchema, AutomationRunMutationOutputSchema, ProductReadContracts } from '@xopcai/gateway-contract';
+import {
+  AutomationCancelOutputSchema,
+  AutomationDeleteOutputSchema,
+  AutomationIdeaActivateRequestSchema,
+  AutomationIdeaCategorySchema,
+  AutomationIdeaFeedbackRequestSchema,
+  AutomationMutationOutputSchema,
+  AutomationReadAllOutputSchema,
+  AutomationReadOutputSchema,
+  AutomationRunMutationOutputSchema,
+  ProductReadContracts,
+} from '@xopcai/gateway-contract';
 import { CapabilityError } from '../../../capabilities/runtime/dispatcher.js';
 import { createAutomationDispatcher } from '../../../automations/api/dispatcher.js';
 import { capabilityHttpContext, capabilityHttpError } from '../../../capabilities/adapters/http.js';
-
+import {
+  listAutomationIdeasForOwner,
+  recordAutomationIdeaFeedback,
+} from '../../../automations/ideas/index.js';
 import { getAutomationSetup, openAutomationConfiguration } from '../../../automations/configuration-conversation.js';
 import { resolveDefaultAgentId } from '../../../agent/agent-scope.js';
+import type { Config } from '../../../config/schema.js';
+import { getAssistantOwnerId } from '../../security/gateway-principal.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 function parseProjectId(raw: string | undefined): string | undefined {
@@ -77,6 +93,133 @@ export function registerAutomationRoutes(authenticated: Hono, deps: Authenticate
     try {
       const { metrics } = ProductReadContracts['xopc.automations.metrics'].output.parse(await capabilities.call('xopc.automations.metrics', {}, capabilityHttpContext(c)));
       return c.json(metrics);
+    } catch (error) { return capabilityHttpError(c, error); }
+  });
+
+  authenticated.get('/api/automations/ideas', async (c) => {
+    try {
+      const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
+      const rawLocale = c.req.query('locale');
+      const locale: 'zh' | 'en' = rawLocale?.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+      const projectId = parseProjectId(c.req.query('projectId'));
+      const rawLimit = Number(c.req.query('limit'));
+      const limit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 6 ? rawLimit : 3;
+      const rawCategory = c.req.query('category')?.trim();
+      const parsedCategory = rawCategory ? AutomationIdeaCategorySchema.safeParse(rawCategory) : undefined;
+      if (parsedCategory && !parsedCategory.success) {
+        throw new CapabilityError('INVALID_INPUT', 'Invalid automation idea category');
+      }
+      const query = c.req.query('q')?.trim() || undefined;
+      const includeGraduated = c.req.query('includeGraduated') === 'true' || c.req.query('includeGraduated') === '1';
+
+      const payload = await listAutomationIdeasForOwner(
+        {
+          config: service.currentConfig as Config,
+          ownerId,
+          projects: service.projects,
+          notes: service.notesServiceInstance,
+        },
+        {
+          locale,
+          projectId,
+          limit,
+          category: parsedCategory?.data,
+          query,
+          includeGraduated,
+        },
+      );
+      return c.json({ ok: true, payload });
+    } catch (error) { return capabilityHttpError(c, error); }
+  });
+
+  authenticated.post('/api/automations/ideas/feedback', deps.strictRateLimitMiddleware, async (c) => {
+    try {
+      const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
+      const body = await c.req.json().catch(() => { throw new CapabilityError('INVALID_INPUT', 'Invalid JSON body'); });
+      const parsed = AutomationIdeaFeedbackRequestSchema.safeParse(body);
+      if (!parsed.success) {
+        throw new CapabilityError('INVALID_INPUT', 'Invalid automation idea feedback');
+      }
+      recordAutomationIdeaFeedback(ownerId, parsed.data);
+      return c.json({ ok: true });
+    } catch (error) { return capabilityHttpError(c, error); }
+  });
+
+  authenticated.post('/api/automations/ideas/activate', deps.strictRateLimitMiddleware, async (c) => {
+    try {
+      const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
+      const body = await c.req.json().catch(() => { throw new CapabilityError('INVALID_INPUT', 'Invalid JSON body'); });
+      const parsed = AutomationIdeaActivateRequestSchema.safeParse(body);
+      if (!parsed.success) {
+        throw new CapabilityError('INVALID_INPUT', 'Invalid automation idea activation payload');
+      }
+      const { ideaId, intentKey, draft } = parsed.data;
+      const caller = capabilityHttpContext(c);
+      const operation = 'xopc.automations.create';
+      const { automation } = AutomationMutationOutputSchema.parse(
+        await capabilities.call(
+          operation,
+          {
+            name: draft.name,
+            ...(draft.description ? { description: draft.description } : {}),
+            ...(draft.projectId ? { projectId: draft.projectId } : {}),
+            enabled: true,
+            trigger: {
+              kind: 'schedule',
+              schedule: {
+                kind: 'cron',
+                expr: draft.cron,
+                ...(draft.tz ? { tz: draft.tz } : {}),
+              },
+            },
+            action: {
+              kind: 'agent',
+              instruction: draft.instruction,
+            },
+            delivery: {
+              notificationPolicy: 'attention',
+              destinations: [{ key: 'gateway', kind: 'gateway_event' }],
+            },
+          },
+          caller,
+          {
+            ...capabilities.describe(operation, caller),
+            idempotencyKey: c.req.header('idempotency-key') ?? randomUUID(),
+          },
+        ),
+      );
+      recordAutomationIdeaFeedback(ownerId, {
+        ideaId,
+        ...(intentKey ? { intentKey } : {}),
+        action: 'accept',
+      });
+      return c.json({ ok: true, automation }, 201);
+    } catch (error) { return capabilityHttpError(c, error); }
+  });
+
+  authenticated.post('/api/automations/ideas/refresh', deps.strictRateLimitMiddleware, async (c) => {
+    try {
+      const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
+      const rawLocale = c.req.query('locale');
+      const locale: 'zh' | 'en' = rawLocale?.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+      const projectId = parseProjectId(c.req.query('projectId'));
+      const rawLimit = Number(c.req.query('limit'));
+      const limit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 6 ? rawLimit : 3;
+      const payload = await listAutomationIdeasForOwner(
+        {
+          config: service.currentConfig as Config,
+          ownerId,
+          projects: service.projects,
+          notes: service.notesServiceInstance,
+        },
+        {
+          locale,
+          projectId,
+          limit,
+          forceRefresh: true,
+        },
+      );
+      return c.json({ ok: true, payload });
     } catch (error) { return capabilityHttpError(c, error); }
   });
 

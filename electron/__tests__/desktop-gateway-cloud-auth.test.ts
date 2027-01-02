@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import {
+  CloudAuthHttpError,
   fetchCloudBootstrap,
   refreshCloudSession,
   sendCloudEmailOtp,
@@ -91,6 +92,18 @@ describe('Electron XOPC Cloud dual-mode auth, settings, and transport', () => {
     const boot = await fetchCloudBootstrap({ accessToken: rotated.accessToken, fetchImpl: mockFetch });
     expect(boot.credits.availableCreditMicro).toBe('2000000');
     expect(calls.every((c) => c.headers.get('x-xopc-client-kind') === 'electron')).toBe(true);
+
+    const unauthorizedFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ ok: false, error: { code: 'unauthorized', message: 'Authentication required' } }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      });
+    await expect(
+      fetchCloudBootstrap({ accessToken: 'expired', fetchImpl: unauthorizedFetch }),
+    ).rejects.toSatisfy((err: unknown) => err instanceof CloudAuthHttpError && err.status === 401 && err.message === 'Authentication required');
+    await expect(
+      refreshCloudSession({ refreshToken: 'revoked', fetchImpl: unauthorizedFetch }),
+    ).rejects.toSatisfy((err: unknown) => err instanceof CloudAuthHttpError && err.status === 401);
   });
 
   it('persists encrypted cloud credentials alongside remote config in DesktopGatewaySettings', async () => {

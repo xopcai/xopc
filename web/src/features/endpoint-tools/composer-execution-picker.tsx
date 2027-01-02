@@ -1,4 +1,4 @@
-import type { ExecutionDevice, ExecutionWorkspace } from '@xopcai/endpoint-tools-protocol';
+import { isExecutableDesktopDevice, type ExecutionDevice, type ExecutionWorkspace } from '@xopcai/endpoint-tools-protocol';
 import { Cloud, FolderGit2, Laptop, Lock, PauseCircle, Sparkles, WifiOff } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
@@ -61,7 +61,7 @@ export function ComposerExecutionPicker({
   const expired = useDeadlineReached(target.data?.expiresAt);
 
   const devices = useMemo(
-    () => (environments.data ?? []).filter((d) => d.kind === 'desktop' || d.kind === 'sandbox'),
+    () => (environments.data ?? []).filter((d) => d.kind === 'sandbox' || isExecutableDesktopDevice(d)),
     [environments.data],
   );
 

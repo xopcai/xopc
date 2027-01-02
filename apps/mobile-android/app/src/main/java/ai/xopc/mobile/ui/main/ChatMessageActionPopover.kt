@@ -24,7 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -49,7 +48,8 @@ internal fun ChatMessagePopoverQuickRow(
   actions: List<ChatMessageQuickAction>,
   modifier: Modifier = Modifier,
 ) {
-  if (actions.isEmpty()) return
+  val visibleActions = actions.filter { it.enabled }
+  if (visibleActions.isEmpty()) return
   val chat = LocalChatColors.current
   val scheme = MaterialTheme.colorScheme
   Row(
@@ -59,7 +59,7 @@ internal fun ChatMessagePopoverQuickRow(
     horizontalArrangement = Arrangement.spacedBy(2.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    actions.forEach { action ->
+    visibleActions.forEach { action ->
       val fg = if (action.active) chat.action else scheme.onSurface
       val bg = if (action.active) scheme.primaryContainer.copy(alpha = 0.5f) else androidx.compose.ui.graphics.Color.Transparent
       Column(
@@ -67,8 +67,7 @@ internal fun ChatMessagePopoverQuickRow(
           .weight(1f)
           .clip(themedCorners(10))
           .background(bg)
-          .clickable(enabled = action.enabled, onClick = action.onClick)
-          .alpha(if (action.enabled) 1f else 0.4f)
+          .clickable(onClick = action.onClick)
           .padding(horizontal = 4.dp, vertical = 8.dp)
           .testTag("message-${action.id}-action"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -113,6 +112,7 @@ internal fun ChatMessagePopoverListItem(
   showDividerBelow: Boolean = false,
   onClick: () -> Unit,
 ) {
+  if (!enabled) return
   val scheme = MaterialTheme.colorScheme
   val textColor = if (destructive) scheme.error else scheme.onSurface
   val iconColor = if (destructive) scheme.error else scheme.onSurfaceVariant
@@ -120,8 +120,7 @@ internal fun ChatMessagePopoverListItem(
     modifier = Modifier
       .fillMaxWidth()
       .heightIn(min = 42.dp)
-      .clickable(enabled = enabled, onClick = onClick)
-      .alpha(if (enabled) 1f else 0.4f)
+      .clickable(onClick = onClick)
       .padding(horizontal = 14.dp, vertical = 10.dp)
       .testTag("message-$id-action"),
     verticalAlignment = Alignment.CenterVertically,

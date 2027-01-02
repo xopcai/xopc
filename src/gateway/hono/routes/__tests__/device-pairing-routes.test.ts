@@ -149,7 +149,7 @@ describe('device pairing routes', () => {
     const completed = await (await send('complete', completion)).json();
     const result = JSON.parse(Buffer.from(completed.signedPayload, 'base64url').toString());
     expect(result.request.status).toBe('completed');
-    expect(getDevice(result.request.deviceId)?.scopes).not.toContain('gateway.admin');
+    expect(getDevice(result.request.deviceId)?.scopes).toContain('gateway.admin');
     expect(result.tokens).toBeUndefined();
     expect(result.p2pEndpointId).toBeUndefined();
     if (endpointId) expect(allowPeer).toHaveBeenCalledExactlyOnceWith(result.request.deviceId, endpointId);

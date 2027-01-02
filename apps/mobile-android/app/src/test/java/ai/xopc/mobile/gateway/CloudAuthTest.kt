@@ -744,4 +744,119 @@ class CloudAuthTest {
     assertFalse(CloudRuntimeStatus.state.value.inviteRequired)
     assertNull(CloudRuntimeStatus.state.value.bootstrap)
   }
+
+  @Test
+  fun concurrentInactiveCloudOperationsSerializeOneShotRefreshToken() {
+    val (ctx, store) = memoryStoreAndContext()
+    val refreshCalls = java.util.concurrent.atomic.AtomicInteger(0)
+    val startGate = java.util.concurrent.CountDownLatch(1)
+    val refreshEntered = java.util.concurrent.CountDownLatch(1)
+    val cloudClient = CloudAuthClient(
+      transport = CloudHttpTransport { _, path, _, body, headers ->
+        when {
+          path == "/api/cloud/mobile/auth/refresh" -> {
+            val attempt = refreshCalls.incrementAndGet()
+            refreshEntered.countDown()
+            Thread.sleep(60L)
+            val sent = JSONObject(body ?: "{}").optString("refreshToken")
+            if (attempt == 1 && sent == "ref-oneshot-1") {
+              CloudHttpResponse(200, """{"accessToken":"acc-fresh-1","refreshToken":"ref-oneshot-2","expiresIn":3600}""")
+            } else {
+              CloudHttpResponse(401, """{"error":{"code":"invalid_refresh_token","message":"Replayed"}}""")
+            }
+          }
+          path == "/api/cloud/bootstrap" && headers["Authorization"] == "Bearer acc-fresh-1" ->
+            CloudHttpResponse(200, """{"user":{"id":"u1","email":"ada@example.com"},"cell":{"lifecycle":"online"}}""")
+          path == "/api/cloud/companion/devices" && headers["Authorization"] == "Bearer acc-fresh-1" ->
+            CloudHttpResponse(200, """{"ok":true,"online":[]}""")
+          else ->
+            CloudHttpResponse(401, """{"error":{"code":"unauthorized"}}""")
+        }
+      },
+    )
+    val fakeHttp = object : GatewayHttp {
+      override fun request(origin: String, path: String, method: String, body: String, bearer: String): String =
+        requestWithHeaders(origin, path, method, body, bearer, emptyMap())
+
+      override fun requestWithHeaders(
+        origin: String,
+        path: String,
+        method: String,
+        body: String,
+        bearer: String,
+        headers: Map<String, String>,
+      ): String = """{"status":"ok","version":"1.0.0"}"""
+    }
+
+    val session = GatewaySession(
+      context = ctx,
+      http = fakeHttp,
+      identity = DeviceIdentity(),
+      store = store,
+      linkTransport = XopcLinkTransport(context = null, store = store),
+      registerAsPrimary = false,
+      cloudAuth = cloudClient,
+      cloudWakeDelaysMs = longArrayOf(0L),
+      transientRetryDelaysMs = longArrayOf(),
+    )
+
+    val expiredExp = System.currentTimeMillis() - 60_000L
+    val cloudProfile = session.activateCloudSession(
+      tokens = CloudTokens("acc-stale", "ref-oneshot-1", expiredExp, expiredExp + 86_400_000L),
+      email = "ada@example.com",
+    )
+
+    // Switch active profile to a Local host so Cloud is inactive
+    val localId = UUID.randomUUID().toString()
+    val localPubKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    val localProfileJson = JSONObject()
+      .put("gatewayId", localId)
+      .put("name", "Office Mac")
+      .put("gatewayPublicKey", localPubKey)
+      .put("deviceId", UUID.randomUUID().toString())
+      .put("activeRouteId", "r1")
+      .put("kind", "self_hosted")
+      .put(
+        "routes",
+        org.json.JSONArray().put(
+          JSONObject().put("id", "r1").put("kind", "custom-https").put("url", "https://local.example.invalid"),
+        ),
+      )
+    val catalogJson = JSONObject(store.read("gateway-catalog")!!)
+    catalogJson.getJSONArray("profiles").put(localProfileJson)
+    catalogJson.put("activeGatewayId", localId)
+    store.write("gateway-catalog", catalogJson.toString())
+    store.write("profile", localProfileJson.toString())
+    store.write("identity.$localId", localPubKey)
+    assertEquals(localId, session.restore()?.gatewayId)
+
+    // Reset expired access token after activateCloudSession's initial bootstrap
+    store.write("access.${cloudProfile.gatewayId}", "acc-stale")
+    store.write("access-exp.${cloudProfile.gatewayId}", expiredExp.toString())
+    store.write("refresh.${cloudProfile.gatewayId}", "ref-oneshot-1")
+
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
+    try {
+      val f1 = pool.submit<CloudBootstrap?> {
+        startGate.await()
+        session.refreshCloudBootstrap()
+      }
+      val f2 = pool.submit<List<CloudCompanionDevice>> {
+        startGate.await()
+        session.fetchCloudCompanionDevices()
+      }
+      val f3 = pool.submit<GatewayProbe> {
+        startGate.await()
+        session.probeProfile(cloudProfile.gatewayId)
+      }
+      startGate.countDown()
+      assertNotNull(f1.get())
+      assertEquals(0, f2.get().size)
+      assertEquals("ok", f3.get().status)
+      assertEquals(1, refreshCalls.get())
+      assertEquals("ref-oneshot-2", store.read("refresh.${cloudProfile.gatewayId}"))
+    } finally {
+      pool.shutdownNow()
+    }
+  }
 }

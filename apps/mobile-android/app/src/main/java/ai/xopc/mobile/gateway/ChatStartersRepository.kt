@@ -6,6 +6,7 @@ import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
@@ -107,12 +108,15 @@ internal fun buildStartersRequestPath(
   projectId: String? = null,
   limit: Int = MAX_STARTER_CARDS,
   taskId: String? = null,
+  refresh: Boolean = false,
 ): String {
   val normalizedLocale = normalizeStarterLocale(locale)
   val boundedLimit = limit.coerceIn(1, MAX_STARTER_CARDS)
   val cleanTaskId = taskId?.trim()?.takeIf { it.isNotEmpty() && it.matches(STARTER_PROJECT_ID) }
   val cleanProjectId = projectId?.trim()?.takeIf { it.isNotEmpty() && it.matches(STARTER_PROJECT_ID) }
-  val builder = StringBuilder("/api/chat/starters?locale=")
+  val basePath = if (refresh) "/api/chat/starters/refresh" else "/api/chat/starters"
+  val builder = StringBuilder(basePath)
+    .append("?locale=")
     .append(URLEncoder.encode(normalizedLocale, "UTF-8"))
   if (cleanTaskId != null) {
     builder.append("&taskId=").append(URLEncoder.encode(cleanTaskId, "UTF-8"))
@@ -469,9 +473,24 @@ class ChatStartersRepository internal constructor(
     sessionDismissedIds: Set<String> = emptySet(),
     nowMs: Long = System.currentTimeMillis(),
     taskId: String? = null,
+    forceRefresh: Boolean = false,
   ): ChatStartersResponse {
-    val path = buildStartersRequestPath(locale = locale, projectId = projectId, limit = limit, taskId = taskId)
-    val raw = gateway.request(path = path, method = "GET", expectedGatewayId = gatewayId)
+    val raw = if (forceRefresh) {
+      val refreshPath = buildStartersRequestPath(locale = locale, projectId = projectId, limit = limit, taskId = taskId, refresh = true)
+      try {
+        gateway.request(path = refreshPath, method = "POST", body = "{}", expectedGatewayId = gatewayId)
+      } catch (err: CancellationException) {
+        throw err
+      } catch (err: InterruptedException) {
+        throw err
+      } catch (_: Exception) {
+        val fallbackPath = buildStartersRequestPath(locale = locale, projectId = projectId, limit = limit, taskId = taskId, refresh = false)
+        gateway.request(path = fallbackPath, method = "GET", expectedGatewayId = gatewayId)
+      }
+    } else {
+      val path = buildStartersRequestPath(locale = locale, projectId = projectId, limit = limit, taskId = taskId, refresh = false)
+      gateway.request(path = path, method = "GET", expectedGatewayId = gatewayId)
+    }
     val parsed = parseChatStartersResponse(raw)
     cache.writeSnapshot(gatewayId, projectId, raw)
     val dismissed = cache.readDismissedReadinessIds(gatewayId) + sessionDismissedIds

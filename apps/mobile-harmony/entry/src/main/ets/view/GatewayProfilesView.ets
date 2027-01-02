@@ -201,6 +201,16 @@ export struct XopcGatewayProfilesView {
     })
   }
 
+  private isCloudAuthExpired(profile: XopcProfile): boolean {
+    const state = this.connection.probeState(profile.gatewayId);
+    if (state?.phase !== 'offline') return false;
+    return state.error === 'DEVICE_AUTH_DENIED'
+      || state.error === 'DEVICE_CREDENTIALS_MISSING'
+      || state.error === 'NOT_PAIRED'
+      || state.error === 'HTTP_401'
+      || state.error === 'HTTP_403';
+  }
+
   @Builder
   cloudRow(profile: XopcProfile) {
     Row({ space: 12 }) {
@@ -216,23 +226,36 @@ export struct XopcGatewayProfilesView {
             Row({ space: 6 }) {
               Row().width(7).height(7).borderRadius(4)
                 .backgroundColor(this.connection.probeState(profile.gatewayId)?.phase === 'offline' ? this.colors.danger : this.colors.success)
-              Text(profile.cloudEmail || this.cloudRuntime.email || this.formatRouteDisplay(this.preferredRoute(profile)))
-                .id('gateway-status-' + profile.gatewayId)
-                .fontSize(13).fontColor(this.colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
+              if (this.isCloudAuthExpired(profile)) {
+                Text($r('app.string.cloud_session_expired'))
+                  .id('gateway-status-' + profile.gatewayId)
+                  .fontSize(13).fontColor(this.colors.danger).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+              } else {
+                Text(profile.cloudEmail || this.cloudRuntime.email || this.formatRouteDisplay(this.preferredRoute(profile)))
+                  .id('gateway-status-' + profile.gatewayId)
+                  .fontSize(13).fontColor(this.colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+              }
             }.width('100%')
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           if (this.connection.switchingGatewayId === profile.gatewayId) {
             LoadingProgress().width(18).height(18).color(this.colors.accent)
           } else if (profile.gatewayId === this.connection.activeGatewayId) {
             SymbolGlyph($r('sys.symbol.checkmark')).fontSize(17).fontColor([this.colors.accent])
+          } else if (this.isCloudAuthExpired(profile)) {
+            Text($r('app.string.cloud_sign_in_again')).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
           }
         }.width('100%').padding({ left: 14, right: 6, top: 12, bottom: 12 })
       }.id('gateway-select-' + profile.gatewayId).layoutWeight(1).padding(0)
         .backgroundColor(Color.Transparent).clickEffect(xopcClickEffect())
         .onClick((): void => {
           if (profile.gatewayId !== this.connection.activeGatewayId && !this.connection.busy) {
-            void this.connection.activate(profile.gatewayId);
+            if (this.isCloudAuthExpired(profile)) {
+              this.connection.openCloudSignIn();
+            } else {
+              void this.connection.activate(profile.gatewayId);
+            }
           }
         })
 
@@ -481,12 +504,25 @@ export struct XopcGatewayProfilesView {
               Text($r('app.string.gateways_working')).fontColor(this.colors.secondary).padding(8)
             }
             if (this.connection.errorMessage) {
-              Text(this.connection.errorMessage === 'ROUTE_SWITCH_FAILED'
-                ? $r('app.string.gateways_route_failed')
-                : this.connection.errorMessage === 'GATEWAY_OPERATION_BUSY'
-                  ? $r('app.string.pair_error_busy')
-                  : $r('app.string.gateways_switch_failed'))
-                .id('gateways-error').fontColor(this.colors.danger).padding(8)
+              Column({ space: 6 }) {
+                Text(this.connection.errorMessage === 'ROUTE_SWITCH_FAILED'
+                  ? $r('app.string.gateways_route_failed')
+                  : this.connection.errorMessage === 'CLOUD_AUTH_EXPIRED'
+                    ? $r('app.string.gateways_switch_cloud_auth_expired')
+                    : this.connection.errorMessage === 'GATEWAY_OPERATION_BUSY'
+                      ? $r('app.string.pair_error_busy')
+                      : $r('app.string.gateways_switch_failed'))
+                  .id('gateways-error').fontColor(this.colors.danger).padding({ left: 8, right: 8, top: 8 })
+                if (this.connection.errorMessage === 'CLOUD_AUTH_EXPIRED') {
+                  Button($r('app.string.cloud_sign_in_again'), { type: ButtonType.Normal })
+                    .id('gateways-cloud-reauth')
+                    .height(36).fontSize(13).fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+                    .padding({ left: 8, right: 8 })
+                    .enabled(!this.connection.busy)
+                    .onClick((): void => { this.connection.openCloudSignIn(); })
+                }
+              }.width('100%').alignItems(HorizontalAlign.Start)
             }
           }.width('100%').padding({ left: 16, right: 16, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 28 })
         }.id('gateways-list').width('100%').height('100%').scrollBar(BarState.Off).align(Alignment.Top)

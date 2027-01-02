@@ -43,6 +43,7 @@ import {
   type GatewayProcessOptions,
 } from '../gateway-process.js';
 import {
+  CloudAuthHttpError,
   DEFAULT_CLOUD_APP_URL,
   fetchCloudBootstrap,
   logoutCloudSession,
@@ -431,13 +432,25 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     }
   }
 
-  async function refreshActiveCloudToken(): Promise<string | null> {
+  async function refreshActiveCloudToken(
+    failedAccessToken?: string,
+    seedData?: DesktopGatewaySettingsData,
+  ): Promise<string | null> {
     if (cloudRefreshInFlight) return cloudRefreshInFlight;
     cloudRefreshInFlight = (async () => {
       try {
-        const currentData = desktopGatewayData ?? (await desktopSettings.read());
+        const persisted = desktopGatewayData ?? (await desktopSettings.read());
+        const currentData = seedData?.cloud ? seedData : persisted;
         if (!currentData.cloud) return null;
         const creds = await desktopSettings.cloud(currentData);
+        if (
+          failedAccessToken
+          && creds.accessToken
+          && creds.accessToken !== failedAccessToken
+          && (creds.accessTokenExpiresAt === undefined || creds.accessTokenExpiresAt > Date.now() + 30_000)
+        ) {
+          return creds.accessToken;
+        }
         const rotated = await refreshCloudSession({
           refreshToken: creds.refreshToken,
           baseUrl: creds.origin,
@@ -453,7 +466,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
         });
         const preservedModeData: DesktopGatewaySettingsData = {
           ...nextData,
-          mode: currentData.mode,
+          mode: persisted.mode,
         };
         await desktopSettings.write(preservedModeData);
         desktopGatewayData = preservedModeData;
@@ -497,26 +510,35 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
         !creds.accessToken
         || (creds.accessTokenExpiresAt !== undefined && creds.accessTokenExpiresAt <= Date.now() + 5 * 60_000);
       if (needsRefresh) {
-        const rotated = await refreshCloudSession({
-          refreshToken: creds.refreshToken,
-          baseUrl: creds.origin,
-        });
-        const expiresAt = Date.now() + rotated.expiresIn * 1000;
-        data = await desktopSettings.configureCloud({
-          origin: rotated.baseUrl || creds.origin,
-          accessToken: rotated.accessToken,
-          refreshToken: rotated.refreshToken,
-          accessTokenExpiresAt: expiresAt,
-          ...(creds.email ? { email: creds.email } : {}),
-          ...(creds.displayName ? { displayName: creds.displayName } : {}),
-        });
+        const refreshed = await refreshActiveCloudToken(undefined, data);
+        if (!refreshed) {
+          throw new Error('XOPC Cloud session expired. Please sign in again.');
+        }
+        const latest = desktopGatewayData ?? (await desktopSettings.read());
+        data = { ...latest, mode: 'cloud' };
         creds = await desktopSettings.cloud(data);
       }
       // Zero-Cell bootstrap verifies session without blocking on cold Fly Machine wake.
-      const bootstrap = await fetchCloudBootstrap({
-        accessToken: creds.accessToken,
-        baseUrl: creds.origin,
-      });
+      let bootstrap: Awaited<ReturnType<typeof fetchCloudBootstrap>>;
+      try {
+        bootstrap = await fetchCloudBootstrap({
+          accessToken: creds.accessToken,
+          baseUrl: creds.origin,
+        });
+      } catch (error) {
+        if (!(error instanceof CloudAuthHttpError) || error.status !== 401) throw error;
+        const refreshed = await refreshActiveCloudToken(creds.accessToken, data);
+        if (!refreshed) {
+          throw new Error('XOPC Cloud session expired. Please sign in again.');
+        }
+        const latest = desktopGatewayData ?? (await desktopSettings.read());
+        data = { ...latest, mode: 'cloud' };
+        creds = await desktopSettings.cloud(data);
+        bootstrap = await fetchCloudBootstrap({
+          accessToken: creds.accessToken,
+          baseUrl: creds.origin,
+        });
+      }
       if (bootstrap.user.email && bootstrap.user.email !== creds.email) {
         data = {
           ...data,
@@ -936,8 +958,9 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
             baseUrl: creds.origin,
           });
           return { ok: true as const, bootstrap };
-        } catch {
-          const refreshed = await refreshActiveCloudToken();
+        } catch (error) {
+          if (!(error instanceof CloudAuthHttpError) || error.status !== 401) throw error;
+          const refreshed = await refreshActiveCloudToken(creds.accessToken);
           if (!refreshed) throw new Error('Cloud session expired');
           creds = await desktopSettings.cloud(desktopGatewayData ?? (await desktopSettings.read()));
           const bootstrap = await fetchCloudBootstrap({

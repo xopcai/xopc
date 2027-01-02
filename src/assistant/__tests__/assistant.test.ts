@@ -301,12 +301,12 @@ describe('personal Agent identity', () => {
         expect(avatarWriter).toHaveBeenCalledWith(first.agentId, 'fixture-base64', 'image/png');
         expect((await deviceFetch(avatarUrl, { method: 'PUT', headers: phoneHeaders,
     body: JSON.stringify({ base64: 'fixture-base64', mimeType: 'image/png', agentId: 'other' }) })).status).toBe(400);
-        expect((await deviceFetch(`${url.replace('/assistant', '')}/agents/other/avatar`, { method: 'PUT', headers: phoneHeaders, body: avatarBody })).status).toBe(403);
         expect(avatarWriter).toHaveBeenCalledTimes(1);
       } finally { avatarWriter.mockRestore(); }
       createDevice({ id: 'personal-extension', displayName: 'Extension', platform: 'chrome',
-        extensionId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', publicKeyJwk: phoneKeys.publicKey.export({ format: 'jwk' }), scopes: [...DEFAULT_MOBILE_SCOPES] });
+        extensionId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', publicKeyJwk: phoneKeys.publicKey.export({ format: 'jwk' }), scopes: ['sessions.read', 'sessions.write'] });
       const extensionToken = issueDeviceTokenPair('personal-extension').accessToken;
+      expect((await deviceFetch(`${url.replace('/assistant', '')}/agents/other/avatar`, { method: 'PUT', headers: { authorization: `Bearer ${extensionToken}`, 'content-type': 'application/json' }, body: JSON.stringify({ base64: 'fixture-base64', mimeType: 'image/png' }) }, extensionToken)).status).toBe(403);
       expect((await deviceFetch(url, { headers: { authorization: `Bearer ${extensionToken}` } }, extensionToken)).status).toBe(403);
       expect((await deviceFetch(`${url}/avatar`, { method: 'PUT', headers: { authorization: `Bearer ${extensionToken}`, 'content-type': 'application/json' }, body: JSON.stringify({ base64: 'fixture', mimeType: 'image/png' }) }, extensionToken)).status).toBe(403);
       expect((await deviceFetch(onboardingUrl, { headers: { authorization: `Bearer ${extensionToken}` } }, extensionToken)).status).toBe(403);

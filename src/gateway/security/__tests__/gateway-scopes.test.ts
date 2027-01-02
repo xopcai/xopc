@@ -24,6 +24,8 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('GET', '/api/chat/starters')).toBe('sessions.read');
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'sessions.read')).toBe(true);
     expect(requiredGatewayScope('POST', '/api/chat/starters/feedback')).toBe('tasks.write');
+    expect(requiredGatewayScope('POST', '/api/chat/starters/refresh')).toBe('sessions.write');
+    expect(requiredGatewayScope('GET', '/api/chat/starters/refresh')).toBe('gateway.admin');
     expect(requiredGatewayScope('GET', '/api/chat/starters/feedback')).toBe('gateway.admin');
     expect(requiredGatewayScope('POST', '/api/chat/starters/feedback/extra')).toBe('gateway.admin');
     expect(requiredGatewayScope('POST', '/api/chat/starters')).toBe('gateway.admin');
@@ -82,7 +84,7 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('POST', '/api/proactivity/following')).toBe('gateway.admin');
     expect(requiredGatewayScope('POST', '/api/proactivity/autonomy-promotions/promo-1/unknown')).toBe('gateway.admin');
   });
-  it('requires voice configuration permission without granting general administration', () => {
+  it('requires voice configuration permission and keeps browser extensions scoped', () => {
     expect(requiredGatewayScope('GET', '/api/voice/boson')).toBe('sessions.read');
     expect(requiredGatewayScope('PUT', '/api/voice/boson')).toBe('voice.configure');
     expect(requiredGatewayScope('PUT', '/api/voice/selection')).toBe('voice.configure');
@@ -90,8 +92,9 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('POST', '/api/voice/reveal-api-key')).toBe('gateway.admin');
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'sessions.read')).toBe(true);
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'voice.configure')).toBe(true);
-    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'gateway.admin')).toBe(false);
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'gateway.admin')).toBe(true);
     expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'voice.configure')).toBe(false);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'gateway.admin')).toBe(false);
   });
   it('allows paired phones to read and respond to session confirmations', () => {
     expect(requiredGatewayScope('GET', '/api/connectors/approvals')).toBe('sessions.read');
@@ -119,6 +122,10 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('GET', '/api/assistant/activity')).toBe('tasks.read');
     expect(requiredGatewayScope('GET', '/api/assistant-other')).toBe('gateway.admin');
     expect(requiredGatewayScope('POST', '/api/automations/simulate')).toBe('automations.read');
+    expect(requiredGatewayScope('GET', '/api/automations/ideas')).toBe('automations.read');
+    expect(requiredGatewayScope('POST', '/api/automations/ideas/feedback')).toBe('automations.write');
+    expect(requiredGatewayScope('POST', '/api/automations/ideas/activate')).toBe('automations.write');
+    expect(requiredGatewayScope('POST', '/api/automations/ideas/refresh')).toBe('automations.write');
     expect(requiredGatewayScope('POST', '/api/automations/draft')).toBe('automations.write');
     expect(requiredGatewayScope('POST', '/api/automations/simulate-other')).toBe('automations.write');
     expect(requiredGatewayScope('GET', '/api/sessions/a')).toBe('sessions.read');
@@ -143,7 +150,8 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('PUT', '/api/observability/tracing/langfuse/credentials')).toBe('gateway.admin');
     expect(requiredGatewayScope('GET', '/api/usage/summary')).toBe('gateway.admin');
     expect(requiredGatewayScope('GET', '/api/usage/events')).toBe('gateway.admin');
-    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'gateway.admin')).toBe(false);
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'gateway.admin')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'gateway.admin')).toBe(false);
   });
 
   it('allows mobile workspace access to the shared library without gateway admin access', () => {
@@ -335,7 +343,8 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('GET', '/api/browser/input-forms/bform_1/submit')).toBe('gateway.admin');
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'sessions.read')).toBe(true);
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'agents.run')).toBe(true);
-    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'vault.manage')).toBe(false);
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'vault.manage')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'vault.manage')).toBe(false);
   });
 
   it('allows paired mobile clients to manage hosted publications and Space sharing without admin access', () => {

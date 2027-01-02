@@ -22,7 +22,7 @@ import org.json.JSONObject
 
 const val DEFAULT_CLOUD_ORIGIN = "https://app.xopc.ai"
 const val CLOUD_CLIENT_KIND = "android"
-const val CLOUD_CONSOLE_BILLING_URL = "https://console.xopc.ai/billing"
+const val CLOUD_CONSOLE_BILLING_URL = "https://console.xopc.ai/models/billing"
 const val CLOUD_MOBILE_OAUTH_REDIRECT_URI = "xopc://auth/callback"
 internal const val CLOUD_MICRO_PER_CREDIT = 10_000L
 

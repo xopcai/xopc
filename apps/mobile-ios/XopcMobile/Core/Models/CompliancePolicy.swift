@@ -137,56 +137,18 @@ struct CompliancePolicySnapshot: Codable, Sendable, Equatable {
     }
 }
 
-struct ComplianceProfileOption: Codable, Sendable, Equatable, Identifiable {
-    var id: String
-    var label: String
-    var description: String
-}
-
 struct ComplianceConfigState: Codable, Sendable, Equatable {
     var profile: String
-    var identity: ComplianceIdentityPatch
     var effective: CompliancePolicySnapshot
     var locked: Bool
     var source: String
-    var availableProfiles: [ComplianceProfileOption]
 
     static let `default` = ComplianceConfigState(
         profile: "auto",
-        identity: ComplianceIdentityPatch(),
         effective: .default,
         locked: false,
-        source: "default",
-        availableProfiles: [
-            ComplianceProfileOption(
-                id: "auto",
-                label: "Auto",
-                description: "Off by default for local installs; xopc Cloud deployments auto-select by region (GB 45438 in China, Minimal elsewhere)."
-            ),
-            ComplianceProfileOption(
-                id: "cn-gb45438",
-                label: "China GB 45438",
-                description: "Full explicit labels, implicit GB 45438 metadata, and lockscreen audio cues."
-            ),
-            ComplianceProfileOption(
-                id: "minimal",
-                label: "Minimal",
-                description: "Subtle chat disclosure and preview badges without noisy notifications."
-            ),
-            ComplianceProfileOption(
-                id: "off",
-                label: "Off",
-                description: "Disable compliance disclosures and implicit metadata embedding."
-            )
-        ]
+        source: "default"
     )
-}
-
-struct ComplianceIdentityPatch: Codable, Sendable, Equatable {
-    var contentProducer: String?
-    var contentPropagator: String?
-    var reservedCode1: String?
-    var reservedCode2: String?
 }
 
 /// Pure-Swift TC260 Intelligent Dialogue §8.2b 800Hz "AI" Morse cue WAV synthesizer.

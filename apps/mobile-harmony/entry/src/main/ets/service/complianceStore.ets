@@ -14,21 +14,10 @@ import {
   parseComplianceConfigResponse,
 } from '../model/compliance';
 
-interface XopcCompliancePatchInner {
-  profile: string;
-}
-
-interface XopcCompliancePatchPayload {
-  compliance: XopcCompliancePatchInner;
-}
-
 @ObservedV2
 export class XopcComplianceStore {
   @Trace config: XopcComplianceConfigState = defaultComplianceConfigState();
   @Trace loaded: boolean = false;
-  @Trace saving: boolean = false;
-  @Trace readOnly: boolean = false;
-  @Trace permissionDetail: string = '';
   @Trace playingCue: boolean = false;
   @Trace error: string = '';
 
@@ -67,8 +56,6 @@ export class XopcComplianceStore {
       if (parsed) {
         this.config = parsed;
         this.loaded = true;
-        this.readOnly = false;
-        this.permissionDetail = '';
         this.error = '';
       }
     } catch (err) {
@@ -78,39 +65,11 @@ export class XopcComplianceStore {
         const body = err instanceof XopcHttpError ? err.body : '';
         const detail = body ? `${msg}: ${body}` : msg;
         if (isComplianceForbiddenError(status, detail)) {
-          this.readOnly = true;
-          this.permissionDetail = detail;
           this.error = '';
         } else {
           this.error = msg;
         }
       }
-    }
-  }
-
-  async updateProfile(profileId: string): Promise<void> {
-    if (this.config.locked || this.readOnly || this.saving) return;
-    if (!gatewaySession.currentProfile()) return;
-    this.saving = true;
-    this.error = '';
-    try {
-      const body: XopcCompliancePatchPayload = { compliance: { profile: profileId } };
-      await gatewaySession.request('/api/config', 'PATCH', JSON.stringify(body));
-      await this.refresh();
-    } catch (err) {
-      const status = err instanceof XopcHttpError ? err.status : 0;
-      const msg = (err as Error).message || '';
-      const body = err instanceof XopcHttpError ? err.body : '';
-      const detail = body ? `${msg}: ${body}` : msg;
-      if (isComplianceForbiddenError(status, detail)) {
-        this.readOnly = true;
-        this.permissionDetail = detail;
-        this.error = '';
-      } else {
-        this.error = msg;
-      }
-    } finally {
-      this.saving = false;
     }
   }
 

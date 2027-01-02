@@ -3821,7 +3821,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("message-save-note-action").assertDoesNotExist()
     composeTestRule.runOnIdle { state.value = state.value.copy(savingMessageNoteId = "answer-1") }
     composeTestRule.onNodeWithTag("message-assistant-card-answer-1").performTouchInput { longClick() }
-    composeTestRule.onNodeWithTag("message-save-note-action").assertIsNotEnabled()
+    composeTestRule.onNodeWithTag("message-save-note-action").assertDoesNotExist()
   }
 
   @Test fun readAloudSuspendsAcrossConversationsAndContinuesThroughNewReplies() {
@@ -3912,18 +3912,23 @@ class MainScreenTest {
   @Test fun assistantMessageRegenerateUsesItsPrecedingTextTurn() {
     val id = "11111111-2222-3333-4444-555555555555"
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
+    val state = mutableStateOf(ConnectionUiState(profile = profile, selectedConversationId = id,
+      realtimeStatus = "connected", messages = listOf(
+        ConversationMessage("user-1", "user", "Explain this"),
+        ConversationMessage("answer-1", "assistant", "First answer"))))
     var regenerated = ""
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {},
-        connection = ConnectionUiState(profile = profile, selectedConversationId = id,
-          realtimeStatus = "connected", messages = listOf(
-            ConversationMessage("user-1", "user", "Explain this"),
-            ConversationMessage("answer-1", "assistant", "First answer"))),
+        connection = state.value,
         onRegenerateMessage = { regenerated = it; true })
     }
     composeTestRule.onNodeWithTag("message-assistant-card-answer-1").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("message-regenerate-action").performScrollTo().assertIsEnabled().performClick()
     composeTestRule.runOnIdle { assertEquals("answer-1", regenerated) }
+    composeTestRule.onNodeWithTag("message-regenerate-action").assertDoesNotExist()
+
+    composeTestRule.runOnIdle { state.value = state.value.copy(activeRunId = "run-live") }
+    composeTestRule.onNodeWithTag("message-assistant-card-answer-1").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("message-regenerate-action").assertDoesNotExist()
   }
 
@@ -3972,7 +3977,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("message-reuse-action").assertDoesNotExist()
     composeTestRule.onNodeWithTag("message-copy-action").performScrollTo().performClick()
     composeTestRule.onNodeWithTag("message-more-plain").performTouchInput { longClick() }
-    composeTestRule.onNodeWithTag("message-reuse-action").assertIsNotEnabled()
+    composeTestRule.onNodeWithTag("message-reuse-action").assertDoesNotExist()
   }
 
   @Test fun assistantAttachmentActionStagesAndCanSendWithoutText() {

@@ -3,7 +3,6 @@ import { xopcClickEffect } from '../common/motionTokens';
 import { resolveTaskTrayState, XopcTaskTrayState } from '../common/taskManagement';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcWorkspaceItem } from '../model/workspace';
-import { XopcDesktopChatTarget } from '../repository/deviceConnectionsRepository';
 import { appSettings } from '../service/settings';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 
@@ -276,40 +275,5 @@ export struct XopcDraftQuickSetupCollarChips {
         .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
         .onClick((): void => { this.onOpenProject(); })
     }.id('chat-draft-quick-actions').alignItems(VerticalAlign.Center)
-  }
-}
-
-@ComponentV2
-export struct XopcDesktopTargetCollarChip {
-  @Param target?: XopcDesktopChatTarget = undefined;
-  @Param label: ResourceStr = '';
-  @Param needsAttention: boolean = false;
-  @Param enabledAction: boolean = true;
-  @Event onReselect: () => void = (): void => {};
-
-  @Local colors: XopcThemeColors = appThemeColors;
-
-  build() {
-    if (this.target?.reselectEndpointId) {
-      Button(this.label).constraintSize({ minHeight: 32 }).fontSize(12).fontWeight(FontWeight.Medium)
-        .fontColor(this.needsAttention ? this.colors.attentionForeground : this.colors.chat.action)
-        .backgroundColor(this.needsAttention ? this.colors.attentionFill : this.colors.panel)
-        .borderRadius(16)
-        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-        .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
-        .hitTestBehavior(HitTestMode.Default)
-        .enabled(this.enabledAction)
-        .id('chat-execution-device').onClick((): void => { this.onReselect(); })
-    } else {
-      Text(this.label).fontSize(12).fontWeight(FontWeight.Medium)
-        .fontColor(this.needsAttention ? this.colors.attentionForeground : this.colors.foreground)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .constraintSize({ minHeight: 32 })
-        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-        .borderRadius(16)
-        .backgroundColor(this.needsAttention ? this.colors.attentionFill : this.colors.panel)
-        .id('chat-execution-device-label')
-    }
   }
 }

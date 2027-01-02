@@ -71,6 +71,7 @@ export struct XopcAutomationsTabView {
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
 
   @Local items: XopcWorkspaceItem[] = [];
+  @Local ideasRefreshRevision: number = 0;
   @Local loading: boolean = false;
   @Local refreshing: boolean = false;
   @Local busy: boolean = false;
@@ -188,6 +189,7 @@ export struct XopcAutomationsTabView {
       const page = await this.repository.list('automations', '');
       if (generation !== this.generation || this.disposed) return;
       this.items = page.items.filter((item: XopcWorkspaceItem): boolean => !isSystemManagedAutomation(item.automation));
+      this.ideasRefreshRevision += 1;
     } catch (error) {
       if (generation === this.generation && !this.disposed) this.error = (error as Error).message;
     } finally {
@@ -747,7 +749,10 @@ export struct XopcAutomationsTabView {
                   Column() {
                     XopcAutomationStarters({
                       projectScoped: !!this.projectId,
+                      projectId: this.projectId,
+                      refreshRevision: this.ideasRefreshRevision,
                       onChoose: (prompt: string): void => { this.openCreate(prompt); },
+                      onActivated: (): void => { void this.load(true); },
                     })
                   }.width('100%').padding({ top: this.filteredItems().length > 0 ? 8 : 4 })
                 }

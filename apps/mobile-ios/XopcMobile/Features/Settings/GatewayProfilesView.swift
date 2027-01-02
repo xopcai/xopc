@@ -10,6 +10,7 @@ struct GatewayProfilesView: View {
     let storageError: String?
     let onPair: (String, @escaping @MainActor (String) -> Void) async throws -> Void
     let onRefresh: (String) async throws -> GatewayConfiguration
+    var onForceRefreshCloud: ((String, String) async throws -> GatewayConfiguration)?
     let onActivate: (String) -> Bool
     let onRoutes: (String) -> [GatewayConnectionRoute]
     let onSelectRoute: (String, URL) async throws -> Void
@@ -38,6 +39,7 @@ struct GatewayProfilesView: View {
     @State private var dismissAfterPairing = false
     @State private var activationProfile: GatewayProfile?
     @State private var switchError: String?
+    @State private var switchErrorNeedsCloudReauth = false
     @State private var deleteProfile: GatewayProfile?
     @State private var detailProfile: GatewayProfile?
     @State private var renameProfile: GatewayProfile?
@@ -181,9 +183,14 @@ private extension GatewayProfilesView {
                     guard !Task.isCancelled else { return }
                     if reachable, onActivate(profile.id) {
                         switchError = nil
+                        switchErrorNeedsCloudReauth = false
                         dismiss()
+                    } else if profile.isCloud, probeStates[profile.id]?.isAuthExpired == true {
+                        switchError = localized("connections_switch_cloud_auth_expired")
+                        switchErrorNeedsCloudReauth = true
                     } else {
                         switchError = String(format: localized("connections_switch_failed"), profile.name)
+                        switchErrorNeedsCloudReauth = false
                     }
                 }
                 .task(id: profiles.map { "\($0.id)|\($0.baseURL.absoluteString)" }) { await probeAll() }
@@ -204,6 +211,11 @@ private extension GatewayProfilesView {
                     Label(switchError, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(mobileTheme.danger)
                         .accessibilityIdentifier("connections-switch-error")
+                    if switchErrorNeedsCloudReauth, let onAddCloud {
+                        Button(localized("cloud_sign_in_again"), action: onAddCloud)
+                            .foregroundStyle(mobileTheme.action)
+                            .accessibilityIdentifier("connections-cloud-reauth")
+                    }
                 }
             }
             if let storageError {
@@ -222,7 +234,14 @@ private extension GatewayProfilesView {
                     probe: probeStates[cloudProfile.id],
                     onSelect: {
                         guard cloudProfile.id != activeProfileID, activationProfile == nil else { return }
+                        if probeStates[cloudProfile.id]?.isAuthExpired == true, let onAddCloud {
+                            switchError = nil
+                            switchErrorNeedsCloudReauth = false
+                            onAddCloud()
+                            return
+                        }
                         switchError = nil
+                        switchErrorNeedsCloudReauth = false
                         activationProfile = cloudProfile
                     },
                     onDetails: { showingCloudAccount = true }
@@ -393,7 +412,18 @@ private extension GatewayProfilesView {
             let configuration = try await onRefresh(profile.id)
             try Task.checkCancellation()
             if profile.isCloud {
-                let bootstrap = try await CloudAuthClient(baseURL: configuration.baseURL).bootstrap(accessToken: configuration.token)
+                let bootstrap: CloudBootstrapPayload
+                do {
+                    bootstrap = try await CloudAuthClient(baseURL: configuration.baseURL).bootstrap(accessToken: configuration.token)
+                } catch CloudAuthError.unauthorized {
+                    if let onForceRefreshCloud {
+                        let refreshed = try await onForceRefreshCloud(profile.id, configuration.token)
+                        try Task.checkCancellation()
+                        bootstrap = try await CloudAuthClient(baseURL: refreshed.baseURL).bootstrap(accessToken: refreshed.token)
+                    } else {
+                        throw CloudAuthError.unauthorized(nil)
+                    }
+                }
                 try Task.checkCancellation()
                 CloudRuntimeStatus.shared.updateBootstrap(bootstrap)
                 if probeRequests[profile.id] == request {
@@ -421,8 +451,13 @@ private extension GatewayProfilesView {
             }
             return true
         } catch {
+            let authExpired = if case CloudAuthError.unauthorized = error {
+                true
+            } else {
+                false
+            }
             if !Task.isCancelled, probeRequests[profile.id] == request {
-                probeStates[profile.id] = .offline(error.localizedDescription, checkedAt: .now)
+                probeStates[profile.id] = .offline(error.localizedDescription, checkedAt: .now, isAuthExpired: authExpired)
             }
             if !Task.isCancelled, isActiveP2pProfile(profile) {
                 await refreshPathSnapshot(for: profile)
@@ -447,7 +482,7 @@ enum GatewayProbeState: Equatable {
     case checking
     case online(milliseconds: Int, checkedAt: Date, version: String? = nil)
     case warning(milliseconds: Int, checkedAt: Date, version: String? = nil)
-    case offline(String, checkedAt: Date)
+    case offline(String, checkedAt: Date, isAuthExpired: Bool = false)
 
     static func reachable(milliseconds: Int, checkedAt: Date, version: String? = nil) -> GatewayProbeState {
         milliseconds >= 1500
@@ -462,10 +497,17 @@ enum GatewayProbeState: Equatable {
         }
     }
 
+    var isAuthExpired: Bool {
+        switch self {
+        case let .offline(_, _, expired): expired
+        case .checking, .online, .warning: false
+        }
+    }
+
     var checkedAt: Date? {
         switch self {
         case .checking: nil
-        case let .online(_, checkedAt, _), let .warning(_, checkedAt, _), let .offline(_, checkedAt): checkedAt
+        case let .online(_, checkedAt, _), let .warning(_, checkedAt, _), let .offline(_, checkedAt, _): checkedAt
         }
     }
 
@@ -498,7 +540,19 @@ private struct CloudConnectionRow: View {
         CloudRuntimeStatus.shared.bootstrap?.user.email
     }
 
+    private var isOffline: Bool {
+        if case .offline = probe { return true }
+        return false
+    }
+
+    private var isAuthExpired: Bool {
+        probe?.isAuthExpired == true
+    }
+
     private var statusColor: Color {
+        if isOffline {
+            return mobileTheme.danger
+        }
         if let lifecycle = CloudRuntimeStatus.shared.bootstrap?.cell.lifecycle {
             return lifecycle == "online" ? mobileTheme.success : mobileTheme.tertiary
         }
@@ -511,6 +565,12 @@ private struct CloudConnectionRow: View {
     }
 
     private var statusSummary: String {
+        if isAuthExpired {
+            return AppLocalization.string("cloud_session_expired", locale: locale)
+        }
+        if isOffline {
+            return AppLocalization.string("离线", locale: locale)
+        }
         let stateText: String = if let lifecycle = CloudRuntimeStatus.shared.bootstrap?.cell.lifecycle {
             AppLocalization.string(lifecycle == "online" ? "cloud_instance_online" : "cloud_instance_standby", locale: locale)
         } else {
@@ -556,6 +616,10 @@ private struct CloudConnectionRow: View {
                     } else if isActive {
                         Image(systemName: "checkmark")
                             .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(mobileTheme.action)
+                    } else if isAuthExpired {
+                        Text(AppLocalization.string("cloud_sign_in_again", locale: locale))
+                            .mobileTextStyle(.caption)
                             .foregroundStyle(mobileTheme.action)
                     }
                 }
@@ -873,7 +937,7 @@ private struct ProbeLabel: View {
             Label("在线 · \(milliseconds) ms", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
         case let .some(.warning(milliseconds, _, _)):
             Label("高延迟 · \(milliseconds) ms", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-        case let .some(.offline(message, _)):
+        case let .some(.offline(message, _, _)):
             Label("离线", systemImage: "xmark.circle.fill").foregroundStyle(.red).accessibilityHint(message)
         }
     }

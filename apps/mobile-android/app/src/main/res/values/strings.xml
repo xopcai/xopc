@@ -144,6 +144,9 @@
     <string name="gateways_empty">No local computers yet.</string>
     <string name="gateways_failed">Action failed. Please try again.</string>
     <string name="gateways_switch_failed">Could not reach target. Tap ⓘ to check routes or pair again.</string>
+    <string name="gateways_switch_cloud_auth_expired">Your XOPC Cloud session has expired. Please sign in again.</string>
+    <string name="cloud_session_expired">Session expired</string>
+    <string name="cloud_sign_in_again">Sign in again</string>
     <string name="pairing_title">Connect your computer</string>
     <string name="pairing_hint">Open xopc on your computer and create a mobile pairing QR code.</string>
     <string name="pairing_manual_title">Connect with a link</string>
@@ -1264,10 +1267,6 @@
     <string name="session_share_revoke_help">People with this link will lose access.</string>
     <string name="session_share_error">Unable to complete the share action.</string>
     <string name="assistant_send_suggestion">Send suggestion: %1$s</string>
-    <string name="device_execution_target">Execution device · %1$s</string>
-    <string name="device_execution_offline">Offline</string>
-    <string name="device_execution_authorization">Needs authorization</string>
-    <string name="device_execution_reselect">Select again</string>
     <string name="notes_reading_tools">Find in note</string>
     <string name="notes_outline">Outline</string>
     <string name="notes_find_results">Search results</string>

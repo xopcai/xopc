@@ -64,7 +64,7 @@ export class DeviceTargetResolver {
     const execution = binding ? this.snapshot(conversationId).resolved : (source ?? defaultEndpoint);
     if (binding?.capabilityTool) return execution ? [execution] : [];
     const authorized = (this.grants?.candidates(conversationId, origin, this.actor?.principalId) ?? []).map(grant => this.getEndpointOrWakeable(grant.targetEndpointId));
-    const isAdmin = Boolean(this.actor && this.actor.kind !== 'device' && this.actor.scopes.includes('gateway.admin'));
+    const isAdmin = Boolean(this.actor && this.actor.scopes.includes('gateway.admin'));
     const discoverable = isAdmin
       ? [
           ...this.registry.list(),
@@ -114,7 +114,7 @@ export class DeviceTargetResolver {
     if (crossDeviceOwnerLocation) return requested;
     if (deviceCapabilityTarget(toolName) !== 'turn_origin' && binding) {
       const selected = binding.endpointId === endpointId ? this.snapshot(conversationId).resolved : undefined;
-      if (this.actor && this.actor.kind !== 'device' && this.actor.scopes.includes('gateway.admin')) {
+      if (this.actor && this.actor.scopes.includes('gateway.admin')) {
         if (selected) return selected;
         // Allow explicit multi-endpoint step routing to sandbox endpoints without releasing a pinned device.
         if (requested?.kind === 'sandbox') return requested;
@@ -123,7 +123,7 @@ export class DeviceTargetResolver {
       return selected && selected.principalId === originEndpoint?.principalId
         && (!this.actor || this.actor.deviceId === selected.principalId) ? selected : undefined;
     }
-    if (deviceCapabilityTarget(toolName) !== 'turn_origin' && this.actor && this.actor.kind !== 'device' && this.actor.scopes.includes('gateway.admin')) {
+    if (deviceCapabilityTarget(toolName) !== 'turn_origin' && this.actor && this.actor.scopes.includes('gateway.admin')) {
       return requested;
     }
     const defaultEndpointId = this.targets.getDefaultEndpoint(conversationId);

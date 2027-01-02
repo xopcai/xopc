@@ -2,7 +2,6 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.gateway.parseBrowserInputFormView
 import ai.xopc.mobile.gateway.parseBrowserTakeoverView
-import ai.xopc.mobile.gateway.loadDesktopChatTarget
 import ai.xopc.mobile.gateway.loadDeviceConnections
 import ai.xopc.mobile.gateway.setDeviceCapability
 import org.json.JSONObject
@@ -10,6 +9,7 @@ import org.json.JSONObject
 import ai.xopc.mobile.gateway.ComposerPaletteItem
 import ai.xopc.mobile.gateway.composerPaletteAsync
 
+import ai.xopc.mobile.gateway.CloudAuthException
 import ai.xopc.mobile.gateway.CloudRuntimeStatus
 import ai.xopc.mobile.gateway.GatewayProfile
 import ai.xopc.mobile.gateway.GatewaySession
@@ -137,6 +137,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal val browserPreview = ai.xopc.mobile.gateway.BrowserPreviewAccess(session, realtime)
   internal val sideChats = SideChatController(application, session, realtime, viewModelScope)
   internal val chatStarters = ChatStartersController(application, session, viewModelScope)
+  internal val automationIdeas = ai.xopc.mobile.gateway.AutomationIdeasController(session, viewModelScope) { loadAutomations() }
   val cacheManager: MobileCacheManager = MobileCacheManager.create(
     context = application,
     chatHistoryDiskUsageBytes = conversations::historyCacheDiskUsageBytes,
@@ -158,6 +159,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal var preferOrdinaryHomeDraft = false
   internal val knownLocalDraftIds = hashSetOf<String>()
   internal val cachedChatSnapshots = LinkedHashMap<String, ChatSessionSnapshot>()
+  internal val cachedAutomationSnapshots = LinkedHashMap<Pair<String, String>, AutomationDetailSnapshot>()
   internal val streamBuffer = ChatStreamBuffer()
   internal val closedNarrations = hashSetOf<String>()
   internal var streamCommitJob: Job? = null
@@ -176,7 +178,6 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal val importingDraftAttachments = mutableSetOf<Pair<String, String>>()
   internal var contextRevision = 0
   internal var historyJob: Job? = null
-  internal var desktopTargetJob: Job? = null
   internal var olderHistoryJob: Job? = null
   internal var runStateJob: Job? = null
   internal var modelJob: Job? = null
@@ -220,7 +221,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal val noteDraftLock = Mutex()
   internal val noteTimestampLock = Mutex()
   internal var notesRevision = 0
-  internal var noteDetailRevision = 0
+  @Volatile internal var noteDetailRevision = 0
   internal var automationRevision = 0
   internal var automationListRevision = 0
   internal var progressRevision = 0
@@ -500,6 +501,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
     viewModelScope.launch(Dispatchers.Main.immediate) {
       unfilteredNotes = null
       cachedChatSnapshots.clear()
+      cachedAutomationSnapshots.clear()
       mutableState.update { it.copy(assistantChatSnapshot = null, ordinaryChatSnapshot = null) }
     }
   }
@@ -510,7 +512,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
       spaceLibraryAccess.hasCachedEntries() ||
       generatedMediaAccess.hasCachedEntries() ||
       unfilteredNotes != null ||
-      cachedChatSnapshots.isNotEmpty()
+      cachedChatSnapshots.isNotEmpty() ||
+      cachedAutomationSnapshots.isNotEmpty()
 
   override fun onCleared() {
     RealtimeKeepAliveController.stop(getApplication())
@@ -1228,7 +1231,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
         }
       }
     }
-    val readers = listOf(searchJob, recentConversationsJob, sidebarRefreshDebounceJob, historyJob, desktopTargetJob, olderHistoryJob, runStateJob, modelJob, agentJob,
+    val readers = listOf(searchJob, recentConversationsJob, sidebarRefreshDebounceJob, historyJob, olderHistoryJob, runStateJob, modelJob, agentJob,
       contextJob, contextPanelJob, connectionWaitJob, clarificationJob, secretRequestJob, secretRequestPollJob,
       browserInteractionJob, browserInteractionPollJob, referenceJob, suggestionJob,
       progressJob, progressMoreJob, progressDetailJob, progressCommandJob, progressEditJob,
@@ -1280,6 +1283,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
     unfilteredNotes = null
     cachedChatSnapshots.clear()
+    cachedAutomationSnapshots.clear()
     knownLocalDraftIds.clear()
     val savedStartupPrefs = if (profile != null && preferOrdinaryHomeDraft) {
       withContext(Dispatchers.IO) {
@@ -1466,10 +1470,11 @@ class GatewayViewModel internal constructor(application: Application, internal v
         }
       } catch (error: CancellationException) { throw error }
       catch (error: Exception) {
+        val probeErr = if (isCloudAuthExpiredError(error)) "DEVICE_AUTH_DENIED" else error.message
         if (generation == gatewayProbeGeneration &&
           mutableState.value.gatewayProfiles.any { it.gatewayId == gatewayId }) mutableState.update {
           it.copy(gatewayProbes = it.gatewayProbes + (gatewayId to GatewayProbeUiState(
-            phase = "offline", error = error.message)))
+            phase = "offline", error = probeErr)))
         }
       }
     }
@@ -1511,14 +1516,37 @@ class GatewayViewModel internal constructor(application: Application, internal v
         mutableState.update { it.copy(gatewayBusy = false, switchingGatewayId = null) }
         throw error
       } catch (error: Exception) {
-        mutableState.update { it.copy(gatewayBusy = false, switchingGatewayId = null,
-          gatewayError = "SWITCH_FAILED") }
+        val targetIsCloud = mutableState.value.gatewayProfiles
+          .firstOrNull { it.gatewayId == gatewayId }?.isCloud == true
+        val authExpired = targetIsCloud && isCloudAuthExpiredError(error)
+        val probeErr = if (authExpired) "DEVICE_AUTH_DENIED" else error.message
+        mutableState.update { it.copy(
+          gatewayBusy = false,
+          switchingGatewayId = null,
+          gatewayError = if (authExpired) "CLOUD_AUTH_EXPIRED" else "SWITCH_FAILED",
+          gatewayProbes = it.gatewayProbes + (gatewayId to GatewayProbeUiState(
+            phase = "offline",
+            error = probeErr,
+          )),
+        ) }
         if (quiesced && session.currentProfile()?.gatewayId == old.gatewayId) {
           connectRealtime(); loadConversations()
           mutableState.value.selectedConversationId?.let { selectConversation(it) }
         }
       }
     }
+  }
+
+  private fun isCloudAuthExpiredError(error: Throwable): Boolean {
+    var cursor: Throwable? = error
+    while (cursor != null) {
+      if (cursor is CloudAuthException && cursor.status in setOf(401, 403)) return true
+      if (cursor.message in setOf("DEVICE_AUTH_DENIED", "NOT_PAIRED", "DEVICE_CREDENTIALS_MISSING", "HTTP_401", "HTTP_403")) {
+        return true
+      }
+      cursor = cursor.cause
+    }
+    return false
   }
 
   fun selectGatewayRoute(gatewayId: String, routeId: String) {
@@ -1881,7 +1909,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
         markConversationsTab = true,
       )
     }
-    mutableState.update { it.copy(selectedConversationId = id, desktopChatTarget = cached?.desktopChatTarget,
+    mutableState.update { it.copy(selectedConversationId = id,
       sending = (inFlightSendsByConversation[id] ?: 0) > 0,
       approvalTier = "auto", interactionMode = "default", approvalGrants = emptyList(),
       approvalSaving = false, approvalError = null,
@@ -1942,7 +1970,6 @@ class GatewayViewModel internal constructor(application: Application, internal v
     mutableState.update { it.copy(context = cached?.context, contextLoading = false, contextError = false,
       connectionWait = cached?.connectionWait ?: ConnectionWaitUiState(it.profile?.gatewayId, id),
       taskWelcome = cached?.taskWelcome, projectWelcome = cached?.projectWelcome) }
-    refreshDesktopTarget(id)
     historyJob = viewModelScope.launch {
       try {
         draftWriteJob?.join()
@@ -2762,45 +2789,6 @@ class GatewayViewModel internal constructor(application: Application, internal v
       check(response.optBoolean("ok"))
       response.optJSONObject("payload") ?: JSONObject()
     }
-
-  internal fun refreshDesktopTarget(conversationId: String) {
-    desktopTargetJob?.cancel()
-    val profile = mutableState.value.profile ?: return
-    desktopTargetJob = viewModelScope.launch {
-      while (mutableState.value.selectedConversationId == conversationId && mutableState.value.profile == profile) {
-        val target = try {
-          runInterruptible(Dispatchers.IO) { session.loadDesktopChatTarget(conversationId) }
-        } catch (error: CancellationException) {
-          throw error
-        } catch (_: Exception) {
-          null
-        }
-        if (mutableState.value.selectedConversationId != conversationId || mutableState.value.profile != profile) return@launch
-        mutableState.update { it.copy(desktopChatTarget = target) }
-        if (target == null) return@launch
-        delay(5_000)
-      }
-    }
-  }
-
-  internal fun reselectConnectedComputer() {
-    val state = mutableState.value
-    val id = state.selectedConversationId ?: return
-    val endpoint = state.desktopChatTarget?.reselectEndpointId ?: return
-    viewModelScope.launch {
-      try {
-        runInterruptible(Dispatchers.IO) {
-          check(session.currentProfile() == state.profile)
-          session.request("/api/endpoint-tools/targets/$id", "PUT", JSONObject().put("endpointId", endpoint).toString())
-        }
-      } catch (error: CancellationException) {
-        throw error
-      } catch (_: Exception) {
-        // The next status refresh retains the recovery action if the device is still available.
-      }
-      if (mutableState.value.selectedConversationId == id && mutableState.value.profile == state.profile) refreshDesktopTarget(id)
-    }
-  }
 
   internal suspend fun setDeviceCapabilityAccess(toolName: String, allowed: Boolean, deviceId: String) {
     if (allowed) ai.xopc.mobile.gateway.DeviceDataTools.prepareCapabilityPermission(toolName)

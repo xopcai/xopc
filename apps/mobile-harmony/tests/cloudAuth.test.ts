@@ -492,4 +492,94 @@ describe('HarmonyOS Cloud Dual-Mode Auth & GatewaySession', () => {
     expect(cloudRuntimeStatus.inviteRequired).toBe(false);
     expect(cloudRuntimeStatus.email).toBe('');
   });
+
+  it('serializes concurrent refresh requests for an inactive Cloud profile so one-shot refresh tokens are never replayed', async () => {
+    const store = createMemoryStore();
+    let refreshCalls = 0;
+    const cloudAuth = new XopcCloudAuthClient(async (_origin, path, _method, body, headers): Promise<XopcCloudHttpResponse> => {
+      if (path === '/api/cloud/mobile/auth/refresh') {
+        refreshCalls++;
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const sent = JSON.parse(body ?? '{}') as { refreshToken?: string };
+        if (refreshCalls === 1 && sent.refreshToken === 'ref-oneshot-1') {
+          return {
+            status: 200,
+            body: JSON.stringify({ accessToken: 'acc-fresh-1', refreshToken: 'ref-oneshot-2', expiresIn: 3600 }),
+          };
+        }
+        return {
+          status: 401,
+          body: JSON.stringify({ error: { code: 'invalid_refresh_token', message: 'Replayed' } }),
+        };
+      }
+      if (path === '/api/cloud/bootstrap' && headers['Authorization'] === 'Bearer acc-fresh-1') {
+        return {
+          status: 200,
+          body: JSON.stringify({ user: { id: 'u1', email: 'ada@example.com' }, cell: { lifecycle: 'online' } }),
+        };
+      }
+      if (path === '/api/cloud/companion/devices' && headers['Authorization'] === 'Bearer acc-fresh-1') {
+        return { status: 200, body: JSON.stringify({ ok: true, online: [] }) };
+      }
+      return { status: 401, body: JSON.stringify({ error: { code: 'unauthorized' } }) };
+    });
+
+    const fakeTransport: XopcTransport = {
+      request: async () => JSON.stringify({ status: 'ok', version: '1.0.0' }),
+    };
+    const dummyCrypto = {
+      publicKey: async () => ({ kty: 'OKP', crv: 'Ed25519', x: 'abc' }),
+      sign: async () => 'sig',
+      verify: async () => true,
+      uuid: () => 'uuid-1',
+      refreshToken: async () => 'rt-1',
+    } as unknown as XopcDeviceCrypto;
+
+    const session = new XopcGatewaySession(store, dummyCrypto, fakeTransport, cloudAuth, [0]);
+    const expiredExp = Date.now() - 60_000;
+    const cloudProfile = await session.activateCloudSession(
+      {
+        accessToken: 'acc-stale',
+        refreshToken: 'ref-oneshot-1',
+        accessTokenExpiresAt: expiredExp,
+        refreshTokenExpiresAt: expiredExp + 86_400_000,
+        email: 'ada@example.com',
+      },
+      'ada@example.com',
+    );
+
+    const localId = '11111111-1111-4111-8111-111111111111';
+    const existingCatalog = JSON.parse((await store.read('gateway-catalog')) ?? '{}') as {
+      activeGatewayId: string;
+      profiles: Array<Record<string, unknown>>;
+    };
+    existingCatalog.profiles.push({
+      gatewayId: localId,
+      name: 'Office Mac',
+      gatewayPublicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      deviceId: '22222222-2222-4222-8222-222222222222',
+      routes: [{ id: 'r1', kind: 'custom-https', url: 'https://local.example.invalid' }],
+      activeRouteId: 'r1',
+    });
+    existingCatalog.activeGatewayId = localId;
+    await store.write('gateway-catalog', JSON.stringify(existingCatalog));
+    expect((await session.restore())?.gatewayId).toBe(localId);
+
+    // Force stale token state and reset counter after activateCloudSession's initial bootstrap
+    refreshCalls = 0;
+    await store.write(`gateway:${encodeURIComponent(cloudProfile.gatewayId)}:access`, 'acc-stale');
+    await store.write(`gateway:${encodeURIComponent(cloudProfile.gatewayId)}:access-exp`, String(expiredExp));
+    await store.write(`gateway:${encodeURIComponent(cloudProfile.gatewayId)}:refresh`, 'ref-oneshot-1');
+
+    const [boot, companions, probe] = await Promise.all([
+      session.refreshCloudBootstrap(),
+      session.fetchCloudCompanionDevices(),
+      session.probeProfile(cloudProfile.gatewayId),
+    ]);
+    expect(boot?.email).toBe('ada@example.com');
+    expect(companions).toEqual([]);
+    expect(probe.status).toBe('ok');
+    expect(refreshCalls).toBe(1);
+    expect(await store.read(`gateway:${encodeURIComponent(cloudProfile.gatewayId)}:refresh`)).toBe('ref-oneshot-2');
+  });
 });

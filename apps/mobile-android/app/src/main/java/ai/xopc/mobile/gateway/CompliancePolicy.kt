@@ -105,23 +105,12 @@ internal data class CompliancePolicySnapshot(
 }
 
 @Immutable
-internal data class ComplianceProfileOption(
-  val id: String,
-  val label: String,
-  val description: String,
-)
-
-@Immutable
 internal data class ComplianceConfigState(
   val profile: String = "auto",
   val effective: CompliancePolicySnapshot = CompliancePolicySnapshot(),
   val locked: Boolean = false,
   val source: String = "default",
-  val availableProfiles: List<ComplianceProfileOption> = DEFAULT_COMPLIANCE_PROFILES,
   val loaded: Boolean = false,
-  val saving: Boolean = false,
-  val readOnly: Boolean = false,
-  val permissionDetail: String? = null,
   val error: String? = null,
 )
 
@@ -130,13 +119,6 @@ internal fun isComplianceForbiddenError(err: Throwable): Boolean {
   val msg = err.message?.lowercase().orEmpty()
   return msg.contains("http 403") || msg.contains("gateway.admin") || msg.contains("forbidden")
 }
-
-internal val DEFAULT_COMPLIANCE_PROFILES = listOf(
-  ComplianceProfileOption("auto", "Auto", "Off by default for local installs; xopc Cloud deployments auto-select by region (GB 45438 in China, Minimal elsewhere)."),
-  ComplianceProfileOption("cn-gb45438", "China GB 45438", "Full explicit labels, implicit GB 45438 metadata, and lockscreen cues."),
-  ComplianceProfileOption("minimal", "Minimal", "Subtle chat disclosure and preview badges without noisy notifications."),
-  ComplianceProfileOption("off", "Off", "Disable compliance disclosures and implicit metadata embedding."),
-)
 
 internal object ComplianceConfigParser {
   fun parseFromConfigResponse(rawJson: String): ComplianceConfigState? {
@@ -220,33 +202,12 @@ internal object ComplianceConfigParser {
       inbound = inbound,
     )
 
-    val availableArr = comp.optJSONArray("availableProfiles")
-    val available = if (availableArr != null && availableArr.length() > 0) {
-      buildList {
-        for (i in 0 until availableArr.length()) {
-          val item = availableArr.optJSONObject(i) ?: continue
-          val id = item.optString("id").ifBlank { continue }
-          add(
-            ComplianceProfileOption(
-              id = id,
-              label = item.optString("label").ifBlank { id },
-              description = item.optString("description"),
-            ),
-          )
-        }
-      }.ifEmpty { DEFAULT_COMPLIANCE_PROFILES }
-    } else {
-      DEFAULT_COMPLIANCE_PROFILES
-    }
-
     return ComplianceConfigState(
       profile = comp.optString("profile").ifBlank { "auto" },
       effective = effective,
       locked = comp.optBoolean("locked", effective.locked),
       source = comp.optString("source").ifBlank { effective.source },
-      availableProfiles = available,
       loaded = true,
-      saving = false,
       error = null,
     )
   }
@@ -283,11 +244,7 @@ internal object ComplianceStore {
     }.getOrElse { err ->
       if (activeGatewayId == gatewayId) {
         mutableState.value = if (isComplianceForbiddenError(err)) {
-          mutableState.value.copy(
-            readOnly = true,
-            permissionDetail = err.message,
-            error = null,
-          )
+          mutableState.value.copy(error = null)
         } else {
           mutableState.value.copy(error = err.message)
         }
@@ -296,39 +253,12 @@ internal object ComplianceStore {
     }
     val parsed = ComplianceConfigParser.parseFromConfigResponse(raw) ?: return
     if (activeGatewayId != gatewayId) return
-    mutableState.value = parsed.copy(readOnly = false, permissionDetail = null, error = null)
+    mutableState.value = parsed.copy(error = null)
     context.applicationContext
       .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
       .edit()
       .putString("cfg_$gatewayId", raw)
       .apply()
-  }
-
-  suspend fun updateProfile(context: Context, session: GatewaySession, gatewayId: String?, profile: String) {
-    if (gatewayId.isNullOrBlank()) return
-    val current = mutableState.value
-    if (current.locked || current.readOnly || current.saving) return
-    mutableState.value = current.copy(saving = true, error = null)
-    val body = JSONObject().put("compliance", JSONObject().put("profile", profile)).toString()
-    val patchResult = runCatching {
-      withContext(Dispatchers.IO) { session.request("/api/config", "PATCH", body) }
-    }
-    if (patchResult.isFailure) {
-      val err = patchResult.exceptionOrNull()
-      mutableState.value = if (err != null && isComplianceForbiddenError(err)) {
-        mutableState.value.copy(
-          saving = false,
-          readOnly = true,
-          permissionDetail = err.message,
-          error = null,
-        )
-      } else {
-        mutableState.value.copy(saving = false, error = err?.message)
-      }
-      return
-    }
-    refresh(context, session, gatewayId)
-    mutableState.value = mutableState.value.copy(saving = false)
   }
 
   fun playAudioCuePreview() {

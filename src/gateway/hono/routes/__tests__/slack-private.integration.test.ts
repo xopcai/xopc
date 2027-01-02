@@ -128,14 +128,27 @@ it('limits Slack search to a pinned local browser, transcript, account and one u
         await tab.clock.install();
         await tab.goto(origin + '/fixture');
         await tab.addScriptTag({ content: bundle.outputFiles[0].text });
+        const targets = new Set<string>();
+        const expectFreshTarget = async () => {
+          const target = await tab.locator('form').getAttribute('target');
+          expect(target).toBeTruthy();
+          expect(target).toBe(await tab.locator('iframe').getAttribute('name'));
+          expect(targets.has(target!)).toBe(false);
+          targets.add(target!);
+        };
+        await tab.getByRole('button', { name: 'Request search access' }).waitFor();
+        await expectFreshTarget();
         await tab.getByRole('button', { name: 'Request search access' }).click();
         await tab.getByRole('button', { name: 'Check authorization' }).click();
+        await tab.getByRole('button', { name: 'Confirm account update' }).waitFor();
+        await expectFreshTarget();
         await tab.getByRole('button', { name: 'Confirm account update' }).click();
         await tab.getByLabel('Search terms').waitFor();
         expect(needsScope).toBe(false);
         const text = 'marker <b>private</b>';
         mocks.render.mockResolvedValue({ items: [{ author: 'Test', text, postedAt: '2027-01-01T00:00:00Z',
           permalink: 'https://example.slack.com/archives/C1/p1704220800123456' }], hasMore: false });
+        await expectFreshTarget();
         await tab.getByLabel('Search terms').fill('private-query');
         await tab.getByRole('button', { name: 'Search', exact: true }).click();
         await tab.getByText(text, { exact: true }).waitFor();
@@ -145,6 +158,7 @@ it('limits Slack search to a pinned local browser, transcript, account and one u
         await tab.getByText(text).waitFor({ state: 'detached' });
         expect(await tab.getByLabel('Search terms').inputValue()).toBe('');
         const repeat = async () => {
+          await expectFreshTarget();
           await tab.getByLabel('Search terms').fill('private-query');
           await tab.getByRole('button', { name: 'Search', exact: true }).click();
           await tab.getByText(text, { exact: true }).waitFor();

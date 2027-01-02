@@ -9,9 +9,6 @@ final class ComplianceStore {
 
     private(set) var config: ComplianceConfigState = .default
     private(set) var loaded = false
-    private(set) var saving = false
-    private(set) var readOnly = false
-    private(set) var permissionDetail: String?
     private(set) var playingCue = false
     private(set) var lastError: String?
 
@@ -56,8 +53,6 @@ final class ComplianceStore {
                 guard activeScope == scope else { return }
                 config = remote
                 loaded = true
-                readOnly = false
-                permissionDetail = nil
                 lastError = nil
                 writeCache(remote, forKey: scope)
             }
@@ -65,37 +60,10 @@ final class ComplianceStore {
         } catch {
             if activeScope == scope {
                 if Self.isForbiddenError(error) {
-                    readOnly = true
-                    permissionDetail = error.localizedDescription
                     lastError = nil
                 } else {
                     lastError = error.localizedDescription
                 }
-            }
-        }
-    }
-
-    func updateProfile(_ profile: String, configuration: GatewayConfiguration) async {
-        guard !config.locked, !readOnly, !saving else { return }
-        saving = true
-        lastError = nil
-        defer { saving = false }
-        let scope = cacheKey(for: configuration)
-        do {
-            if let updated = try await GatewayClient(configuration: configuration).patchComplianceConfig(profile: profile) {
-                config = updated
-                loaded = true
-                readOnly = false
-                permissionDetail = nil
-                writeCache(updated, forKey: scope)
-            }
-        } catch {
-            if Self.isForbiddenError(error) {
-                readOnly = true
-                permissionDetail = error.localizedDescription
-                lastError = nil
-            } else {
-                lastError = error.localizedDescription
             }
         }
     }

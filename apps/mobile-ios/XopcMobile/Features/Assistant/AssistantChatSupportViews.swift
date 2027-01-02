@@ -439,13 +439,3 @@ struct ChatStarterObservationKey: Equatable {
     let locale: String
     let eligible: Bool
 }
-
-struct DesktopChatTarget: Decodable {
-    let deviceName: String?
-    let deviceState: String?
-    let reselectEndpointId: String?
-}
-
-struct DesktopChatTargetSelection: Encodable {
-    let endpointId: String
-}

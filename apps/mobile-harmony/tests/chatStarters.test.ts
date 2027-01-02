@@ -100,6 +100,7 @@ describe('chatStartersProtocol', () => {
       '/api/chat/starters?locale=zh&taskId=task-42&limit=4',
     );
     expect(buildChatStartersPath('zh', '', 99)).toBe('/api/chat/starters?locale=zh&limit=5');
+    expect(buildChatStartersPath('zh-CN', 'proj-xopc', 5, '', true)).toBe('/api/chat/starters/refresh?locale=zh&projectId=proj-xopc&limit=5');
   });
 
   it('parses task scope, task_context cards, and navigateHref', () => {

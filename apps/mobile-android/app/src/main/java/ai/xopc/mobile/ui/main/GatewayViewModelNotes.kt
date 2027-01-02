@@ -4,6 +4,7 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.gateway.ManagedFile
 import ai.xopc.mobile.gateway.ManagedFileSpace
+import ai.xopc.mobile.gateway.NoteDetail
 import ai.xopc.mobile.gateway.NoteSyncResult
 import ai.xopc.mobile.gateway.NoteMetadataPatch
 import ai.xopc.mobile.gateway.NoteDraft
@@ -932,6 +933,70 @@ fun GatewayViewModel.loadMoreNotes() {
   }
 }
 
+internal fun beginOpenNoteState(
+  current: NotesUiState,
+  gatewayId: String,
+  id: String,
+): NotesUiState {
+  val previous = current.takeIf { it.gatewayId == gatewayId } ?: NotesUiState(gatewayId = gatewayId)
+  return previous.copy(
+    selectedId = id,
+    detail = null,
+    detailLoading = true,
+    detailError = false,
+    metadataError = false,
+    history = emptyList(),
+    historyLoading = false,
+    historyError = false,
+    snapshot = null,
+    snapshotLoading = false,
+    snapshotError = false,
+    restoreBusy = false,
+    restoreError = false,
+    restoredSnapshotId = null,
+    deleteError = false,
+    deletedNoteId = null,
+    share = null,
+    shareError = false,
+  )
+}
+
+internal fun applyOpenNoteResult(
+  state: ConnectionUiState,
+  gatewayId: String,
+  id: String,
+  revision: Int,
+  currentRevision: Int,
+  detail: NoteDetail,
+): ConnectionUiState {
+  if (revision != currentRevision ||
+    state.profile?.gatewayId != gatewayId ||
+    state.notes.gatewayId != gatewayId ||
+    state.notes.selectedId != id) return state
+  return state.copy(notes = state.notes.copy(
+    detail = detail,
+    detailLoading = false,
+    detailError = false,
+  ))
+}
+
+internal fun applyOpenNoteFailure(
+  state: ConnectionUiState,
+  gatewayId: String,
+  id: String,
+  revision: Int,
+  currentRevision: Int,
+): ConnectionUiState {
+  if (revision != currentRevision ||
+    state.profile?.gatewayId != gatewayId ||
+    state.notes.gatewayId != gatewayId ||
+    state.notes.selectedId != id) return state
+  return state.copy(notes = state.notes.copy(
+    detailLoading = false,
+    detailError = true,
+  ))
+}
+
 fun GatewayViewModel.openNote(id: String) {
   val gatewayId = mutableState.value.profile?.gatewayId ?: return
   noteDetailJob?.cancel()
@@ -939,22 +1004,19 @@ fun GatewayViewModel.openNote(id: String) {
   noteSnapshotJob?.cancel()
   noteRestoreJob?.cancel()
   val revision = ++noteDetailRevision
-  mutableState.update { it.copy(notes = it.notes.copy(selectedId = id, detail = null,
-    detailLoading = true, detailError = false, metadataError = false,
-    history = emptyList(), historyLoading = false, historyError = false,
-    snapshot = null, snapshotLoading = false, snapshotError = false,
-    restoreBusy = false, restoreError = false, restoredSnapshotId = null,
-    deleteError = false, deletedNoteId = null, share = null, shareError = false)) }
+  mutableState.update { state ->
+    state.copy(notes = beginOpenNoteState(state.notes, gatewayId, id))
+  }
   noteDetailJob = viewModelScope.launch {
     try {
       val detail = runInterruptible(Dispatchers.IO) { noteRepository.detail(id) }
-      if (revision == noteDetailRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(notes = it.notes.copy(detail = detail, detailLoading = false))
+      mutableState.update { state ->
+        applyOpenNoteResult(state, gatewayId, id, revision, noteDetailRevision, detail)
       }
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) {
-      if (revision == noteDetailRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(notes = it.notes.copy(detailLoading = false, detailError = true))
+      mutableState.update { state ->
+        applyOpenNoteFailure(state, gatewayId, id, revision, noteDetailRevision)
       }
     }
   }

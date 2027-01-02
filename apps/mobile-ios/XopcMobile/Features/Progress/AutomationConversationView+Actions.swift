@@ -95,45 +95,97 @@ extension AutomationConversationView {
 
     @MainActor
     func initialLoad() async {
-        isLoading = true
         loadError = nil
         actionError = nil
-        resolvedAutomationID = initialAutomationID
-        initialRunRecord = nil
-        automation = nil
-        runs = []
-        conversation = nil
-        agentDisplayName = nil
-        isReadOnlySystemTask = false
-        didAutoOpenSheet = false
-        pendingDismissAfterDelete = false
-        selectedDiagnosticRunID = nil
-        externalSendRequest = nil
-        wasAssistantRunning = false
+        let cached = initialAutomationID.flatMap {
+            AutomationConversationCache.shared.snapshot(configuration: configuration, automationID: $0)
+        }
+        let warmReady = cached?.runsLoaded == true && (cached?.conversation != nil || cached?.isReadOnlySystemTask == true)
+        if !warmReady {
+            isLoading = true
+            resolvedAutomationID = initialAutomationID
+            initialRunRecord = nil
+            if let initialID = initialAutomationID {
+                automation = AutomationConversationCache.shared.seedAutomation(configuration: configuration, automationID: initialID)
+            } else {
+                automation = nil
+            }
+            runs = []
+            conversation = nil
+            agentDisplayName = nil
+            isReadOnlySystemTask = false
+            didAutoOpenSheet = false
+            pendingDismissAfterDelete = false
+            selectedDiagnosticRunID = nil
+            externalSendRequest = nil
+            wasAssistantRunning = false
+        } else {
+            // Warm cache already populated state in init; silently refresh in the background
+            // without clearing the rendered timeline or resetting scroll position.
+            autoOpenControlSheetIfNeeded()
+        }
         defer { isLoading = false }
 
         let client = GatewayClient(configuration: configuration)
         guard let automationID = await resolveTargetAutomationID(client: client) else { return }
 
+        let seededSupportsConfig = automation?.supportsConfigurationChat ?? true
         do {
-            let fetchedAutomation = try await client.fetchAutomation(id: automationID)
-            try Task.checkCancellation()
-            automation = fetchedAutomation
-
+            async let fetchedAutomationTask = client.fetchAutomation(id: automationID)
             async let loadedRunsTask: [AutomationRunRecord] = await (try? client.fetchAutomationRuns(id: automationID)) ?? []
             async let agentsTask: [AgentSummary] = await (try? client.fetchAgents().agents) ?? []
+            async let configResultTask: ConfigurationChatLoadResult? = seededSupportsConfig
+                ? await fetchConfigurationChat(client: client, automationID: automationID)
+                : nil
 
-            await openConfigurationChat(client: client, automation: fetchedAutomation)
+            let fetchedAutomation = try await fetchedAutomationTask
+            try Task.checkCancellation()
+
+            let resolvedConfig: ConfigurationChatLoadResult
+            if !fetchedAutomation.supportsConfigurationChat {
+                resolvedConfig = .readOnly
+            } else if let concurrentConfig = await configResultTask {
+                resolvedConfig = concurrentConfig
+            } else {
+                resolvedConfig = await fetchConfigurationChat(client: client, automationID: automationID)
+            }
 
             let loadedRuns = await loadedRunsTask
             let agents = await agentsTask
             guard !Task.isCancelled else { return }
-            runs = mergedWithInitialRun(loadedRuns)
+
+            let mergedRuns = mergedWithInitialRun(loadedRuns)
+            automation = fetchedAutomation
+            runs = mergedRuns
+            switch resolvedConfig {
+            case let .ready(selection):
+                if conversation?.id != selection.id {
+                    conversation = selection
+                }
+                isReadOnlySystemTask = false
+            case .readOnly:
+                conversation = nil
+                isReadOnlySystemTask = true
+            case let .failed(message):
+                if conversation == nil {
+                    actionError = message
+                }
+            }
             applyAgentName(from: agents, for: fetchedAutomation)
+            AutomationConversationCache.shared.update(configuration: configuration, automationID: automationID) { snap in
+                snap.automation = fetchedAutomation
+                snap.runs = mergedRuns
+                snap.runsLoaded = true
+                snap.conversation = conversation
+                snap.isReadOnlySystemTask = isReadOnlySystemTask
+                snap.agentDisplayName = agentDisplayName
+            }
             autoOpenControlSheetIfNeeded()
         } catch is CancellationError {
         } catch {
-            loadError = error.localizedDescription
+            if automation == nil, runs.isEmpty {
+                loadError = error.localizedDescription
+            }
         }
     }
 
@@ -162,40 +214,38 @@ extension AutomationConversationView {
         }
     }
 
-    @MainActor
-    func openConfigurationChat(client: GatewayClient, automation fetchedAutomation: AutomationRecord) async {
-        if !fetchedAutomation.supportsConfigurationChat {
-            isReadOnlySystemTask = true
-            conversation = nil
-            return
-        }
+    enum ConfigurationChatLoadResult {
+        case ready(ConversationSelection)
+        case readOnly
+        case failed(String)
+    }
+
+    func fetchConfigurationChat(client: GatewayClient, automationID: String) async -> ConfigurationChatLoadResult {
         do {
             let selection = try await client.openAutomationConversation(
-                automationId: fetchedAutomation.id,
+                automationId: automationID,
                 runId: initialRunID
             )
             try Task.checkCancellation()
-            conversation = selection
-            isReadOnlySystemTask = false
+            return .ready(selection)
         } catch GatewayClientError.http(statusCode: 403, _) {
-            isReadOnlySystemTask = true
-            conversation = nil
+            return .readOnly
         } catch GatewayClientError.http(statusCode: 404, _) where initialRunID != nil {
             do {
-                let selection = try await client.openAutomationConversation(automationId: fetchedAutomation.id)
+                let selection = try await client.openAutomationConversation(automationId: automationID)
                 try Task.checkCancellation()
-                conversation = selection
-                isReadOnlySystemTask = false
+                return .ready(selection)
             } catch GatewayClientError.http(statusCode: 403, _) {
-                isReadOnlySystemTask = true
-                conversation = nil
+                return .readOnly
             } catch is CancellationError {
+                return .failed("")
             } catch {
-                actionError = error.localizedDescription
+                return .failed(error.localizedDescription)
             }
         } catch is CancellationError {
+            return .failed("")
         } catch {
-            actionError = error.localizedDescription
+            return .failed(error.localizedDescription)
         }
     }
 
@@ -238,6 +288,15 @@ extension AutomationConversationView {
         }
         if let fetchedRuns {
             runs = mergedWithInitialRun(fetchedRuns)
+        }
+        AutomationConversationCache.shared.update(configuration: configuration, automationID: automationID) { snap in
+            if let fetchedAutomation {
+                snap.automation = fetchedAutomation
+            }
+            if fetchedRuns != nil {
+                snap.runs = runs
+                snap.runsLoaded = true
+            }
         }
         if wasActive, !hasActiveRun {
             onChanged()
@@ -310,6 +369,7 @@ extension AutomationConversationView {
         defer { isWorking = false }
         do {
             try await GatewayClient(configuration: configuration).deleteAutomation(current)
+            AutomationConversationCache.shared.remove(configuration: configuration, automationID: current.id)
             finishDeletionNavigation()
         } catch {
             actionError = error.localizedDescription

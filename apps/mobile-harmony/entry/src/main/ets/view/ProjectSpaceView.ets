@@ -264,9 +264,14 @@ export struct XopcProjectSpaceView {
             ListItem() { XopcListSkeleton() }
           } else if (this.model.project && !this.model.automations.length) {
             ListItem() {
-              XopcAutomationStarters({ projectScoped: true, onChoose: (prompt: string): void => {
-                this.onNavigate({ page: 'automation-setup', itemId: '', projectId: this.projectId, prompt });
-              } })
+              XopcAutomationStarters({
+                projectScoped: true,
+                projectId: this.projectId,
+                onChoose: (prompt: string): void => {
+                  this.onNavigate({ page: 'automation-setup', itemId: '', projectId: this.projectId, prompt });
+                },
+                onActivated: (): void => { void this.model.load(this.projectId); },
+              })
             }
           }
           ForEach(this.model.automations, (item: XopcWorkspaceItem) => {

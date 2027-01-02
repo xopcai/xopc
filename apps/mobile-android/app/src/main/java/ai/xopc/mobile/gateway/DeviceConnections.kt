@@ -38,11 +38,3 @@ internal fun GatewaySession.setDeviceCapability(toolName: String, allowed: Boole
   check(JSONObject(request("/api/endpoint-tools/device-connections", "PATCH", body.toString()))
     .getBoolean("ok"))
 }
-
-data class DesktopChatTarget(val name: String, val state: String, val reselectEndpointId: String?)
-
-internal fun GatewaySession.loadDesktopChatTarget(conversationId: String): DesktopChatTarget? {
-  val result = JSONObject(request("/api/endpoint-tools/targets/$conversationId")).getJSONObject("payload")
-  val name = result.optString("deviceName").takeIf(String::isNotBlank) ?: return null
-  return DesktopChatTarget(name, result.getString("deviceState"), result.optString("reselectEndpointId").takeIf(String::isNotBlank))
-}

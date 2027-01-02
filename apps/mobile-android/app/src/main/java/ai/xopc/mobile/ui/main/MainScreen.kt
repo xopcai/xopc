@@ -153,6 +153,9 @@ import kotlinx.coroutines.ensureActive
 
 internal enum class HomeTab { Assistant, Conversations, Tasks, Projects, Automations, Notes, Library, Capabilities, Me }
 
+internal fun notesUiStateForGateway(notes: NotesUiState, gatewayId: String?): NotesUiState =
+  notes.takeIf { it.gatewayId == gatewayId } ?: NotesUiState(gatewayId = gatewayId)
+
 internal data class MainRenderTarget(
   val stateKey: String,
   val tab: MobileTab,
@@ -247,7 +250,6 @@ internal fun MainScreen(
   onLoadCapabilityDevices: suspend () -> ai.xopc.mobile.gateway.DeviceConnections = { ai.xopc.mobile.gateway.DeviceConnections(null, emptyList()) },
   onUseConnectedComputer: suspend (String) -> Unit = {},
   onShareDeviceConnectionFile: suspend (Uri) -> Unit = {},
-  onReselectConnectedComputer: () -> Unit = {},
   companionRequest: CompanionRequest? = null,
   onCreateAgentConversation: (String) -> Unit = {},
   onLoadMoreConversations: () -> Unit = {},
@@ -601,6 +603,7 @@ internal fun MainScreen(
   androidx.compose.runtime.CompositionLocalProvider(
     LocalSideChatController provides gatewayVm?.sideChats,
     LocalChatStartersController provides gatewayVm?.chatStarters,
+    LocalAutomationIdeasController provides gatewayVm?.automationIdeas,
   ) {
   MainContent(navState = navState, mobilePush = mobilePush, connection = connection,
     onPair = onPair, onCancelPairing = onCancelPairing, onScanPairing = scanPairingCode,
@@ -621,7 +624,7 @@ internal fun MainScreen(
     agentStoreActions = agentStoreActions,
     onCapabilitySetupChat = onCapabilitySetupChat,
     onLoadCapabilityDevices = onLoadCapabilityDevices, onSetDeviceCapability = onSetDeviceCapability, onUseConnectedComputer = onUseConnectedComputer,
-    onShareDeviceConnectionFile = onShareDeviceConnectionFile, onReselectConnectedComputer = onReselectConnectedComputer,
+    onShareDeviceConnectionFile = onShareDeviceConnectionFile,
     companionRequest = companionRequest,
     onCreateAgentConversation = onCreateAgentConversation,
     onLoadMoreConversations = onLoadMoreConversations, onLoadOlderHistory = onLoadOlderHistory,
@@ -943,7 +946,6 @@ internal fun MainContent(
   onLoadCapabilityDevices: suspend () -> ai.xopc.mobile.gateway.DeviceConnections = { ai.xopc.mobile.gateway.DeviceConnections(null, emptyList()) },
   onUseConnectedComputer: suspend (String) -> Unit = {},
   onShareDeviceConnectionFile: suspend (Uri) -> Unit = {},
-  onReselectConnectedComputer: () -> Unit = {},
   companionRequest: CompanionRequest? = null,
   onCreateAgentConversation: (String) -> Unit = {},
   onLoadMoreConversations: () -> Unit = {},
@@ -1153,7 +1155,6 @@ internal fun MainContent(
     onLoadCapabilityDevices = onLoadCapabilityDevices,
     onUseConnectedComputer = onUseConnectedComputer,
     onShareDeviceConnectionFile = onShareDeviceConnectionFile,
-    onReselectConnectedComputer = onReselectConnectedComputer,
     companionRequest = companionRequest,
     onCreateAgentConversation = onCreateAgentConversation,
     onLoadMoreConversations = onLoadMoreConversations,
@@ -1354,7 +1355,6 @@ private class MainContentScope(
   val onLoadCapabilityDevices: suspend () -> ai.xopc.mobile.gateway.DeviceConnections = { ai.xopc.mobile.gateway.DeviceConnections(null, emptyList()) },
   val onUseConnectedComputer: suspend (String) -> Unit = {},
   val onShareDeviceConnectionFile: suspend (Uri) -> Unit = {},
-  val onReselectConnectedComputer: () -> Unit = {},
   val companionRequest: CompanionRequest? = null,
   val onCreateAgentConversation: (String) -> Unit = {},
   val onLoadMoreConversations: () -> Unit = {},
@@ -2191,6 +2191,7 @@ private class MainContentScope(
       "notes" -> {
         val noteId = segments.getOrNull(1)?.takeIf(String::isNotBlank)
         if (noteId != null) {
+          onOpenNote(noteId)
           navState.push(MobileRoute.NoteDetail(noteId))
         } else if (MobileTab.Notes in resolvedSpaceLayout.visibleBottomTabs) {
           navState.selectTab(MobileTab.Notes)
@@ -2289,7 +2290,11 @@ private class MainContentScope(
             ?: assistantConversationId
           restoreId?.let(onRestoreConversation)
         }
-        onLoadAutomations()
+        val returningToAutomationsList = (navState.selectedTab == MobileTab.Automations && navState.topRoute == null) ||
+          navState.topRoute == MobileRoute.Automations
+        if (!returningToAutomationsList) {
+          onLoadAutomations()
+        }
       }
       is MobileRoute.ProjectChat -> {
         if (removed.conversationId == connection.selectedConversationId) {
@@ -2497,6 +2502,7 @@ private class MainContentScope(
   var rootTabDockHeightPx by remember { mutableIntStateOf(0) }
   var inlineComplianceHeightPx by remember { mutableIntStateOf(0) }
   var stableRootChatBottomInset by remember { mutableStateOf(0.dp) }
+  var stableNonChatTabBottomInset by remember { mutableStateOf(0.dp) }
   var voiceExpanded by remember(voiceCall) { mutableStateOf(true) }
   val fullScreenOverlayActive = musicPlayerOpen || (voiceCall.phase != "idle" && voiceExpanded)
   val dockSearch = rememberTabDockSearch(gatewayScope, activeTab, topRoute, fullScreenOverlayActive)
@@ -2902,8 +2908,13 @@ private class MainContentScope(
               !isAssistantBottom && !isAutomationBottom && bottomSelectedSummary?.isLocalDraft != true &&
                 companionRequest != null
             }
-            val bottomDesktopTarget = activeChatConnection.desktopChatTarget
-            val desktopTargetNeedsAttention = bottomDesktopTarget?.state in setOf("offline", "authorization_required", "reselect")
+            val companionJobsState = rememberCompanionJobsState(
+              gatewayId = gatewayId,
+              conversationId = executionSession,
+              zh = dockLocaleIsZh,
+              running = activeChatConnection.activeRunId != null,
+              request = companionRequest,
+            )
             val activeTaskRecord = if (isTaskChatBottom) {
               activeChatConnection.progress.detailTask?.takeIf { it.id == activeChatConnection.taskConversationTaskId }
             } else null
@@ -2935,10 +2946,10 @@ private class MainContentScope(
               (hasActiveIdeaSlots || (!imeVisible && assistantComposerValue.text.isBlank()))
             val hasCollarContent = showsAssistantIdeasCollar ||
               (!isTaskChatBottom && (bottomContextStrip != null || showsDraftCollar)) ||
-              executionSession != null || sessionSideChats.isNotEmpty() || bottomDesktopTarget != null || starterContextBinding != null
+              companionJobsState.visible || sessionSideChats.isNotEmpty() || starterContextBinding != null
             val hasAttentionContext = hasActiveIdeaSlots ||
               bottomContextStrip?.needsAttention == true ||
-              sideChatAttention || desktopTargetNeedsAttention || starterContextBinding != null
+              sideChatAttention || companionJobsState.needsAttention || starterContextBinding != null
             val showCollar = hasCollarContent && (!imeVisible || hasAttentionContext)
             fun applyAssistantIdea(item: AssistantIdeaItem, sendImmediately: Boolean) {
               assistantActionsOpen = false
@@ -3084,20 +3095,11 @@ private class MainContentScope(
                     },
                   )
                 }
-                if (executionSession != null && companionRequest != null) {
-                  androidx.compose.runtime.key(gatewayId, executionSession) {
-                    CompanionJobsButton(gatewayId, executionSession, dockLocaleIsZh,
-                      activeChatConnection.activeRunId != null, companionRequest)
-                  }
-                }
-                bottomDesktopTarget?.let { target ->
-                  DesktopTargetCollarChip(
-                    target = target,
-                    enabled = !activeChatConnection.sending && activeChatConnection.activeRunId == null,
-                    onReselect = {
-                      assistantActionsOpen = false
-                      onReselectConnectedComputer()
-                    },
+                if (companionJobsState.visible) {
+                  CompanionJobsButton(
+                    state = companionJobsState,
+                    zh = dockLocaleIsZh,
+                    running = activeChatConnection.activeRunId != null,
                   )
                 }
               },
@@ -3291,16 +3293,24 @@ private class MainContentScope(
     if (showBottomTabBar && showBottomChrome && currentBottomInset > 0.dp) {
       stableRootChatBottomInset = currentBottomInset
     }
+    if (showBottomTabBar && !showBottomChrome && currentBottomInset > 0.dp) {
+      stableNonChatTabBottomInset = currentBottomInset
+    }
     val rootInsets = if (showBottomChrome) PaddingValues(
       start = insets.calculateLeftPadding(layoutDirection),
       top = if (isChatRoute) 0.dp else insets.calculateTopPadding(),
       end = insets.calculateRightPadding(layoutDirection)) else insets
-    val tabRootInsets = if (showBottomTabBar || showDockSearch) PaddingValues(
+    val tabRootInsets = PaddingValues(
       start = insets.calculateLeftPadding(layoutDirection),
       top = insets.calculateTopPadding(),
       end = insets.calculateRightPadding(layoutDirection),
-    ) else rootInsets
-    val tabBottomChromeInset = if (showBottomTabBar || showDockSearch) insets.calculateBottomPadding() else 0.dp
+    )
+    val tabBottomChromeInset = when {
+      showBottomTabBar || showDockSearch -> currentBottomInset
+      !navState.isAtRoot && !imeVisible && !fullScreenOverlayActive && stableNonChatTabBottomInset > 0.dp ->
+        stableNonChatTabBottomInset
+      else -> 0.dp
+    }
     val allowUnpairedRoute = topRoute is MobileRoute.Settings || topRoute is MobileRoute.AboutYou ||
       topRoute is MobileRoute.UserGoals || topRoute is MobileRoute.ShareCenter
     val rootCloudRuntime by CloudRuntimeStatus.state.collectAsStateWithLifecycle()
@@ -3421,14 +3431,16 @@ private class MainContentScope(
             projectChatRoute: MobileRoute.ProjectChat? = null,
             automationSetupRoute: MobileRoute.AutomationSetupChat? = null,
             automationConversationRoute: MobileRoute.AutomationConversation? = null,
+            automationStateOverride: AutomationUiState? = null,
             automationHeader: (@Composable () -> Unit)? = null,
             onOpenAutomationSheet: ((String?) -> Unit)? = null,
             onRepairAutomationRun: ((ai.xopc.mobile.gateway.AutomationRunSummary) -> Unit)? = null,
           ) {
+            val resolvedAutomationState = automationStateOverride ?: activeAutomationState
             val surfaceConversationId = sessionChatRoute?.effectiveConversationId
               ?: projectChatRoute?.conversationId
               ?: automationSetupRoute?.conversationId
-              ?: automationConversationRoute?.let { activeAutomationState.conversationId }
+              ?: automationConversationRoute?.let { resolvedAutomationState.conversationId }
               ?: chatConn.selectedConversationId
             val surfaceReadingPosition = remember(readingPositionStore, surfaceConversationId) {
               readingPositionStore.positionFor(surfaceConversationId)
@@ -3583,7 +3595,6 @@ private class MainContentScope(
                   !awaitingVoicePermission && !startVoiceWhenConversationReady &&
                   !chatConn.creatingConversation && chatConn.selectedConversationId != null && !chatConn.sending,
                 voiceBusy = voiceCall.phase != "idle" || inputVoice.phase != "idle",
-                onReselectConnectedComputer = onReselectConnectedComputer,
                 onStartVoiceCall = {
                   assistantActionsOpen = false
                   requestVoice()
@@ -3601,17 +3612,18 @@ private class MainContentScope(
                 isTaskChatRoute = taskChatRoute != null,
                 isAutomationSetupRoute = automationSetupRoute != null,
                 isAutomationConversationRoute = automationConversationRoute != null,
-                automationItem = if (automationConversationRoute != null) activeAutomationState.detail else null,
-                automationRuns = if (automationConversationRoute != null) activeAutomationState.runs else emptyList(),
+                automationItem = if (automationConversationRoute != null) resolvedAutomationState.detail else null,
+                automationRuns = if (automationConversationRoute != null) resolvedAutomationState.runs else emptyList(),
+                automationRunsLoading = if (automationConversationRoute != null) resolvedAutomationState.runsLoading else false,
                 focusedAutomationRunId = if (automationConversationRoute != null) {
-                  activeAutomationState.focusedRunId ?: automationConversationRoute.runId
+                  resolvedAutomationState.focusedRunId ?: automationConversationRoute.runId
                 } else null,
                 automationHeader = automationHeader,
                 onOpenAutomationSheet = onOpenAutomationSheet,
                 onRepairAutomationRun = onRepairAutomationRun,
                 onCancelAutomationRun = { runId -> onAutomationRunAction(runId, "cancel") },
                 onRerunAutomationRun = { runId -> onAutomationRunAction(runId, "rerun") },
-                automationRunActionBusy = activeAutomationState.runActionBusy,
+                automationRunActionBusy = resolvedAutomationState.runActionBusy,
                 isActive = isTabActive,
                 taskChrome = { search, options, readAloudAction ->
                   val tid = taskChatRoute?.taskId ?: chatConn.taskConversationTaskId
@@ -3680,9 +3692,8 @@ private class MainContentScope(
                 }
               }
               MobileTab.Notes -> NotesScreen(
-                state = connection.notes.takeIf { it.gatewayId == gatewayId }
-                  ?: NotesUiState(gatewayId = gatewayId),
-                insets = tabRootInsets,
+                state = notesUiStateForGateway(connection.notes, gatewayId),
+                insets = if (route == MobileRoute.NotesBrowse) rootInsets else tabRootInsets,
                 onSearch = onLoadNotes,
                 onLoadMore = onLoadMoreNotes,
                 onOpen = onOpenNote,
@@ -3862,6 +3873,7 @@ private class MainContentScope(
                 connection = connection,
                 state = activeAutomationState,
                 insets = rootInsets,
+                isActiveRoute = isTabActive && slotTopRoute == route,
                 onBack = {
                   closeKeyboard()
                   popCurrentRoute()
@@ -3890,11 +3902,12 @@ private class MainContentScope(
                     assistantFocusRevision++
                   }
                 },
-                renderChat = { automationHeader, onOpenSheet, onRepairRun ->
+                renderChat = { chatConn, frozenState, automationHeader, onOpenSheet, onRepairRun ->
                   renderChatSurface(
-                    chatConn = connection,
+                    chatConn = chatConn,
                     isAdaRootSurface = false,
                     automationConversationRoute = route,
+                    automationStateOverride = frozenState,
                     automationHeader = automationHeader,
                     onOpenAutomationSheet = onOpenSheet,
                     onRepairAutomationRun = onRepairRun,
@@ -4101,8 +4114,7 @@ private class MainContentScope(
               }
               is MobileRoute.NoteDetail, is MobileRoute.NoteEditor,
               is MobileRoute.VoiceNoteCapture, MobileRoute.NoteFiles -> NotesScreen(
-                state = connection.notes.takeIf { it.gatewayId == gatewayId }
-                  ?: NotesUiState(gatewayId = gatewayId),
+                state = notesUiStateForGateway(connection.notes, gatewayId),
                 insets = rootInsets,
                 onSearch = onLoadNotes,
                 onLoadMore = onLoadMoreNotes,

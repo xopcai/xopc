@@ -39,6 +39,7 @@ export const DEFAULT_MOBILE_SCOPES = [
   'automations.write',
   'notifications.self',
   'device.self',
+  'gateway.admin',
 ] as const satisfies readonly GatewayScope[];
 
 export const DEFAULT_BROWSER_EXTENSION_SCOPES = [

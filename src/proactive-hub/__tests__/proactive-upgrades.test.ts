@@ -226,7 +226,12 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
       const mobileMetricsRes = await fetch(`${base}/api/proactivity/metrics`, {
         headers: signedDeviceHeaders(mobileKeys.privateKey, mobileToken, '/api/proactivity/metrics', 'GET'),
       });
-      expect(mobileMetricsRes.status).toBe(403);
+      expect(mobileMetricsRes.status).toBe(200);
+
+      const extMetricsRes = await fetch(`${base}/api/proactivity/metrics`, {
+        headers: signedDeviceHeaders(extKeys.privateKey, extToken, '/api/proactivity/metrics', 'GET'),
+      });
+      expect(extMetricsRes.status).toBe(403);
 
       const extSettingsRes = await fetch(`${base}/api/proactivity/settings`, {
         headers: signedDeviceHeaders(extKeys.privateKey, extToken, '/api/proactivity/settings', 'GET'),

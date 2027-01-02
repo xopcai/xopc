@@ -4,7 +4,9 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalStatusColors
 import ai.xopc.mobile.theme.themedCorners
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +24,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
@@ -40,20 +44,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -234,10 +236,9 @@ internal fun AssistantEmptyHeroIdeaCard(
 
 private sealed interface ElevatorRow {
   val floorId: String
-  data class FloorHeader(val floor: AssistantIdeaFloor) : ElevatorRow {
+  data class FloorSection(val floor: AssistantIdeaFloor) : ElevatorRow {
     override val floorId: String = floor.id
   }
-  data class ScenarioCardRow(override val floorId: String, val item: AssistantIdeaItem) : ElevatorRow
   data class Footer(override val floorId: String, val totalCount: Int) : ElevatorRow
 }
 
@@ -261,10 +262,7 @@ internal fun AssistantIdeasSheet(
   val rows = remember(floors) {
     buildList {
       floors.forEach { floor ->
-        add(ElevatorRow.FloorHeader(floor))
-        floor.items.forEach { item ->
-          add(ElevatorRow.ScenarioCardRow(floor.id, item))
-        }
+        add(ElevatorRow.FloorSection(floor))
       }
       val total = floors.sumOf { it.items.size }
       add(ElevatorRow.Footer(floors.lastOrNull()?.id.orEmpty(), total))
@@ -273,7 +271,7 @@ internal fun AssistantIdeasSheet(
   val floorIndexMap = remember(rows) {
     buildMap {
       rows.forEachIndexed { idx, row ->
-        if (row is ElevatorRow.FloorHeader) {
+        if (row is ElevatorRow.FloorSection) {
           put(row.floor.id, idx)
         }
       }
@@ -288,7 +286,10 @@ internal fun AssistantIdeasSheet(
   // Scroll -> Elevator Tab bidirectional sync
   LaunchedEffect(contentListState, rows, floors) {
     snapshotFlow {
-      val atBottom = !contentListState.canScrollForward && contentListState.layoutInfo.totalItemsCount > 0
+      val atBottom =
+        !contentListState.canScrollForward &&
+          contentListState.canScrollBackward &&
+          contentListState.layoutInfo.totalItemsCount > 0
       val idx = contentListState.firstVisibleItemIndex.coerceIn(0, rows.lastIndex.coerceAtLeast(0))
       atBottom to idx
     }
@@ -338,164 +339,210 @@ internal fun AssistantIdeasSheet(
   XopcBottomSheet(
     preset = XopcSheetPreset.Large,
     onDismissRequest = onDismiss,
+    containerColor = scheme.background,
+    dragHandle = {
+      Box(
+        modifier = Modifier.fillMaxWidth().background(scheme.surface),
+        contentAlignment = Alignment.Center,
+      ) {
+        BottomSheetDefaults.DragHandle()
+      }
+    },
   ) {
     Column(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
-      XopcSheetHeader(
-        title = if (isZh) "灵感与场景" else "Ideas & Scenarios",
-        subtitle = if (isZh) "下滑浏览全部分类，点选快速填入" else "Scroll all categories, tap to fill composer",
-        closeTag = "ada-ideas-sheet-close",
-        onClose = onDismiss,
-      )
-
-      // Sticky Elevator Tabs
-      LazyRow(
-        state = tabListState,
-        contentPadding = PaddingValues(horizontal = XopcDesignTokens.SheetPaddingX, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.fillMaxWidth().testTag("ada-ideas-elevator-bar"),
+      // Compact inline header: horizontal category tabs + close button
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(scheme.surface)
+          .padding(start = 12.dp, end = 8.dp, top = 2.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        itemsIndexed(floors, key = { _, floor -> floor.id }) { _, floor ->
-          val isSelected = activeFloorId == floor.id
-          Surface(
-            onClick = { jumpToFloor(floor.id) },
-            shape = CircleShape,
-            color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainerLow,
-            modifier = Modifier
-              .heightIn(min = 32.dp)
-              .semantics { selected = isSelected }
-              .testTag("ada-ideas-tab-${floor.id}"),
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+          LazyRow(
+            state = tabListState,
+            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.weight(1f).testTag("ada-ideas-elevator-bar"),
           ) {
-            Box(
-              modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              Text(
-                text = floor.label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
-                maxLines = 1,
-              )
+            itemsIndexed(floors, key = { _, floor -> floor.id }) { _, floor ->
+              val isSelected = activeFloorId == floor.id
+              Surface(
+                onClick = { jumpToFloor(floor.id) },
+                shape = CircleShape,
+                color = if (isSelected) scheme.primaryContainer else Color.Transparent,
+                modifier = Modifier
+                  .heightIn(min = 32.dp)
+                  .semantics { selected = isSelected }
+                  .testTag("ada-ideas-tab-${floor.id}"),
+              ) {
+                Box(
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    text = floor.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                  )
+                }
+              }
             }
           }
         }
+
+        XopcSheetHeaderIconButton(
+          iconRes = R.drawable.action_close,
+          contentDescription = stringResource(R.string.assistant_close),
+          onClick = onDismiss,
+          modifier = Modifier.testTag("ada-ideas-sheet-close"),
+        )
       }
 
-      // All-floors Continuous Elevator List
+      HorizontalDivider(
+        thickness = 0.5.dp,
+        color = scheme.outlineVariant.copy(alpha = 0.7f),
+      )
+
+      // Grouped inset list across all categories
       LazyColumn(
         state = contentListState,
         contentPadding = PaddingValues(
-          start = XopcDesignTokens.SheetPaddingX,
-          end = XopcDesignTokens.SheetPaddingX,
-          top = 8.dp,
+          start = 14.dp,
+          end = 14.dp,
+          top = 12.dp,
           bottom = 32.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(9.dp),
-        modifier = Modifier.fillMaxWidth().weight(1f).testTag("ada-ideas-sheet-scroll"),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f)
+          .background(scheme.background)
+          .testTag("ada-ideas-sheet-scroll"),
       ) {
         itemsIndexed(
           items = rows,
-          key = { idx, row ->
+          key = { _, row ->
             when (row) {
-              is ElevatorRow.FloorHeader -> "floor-${row.floor.id}"
-              is ElevatorRow.ScenarioCardRow -> "card-${row.floorId}-${row.item.id}-$idx"
+              is ElevatorRow.FloorSection -> "floor-${row.floor.id}"
               is ElevatorRow.Footer -> "footer"
             }
           },
-        ) { idx, row ->
+        ) { _, row ->
           when (row) {
-            is ElevatorRow.FloorHeader -> {
-              val isActiveFloor = activeFloorId == row.floor.id
-              Row(
+            is ElevatorRow.FloorSection -> {
+              Column(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .padding(top = if (idx == 0) 2.dp else 12.dp, bottom = 2.dp, start = 2.dp, end = 2.dp)
                   .testTag("ada-ideas-floor-${row.floor.id}"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
               ) {
-                Box(
+                Row(
                   modifier = Modifier
-                    .size(6.dp)
-                    .background(
-                      if (isActiveFloor) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.35f),
-                      CircleShape,
-                    ),
-                )
-                Text(
-                  text = row.floor.label,
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = FontWeight.SemiBold,
-                  color = scheme.onSurface,
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                  text = row.floor.subtitle,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = scheme.onSurfaceVariant,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text(
+                    text = row.floor.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Spacer(modifier = Modifier.weight(1f))
+                  Text(
+                    text = row.floor.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
 
-            is ElevatorRow.ScenarioCardRow -> {
-              AssistantIdeaCard(
-                item = row.item,
-                isZh = isZh,
-                onTapCard = {
-                  onDismiss()
-                  val href = row.item.navigateHref
-                  if (href != null) {
-                    onNavigate(href)
-                  } else {
-                    onPrefill(row.item)
+                Surface(
+                  shape = themedCorners(XopcDesignTokens.RadiusMd),
+                  color = scheme.surface,
+                  border = BorderStroke(0.5.dp, scheme.outlineVariant.copy(alpha = 0.55f)),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Column(modifier = Modifier.fillMaxWidth()) {
+                    row.floor.items.forEachIndexed { itemIdx, item ->
+                      if (itemIdx > 0) {
+                        HorizontalDivider(
+                          modifier = Modifier.padding(start = 52.dp, end = 12.dp),
+                          thickness = 0.5.dp,
+                          color = scheme.outlineVariant.copy(alpha = 0.6f),
+                        )
+                      }
+                      AssistantIdeaRow(
+                        item = item,
+                        isZh = isZh,
+                        onTapCard = {
+                          onDismiss()
+                          val href = item.navigateHref
+                          if (href != null) {
+                            onNavigate(href)
+                          } else {
+                            onPrefill(item)
+                          }
+                        },
+                        onTapDirectSend = {
+                          onDismiss()
+                          onDirectSend(item)
+                        },
+                      )
+                    }
                   }
-                },
-                onTapDirectSend = {
-                  onDismiss()
-                  onDirectSend(row.item)
-                },
-              )
+                }
+              }
             }
 
             is ElevatorRow.Footer -> {
               Column(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .padding(top = 12.dp, bottom = 96.dp),
+                  .padding(top = 6.dp, bottom = 72.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
               ) {
                 Text(
                   text = if (isZh) {
-                    "已浏览全部 ${row.totalCount} 个场景 · 也可以直接告诉 Ada 你想做什么"
+                    "共 ${row.totalCount} 个场景 · 也可直接告诉 Ada 你想做什么"
                   } else {
-                    "Browsed all ${row.totalCount} scenarios · or just tell Ada what you need"
+                    "${row.totalCount} scenarios · or just tell Ada what you need"
                   },
                   style = MaterialTheme.typography.labelSmall,
-                  color = scheme.onSurfaceVariant,
+                  color = scheme.onSurfaceVariant.copy(alpha = 0.78f),
                   textAlign = TextAlign.Center,
                 )
                 floors.firstOrNull()?.let { firstFloor ->
-                  Surface(
-                    onClick = { jumpToFloor(firstFloor.id) },
-                    shape = CircleShape,
-                    color = scheme.surfaceContainerLow,
-                    modifier = Modifier
-                      .heightIn(min = XopcDesignTokens.ButtonHeightSm)
-                      .testTag("ada-ideas-back-to-top"),
-                  ) {
-                    Box(
-                      modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                      contentAlignment = Alignment.Center,
+                  CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                    Surface(
+                      onClick = { jumpToFloor(firstFloor.id) },
+                      shape = CircleShape,
+                      color = scheme.surface,
+                      border = BorderStroke(0.5.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+                      modifier = Modifier
+                        .heightIn(min = XopcDesignTokens.ButtonHeightSm)
+                        .testTag("ada-ideas-back-to-top"),
                     ) {
-                      Text(
-                        text = if (isZh) "回到顶部" else "Back to top",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = scheme.onSurfaceVariant,
-                      )
+                      Box(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                      ) {
+                        Text(
+                          text = if (isZh) "回到顶部" else "Back to top",
+                          style = MaterialTheme.typography.labelMedium,
+                          fontWeight = FontWeight.Medium,
+                          color = scheme.onSurfaceVariant,
+                        )
+                      }
                     }
                   }
                 }
@@ -509,7 +556,7 @@ internal fun AssistantIdeasSheet(
 }
 
 @Composable
-private fun AssistantIdeaCard(
+private fun AssistantIdeaRow(
   item: AssistantIdeaItem,
   isZh: Boolean,
   onTapCard: () -> Unit,
@@ -521,7 +568,7 @@ private fun AssistantIdeaCard(
 
   val badgeBg = when (item.tone) {
     AssistantIdeaTone.ACCENT -> scheme.primaryContainer
-    AssistantIdeaTone.NEUTRAL -> scheme.surfaceContainerHigh
+    AssistantIdeaTone.NEUTRAL -> scheme.surfaceContainerLow
     AssistantIdeaTone.WARNING -> attention.fill
     AssistantIdeaTone.SUCCESS -> status.successSoft
   }
@@ -532,109 +579,74 @@ private fun AssistantIdeaCard(
     AssistantIdeaTone.SUCCESS -> status.success
   }
 
-  Surface(
-    onClick = onTapCard,
-    shape = themedCorners(XopcDesignTokens.RadiusMd),
-    color = scheme.surfaceContainerLow,
-    modifier = Modifier.fillMaxWidth().testTag("ada-ideas-card-${item.id}"),
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable(onClick = onTapCard)
+      .padding(horizontal = 12.dp, vertical = 11.dp)
+      .testTag("ada-ideas-card-${item.id}"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Column(
-      modifier = Modifier.padding(XopcDesignTokens.CardPaddingCompact),
-      verticalArrangement = Arrangement.spacedBy(9.dp),
+    Box(
+      modifier = Modifier
+        .size(30.dp)
+        .background(badgeBg, themedCorners(9)),
+      contentAlignment = Alignment.Center,
     ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Box(
+      Icon(
+        painterResource(AssistantIdeasCatalog.iconRes(item.iconKind)),
+        contentDescription = null,
+        modifier = Modifier.size(15.dp),
+        tint = badgeFg,
+      )
+    }
+    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(
+        text = item.title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Medium,
+        color = scheme.onSurface,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = item.subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = scheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    if (item.directSend) {
+      val sendLabel = if (isZh) "直接发送" else "Send now"
+      CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+          onClick = onTapDirectSend,
+          shape = CircleShape,
+          color = scheme.primaryContainer,
           modifier = Modifier
-            .size(34.dp)
-            .background(badgeBg, themedCorners(10)),
-          contentAlignment = Alignment.Center,
+            .size(30.dp)
+            .semantics { contentDescription = sendLabel }
+            .testTag("ada-ideas-direct-${item.id}"),
         ) {
-          Icon(
-            painterResource(AssistantIdeasCatalog.iconRes(item.iconKind)),
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = badgeFg,
-          )
-        }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(
-            text = item.title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = scheme.onSurface,
-          )
-          Text(
-            text = item.subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = scheme.onSurfaceVariant,
-          )
-        }
-        if (item.directSend) {
-          val sendLabel = if (isZh) "直接发送" else "Send now"
-          Surface(
-            onClick = onTapDirectSend,
-            shape = CircleShape,
-            color = scheme.surface,
-            modifier = Modifier
-              .size(32.dp)
-              .semantics { contentDescription = sendLabel }
-              .testTag("ada-ideas-direct-${item.id}"),
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(
-                painterResource(R.drawable.action_arrow_up),
-                contentDescription = null,
-                modifier = Modifier.size(14.dp),
-                tint = scheme.primary,
-              )
-            }
-          }
-        } else if (item.navigateHref != null) {
-          Icon(
-            painterResource(R.drawable.action_chevron_right),
-            contentDescription = null,
-            modifier = Modifier.size(15.dp),
-            tint = scheme.onSurfaceVariant,
-          )
-        }
-      }
-
-      if (item.navigateHref == null) {
-        val placeholder = if (isZh) "待填入" else "fill in"
-        val segments = remember(item.prompt, placeholder) {
-          AssistantIdeasCatalog.parsePromptSegments(item.prompt, placeholder)
-        }
-        val annotated = remember(segments, scheme.primary, scheme.onSurfaceVariant) {
-          buildAnnotatedString {
-            segments.forEach { seg ->
-              if (seg.isSlot) {
-                withStyle(SpanStyle(color = scheme.primary, fontWeight = FontWeight.Medium)) {
-                  append(seg.text)
-                }
-              } else {
-                withStyle(SpanStyle(color = scheme.onSurfaceVariant)) {
-                  append(seg.text)
-                }
-              }
-            }
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              painterResource(R.drawable.action_arrow_up),
+              contentDescription = null,
+              modifier = Modifier.size(14.dp),
+              tint = scheme.primary,
+            )
           }
         }
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .background(scheme.surface, themedCorners(10))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        ) {
-          Text(
-            text = annotated,
-            fontSize = 12.sp,
-            lineHeight = 18.sp,
-          )
-        }
       }
+    } else if (item.navigateHref != null) {
+      Icon(
+        painterResource(R.drawable.action_chevron_right),
+        contentDescription = null,
+        modifier = Modifier.size(15.dp),
+        tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+      )
     }
   }
 }

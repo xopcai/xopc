@@ -525,7 +525,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   ),
   authBundle(
     'chat-starters',
-    exact('/api/chat/welcome-readiness', '/api/chat/starters', '/api/chat/starters/feedback'),
+    exact('/api/chat/welcome-readiness', '/api/chat/starters', '/api/chat/starters/feedback', '/api/chat/starters/refresh'),
     () => import('./chat-starters.js').then((m) => m.registerChatStarterRoutes),
   ),
 

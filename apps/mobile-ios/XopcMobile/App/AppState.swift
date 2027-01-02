@@ -37,6 +37,7 @@ final class AppState {
     let configurationStore: GatewayConfigurationStore
     let newSessionPreferences: NewSessionPreferencesStore
     var gatewayRefreshTask: Task<Void, Never>?
+    var cloudRefreshTasks: [String: Task<GatewayConfiguration, Error>] = [:]
     private var routeEvaluationTask: Task<Void, Never>?
     private var p2pPromotionTask: Task<Void, Never>?
     private var p2pPromotionAttempt = 0

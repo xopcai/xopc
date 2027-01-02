@@ -292,10 +292,6 @@
 "打开语言设置" = "打开语言设置";
 "打开外部链接？" = "打开外部链接？";
 "打开" = "打开";
-"device_execution_target" = "执行设备";
-"device_execution_offline" = "离线";
-"device_execution_authorization" = "需授权";
-"device_execution_reselect" = "重新选择";
 
 /* Terminology and phrasing overrides */
 "Gateway 管理" = "网关管理";
@@ -883,6 +879,9 @@
 "connections_self_hosted_empty_title" = "暂未添加本地电脑";
 "connections_self_hosted_empty_subtitle" = "点右上角「+」扫码或粘贴配对链接";
 "connections_switch_failed" = "无法连接「%@」，请点右侧 ⓘ 检查网络或重新配对。";
+"connections_switch_cloud_auth_expired" = "XOPC Cloud 登录已过期，请重新登录。";
+"cloud_session_expired" = "登录已过期";
+"cloud_sign_in_again" = "重新登录";
 "connections_remove_title" = "移除本地电脑？";
 "connections_remove_message" = "将从此设备移除这台电脑的连接凭据。";
 "connections_rename_title" = "重命名电脑";

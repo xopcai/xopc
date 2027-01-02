@@ -280,7 +280,7 @@ extension CloudAuthClient {
         let request = makeJSONRequest(path: "/api/cloud/mobile/auth/refresh", method: "POST", body: body)
         let (data, response) = try await perform(request)
         guard (200 ..< 300).contains(response.statusCode) else {
-            throw mapError(statusCode: response.statusCode, data: data)
+            throw mapError(statusCode: response.statusCode, data: data, isRefresh: true)
         }
         return try decode(CloudMobileTokenResponse.self, from: data)
     }
@@ -435,7 +435,12 @@ extension CloudAuthClient {
         }
     }
 
-    private func mapError(statusCode: Int, data: Data, isOTPVerify: Bool = false) -> CloudAuthError {
+    private func mapError(
+        statusCode: Int,
+        data: Data,
+        isOTPVerify: Bool = false,
+        isRefresh: Bool = false
+    ) -> CloudAuthError {
         if statusCode == 429 {
             return .rateLimited
         }
@@ -446,7 +451,7 @@ extension CloudAuthClient {
         if isOTPVerify, statusCode == 400 || statusCode == 401 {
             return .invalidOTP(nonEmptyMessage)
         }
-        if statusCode == 401 {
+        if statusCode == 401 || (isRefresh && statusCode == 403) {
             return .unauthorized(nonEmptyMessage)
         }
         if let nonEmptyMessage {

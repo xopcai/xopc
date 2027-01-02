@@ -504,6 +504,10 @@ internal fun SideChatModalSheet(
             val codeText = remember(row.text) {
               if (row.role == "assistant") extractMarkdownCodeBlocks(row.text) else ""
             }
+            val canOpenMessageActions = row.text.isNotBlank() || (isRunning && !stopping && row.role == "assistant")
+            if (messageActionsId == row.renderId && !canOpenMessageActions) {
+              LaunchedEffect(row.renderId) { messageActionsId = null }
+            }
             CompositionLocalProvider(LocalChatMessageViewportBounds provides sideChatViewportBounds) {
             ChatMessageCard(
               message = row,
@@ -519,10 +523,11 @@ internal fun SideChatModalSheet(
               },
               streaming = isStreamingRow,
               revealAnswer = row.answerConfirmed && !row.conversationSurface && isLive,
-              actionsEnabled = row.text.isNotBlank() || (isRunning && row.role == "assistant"),
+              actionsEnabled = canOpenMessageActions,
               onMore = { messageActionsId = row.renderId },
               onDismissMenu = { messageActionsId = null },
-              menuContent = messageActionsId?.takeIf { it == row.renderId }?.let {
+              menuContent = if (canOpenMessageActions) {
+                messageActionsId?.takeIf { it == row.renderId }?.let {
                 {
                   val quickActions = buildList {
                     if (row.text.isNotBlank()) {
@@ -585,15 +590,14 @@ internal fun SideChatModalSheet(
                       }
                     }
                   }
-                  if (isRunning && row.role == "assistant") {
+                  if (isRunning && !stopping && row.role == "assistant") {
                     if (row.text.isNotBlank()) {
                       XopcMenuDangerSeparator()
                     }
                     ChatMessagePopoverListItem(
-                      label = if (stopping) R.string.assistant_stopping else R.string.assistant_stop,
+                      label = R.string.assistant_stop,
                       icon = R.drawable.action_close,
                       id = "stop-run",
-                      enabled = !stopping,
                       destructive = true,
                     ) {
                       messageActionsId = null
@@ -601,7 +605,8 @@ internal fun SideChatModalSheet(
                     }
                   }
                 }
-              },
+              }
+              } else null,
               onOpenTarget = { target ->
                 if (target.kind == "session") {
                   onCollapse()

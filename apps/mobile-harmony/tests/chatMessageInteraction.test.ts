@@ -76,6 +76,10 @@ describe('chat message interactions', () => {
     expect(chat).toContain('|| !!this.inlineMoreMenuRowId || this.panelOpen || this.voiceHeld');
     expect(chat).toContain('|| !!this.inlineMoreMenuRowId || this.textSelectionOpen');
     expect(chat).toContain('if (this.swipeRowId || this.messageScrollFromUser || this.voiceHeld) return;');
+    const menuActions = chat.slice(chat.indexOf('  private assistantMenuActions(row: XopcChatRow)'), chat.indexOf('  private openMemoryReferences('));
+    expect(menuActions).toContain('return actions.filter((item: XopcChatMessageMenuAction): boolean => item.enabled);');
+    expect(menuActions).not.toContain('enabled: !this.');
+    expect(menuActions).not.toContain("enabled: this.reader.state !== 'loading'");
     expect(detailSheet).toContain('textSelectable: true');
     expect(content).toContain('@Param textSelectable: boolean = false;');
     expect(markdown).toContain('.copyOption(this.textSelectable ? CopyOptions.LocalDevice : CopyOptions.None)');

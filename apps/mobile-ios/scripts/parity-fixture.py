@@ -462,8 +462,14 @@ class Handler(BaseHTTPRequestHandler):
   elif device_connections and path=='/api/endpoint-tools/device-connections/chat' and self.command=='POST':
    if json.loads(body).get('endpointId') == 'test-mac-endpoint': data=envelope({'conversationId':parent,'agentId':'main'})
    else: status=409; data={'ok':False,'error':{'message':'Selected computer is unavailable'}}
+  elif device_connections and path=='/api/endpoint-tools/compatibility':
+   data=envelope({'executionPlane':{'control':True,'version':1,'minVersion':1,'capabilities':['execution.plane.v1']}})
+  elif device_connections and path=='/api/execution/environments':
+   data=envelope({'devices':[{'deviceId':'test-mac','endpointId':'test-mac-endpoint','displayName':'工作 MacBook','kind':'desktop','lifecycle':'online','capabilities':['read'],'workspaces':[]}]})
+  elif device_connections and path=='/api/execution/jobs':
+   data=envelope({'jobs':[]})
   elif device_connections and path=='/api/endpoint-tools/targets/'+parent:
-   data=envelope({'deviceName':'工作 MacBook','deviceState':'ready'})
+   data=envelope({'endpointId':'test-mac-endpoint','displayName':'工作 MacBook','kind':'desktop','lifecycle':'online'})
   elif path=='/api/capabilities/mobile-catalog':
    catalog = {
     'skills': [{'id':'meeting-skill','name':'Meeting Skill','group':'installed' if capability_skill_enabled else 'disabled','iconUrl':capability_skill_icon},

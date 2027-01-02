@@ -163,6 +163,7 @@ export function buildChatStartersPath(
   projectId: string = '',
   limit: number = MAX_STARTER_CARDS,
   taskId: string = '',
+  refresh: boolean = false,
 ): string {
   const normalizedLocale = normalizeStarterLocale(locale);
   const clampedLimit = Number.isInteger(limit) && limit >= 1 && limit <= MAX_STARTER_CARDS ? limit : MAX_STARTER_CARDS;
@@ -173,7 +174,8 @@ export function buildChatStartersPath(
     : trimmedProject
       ? '&projectId=' + encodeURIComponent(trimmedProject)
       : '';
-  return '/api/chat/starters?locale=' + normalizedLocale + scopePart + '&limit=' + clampedLimit.toString();
+  const basePath = refresh ? '/api/chat/starters/refresh' : '/api/chat/starters';
+  return basePath + '?locale=' + normalizedLocale + scopePart + '&limit=' + clampedLimit.toString();
 }
 
 function parseCitation(raw: RawStarterCitation | undefined): XopcStarterCitation | undefined {

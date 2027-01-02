@@ -2,6 +2,8 @@ import { listAgentEntries, resolveDefaultAgentId } from '../../agent/agent-scope
 import { weixinPrivateIdentity } from '../../agent/mcp/weixin-setup-scope.js';
 import type { AgentService } from '../../agent/service.js';
 import type { AutomationAction } from '../../automations/domain/types.js';
+import { synthesizePersonalizedAutomationIdeas } from '../../automations/ideas/personalizer.js';
+import { synthesizePersonalizedChatStarters } from '../chat-starters/personalizer.js';
 import {
   type AutomationEvent,
   type AutomationEventEnvelope,
@@ -498,6 +500,28 @@ export class GatewayProactiveAutomationCoordinator {
         mode: jobType === 'weekly_knowledge' ? 'reorg' : 'daily',
       }).then((dream) => {
         this.deps.emit('memory.dreaming.completed', dream);
+        try {
+          const projects = this.deps.projects.list().items
+            .filter((project) => project.status !== 'archived' && project.status !== 'completed')
+            .map((project) => ({
+              id: project.id,
+              name: project.name,
+              ...(project.description ? { description: project.description } : {}),
+              updatedAt: project.updatedAt,
+            }));
+          synthesizePersonalizedAutomationIdeas({
+            ownerId: 'local-owner',
+            mode: 'dreaming',
+            projects,
+          });
+          synthesizePersonalizedChatStarters({
+            ownerId: 'local-owner',
+            mode: 'dreaming',
+            projects,
+          });
+        } catch (ideaErr) {
+          log.debug({ err: ideaErr, jobType }, 'Post-dreaming automation ideas distillation skipped');
+        }
       }).catch((err) => {
         const message = err instanceof Error ? err.message : String(err);
         log.warn({ err, jobType }, `Scheduled Dreaming 2.0 consolidation failed: ${message}`);

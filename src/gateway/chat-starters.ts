@@ -8,6 +8,11 @@ import {
 
 import type { AutonomyPromotionProposal } from '../proactive-hub/graduated-autonomy.js';
 import type { ProactiveItem } from '../proactive-hub/types.js';
+import type {
+  ChatStarterCatalogEntry,
+  ChatStarterGraduationFlag,
+  PersonalizedChatStarterEntry,
+} from './chat-starters/index.js';
 
 export interface WelcomeReadinessSnapshot {
   hasWebSearch: boolean;
@@ -59,6 +64,12 @@ export interface BuildMobileChatStartersInput {
   readiness?: WelcomeReadinessSnapshot;
   cloudCell?: boolean;
   projectNameLookup?: (projectId: string) => string | undefined;
+  catalogSource?: 'store' | 'cache' | 'builtin';
+  storeCatalog?: readonly ChatStarterCatalogEntry[];
+  personalizedStarters?: readonly PersonalizedChatStarterEntry[];
+  connectedCapabilities?: ReadonlySet<string>;
+  userRole?: string;
+  exploreOffset?: number;
 }
 
 const MAX_STARTERS_LIMIT = 5;
@@ -859,15 +870,265 @@ export function buildMobileChatStarters(input: BuildMobileChatStartersInput): Mo
     });
   }
 
+function roleMatchesStarterAudience(role: string | undefined, audienceTags: readonly string[]): boolean {
+  if (!role || audienceTags.length === 0) return false;
+  const lower = role.toLocaleLowerCase();
+  const patterns: Record<string, RegExp> = {
+    engineering: /(engineer|dev|architect|tech|sre|研发|开发|架构|程序|技术)/,
+    product: /(product|pm|产品)/,
+    founder: /(founder|ceo|cto|owner|创始|老板|负责)/,
+    research: /(research|analyst|study|研究|分析|学术)/,
+    writing: /(writ|editor|content|media|写作|编辑|内容|自媒体)/,
+    sales: /(sales|bd|account|销售|商务)/,
+    marketing: /(market|growth|brand|市场|营销|增长)/,
+    operations: /(ops|operat|admin|运营|运维|项目经理)/,
+  };
+  return audienceTags.some((tag) => {
+    const pattern = patterns[tag];
+    return pattern ? pattern.test(lower) : lower.includes(tag.toLocaleLowerCase());
+  });
+}
+
+function interpolateStarterText(
+  text: string,
+  locale: 'zh' | 'en',
+  projectName?: string,
+  callName?: string,
+): string {
+  return text
+    .replaceAll('{{projectName}}', projectName ?? (locale === 'zh' ? '当前项目' : 'your project'))
+    .replaceAll('{{callName}}', callName ?? '');
+}
+
+function isStarterCapabilityReady(
+  capabilityId: string,
+  readiness: WelcomeReadinessSnapshot,
+  connectedCapabilities?: ReadonlySet<string>,
+): boolean {
+  if (connectedCapabilities?.has(capabilityId)) return true;
+  switch (capabilityId) {
+    case 'web_search': return readiness.hasWebSearch;
+    case 'browser': return readiness.hasBrowser;
+    case 'notes': return readiness.hasNotes;
+    case 'projects': return readiness.hasProjects;
+    case 'channels': return readiness.hasChannels;
+    case 'voice': return readiness.hasVoice;
+    case 'connectors': return readiness.hasConnectedTools;
+    default: return false;
+  }
+}
+
+function isStarterGraduated(
+  flags: readonly ChatStarterGraduationFlag[],
+  readiness: WelcomeReadinessSnapshot,
+): boolean {
+  if (flags.length === 0) return false;
+  return flags.every((flag) => readiness[flag] === true);
+}
+
+function cardFromPersonalizedStarter(
+  entry: PersonalizedChatStarterEntry,
+  locale: 'zh' | 'en',
+): MobileChatStarterCard {
+  const zh = locale === 'zh';
+  const sourceLabel = zh ? entry.sourceLabelZh : entry.sourceLabelEn;
+  const summary = trimTo(zh ? entry.summaryZh : entry.summaryEn, 800);
+  return {
+    id: entry.id,
+    source: 'welcome_readiness',
+    iconKind: entry.iconKind,
+    title: trimTo(zh ? entry.titleZh : entry.titleEn, 180),
+    teaser: trimTo(zh ? entry.teaserZh : entry.teaserEn, 240),
+    summary,
+    citations: [{
+      anchorText: trimTo(sourceLabel, 40),
+      sourceType: entry.projectId ? 'project' : 'user_model',
+      sourceLabel: trimTo(sourceLabel, 120),
+      excerpt: trimTo(summary, 560),
+      observedAt: entry.createdAt,
+      ...(entry.projectId ? { href: `/projects/${encodeURIComponent(entry.projectId)}` } : {}),
+    }],
+    ctaLabel: trimTo(zh ? entry.ctaLabelZh : entry.ctaLabelEn, 60),
+    prefillPrompt: (zh ? entry.prefillPromptZh : entry.prefillPromptEn).slice(0, 4_000),
+    ...(entry.projectId ? {
+      contextBinding: {
+        projectId: entry.projectId,
+        ...(entry.projectName ? { projectName: entry.projectName } : {}),
+        evidenceCount: 1,
+      },
+    } : {}),
+    feedbackTarget: { kind: 'readiness_idea', targetId: entry.id },
+    expiresAt: entry.expiresAt,
+  };
+}
+
+function cardFromCatalogEntry(
+  entry: ChatStarterCatalogEntry,
+  locale: 'zh' | 'en',
+  projectName?: string,
+  callName?: string,
+): MobileChatStarterCard {
+  const title = trimTo(interpolateStarterText(entry.title, locale, projectName, callName), 180);
+  const teaser = trimTo(interpolateStarterText(entry.teaser, locale, projectName, callName), 240);
+  const summary = trimTo(interpolateStarterText(entry.summary, locale, projectName, callName), 800);
+  const prefillPrompt = interpolateStarterText(entry.prefillPrompt, locale, projectName, callName).slice(0, 4_000);
+  return {
+    id: entry.id,
+    source: 'welcome_readiness',
+    iconKind: entry.iconKind,
+    title,
+    teaser,
+    summary,
+    citations: [],
+    ctaLabel: trimTo(entry.ctaLabel, 60),
+    prefillPrompt,
+    ...(entry.navigateHref ? { navigateHref: entry.navigateHref } : {}),
+    feedbackTarget: { kind: 'readiness_idea', targetId: entry.id },
+  };
+}
+
+function buildExploreCards(options: {
+  locale: 'zh' | 'en';
+  now: number;
+  cloudCell?: boolean;
+  readiness: WelcomeReadinessSnapshot;
+  consumedKeys?: ReadonlySet<string>;
+  storeCatalog?: readonly ChatStarterCatalogEntry[];
+  personalizedStarters?: readonly PersonalizedChatStarterEntry[];
+  connectedCapabilities?: ReadonlySet<string>;
+  userRole?: string;
+  callName?: string;
+  exploreOffset?: number;
+  maxCount: number;
+}): { cards: MobileChatStarterCard[]; personalizedUsed: number } {
+  const isConsumed = (id: string): boolean => Boolean(options.consumedKeys?.has(id));
+  const personalizedCandidates: MobileChatStarterCard[] = [];
+  const exploreCandidates: MobileChatStarterCard[] = [];
+  const seenIds = new Set<string>();
+
+  // 1. P2 Personalized Ada ideas (filter consumed BEFORE slicing!)
+  const activePersonalized = [...(options.personalizedStarters ?? [])]
+    .filter((entry) => entry.expiresAt > options.now && !isConsumed(entry.id))
+    .sort((a, b) => b.score - a.score);
+  for (const entry of activePersonalized) {
+    if (seenIds.has(entry.id)) continue;
+    seenIds.add(entry.id);
+    personalizedCandidates.push(cardFromPersonalizedStarter(entry, options.locale));
+  }
+
+  // 2. P0 Store + Built-in Explore catalog ranked locally (filter consumed BEFORE slicing!)
+  const deployment = options.cloudCell ? 'cloud' : 'local';
+  const rankedCatalog = [...(options.storeCatalog ?? [])]
+    .filter((entry) => {
+      if (entry.tier !== 'explore') return false;
+      if (isConsumed(entry.id)) return false;
+      if (entry.deploymentMode !== 'all' && entry.deploymentMode !== deployment) return false;
+      if (isStarterGraduated(entry.graduateWhen, options.readiness)) return false;
+      return entry.requiredCapabilities.every((cap) =>
+        isStarterCapabilityReady(cap, options.readiness, options.connectedCapabilities));
+    })
+    .map((entry) => {
+      let score = entry.priority;
+      if (entry.origin === 'store') score += 6;
+      if (roleMatchesStarterAudience(options.userRole, entry.audienceTags)) score += 10;
+      if (entry.requiredCapabilities.length > 0) score += 6;
+      return { entry, score };
+    })
+    .sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id));
+
+  for (const { entry } of rankedCatalog) {
+    if (seenIds.has(entry.id)) continue;
+    seenIds.add(entry.id);
+    exploreCandidates.push(cardFromCatalogEntry(
+      entry,
+      options.locale,
+      options.readiness.recentProject?.name,
+      options.callName,
+    ));
+  }
+
+  const allPool = [...personalizedCandidates, ...exploreCandidates];
+  if (allPool.length === 0) return { cards: [], personalizedUsed: 0 };
+
+  const rotation = Math.max(0, Math.floor(options.exploreOffset ?? 0));
+  const cards: MobileChatStarterCard[] = [];
+  if (rotation === 0) {
+    // Initial view: pin up to 2 personalized ideas, fill remaining with top ranked Store/built-in explore cards
+    const pinned = personalizedCandidates.slice(0, Math.min(2, options.maxCount));
+    cards.push(...pinned);
+    for (const card of exploreCandidates) {
+      if (cards.length >= options.maxCount) break;
+      cards.push(card);
+    }
+    for (const card of personalizedCandidates.slice(pinned.length)) {
+      if (cards.length >= options.maxCount) break;
+      cards.push(card);
+    }
+  } else if (allPool.length <= options.maxCount) {
+    cards.push(...allPool);
+  } else {
+    const start = (rotation * options.maxCount) % allPool.length;
+    for (let i = 0; i < options.maxCount; i += 1) {
+      cards.push(allPool[(start + i) % allPool.length]!);
+    }
+  }
+
+  const personalizedUsed = cards.filter((c) => c.id.startsWith('personalized:')).length;
+  return { cards, personalizedUsed };
+}
+
   let isColdStart = false;
+  let personalizedCount = 0;
   if (cards.length === 0 && input.readiness) {
-    const coldStartCards = input.cloudCell
+    const baseColdStart = input.cloudCell
       ? buildCloudColdStartCards(input.readiness, input.locale)
       : buildColdStartCards(input.readiness, input.locale);
-    for (const card of coldStartCards) {
-      pushUnique(card);
+
+    // Allow remote Store cold_start entries to override matching cold-start cards by id
+    const deployment = input.cloudCell ? 'cloud' : 'local';
+    const remoteColdOverrides = new Map(
+      (input.storeCatalog ?? [])
+        .filter((entry) =>
+          entry.origin === 'store'
+          && entry.tier === 'cold_start'
+          && (entry.deploymentMode === 'all' || entry.deploymentMode === deployment)
+          && !isStarterGraduated(entry.graduateWhen, input.readiness!)
+          && entry.requiredCapabilities.every((cap) =>
+            isStarterCapabilityReady(cap, input.readiness!, input.connectedCapabilities)))
+        .map((entry) => [
+          entry.id,
+          cardFromCatalogEntry(entry, input.locale, input.readiness?.recentProject?.name, input.greeting?.callName),
+        ]),
+    );
+
+    for (const card of baseColdStart) {
+      pushUnique(remoteColdOverrides.get(card.id) ?? card);
     }
-    isColdStart = cards.length > 0;
+
+    if (cards.length > 0) {
+      isColdStart = true;
+    } else {
+      // Established user with quiet inbox: surface P2 personalized + P0 Store/built-in explore ideas
+      const explore = buildExploreCards({
+        locale: input.locale,
+        now: input.now,
+        cloudCell: input.cloudCell,
+        readiness: input.readiness,
+        consumedKeys: input.consumedKeys,
+        storeCatalog: input.storeCatalog,
+        personalizedStarters: input.personalizedStarters,
+        connectedCapabilities: input.connectedCapabilities,
+        userRole: input.userRole,
+        callName: input.greeting?.callName,
+        exploreOffset: input.exploreOffset,
+        maxCount: Math.min(limit, 3),
+      });
+      for (const card of explore.cards) {
+        if (pushUnique(card) && card.id.startsWith('personalized:')) {
+          personalizedCount += 1;
+        }
+      }
+    }
   }
 
   return MobileChatStartersResponseSchema.parse({
@@ -878,6 +1139,8 @@ export function buildMobileChatStarters(input: BuildMobileChatStartersInput): Mo
     scope: { kind: 'global' },
     cards,
     isColdStart,
+    ...(input.catalogSource ? { catalogSource: input.catalogSource } : {}),
+    ...(personalizedCount > 0 ? { personalizedCount } : {}),
     generatedAt: input.now,
   });
 }

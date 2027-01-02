@@ -860,6 +860,10 @@ export function AutomationsWorkspace({
                       language={language}
                       projectId={projectIdParam}
                       projectName={projects.find((project) => project.id === projectIdParam)?.name}
+                      onActivated={(created) => {
+                        void reload();
+                        openAutomationDetails(created.id);
+                      }}
                     />
                   </div>
                 )}

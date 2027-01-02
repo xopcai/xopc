@@ -1,7 +1,5 @@
 package ai.xopc.mobile.ui.main
 
-import ai.xopc.mobile.gateway.DesktopChatTarget
-
 
 import ai.xopc.mobile.gateway.GatewayProfile
 import ai.xopc.mobile.gateway.GatewayProbe
@@ -131,6 +129,7 @@ data class AutomationUiState(
   val detailLoading: Boolean = false,
   val detailError: Boolean = false,
   val runs: List<AutomationRunSummary> = emptyList(),
+  val runsLoading: Boolean = false,
   val runsError: Boolean = false,
   val conversationId: String? = null,
   val conversationLoading: Boolean = false,
@@ -248,7 +247,6 @@ data class ChatSessionSnapshot(
   val connectionWait: ConnectionWaitUiState = ConnectionWaitUiState(),
   val taskWelcome: TaskWelcomeInfo? = null,
   val projectWelcome: ProjectWelcomeInfo? = null,
-  val desktopChatTarget: DesktopChatTarget? = null,
   val draftModelReady: Boolean = true,
   val handoffFrom: SessionHandoffFromMeta? = null,
   val handoffs: List<SessionHandoffLinkMeta> = emptyList(),
@@ -292,7 +290,6 @@ data class ConnectionUiState(
   val selectedConversationId: String? = null,
   val startupChatTab: LastChatTab = LastChatTab.Conversations,
   val rememberedLastConversation: LastConversationReference? = null,
-  val desktopChatTarget: DesktopChatTarget? = null,
   val taskConversationTaskId: String? = null,
   val automationConfigurationChat: Boolean = false,
   val taskScopeLoading: Boolean = false,
@@ -475,7 +472,6 @@ data class ConnectionUiState(
       connectionWait = connectionWait,
       taskWelcome = taskWelcome,
       projectWelcome = projectWelcome,
-      desktopChatTarget = desktopChatTarget,
       draftModelReady = draftModelReady,
       handoffFrom = handoffFrom,
       handoffs = handoffs,
@@ -536,7 +532,6 @@ data class ConnectionUiState(
         connectionWait = snap.connectionWait,
         taskWelcome = null,
         projectWelcome = null,
-        desktopChatTarget = snap.desktopChatTarget,
         draftModelReady = snap.draftModelReady,
         chatError = false,
       )
@@ -623,7 +618,6 @@ data class ConnectionUiState(
       connectionWait = snap.connectionWait,
       taskWelcome = snap.taskWelcome,
       projectWelcome = snap.projectWelcome,
-      desktopChatTarget = snap.desktopChatTarget,
       draftModelReady = snap.draftModelReady,
       chatError = false,
     )

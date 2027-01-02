@@ -17,7 +17,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,11 +47,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
@@ -66,7 +63,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * Pane-scoped persistent AI disclosure notice mirroring Web `ChatComplianceNotice`
@@ -199,7 +195,6 @@ internal fun ComplianceSettingsSection(
   session: GatewaySession?,
 ) {
   val context = LocalContext.current
-  val scope = rememberCoroutineScope()
   val config by ComplianceStore.state.collectAsState()
   val cuePlaying by AigcMorseCuePlayer.isPlaying.collectAsState()
   val policy = config.effective
@@ -214,7 +209,6 @@ internal fun ComplianceSettingsSection(
   var reportText by remember { mutableStateOf("") }
   var reportSubmitted by remember { mutableStateOf(false) }
   var metadataExpanded by remember { mutableStateOf(false) }
-  var permissionDetailExpanded by remember { mutableStateOf(false) }
   var activeMorseStep by remember { mutableIntStateOf(-1) }
 
   LaunchedEffect(gatewayId, session) {
@@ -246,8 +240,6 @@ internal fun ComplianceSettingsSection(
     activeMorseStep = -1
   }
 
-  val isEditable = !config.locked && !config.readOnly && !config.saving && session != null && gatewayId != null
-
   Column(
     modifier = Modifier.fillMaxWidth().testTag("settings-compliance-section"),
     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -261,76 +253,42 @@ internal fun ComplianceSettingsSection(
         .padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top,
-      ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(
-            text = if (isZh) "当前生效策略" else "Effective Policy",
-            style = MaterialTheme.typography.labelSmall,
-            color = scheme.onSurfaceVariant,
-          )
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text = complianceEffectiveTitle(policy.profile, isZh),
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.SemiBold,
-              color = scheme.onSurface,
-            )
-            val (badgeBg, badgeFg) = when {
-              config.locked || policy.profile == "cn-gb45438" -> scheme.primaryContainer to scheme.primary
-              policy.profile == "minimal" -> statusColors.successSoft to statusColors.success
-              policy.profile == "off" && config.profile == "off" -> attention.fill to attention.foreground
-              else -> scheme.surfaceContainer to scheme.onSurfaceVariant
-            }
-            Box(
-              modifier = Modifier
-                .clip(CircleShape)
-                .background(badgeBg)
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-            ) {
-              Text(
-                text = complianceBadgeLabel(config.profile, policy.profile, config.source, config.locked, isZh),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = badgeFg,
-                maxLines = 1,
-              )
-            }
-          }
-        }
-        Spacer(Modifier.width(8.dp))
+      Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          text = if (isZh) "当前生效策略" else "Effective Policy",
+          style = MaterialTheme.typography.labelSmall,
+          color = scheme.onSurfaceVariant,
+        )
         Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(5.dp),
-          modifier = Modifier.padding(top = 2.dp),
         ) {
+          Text(
+            text = complianceEffectiveTitle(policy.profile, isZh),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurface,
+          )
+          val (badgeBg, badgeFg) = when {
+            config.locked || policy.profile == "cn-gb45438" -> scheme.primaryContainer to scheme.primary
+            policy.profile == "minimal" -> statusColors.successSoft to statusColors.success
+            policy.profile == "off" && config.profile == "off" -> attention.fill to attention.foreground
+            else -> scheme.surfaceContainer to scheme.onSurfaceVariant
+          }
           Box(
             modifier = Modifier
-              .size(6.dp)
               .clip(CircleShape)
-              .background(
-                when {
-                  config.saving -> scheme.primary
-                  config.readOnly -> scheme.onSurfaceVariant.copy(alpha = 0.55f)
-                  else -> statusColors.success
-                },
-              ),
-          )
-          Text(
-            text = when {
-              config.saving -> if (isZh) "同步中…" else "Syncing…"
-              config.readOnly -> if (isZh) "只读" else "Read-only"
-              else -> if (isZh) "已同步" else "Synced"
-            },
-            fontSize = 11.sp,
-            color = scheme.onSurfaceVariant,
-          )
+              .background(badgeBg)
+              .padding(horizontal = 8.dp, vertical = 2.dp),
+          ) {
+            Text(
+              text = complianceBadgeLabel(config.profile, policy.profile, config.source, config.locked, isZh),
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Medium,
+              color = badgeFg,
+              maxLines = 1,
+            )
+          }
         }
       }
 
@@ -373,6 +331,7 @@ internal fun ComplianceSettingsSection(
             label = if (isZh) "隐式元数据" else "Implicit Meta",
             value = when (policy.media.embedImplicitMetadata) {
               "all", "full" -> if (isZh) "全量嵌入" else "Full Embed"
+              "cloud-only" -> if (isZh) "云端嵌入" else "Cloud Only"
               "generated", "upstream-only" -> if (isZh) "保留上游" else "Preserve"
               else -> if (isZh) "关闭" else "Off"
             },
@@ -388,227 +347,20 @@ internal fun ComplianceSettingsSection(
           )
         }
       }
-    }
 
-    // Permission / Locked Banner (replaces raw HTTP 403 red error)
-    if (config.readOnly || config.locked) {
-      val isLockedBanner = config.locked
-      val bannerBg = if (isLockedBanner) attention.fill else scheme.surfaceContainer
-      val bannerTitleColor = if (isLockedBanner) attention.foreground else scheme.onSurface
-      val bannerSubColor = if (isLockedBanner) attention.foreground.copy(alpha = 0.88f) else scheme.onSurfaceVariant
-      val detailRotation by animateFloatAsState(
-        targetValue = if (permissionDetailExpanded) 180f else 0f,
-        label = "permission-detail-chevron",
+      Text(
+        text = if (isZh) {
+          "合规策略由服务端统一管理，如需调整请前往 Web 控制台或 Gateway 配置。"
+        } else {
+          "Compliance policy is managed by your Gateway. Adjust it in the Web console or server config."
+        },
+        fontSize = 11.sp,
+        lineHeight = 16.sp,
+        color = scheme.onSurfaceVariant.copy(alpha = 0.78f),
       )
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .clip(themedCorners(14))
-          .background(bannerBg)
-          .padding(horizontal = 14.dp, vertical = 12.dp)
-          .testTag(if (isLockedBanner) "compliance-locked-banner" else "compliance-readonly-banner"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-          verticalAlignment = Alignment.Top,
-        ) {
-          ActionIcon(
-            resource = if (isLockedBanner) R.drawable.action_shield_check else R.drawable.settings_shield,
-            color = bannerTitleColor,
-            size = 18.dp,
-            modifier = Modifier.padding(top = 1.dp),
-          )
-          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-              text = if (isLockedBanner) {
-                if (isZh) "合规档位已由环境变量锁定" else "Locked by deployment policy"
-              } else {
-                if (isZh) "仅管理员可调整合规档位" else "Admin access required to edit"
-              },
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.SemiBold,
-              color = bannerTitleColor,
-            )
-            Text(
-              text = if (isLockedBanner) {
-                if (isZh) "部署环境已开启强制锁定，运行时无法降级或关闭合规标识。"
-                else "Runtime profile changes are disabled by XOPC_COMPLIANCE_LOCKED."
-              } else {
-                if (isZh) "当前账号为只读权限，仍可查看当前策略、试听提示音或提交内容反馈。"
-                else "Your account has read-only access. You can still inspect the policy, preview the audio cue, or report issues."
-              },
-              style = MaterialTheme.typography.bodySmall,
-              color = bannerSubColor,
-            )
-          }
-        }
-        if (!isLockedBanner && !config.permissionDetail.isNullOrBlank()) {
-          Row(
-            modifier = Modifier
-              .padding(start = 28.dp)
-              .clip(themedCorners(8))
-              .clickable { permissionDetailExpanded = !permissionDetailExpanded }
-              .padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            Text(
-              text = if (isZh) "查看权限详情" else "View permission details",
-              fontSize = 12.sp,
-              fontWeight = FontWeight.Medium,
-              color = scheme.primary,
-            )
-            ActionIcon(
-              resource = R.drawable.action_chevron_down,
-              color = scheme.primary,
-              size = 14.dp,
-              modifier = Modifier.rotate(detailRotation),
-            )
-          }
-          AnimatedVisibility(visible = permissionDetailExpanded) {
-            Box(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 28.dp)
-                .clip(themedCorners(10))
-                .background(scheme.surface)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            ) {
-              Text(
-                text = config.permissionDetail.orEmpty(),
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                color = scheme.onSurfaceVariant,
-              )
-            }
-          }
-        }
-      }
     }
 
-    // 2. Profile Selector Section
-    ComplianceSectionHeader(
-      title = if (isZh) "合规档位" else "Compliance Profile",
-      trailing = when {
-        config.locked -> if (isZh) "已锁定" else "Locked"
-        config.readOnly -> if (isZh) "只读" else "Read-only"
-        else -> if (isZh) "多端实时同步" else "Synced across devices"
-      },
-    )
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .clip(themedCorners(16))
-        .background(scheme.surface),
-    ) {
-      config.availableProfiles.forEachIndexed { idx, opt ->
-        val selected = config.profile == opt.id
-        val title = when (opt.id) {
-          "auto" -> if (isZh) "自动匹配" else "Auto"
-          "cn-gb45438" -> if (isZh) "中国国标合规" else "China GB 45438"
-          "minimal" -> if (isZh) "基础透明" else "Minimal"
-          "off" -> if (isZh) "关闭" else "Off"
-          else -> opt.label
-        }
-        val tag = when (opt.id) {
-          "auto" -> if (isZh) "推荐" else "Recommended"
-          "cn-gb45438" -> "GB 45438"
-          "minimal" -> "minimal"
-          "off" -> "off"
-          else -> null
-        }
-        val isRecommended = opt.id == "auto"
-        val desc = when (opt.id) {
-          "auto" -> if (isZh) "本地安装默认关闭；xopc Cloud 按部署区域自动匹配国标或基础透明。" else opt.description
-          "cn-gb45438" -> if (isZh) "全场景显式标识、全量文件隐式元数据与锁屏 800Hz 语音提示音。" else opt.description
-          "minimal" -> if (isZh) "柔和对话提示与媒体预览徽章，不打扰推送与语音通话。" else opt.description
-          "off" -> if (isZh) "关闭全部显式与隐式合规标识（仅限私有开发自用）。" else opt.description
-          else -> opt.description
-        }
-        val rowAlpha = if (!isEditable && !selected) 0.50f else 1f
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .background(if (selected) scheme.primaryContainer.copy(alpha = 0.52f) else Color.Transparent)
-            .clickable(enabled = isEditable) {
-              val activeSession = session ?: return@clickable
-              val activeGatewayId = gatewayId ?: return@clickable
-              scope.launch {
-                ComplianceStore.updateProfile(context, activeSession, activeGatewayId, opt.id)
-              }
-            }
-            .alpha(rowAlpha)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag("compliance-profile-${opt.id}"),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = scheme.onSurface,
-              )
-              if (tag != null) {
-                Box(
-                  modifier = Modifier
-                    .clip(if (isRecommended) CircleShape else themedCorners(6))
-                    .background(
-                      when {
-                        isRecommended && selected -> scheme.surface
-                        isRecommended -> scheme.primaryContainer
-                        else -> scheme.surfaceContainer
-                      },
-                    )
-                    .padding(horizontal = 6.dp, vertical = 1.dp),
-                ) {
-                  Text(
-                    text = tag,
-                    fontSize = 10.sp,
-                    fontWeight = if (isRecommended) FontWeight.Medium else FontWeight.Normal,
-                    fontFamily = if (isRecommended) FontFamily.Default else FontFamily.Monospace,
-                    color = if (isRecommended) scheme.primary else scheme.onSurfaceVariant,
-                  )
-                }
-              }
-            }
-            Text(
-              text = desc,
-              style = MaterialTheme.typography.bodySmall,
-              color = scheme.onSurfaceVariant,
-            )
-          }
-          Spacer(Modifier.width(12.dp))
-          if (selected) {
-            ActionIcon(
-              resource = R.drawable.action_check_circle,
-              color = scheme.primary,
-              size = 20.dp,
-            )
-          } else {
-            Box(
-              modifier = Modifier
-                .size(20.dp)
-                .border(1.5.dp, scheme.outline, CircleShape),
-            )
-          }
-        }
-        if (idx < config.availableProfiles.lastIndex) {
-          HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 16.dp),
-            color = scheme.outlineVariant,
-          )
-        }
-      }
-    }
-
-    // 3. Audio Cue & Collapsible Technical Metadata Card
+    // 2. Audio Cue & Collapsible Technical Metadata Card
     ComplianceSectionHeader(
       title = if (isZh) "标识参数与听觉提示" else "Metadata & Audio Cue",
     )
@@ -1057,15 +809,11 @@ internal fun ComplianceSettingsSection(
 }
 
 @Composable
-private fun ComplianceSectionHeader(
-  title: String,
-  trailing: String? = null,
-) {
+private fun ComplianceSectionHeader(title: String) {
   Row(
     modifier = Modifier
       .fillMaxWidth()
       .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 0.dp),
-    horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Text(
@@ -1073,13 +821,6 @@ private fun ComplianceSectionHeader(
       style = MaterialTheme.typography.labelMedium,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    if (!trailing.isNullOrBlank()) {
-      Text(
-        text = trailing,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-      )
-    }
   }
 }
 
