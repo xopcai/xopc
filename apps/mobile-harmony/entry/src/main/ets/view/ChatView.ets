@@ -5,6 +5,8 @@ import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { vibrator } from '@kit.SensorServiceKit';
 import { xopcConfirmDialog, xopcContextMenuOptions, xopcHandoffDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import { xopcHaptic } from '../common/haptics';
+import { XopcMessageMenuPoint, XopcMessageMenuRect } from '../common/messageMenuPlacement';
+import { XopcMessageMenuOverlay } from './ui/XopcMessageMenuOverlay';
 import { XOPC_MOTION_EXIT_MS, XOPC_MOTION_MICRO_MS, XOPC_MOTION_STANDARD_MS, xopcClickEffect, xopcComposerSpring, xopcFadeTransition, xopcFloatingMenuTransition, xopcMotionDuration, xopcPopTransition, xopcSnapSpring, xopcStandardCurve, xopcWithMotion } from '../common/motionTokens';
 import { XopcTaskChatHeader } from './TaskChatHeader';
 import { XopcWorkspaceItem } from '../model/workspace';
@@ -2079,6 +2081,7 @@ export struct XopcChatView {
     this.onOverlayActiveChange(this.activePage && (this.searchOpen || this.generatedVideoOpen));
   }
   private dismissOverlay(): boolean {
+    if (this.inlineMoreMenuRowId) { this.inlineMoreMenuRowId = ''; return true; }
     if (this.starterOverlayVisible) {
       if (this.starterDeckState === 'focused') this.exitFocusedStarter();
       else this.collapseStarterDeck();
@@ -3053,10 +3056,10 @@ export struct XopcChatView {
     XopcAnimatedChatSkeleton({ topClearance: this.overlayHeaderHeight })
   }
 
-  private openMessageMenu(row: XopcChatRow, fromLongPress: boolean): void {
+  private openMessageMenu(row: XopcChatRow, fromLongPress: boolean, useTapPoint: boolean = true): void {
     const canOpen = row.role === 'user'
       ? (!!row.text || isQuotableChatRow(row))
-      : ((!row.live || !!this.chat.runId) && this.selectingMessageId !== row.id);
+      : ((!row.live || !!this.chat.runId) && this.selectingMessageId !== row.id && this.assistantMenuActions(row).length > 0);
     if (!canOpen) return;
     if (this.swipeRowId || this.messageScrollFromUser || this.voiceHeld) return;
     const now = Date.now();
@@ -3070,7 +3073,90 @@ export struct XopcChatView {
       this.dismissComposer();
       if (!fromLongPress) return;
     }
+    this.measureMessageMenuAnchor(row, useTapPoint);
+    this.beginMessageMenu();
+    if (fromLongPress) {
+      xopcHaptic('light');
+    }
     this.inlineMoreMenuRowId = row.id;
+  }
+
+  private recordMessageMenuTouch(rowId: string, event: TouchEvent): void {
+    const touch = event.touches[0];
+    if (!touch) return;
+    if (event.type === TouchType.Down) {
+      this.assistantMenuTouch = { rowId, x: touch.windowX, y: touch.windowY };
+      this.messageMenuTouchAt = Date.now();
+    } else if (event.type === TouchType.Move && this.assistantMenuTouch.rowId === rowId) {
+      const dx = touch.windowX - this.assistantMenuTouch.x;
+      const dy = touch.windowY - this.assistantMenuTouch.y;
+      if (Math.hypot(dx, dy) > CHAT_MESSAGE_TAP_SLOP_VP) {
+        this.assistantMenuTouch = { rowId: '', x: 0, y: 0 };
+        this.messageMenuTouchAt = 0;
+      }
+    }
+  }
+
+  private estimatedMenuHeight(row: XopcChatRow): number {
+    if (row.role === 'user') {
+      const hasQuick = this.userPopoverQuickActions(row).length > 0;
+      const listCount = row.text ? 1 : 0;
+      return (hasQuick ? 62 : 0) + listCount * 42 + 12;
+    }
+    const quickCount = this.assistantPopoverQuickActions(row).length;
+    const listCount = this.assistantPopoverListActions(row).length;
+    return (quickCount > 0 ? 62 : 0) + listCount * 42 + 12;
+  }
+
+  private measureMessageMenuAnchor(row: XopcChatRow, useTapPoint: boolean = true): void {
+    const ui = this.getUIContext();
+    const components = ui.getComponentUtils();
+    const root = components.getRectangleById('chat-workspace-root');
+    const rootX = ui.px2vp(root.windowOffset.x);
+    const rootY = ui.px2vp(root.windowOffset.y);
+    const containerW: number = root.size.width > 0 ? ui.px2vp(root.size.width) : 360;
+    const containerH: number = root.size.height > 0 ? ui.px2vp(root.size.height) : 780;
+    this.messageMenuContainerWidth = containerW > 0 ? containerW : 360;
+    this.messageMenuContainerHeight = containerH > 0 ? containerH : 780;
+
+    const viewport = components.getRectangleById('chat-message-viewport');
+    const composer = components.getRectangleById('chat-bottom-region');
+    this.messageMenuViewportTop = viewport.size.height > 0
+      ? ui.px2vp(viewport.windowOffset.y) - rootY + this.overlayHeaderHeight
+      : this.overlayHeaderHeight;
+    this.messageMenuViewportBottom = composer.size.height > 0
+      ? ui.px2vp(composer.windowOffset.y) - rootY
+      : Math.max(this.messageMenuViewportTop + 120, this.messageMenuContainerHeight - this.bottomRegionHeight);
+
+    const bubbleId = row.role === 'user' ? ('chat-user-bubble-' + row.id) : ('chat-assistant-card-' + row.id);
+    const bubble = components.getRectangleById(bubbleId);
+    if (bubble.size.width > 0 && bubble.size.height > 0) {
+      const left = ui.px2vp(bubble.windowOffset.x) - rootX;
+      const top = ui.px2vp(bubble.windowOffset.y) - rootY;
+      this.messageMenuAnchor = {
+        left,
+        top,
+        right: left + ui.px2vp(bubble.size.width),
+        bottom: top + ui.px2vp(bubble.size.height),
+      };
+    } else {
+      this.messageMenuAnchor = { left: 0, top: 0, right: 0, bottom: 0 };
+    }
+
+    const now = Date.now();
+    if (useTapPoint
+      && this.assistantMenuTouch.rowId === row.id
+      && now - this.messageMenuTouchAt < 1200
+      && (this.assistantMenuTouch.x > 0 || this.assistantMenuTouch.y > 0)) {
+      this.messageMenuTapPoint = {
+        x: this.assistantMenuTouch.x - rootX,
+        y: this.assistantMenuTouch.y - rootY,
+      };
+    } else {
+      this.messageMenuTapPoint = undefined;
+    }
+    this.assistantMenuTouch = { rowId: '', x: 0, y: 0 };
+    this.messageMenuTouchAt = 0;
   }
 
   private userPopoverQuickActions(row: XopcChatRow): XopcChatMessageMenuAction[] {
@@ -3169,13 +3255,14 @@ export struct XopcChatView {
           this.messagePopoverQuickButton(action, false, (): void => {
             this.pendingUserMenuAction = action.id;
             this.inlineMoreMenuRowId = '';
+            this.finishUserMenu(row);
           })
         }, (action: XopcChatMessageMenuAction): string => action.id)
       }
         .width('100%')
         .padding({ left: 6, right: 6, top: 6, bottom: 6 })
       if (row.text) {
-        Blank().height(0.5)
+        Column().width('calc(100% - 20vp)').height(0.5).backgroundColor(this.colors.border).opacity(0.6)
         this.messagePopoverListItem(
           { id: 'select', label: $r('app.string.chat_select_text'), symbol: $r('sys.symbol.doc_text'), enabled: true },
           false,
@@ -3183,12 +3270,13 @@ export struct XopcChatView {
           (): void => {
             this.pendingUserMenuAction = 'select';
             this.inlineMoreMenuRowId = '';
+            this.finishUserMenu(row);
           },
         )
       }
     }
       .id('chat-user-menu')
-      .width(248)
+      .width('100%')
       .padding({ bottom: 4 })
   }
 
@@ -3351,6 +3439,7 @@ export struct XopcChatView {
               (): void => {
                 this.pendingAssistantMenuAction = action.id;
                 this.inlineMoreMenuRowId = '';
+                this.finishAssistantMenu(row);
               },
             )
           }, (action: XopcChatMessageMenuAction): string => action.id)
@@ -3359,7 +3448,7 @@ export struct XopcChatView {
           .padding({ left: 6, right: 6, top: 6, bottom: 6 })
       }
       if (this.assistantPopoverQuickActions(row).length > 0 && this.assistantPopoverListActions(row).length > 0) {
-        Blank().height(0.5)
+        Column().width('calc(100% - 20vp)').height(0.5).backgroundColor(this.colors.border).opacity(0.6)
       }
       ForEach(this.assistantPopoverListActions(row), (action: XopcChatMessageMenuAction) => {
         this.messagePopoverListItem(
@@ -3369,13 +3458,25 @@ export struct XopcChatView {
           (): void => {
             this.pendingAssistantMenuAction = action.id;
             this.inlineMoreMenuRowId = '';
+            this.finishAssistantMenu(row);
           },
         )
       }, (action: XopcChatMessageMenuAction): string => action.id)
     }
       .id('chat-assistant-menu')
-      .width(256)
+      .width('100%')
       .padding({ bottom: 4 })
+  }
+
+  @Builder
+  private activeMessageMenuContent() {
+    if (this.activeMenuRow) {
+      if (this.activeMenuRow.role === 'user') {
+        this.userMessageMenu(this.activeMenuRow)
+      } else {
+        this.assistantMessageMenu(this.activeMenuRow)
+      }
+    }
   }
 
   private playGeneratedMedia(card: XopcGeneratedMediaCard, openPlayer: boolean = false): void {
@@ -3633,6 +3734,11 @@ export struct XopcChatView {
                   .borderRadius(this.colors.corner(18))
                   .backgroundColor(this.userImageOnly(item.item) ? Color.Transparent : this.colors.chat.bubble)
                   .overlay(this.messageHighlightOverlay(item.item.id, 18))
+                  .scale(this.inlineMoreMenuRowId === item.item.id && !this.layout.reduceMotion
+                    ? { x: 1.012, y: 1.012 } : { x: 1, y: 1 })
+                  .onTouch((event: TouchEvent): void => {
+                    this.recordMessageMenuTouch(item.item.id, event);
+                  })
                   .onClick((): void => {
                     if (chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages)
                       && chatMessageNeedsPreview(item.item)) {
@@ -3643,15 +3749,6 @@ export struct XopcChatView {
                   }, CHAT_MESSAGE_TAP_SLOP_VP)
                   .gesture(LongPressGesture({ duration: 350 }).onAction((): void => {
                     this.openMessageMenu(item.item, true);
-                  }))
-                  .bindContextMenu(this.inlineMoreMenuRowId === item.item.id && (!!item.item.text || isQuotableChatRow(item.item)),
-                    this.userMessageMenu(item.item), xopcContextMenuOptions({
-                    transition: xopcFloatingMenuTransition(this.layout.reduceMotion),
-                    aboutToAppear: (): void => { this.beginMessageMenu(); },
-                    onDisappear: (): void => {
-                      if (this.inlineMoreMenuRowId === item.item.id) this.inlineMoreMenuRowId = '';
-                      this.finishUserMenu(item.item);
-                    },
                   }))
                   if (this.reactionFor(item.item)) {
                     Stack({ alignContent: Alignment.TopStart }) {
@@ -3687,7 +3784,7 @@ export struct XopcChatView {
                       this.handleInlineSelectionChange(item.item.id, segmentId, selectedText);
                     },
                     onInlineReply: (): void => { this.beginReplyToRow(item.item, true); },
-                    onInlineMoreActions: (): void => { this.openMessageMenu(item.item, false); },
+                    onInlineMoreActions: (): void => { this.openMessageMenu(item.item, false, false); },
                     onInlineTapBubble: (): void => { this.openMessageMenu(item.item, false); },
                     onEndSelection: (): void => { if (this.selectingMessageId === item.item.id) this.selectingMessageId = ''; },
                     previewEligible: chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages),
@@ -4979,8 +5076,23 @@ export struct XopcChatView {
         .onAreaChange((_previous: Area, current: Area): void => { this.stickyMusicHeight = Number(current.height); })
         .hitTestBehavior(HitTestMode.Transparent)
     }
+    if (this.activeMenuRow) {
+      XopcMessageMenuOverlay({
+        anchor: this.messageMenuAnchor,
+        containerWidth: this.messageMenuContainerWidth,
+        containerHeight: this.messageMenuContainerHeight,
+        viewportTop: this.messageMenuViewportTop,
+        viewportBottom: this.messageMenuViewportBottom,
+        menuWidth: this.activeMenuRow.role === 'user' ? 248 : 256,
+        estimatedHeight: this.estimatedMenuHeight(this.activeMenuRow),
+        alignTrailing: this.activeMenuRow.role === 'user',
+        tapPoint: this.messageMenuTapPoint,
+        onDismiss: (): void => { this.inlineMoreMenuRowId = ''; },
+        content: (): void => { this.activeMessageMenuContent(); },
+      })
+    }
     if (this.searchOpen) { this.messageSearchSheet() }
-    }.width('100%').height(LayoutPolicy.matchParent)
+    }.id('chat-workspace-root').width('100%').height(LayoutPolicy.matchParent)
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.embedded || this.layout.systemTopInsetPx <= 0 ? [] : [LayoutSafeAreaEdge.TOP])
   }
 

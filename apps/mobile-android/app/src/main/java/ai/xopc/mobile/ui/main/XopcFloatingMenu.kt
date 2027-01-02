@@ -28,12 +28,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.luminance
@@ -100,6 +102,138 @@ internal fun XopcDropdownMenu(
   )
 }
 
+internal val LocalChatMessageViewportBounds = compositionLocalOf<Rect?> { null }
+
+internal data class FloatingMenuPlacement(
+  val x: Int,
+  val y: Int,
+  val maxHeight: Int,
+  val pivotX: Float,
+  val pivotY: Float,
+)
+
+internal fun computeFloatingMenuPlacement(
+  anchorLeft: Float,
+  anchorTop: Float,
+  anchorRight: Float,
+  anchorBottom: Float,
+  menuWidth: Int,
+  naturalHeight: Int,
+  containerWidth: Int,
+  containerHeight: Int,
+  topInsetPx: Int,
+  bottomInsetPx: Int,
+  marginXPx: Int,
+  gapPx: Int,
+  topMarginPx: Int,
+  bottomClearancePx: Int,
+  alignToStart: Boolean,
+  alignToEnd: Boolean,
+  isRtl: Boolean,
+  centerOnWideAnchor: Boolean = false,
+  wideAnchorSlackPx: Int = 0,
+  tapX: Float? = null,
+  tapY: Float? = null,
+  viewportTop: Float? = null,
+  viewportBottom: Float? = null,
+): FloatingMenuPlacement {
+  val screenTopSafe = topInsetPx + topMarginPx
+  val screenBottomLimit = containerHeight - bottomInsetPx - bottomClearancePx
+  val hasViewportBounds = viewportTop != null && viewportBottom != null && viewportBottom > viewportTop
+  val rawTopSafe = if (hasViewportBounds) (viewportTop!! + topMarginPx).roundToInt() else screenTopSafe
+  val rawBottomLimit = if (hasViewportBounds) (viewportBottom!! - bottomClearancePx).roundToInt() else screenBottomLimit
+  val topSafe = maxOf(screenTopSafe, rawTopSafe)
+  val minBudget = minOf(120, (containerHeight - topSafe).coerceAtLeast(1))
+  val bottomLimit = minOf(screenBottomLimit, rawBottomLimit).coerceAtLeast(topSafe + minBudget)
+  val fullVerticalBudget = (bottomLimit - topSafe).coerceAtLeast(minBudget)
+
+  val effectiveHeight = naturalHeight.coerceIn(1, fullVerticalBudget)
+  val maxY = (bottomLimit - effectiveHeight).coerceAtLeast(topSafe)
+  val anchorWidth = anchorRight - anchorLeft
+  val anchorHeight = anchorBottom - anchorTop
+  val hasAnchor = anchorWidth > 0f && anchorHeight > 0f
+
+  val spaceBelow = if (hasAnchor) (bottomLimit - (anchorBottom.roundToInt() + gapPx)).coerceAtLeast(0) else fullVerticalBudget
+  val spaceAbove = if (hasAnchor) (anchorTop.roundToInt() - gapPx - topSafe).coerceAtLeast(0) else 0
+
+  val menuY: Int
+  val pivotY: Float
+  if (!hasAnchor) {
+    menuY = (topSafe + (fullVerticalBudget - effectiveHeight) / 2).coerceIn(topSafe, maxY)
+    pivotY = 0.5f
+  } else if (spaceBelow >= effectiveHeight) {
+    menuY = (anchorBottom.roundToInt() + gapPx).coerceIn(topSafe, maxY)
+    pivotY = 0f
+  } else if (spaceAbove >= effectiveHeight) {
+    menuY = (anchorTop.roundToInt() - gapPx - effectiveHeight).coerceIn(topSafe, maxY)
+    pivotY = 1f
+  } else if (tapY != null) {
+    val clampedTapY = tapY.coerceIn(topSafe.toFloat(), bottomLimit.toFloat())
+    val belowTapSpace = bottomLimit - (clampedTapY.roundToInt() + gapPx)
+    val aboveTapSpace = (clampedTapY.roundToInt() - gapPx) - topSafe
+    if (belowTapSpace >= effectiveHeight) {
+      menuY = (clampedTapY.roundToInt() + gapPx).coerceIn(topSafe, maxY)
+      pivotY = 0f
+    } else if (aboveTapSpace >= effectiveHeight) {
+      menuY = (clampedTapY.roundToInt() - gapPx - effectiveHeight).coerceIn(topSafe, maxY)
+      pivotY = 1f
+    } else {
+      val rawY = (clampedTapY - effectiveHeight * 0.35f).roundToInt()
+      menuY = rawY.coerceIn(topSafe, maxY)
+      pivotY = ((clampedTapY - menuY) / effectiveHeight.coerceAtLeast(1).toFloat()).coerceIn(0.12f, 0.88f)
+    }
+  } else {
+    val visibleTop = anchorTop.coerceIn(topSafe.toFloat(), bottomLimit.toFloat())
+    val visibleBottom = anchorBottom.coerceIn(topSafe.toFloat(), bottomLimit.toFloat())
+    val centerY = if (visibleBottom > visibleTop) {
+      (visibleTop + visibleBottom) / 2f
+    } else {
+      (topSafe + bottomLimit) / 2f
+    }
+    menuY = (centerY - effectiveHeight / 2f).roundToInt().coerceIn(topSafe, maxY)
+    pivotY = 0.5f
+  }
+
+  val isWideAnchor = hasAnchor && centerOnWideAnchor && anchorWidth > (menuWidth + wideAnchorSlackPx)
+  val rawX = if (!hasAnchor) {
+    (containerWidth - menuWidth) / 2
+  } else if (isWideAnchor) {
+    ((anchorLeft + anchorRight) / 2f - menuWidth / 2f).roundToInt()
+  } else {
+    when {
+      alignToStart -> (if (isRtl) anchorRight - menuWidth else anchorLeft).roundToInt()
+      alignToEnd -> (if (isRtl) anchorLeft else anchorRight - menuWidth).roundToInt()
+      else -> ((anchorLeft + anchorRight) / 2f - menuWidth / 2f).roundToInt()
+    }
+  }
+  val maxX = (containerWidth - menuWidth - marginXPx).coerceAtLeast(marginXPx)
+  val menuX = rawX.coerceIn(marginXPx, maxX)
+
+  val pivotX = if (!hasAnchor) {
+    0.5f
+  } else if (isWideAnchor) {
+    if (tapX != null) {
+      ((tapX - menuX) / menuWidth.coerceAtLeast(1).toFloat()).coerceIn(0.15f, 0.85f)
+    } else {
+      0.5f
+    }
+  } else {
+    when {
+      alignToStart -> if (isRtl) 0.85f else 0.15f
+      alignToEnd -> if (isRtl) 0.15f else 0.85f
+      else -> 0.5f
+    }
+  }
+
+  return FloatingMenuPlacement(
+    x = menuX,
+    y = menuY,
+    maxHeight = fullVerticalBudget,
+    pivotX = pivotX,
+    pivotY = pivotY,
+  )
+}
+
 @Composable
 internal fun XopcFloatingMenuPopup(
   visible: MutableTransitionState<Boolean>,
@@ -109,6 +243,9 @@ internal fun XopcFloatingMenuPopup(
   alignToEnd: Boolean = false,
   menuWidth: Dp = 236.dp,
   bottomClearance: Dp = 16.dp,
+  tapOffsetInRoot: Offset? = null,
+  viewportBoundsInRoot: Rect? = null,
+  centerOnWideAnchor: Boolean = false,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   if (!visible.currentState && !visible.targetState) return
@@ -157,8 +294,10 @@ internal fun XopcFloatingMenuPopup(
         )
       }
 
-      val origin = remember(alignToStart, alignToEnd, isRtl) {
+      val origin = remember(alignToStart, alignToEnd, isRtl, centerOnWideAnchor, anchorBoundsInRoot, menuWidth) {
+        val wideAnchor = centerOnWideAnchor && anchorBoundsInRoot.width > with(density) { (menuWidth + 24.dp).toPx() }
         val pivotX = when {
+          wideAnchor -> 0.5f
           alignToStart -> if (isRtl) 0.85f else 0.15f
           alignToEnd -> if (isRtl) 0.15f else 0.85f
           else -> 0.5f
@@ -203,61 +342,88 @@ internal fun XopcFloatingMenuPopup(
           ?: return@Layout layout(constraints.maxWidth, constraints.maxHeight) {}
 
         val gapPx = 8.dp.roundToPx()
-        val marginX = 12.dp.roundToPx()
-        val topSafe = topInsetPx + 8.dp.roundToPx()
-        val bottomLimit = (constraints.maxHeight - bottomInsetPx - bottomClearance.roundToPx())
-          .coerceAtLeast(topSafe + 120.dp.roundToPx())
+        val marginX = 14.dp.roundToPx()
+        val topMarginPx = 8.dp.roundToPx()
+        val bottomClearancePx = bottomClearance.roundToPx()
         val minWidthCap = minOf(180.dp.roundToPx(), constraints.maxWidth)
         val resolvedWidth = minOf(
           menuWidth.roundToPx(),
           (constraints.maxWidth - marginX * 2).coerceAtLeast(minWidthCap),
         ).coerceIn(0, constraints.maxWidth)
-        val fullVerticalBudget = (bottomLimit - topSafe).coerceAtLeast(120.dp.roundToPx())
+        val wideAnchorSlackPx = 24.dp.roundToPx()
 
         val anchorLeft = anchorBoundsInRoot.left - popupRootBounds.left
         val anchorRight = anchorBoundsInRoot.right - popupRootBounds.left
         val anchorTop = anchorBoundsInRoot.top - popupRootBounds.top
         val anchorBottom = anchorBoundsInRoot.bottom - popupRootBounds.top
-        val hasAnchor = anchorBoundsInRoot.width > 0f && anchorBoundsInRoot.height > 0f
+        val localTapX = tapOffsetInRoot?.let { it.x - popupRootBounds.left }
+        val localTapY = tapOffsetInRoot?.let { it.y - popupRootBounds.top }
+        val localViewportTop = viewportBoundsInRoot?.let { it.top - popupRootBounds.top }
+        val localViewportBottom = viewportBoundsInRoot?.let { it.bottom - popupRootBounds.top }
 
-        val spaceBelow = if (hasAnchor) (bottomLimit - (anchorBottom.roundToInt() + gapPx)).coerceAtLeast(0) else fullVerticalBudget
-        val spaceAbove = if (hasAnchor) (anchorTop.roundToInt() - gapPx - topSafe).coerceAtLeast(0) else 0
         val naturalHeight = menuMeasurable.maxIntrinsicHeight(resolvedWidth).takeIf { it > 0 } ?: 220.dp.roundToPx()
-        val placeBelow = !hasAnchor || spaceBelow >= naturalHeight || spaceBelow >= spaceAbove
-        val sideSpace = if (placeBelow) spaceBelow else spaceAbove
-        val maxMenuHeight = if (sideSpace >= 120.dp.roundToPx()) sideSpace else fullVerticalBudget
+        val initialPlacement = computeFloatingMenuPlacement(
+          anchorLeft = anchorLeft,
+          anchorTop = anchorTop,
+          anchorRight = anchorRight,
+          anchorBottom = anchorBottom,
+          menuWidth = resolvedWidth,
+          naturalHeight = naturalHeight,
+          containerWidth = constraints.maxWidth,
+          containerHeight = constraints.maxHeight,
+          topInsetPx = topInsetPx,
+          bottomInsetPx = bottomInsetPx,
+          marginXPx = marginX,
+          gapPx = gapPx,
+          topMarginPx = topMarginPx,
+          bottomClearancePx = bottomClearancePx,
+          alignToStart = alignToStart,
+          alignToEnd = alignToEnd,
+          isRtl = isRtl,
+          centerOnWideAnchor = centerOnWideAnchor,
+          wideAnchorSlackPx = wideAnchorSlackPx,
+          tapX = localTapX,
+          tapY = localTapY,
+          viewportTop = localViewportTop,
+          viewportBottom = localViewportBottom,
+        )
 
         val placeable = menuMeasurable.measure(
           Constraints(
             minWidth = resolvedWidth,
             maxWidth = resolvedWidth,
             minHeight = 0,
-            maxHeight = maxMenuHeight,
+            maxHeight = initialPlacement.maxHeight,
           ),
         )
-
-        val rawX = if (!hasAnchor) {
-          (constraints.maxWidth - placeable.width) / 2
-        } else {
-          when {
-            alignToStart -> (if (isRtl) anchorRight - placeable.width else anchorLeft).roundToInt()
-            alignToEnd -> (if (isRtl) anchorLeft else anchorRight - placeable.width).roundToInt()
-            else -> ((anchorLeft + anchorRight) / 2f - placeable.width / 2f).roundToInt()
-          }
-        }
-        val maxX = (constraints.maxWidth - placeable.width - marginX).coerceAtLeast(marginX)
-        val menuX = rawX.coerceIn(marginX, maxX)
-
-        val rawY = if (!hasAnchor) {
-          topSafe
-        } else {
-          if (placeBelow) anchorBottom.roundToInt() + gapPx else anchorTop.roundToInt() - gapPx - placeable.height
-        }
-        val maxY = (bottomLimit - placeable.height).coerceAtLeast(topSafe)
-        val menuY = rawY.coerceIn(topSafe, maxY)
+        val placement = computeFloatingMenuPlacement(
+          anchorLeft = anchorLeft,
+          anchorTop = anchorTop,
+          anchorRight = anchorRight,
+          anchorBottom = anchorBottom,
+          menuWidth = placeable.width,
+          naturalHeight = placeable.height,
+          containerWidth = constraints.maxWidth,
+          containerHeight = constraints.maxHeight,
+          topInsetPx = topInsetPx,
+          bottomInsetPx = bottomInsetPx,
+          marginXPx = marginX,
+          gapPx = gapPx,
+          topMarginPx = topMarginPx,
+          bottomClearancePx = bottomClearancePx,
+          alignToStart = alignToStart,
+          alignToEnd = alignToEnd,
+          isRtl = isRtl,
+          centerOnWideAnchor = centerOnWideAnchor,
+          wideAnchorSlackPx = wideAnchorSlackPx,
+          tapX = localTapX,
+          tapY = localTapY,
+          viewportTop = localViewportTop,
+          viewportBottom = localViewportBottom,
+        )
 
         layout(constraints.maxWidth, constraints.maxHeight) {
-          placeable.place(menuX, menuY)
+          placeable.place(placement.x, placement.y)
         }
       }
     }

@@ -78,6 +78,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -111,6 +112,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -1258,8 +1260,22 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           },
           label = "chat-timeline-reveal",
         )
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        var timelineBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()
+          .onGloballyPositioned { if (it.isAttached) timelineBoundsInRoot = it.boundsInRoot() }) {
           val effectiveTimelineHeaderClearance = if (topBannerActive) 0.dp else timelineHeaderClearance
+          val messageViewportBounds = timelineBoundsInRoot?.let { bounds ->
+            val topPx = with(density) { effectiveTimelineHeaderClearance.toPx() }
+            val extraBottomDp = (bottomChromeInsets.calculateBottomPadding() - insets.calculateBottomPadding())
+              .coerceAtLeast(0.dp)
+            val bottomPx = with(density) { extraBottomDp.toPx() }
+            Rect(
+              left = bounds.left,
+              top = bounds.top + topPx,
+              right = bounds.right,
+              bottom = (bounds.bottom - bottomPx).coerceAtLeast(bounds.top + topPx),
+            )
+          }
           val replyAgentId = connection.selectedAgentId.ifBlank { selected?.agentId.orEmpty().ifBlank { connection.defaultAgentId } }
           val activeReplyAssistantName = connection.me.agent?.takeIf { isAssistantChat }?.displayName
             ?: connection.agents.firstOrNull { it.id == replyAgentId }?.let { agentDisplayName(it) }
@@ -1472,6 +1488,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               onQuoteMessage(buildMessageReplyTo(message, activeReplyAssistantName))
             },
           ) {
+          CompositionLocalProvider(LocalChatMessageViewportBounds provides messageViewportBounds) {
           ChatMessageCard(message, onReading = {
             val latest = latestConnection
             if (shouldPauseAutoFollowOnTouchDown(
@@ -1770,6 +1787,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             highlighted = highlightedMessageRenderId == message.renderId,
             highlightRevision = highlightRevision,
             fallbackReplyAuthor = activeReplyAssistantName)
+          }
           }
             if (message.role == "user" && message.id in failedQueuedIds) {
               Row(

@@ -137,8 +137,11 @@ struct MessageBubble: View {
     @State private var copiedWholeMessage = false
     @State private var copyFeedbackTask: Task<Void, Never>?
     @State private var inlineShareItem: InlineSharePayload?
+    @Environment(\.chatMessageViewportBounds) private var chatMessageViewportBounds
     @State private var frameBox = BubbleFrameBox()
     @State private var presentedAnchorRect: CGRect = .zero
+    @State private var presentedTapPoint: CGPoint?
+    @State private var presentedViewportBounds: CGRect?
     @State private var lastKeyboardDismissUptime: TimeInterval = 0
 
     var body: some View {
@@ -232,14 +235,16 @@ struct MessageBubble: View {
             .modifier(MessageBubbleTapAndPressModifier(
                 tapEnabled: hasMessageActions && !showsPreview && !hasInlineSelection,
                 longPressEnabled: hasMessageActions && !usesDirectInlineSelection && !hasInlineSelection,
-                onTap: { openMessageActions(triggeredByLongPress: false) },
-                onLongPress: { openMessageActions(triggeredByLongPress: true) }
+                onTap: { location in openMessageActions(triggeredByLongPress: false, tapPoint: location) },
+                onLongPress: { openMessageActions(triggeredByLongPress: true, tapPoint: nil) }
             ))
             .background {
                 if hasMessageActions {
                     MessageActionPopoverPresenter(
                         isPresented: $isActionsPresented,
                         anchorRect: presentedAnchorRect,
+                        tapPoint: presentedTapPoint,
+                        visibleBounds: presentedViewportBounds,
                         alignTrailing: message.role == "user",
                         quickActions: popoverQuickActions,
                         listActions: popoverListActions
@@ -474,7 +479,7 @@ struct MessageBubble: View {
         )
     }
 
-    private func openMessageActions(triggeredByLongPress: Bool) {
+    private func openMessageActions(triggeredByLongPress: Bool, tapPoint: CGPoint? = nil) {
         guard hasMessageActions, !hasInlineSelection, !isActionsPresented else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if !triggeredByLongPress, now - lastKeyboardDismissUptime < 0.25 {
@@ -491,6 +496,8 @@ struct MessageBubble: View {
             haptic.impactOccurred(intensity: 0.7)
         }
         presentedAnchorRect = frameBox.rect
+        presentedTapPoint = tapPoint
+        presentedViewportBounds = chatMessageViewportBounds.height > 0 ? chatMessageViewportBounds : nil
         isActionsPresented = true
     }
 
@@ -552,8 +559,8 @@ struct MessageBubble: View {
             onOpenMoreActions: {
                 openMessageActions(triggeredByLongPress: false)
             },
-            onTapBubble: {
-                openMessageActions(triggeredByLongPress: false)
+            onTapBubble: { location in
+                openMessageActions(triggeredByLongPress: false, tapPoint: location)
             }
         )
     }
@@ -1287,20 +1294,20 @@ private final class BubbleFrameBox {
 private struct MessageBubbleTapAndPressModifier: ViewModifier {
     let tapEnabled: Bool
     let longPressEnabled: Bool
-    let onTap: () -> Void
+    let onTap: (CGPoint?) -> Void
     let onLongPress: () -> Void
 
     func body(content: Content) -> some View {
         let base = content
             .contentShape(.rect)
-            .accessibilityAction(named: Text("消息操作"), onTap)
+            .accessibilityAction(named: Text("消息操作")) { onTap(nil) }
 
         if tapEnabled, longPressEnabled {
             base
-                .onTapGesture(perform: onTap)
+                .onTapGesture(coordinateSpace: .global) { location in onTap(location) }
                 .onLongPressGesture(minimumDuration: 0.35, perform: onLongPress)
         } else if tapEnabled {
-            base.onTapGesture(perform: onTap)
+            base.onTapGesture(coordinateSpace: .global) { location in onTap(location) }
         } else if longPressEnabled {
             base.onLongPressGesture(minimumDuration: 0.35, perform: onLongPress)
         } else {

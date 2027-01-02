@@ -61,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -74,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -81,6 +83,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -429,10 +433,12 @@ internal fun SideChatModalSheet(
       }
 
       // Message timeline aligned with main chat (ChatMessageCard + LiveExecutionStatusBar)
+      var sideChatViewportBounds by remember { mutableStateOf<Rect?>(null) }
       Box(
         modifier = Modifier
           .weight(1f)
-          .fillMaxWidth(),
+          .fillMaxWidth()
+          .onGloballyPositioned { if (it.isAttached) sideChatViewportBounds = it.boundsInRoot() },
       ) {
       LazyColumn(
         state = listState,
@@ -498,6 +504,7 @@ internal fun SideChatModalSheet(
             val codeText = remember(row.text) {
               if (row.role == "assistant") extractMarkdownCodeBlocks(row.text) else ""
             }
+            CompositionLocalProvider(LocalChatMessageViewportBounds provides sideChatViewportBounds) {
             ChatMessageCard(
               message = row,
               onReading = {
@@ -608,6 +615,7 @@ internal fun SideChatModalSheet(
               onCopy = copyText,
               loadMedia = { media -> onLoadMedia(sideChatId, media) },
             )
+            }
           }
           if (showLiveStatus) {
             item(key = "side-chat-live-status") {

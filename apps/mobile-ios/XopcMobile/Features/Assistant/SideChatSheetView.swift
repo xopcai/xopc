@@ -213,6 +213,7 @@ struct SideChatSheetView: View {
 
         return GeometryReader { viewport in
             let maximumMessageWidth = ChatAppearance.maximumMessageWidth(in: viewport.size.width)
+            let sideChatViewportBounds = viewport.frame(in: .global)
             ScrollViewReader { proxy in
                 ScrollView {
                     if rows.isEmpty, !showLiveStatus, endedReason == nil {
@@ -276,6 +277,7 @@ struct SideChatSheetView: View {
                         saveAsChatPill
                     }
                 }
+                .environment(\.chatMessageViewportBounds, sideChatViewportBounds)
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: tailSignature) {
                     guard followBottom else { return }

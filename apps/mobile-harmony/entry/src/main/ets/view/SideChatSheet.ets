@@ -22,7 +22,9 @@ import {
   composerExpanded,
   composerHasPayload,
 } from '../common/composerLayout';
-import { xopcConfirmDialog, xopcContextMenuOptions, xopcSheetOptions, xopcToast } from '../common/dialogActions';
+import { xopcConfirmDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
+import { xopcHaptic } from '../common/haptics';
+import { XopcMessageMenuPoint, XopcMessageMenuRect } from '../common/messageMenuPlacement';
 import { xopcClickEffect } from '../common/motionTokens';
 import {
   formatSideChatRemaining,
@@ -61,6 +63,7 @@ import { XopcChatStepsView } from './ChatStepsView';
 import { XopcClarificationCard } from './ClarificationCard';
 import { XopcSideChatSettingsSheet } from './SideChatSettingsSheet';
 import { XopcChatComplianceNotice } from './ComplianceDisclosure';
+import { XopcMessageMenuOverlay } from './ui/XopcMessageMenuOverlay';
 
 @ComponentV2
 export struct XopcSideChatSheet {
@@ -78,6 +81,16 @@ export struct XopcSideChatSheet {
   @Local settingsOpen: boolean = false;
   @Local textSelectionOpen: boolean = false;
   @Local openMenuRowId: string = '';
+  @Local menuAnchor: XopcMessageMenuRect = { left: 0, top: 0, right: 0, bottom: 0 };
+  @Local menuContainerWidth: number = 360;
+  @Local menuContainerHeight: number = 720;
+  @Local menuViewportTop: number = 52;
+  @Local menuViewportBottom: number = 640;
+  @Local menuTapPoint: XopcMessageMenuPoint | undefined = undefined;
+  private menuTouchRowId: string = '';
+  private menuTouchX: number = 0;
+  private menuTouchY: number = 0;
+  private menuTouchAt: number = 0;
   @Local textSelectionSource: string = '';
   @Local selectionExpanded: boolean = false;
   @Local clarifySubmitting: boolean = false;
@@ -415,6 +428,107 @@ export struct XopcSideChatSheet {
       })
   }
 
+  @Computed get activeMenuRow(): XopcChatRow | undefined {
+    if (!this.openMenuRowId) return undefined;
+    for (let i = 0; i < this.rows.length; i++) {
+      if (this.rows[i].id === this.openMenuRowId) return this.rows[i];
+    }
+    return undefined;
+  }
+
+  private recordSideMenuTouch(rowId: string, event: TouchEvent): void {
+    const touch = event.touches[0];
+    if (!touch) return;
+    if (event.type === TouchType.Down) {
+      this.menuTouchRowId = rowId;
+      this.menuTouchX = touch.windowX;
+      this.menuTouchY = touch.windowY;
+      this.menuTouchAt = Date.now();
+    } else if (event.type === TouchType.Move && this.menuTouchRowId === rowId) {
+      const dx = touch.windowX - this.menuTouchX;
+      const dy = touch.windowY - this.menuTouchY;
+      if (Math.hypot(dx, dy) > 10) {
+        this.menuTouchRowId = '';
+        this.menuTouchAt = 0;
+      }
+    }
+  }
+
+  private estimatedSideMenuHeight(row: XopcChatRow): number {
+    if (row.role === 'user') return row.text ? 116 : 64;
+    let listCount = 2; // select + save
+    if (extractMarkdownCodeBlocks(chatAnswerText(row))) listCount += 1;
+    if (this.isRunning && row.live) listCount += 1;
+    return 62 + listCount * 42 + 12;
+  }
+
+  private openSideRowMenu(row: XopcChatRow, fromLongPress: boolean): void {
+    if (this.composerFocused) {
+      this.composerFocused = false;
+      this.getUIContext().getFocusController().clearFocus();
+      if (!fromLongPress) return;
+    }
+    if (row.role === 'user' && !row.text) return;
+    const ui = this.getUIContext();
+    const components = ui.getComponentUtils();
+    const root = components.getRectangleById('side-chat-root');
+    const rootX = ui.px2vp(root.windowOffset.x);
+    const rootY = ui.px2vp(root.windowOffset.y);
+    const containerW: number = root.size.width > 0 ? ui.px2vp(root.size.width) : 360;
+    const containerH: number = root.size.height > 0 ? ui.px2vp(root.size.height) : 720;
+    this.menuContainerWidth = containerW > 0 ? containerW : 360;
+    this.menuContainerHeight = containerH > 0 ? containerH : 720;
+
+    const viewport = components.getRectangleById('side-chat-scroll-viewport');
+    if (viewport.size.height > 0) {
+      this.menuViewportTop = ui.px2vp(viewport.windowOffset.y) - rootY;
+      this.menuViewportBottom = this.menuViewportTop + ui.px2vp(viewport.size.height);
+    } else {
+      this.menuViewportTop = 52;
+      this.menuViewportBottom = Math.max(180, this.menuContainerHeight - 80);
+    }
+
+    const bubbleId = row.role === 'user' ? ('side-chat-user-bubble-' + row.id) : ('side-chat-assistant-card-' + row.id);
+    const bubble = components.getRectangleById(bubbleId);
+    if (bubble.size.width > 0 && bubble.size.height > 0) {
+      const left = ui.px2vp(bubble.windowOffset.x) - rootX;
+      const top = ui.px2vp(bubble.windowOffset.y) - rootY;
+      this.menuAnchor = {
+        left,
+        top,
+        right: left + ui.px2vp(bubble.size.width),
+        bottom: top + ui.px2vp(bubble.size.height),
+      };
+    } else {
+      this.menuAnchor = { left: 0, top: 0, right: 0, bottom: 0 };
+    }
+
+    if (this.menuTouchRowId === row.id
+      && Date.now() - this.menuTouchAt < 1200
+      && (this.menuTouchX > 0 || this.menuTouchY > 0)) {
+      this.menuTapPoint = { x: this.menuTouchX - rootX, y: this.menuTouchY - rootY };
+    } else {
+      this.menuTapPoint = undefined;
+    }
+    this.menuTouchRowId = '';
+    this.menuTouchAt = 0;
+    if (fromLongPress) {
+      xopcHaptic('light');
+    }
+    this.openMenuRowId = row.id;
+  }
+
+  @Builder
+  private activeSideMenuContent() {
+    if (this.activeMenuRow) {
+      if (this.activeMenuRow.role === 'user') {
+        this.userRowMenu(this.activeMenuRow)
+      } else {
+        this.assistantRowMenu(this.activeMenuRow)
+      }
+    }
+  }
+
   @Builder
   private userRowMenu(row: XopcChatRow) {
     Column() {
@@ -424,13 +538,13 @@ export struct XopcSideChatSheet {
             void copyChatMessage(row.text).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
           })
         }.width('100%').padding({ left: 6, right: 6, top: 6, bottom: 6 })
-        Blank().height(0.5)
+        Column().width('calc(100% - 20vp)').height(0.5).backgroundColor(this.colors.border).opacity(0.6)
         this.sidePopoverListItem($r('app.string.chat_select_text'), $r('sys.symbol.doc_text'), false, true, (): void => {
           this.textSelectionSource = row.text;
           this.textSelectionOpen = true;
         })
       }
-    }.width(236).padding({ bottom: 4 })
+    }.width('100%').padding({ bottom: 4 })
   }
 
   @Builder
@@ -449,7 +563,7 @@ export struct XopcSideChatSheet {
           }
         })
       }.width('100%').padding({ left: 6, right: 6, top: 6, bottom: 6 })
-      Blank().height(0.5)
+      Column().width('calc(100% - 20vp)').height(0.5).backgroundColor(this.colors.border).opacity(0.6)
       this.sidePopoverListItem($r('app.string.chat_select_text'), $r('sys.symbol.doc_text'), false, true, (): void => {
         const text = chatAnswerText(row);
         if (text) {
@@ -474,12 +588,12 @@ export struct XopcSideChatSheet {
         })
       }
       if (this.isRunning && row.live) {
-        Blank().height(0.5)
+        Column().width('calc(100% - 20vp)').height(0.5).backgroundColor(this.colors.border).opacity(0.6)
         this.sidePopoverListItem($r('app.string.stop'), $r('sys.symbol.xmark_circle'), true, !this.store.isStopping(this.sideChatId), (): void => {
           void this.store.abortRun(this.sideChatId);
         })
       }
-    }.width(248).padding({ bottom: 4 })
+    }.width('100%').padding({ bottom: 4 })
   }
 
   @Builder
@@ -578,6 +692,7 @@ export struct XopcSideChatSheet {
   }
 
   build() {
+    Stack({ alignContent: Alignment.TopStart }) {
     Column() {
       // Top Header: Left collapse | Center title (+ temp badge & optional sibling switcher) | Right Settings button
       Row({ space: 8 }) {
@@ -672,23 +787,16 @@ export struct XopcSideChatSheet {
                     .alignItems(HorizontalAlign.Start)
                     .backgroundColor(chatUserImageOnly(row) ? Color.Transparent : this.colors.chat.bubble)
                     .borderRadius(this.colors.corner(18))
+                    .scale(this.openMenuRowId === row.id && !this.layout.reduceMotion
+                      ? { x: 1.012, y: 1.012 } : { x: 1, y: 1 })
+                    .onTouch((event: TouchEvent): void => {
+                      this.recordSideMenuTouch(row.id, event);
+                    })
                     .onClick((): void => {
-                      if (this.composerFocused) {
-                        this.composerFocused = false;
-                        this.getUIContext().getFocusController().clearFocus();
-                        return;
-                      }
-                      if (row.text) this.openMenuRowId = row.id;
+                      this.openSideRowMenu(row, false);
                     })
                     .gesture(LongPressGesture({ duration: 350 }).onAction((): void => {
-                      if (this.composerFocused) {
-                        this.composerFocused = false;
-                        this.getUIContext().getFocusController().clearFocus();
-                      }
-                      if (row.text) this.openMenuRowId = row.id;
-                    }))
-                    .bindContextMenu(this.openMenuRowId === row.id && !!row.text, this.userRowMenu(row), xopcContextMenuOptions({
-                      onDisappear: (): void => { if (this.openMenuRowId === row.id) this.openMenuRowId = ''; },
+                      this.openSideRowMenu(row, true);
                     }))
                 }.width('100%').justifyContent(FlexAlign.End)
               } else if (row.role === 'assistant') {
@@ -716,23 +824,16 @@ export struct XopcSideChatSheet {
                         .padding({ left: 14, right: 14, top: 13, bottom: 13 })
                         .backgroundColor(this.colors.assistantBubble)
                         .borderRadius(this.colors.corner(20))
+                        .scale(this.openMenuRowId === row.id && !this.layout.reduceMotion
+                          ? { x: 1.012, y: 1.012 } : { x: 1, y: 1 })
+                        .onTouch((event: TouchEvent): void => {
+                          this.recordSideMenuTouch(row.id, event);
+                        })
                         .onClick((): void => {
-                          if (this.composerFocused) {
-                            this.composerFocused = false;
-                            this.getUIContext().getFocusController().clearFocus();
-                            return;
-                          }
-                          this.openMenuRowId = row.id;
+                          this.openSideRowMenu(row, false);
                         })
                         .gesture(LongPressGesture({ duration: 350 }).onAction((): void => {
-                          if (this.composerFocused) {
-                            this.composerFocused = false;
-                            this.getUIContext().getFocusController().clearFocus();
-                          }
-                          this.openMenuRowId = row.id;
-                        }))
-                        .bindContextMenu(this.openMenuRowId === row.id, this.assistantRowMenu(row), xopcContextMenuOptions({
-                          onDisappear: (): void => { if (this.openMenuRowId === row.id) this.openMenuRowId = ''; },
+                          this.openSideRowMenu(row, true);
                         }))
                     }.width('92%').constraintSize({ maxWidth: 640 }).alignItems(HorizontalAlign.Start)
                   }
@@ -771,9 +872,12 @@ export struct XopcSideChatSheet {
             }
           }.width('100%').padding({ left: 16, right: 16, top: this.showSavePill ? 48 : 12, bottom: 16 })
         }
-      }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
+      }.id('side-chat-scroll-viewport').layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
         .overlay(this.saveAsChatPillOverlay(), { align: Alignment.TopEnd })
         .onWillScroll((_xOffset: number, yOffset: number, _state: ScrollState, source: ScrollSource): void => {
+          if (source === ScrollSource.DRAG && this.openMenuRowId) {
+            this.openMenuRowId = '';
+          }
           if (source === ScrollSource.DRAG && yOffset < 0) {
             this.followBottom = false;
           }
@@ -889,6 +993,22 @@ export struct XopcSideChatSheet {
           dragBar: false,
         }))
     }.width('100%').height('100%').backgroundColor(this.colors.chat.canvas)
+    if (this.activeMenuRow) {
+      XopcMessageMenuOverlay({
+        anchor: this.menuAnchor,
+        containerWidth: this.menuContainerWidth,
+        containerHeight: this.menuContainerHeight,
+        viewportTop: this.menuViewportTop,
+        viewportBottom: this.menuViewportBottom,
+        menuWidth: this.activeMenuRow.role === 'user' ? 236 : 248,
+        estimatedHeight: this.estimatedSideMenuHeight(this.activeMenuRow),
+        alignTrailing: this.activeMenuRow.role === 'user',
+        tapPoint: this.menuTapPoint,
+        onDismiss: (): void => { this.openMenuRowId = ''; },
+        content: (): void => { this.activeSideMenuContent(); },
+      })
+    }
+    }.id('side-chat-root').width('100%').height('100%')
   }
 
   @Builder

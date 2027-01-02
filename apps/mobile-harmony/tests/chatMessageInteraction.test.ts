@@ -52,8 +52,9 @@ describe('chat message interactions', () => {
     expect(chat).toContain('onInlineTapBubble: (): void => { this.openMessageMenu(item.item, false); }');
     expect(chat).toContain('this.assistantStatusStrip(item.item)');
     expect(chat).toContain(".id('chat-speaking-pill-' + row.id)");
-    expect(chat).toContain("this.userMessageMenu(item.item), xopcContextMenuOptions({");
-    expect(chat).toContain("this.assistantMessageMenu(item.item), xopcContextMenuOptions({");
+    expect(chat).toContain('XopcMessageMenuOverlay({');
+    expect(chat).toContain('this.userMessageMenu(this.activeMenuRow)');
+    expect(chat).toContain('this.assistantMessageMenu(this.activeMenuRow)');
     expect(chat).toContain('LongPressGesture({ duration: 350 })');
     expect(dialogActions).toContain('hapticFeedbackMode: HapticFeedbackMode.ENABLED');
     for (const id of ['copy', 'select', 'save', 'read', 'detail', 'regenerate', 'copy-code']) {
@@ -100,17 +101,14 @@ describe('chat message interactions', () => {
     expect(markdown).not.toContain("span.kind === 'bold' || this.headingLevel > 0 || this.strong");
   });
 
-  it('defers user message menu actions until context menu dismissal so editing raises the keyboard', () => {
+  it('closes the floating message menu before running user menu actions so editing raises the keyboard', () => {
     const userMenu = chat.slice(chat.indexOf('  private userPopoverQuickActions(row: XopcChatRow)'), chat.indexOf('  private beginMessageMenu()'));
     expect(userMenu).toContain("id: 'copy'");
     expect(userMenu).toContain("id: 'edit'");
     expect(userMenu).toContain('this.pendingUserMenuAction = action.id;');
+    expect(userMenu).toContain("this.inlineMoreMenuRowId = '';");
+    expect(userMenu).toContain('this.finishUserMenu(row);');
     expect(userMenu).not.toContain('this.messageAction(');
-    const userBubbleBind = chat.slice(
-      chat.indexOf('this.userMessageMenu(item.item)'),
-      chat.indexOf('if (this.reactionFor(item.item))'),
-    );
-    expect(userBubbleBind).toContain('this.finishUserMenu(item.item);');
     const fill = chat.slice(chat.indexOf('  private fillMessageDraft('), chat.indexOf('  private isLatestUser('));
     expect(fill).toContain('this.editor.stopEditing();');
     expect(fill).toContain('this.getUIContext().getFocusController().clearFocus();');

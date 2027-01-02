@@ -118,7 +118,7 @@ final class InlineMarkdownTextView: UITextView, UITextViewDelegate, UIGestureRec
     var onReply: (() -> Void)?
     var onShareSelection: (String) -> Void = { _ in }
     var onOpenMoreActions: () -> Void = {}
-    var onTapBubble: (() -> Void)?
+    var onTapBubble: ((CGPoint) -> Void)?
     var onOpenLink: (URL) -> Void = { _ in }
 
     private var suppressSelectionReport = false
@@ -199,7 +199,7 @@ final class InlineMarkdownTextView: UITextView, UITextViewDelegate, UIGestureRec
         }
         let point = recognizer.location(in: self)
         guard !hasLink(at: point) else { return }
-        onTapBubble()
+        onTapBubble(recognizer.location(in: nil))
     }
 
     private func enclosingScrollView() -> UIScrollView? {

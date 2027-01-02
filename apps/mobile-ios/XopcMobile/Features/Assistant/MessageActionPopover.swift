@@ -21,12 +21,24 @@ struct MessagePopoverListAction: Identifiable {
     let action: () -> Void
 }
 
+private struct ChatMessageViewportBoundsKey: EnvironmentKey {
+    static let defaultValue: CGRect = .zero
+}
+
+extension EnvironmentValues {
+    var chatMessageViewportBounds: CGRect {
+        get { self[ChatMessageViewportBoundsKey.self] }
+        set { self[ChatMessageViewportBoundsKey.self] = newValue }
+    }
+}
+
 enum MessageActionPopoverLayout {
     static let menuWidth: CGFloat = 256
     static let horizontalMargin: CGFloat = 14
     static let verticalGap: CGFloat = 8
     static let topMargin: CGFloat = 8
-    static let bottomMargin: CGFloat = 16
+    static let bottomMargin: CGFloat = 12
+    static let wideBubbleCenterSlack: CGFloat = 24
 
     struct Placement: Equatable {
         let origin: CGPoint
@@ -39,24 +51,69 @@ enum MessageActionPopoverLayout {
         menuSize: CGSize,
         viewport: CGSize,
         safeInsets: EdgeInsets,
-        alignTrailing: Bool
+        alignTrailing: Bool,
+        tapPoint: CGPoint? = nil,
+        visibleBounds: CGRect? = nil
     ) -> Placement {
-        let topSafe = safeInsets.top + topMargin
-        let bottomLimit = max(topSafe + 120, viewport.height - safeInsets.bottom - bottomMargin)
+        let hasVisibleBounds = visibleBounds.map { $0.height > 0 } ?? false
+        let screenTopSafe = safeInsets.top + topMargin
+        let screenBottomLimit = viewport.height - safeInsets.bottom - bottomMargin
+        let rawTopSafe = hasVisibleBounds ? ((visibleBounds?.minY ?? 0) + topMargin) : screenTopSafe
+        let rawBottomLimit = hasVisibleBounds ? ((visibleBounds?.maxY ?? viewport.height) - bottomMargin) : screenBottomLimit
+        let topSafe = max(screenTopSafe, rawTopSafe)
+        let bottomLimit = max(topSafe + 120, min(screenBottomLimit, rawBottomLimit))
         let fullVerticalBudget = max(120, bottomLimit - topSafe)
         let width = min(menuSize.width, max(180, viewport.width - horizontalMargin * 2))
         let hasAnchor = anchor.width > 0 && anchor.height > 0
 
+        let naturalHeight = max(60, menuSize.height)
+        let effectiveHeight = min(naturalHeight, fullVerticalBudget)
+        let maxY = max(topSafe, bottomLimit - effectiveHeight)
+
         let spaceBelow = hasAnchor ? max(0, bottomLimit - (anchor.maxY + verticalGap)) : fullVerticalBudget
         let spaceAbove = hasAnchor ? max(0, anchor.minY - verticalGap - topSafe) : 0
-        let naturalHeight = max(60, menuSize.height)
-        let placeBelow = !hasAnchor || spaceBelow >= naturalHeight || spaceBelow >= spaceAbove
-        let sideSpace = placeBelow ? spaceBelow : spaceAbove
-        let maxHeight = sideSpace >= 140 ? sideSpace : fullVerticalBudget
-        let effectiveHeight = min(naturalHeight, maxHeight)
 
+        let resolvedY: CGFloat
+        let anchorY: CGFloat
+        if !hasAnchor {
+            resolvedY = topSafe + (fullVerticalBudget - effectiveHeight) / 2
+            anchorY = 0.5
+        } else if spaceBelow >= effectiveHeight {
+            resolvedY = min(max(anchor.maxY + verticalGap, topSafe), maxY)
+            anchorY = 0.0
+        } else if spaceAbove >= effectiveHeight {
+            resolvedY = min(max(anchor.minY - verticalGap - effectiveHeight, topSafe), maxY)
+            anchorY = 1.0
+        } else if let tapPoint {
+            let clampedTapY = min(max(tapPoint.y, topSafe), bottomLimit)
+            let belowTapSpace = bottomLimit - (clampedTapY + verticalGap)
+            let aboveTapSpace = (clampedTapY - verticalGap) - topSafe
+            if belowTapSpace >= effectiveHeight {
+                resolvedY = min(max(clampedTapY + verticalGap, topSafe), maxY)
+                anchorY = 0.0
+            } else if aboveTapSpace >= effectiveHeight {
+                resolvedY = min(max(clampedTapY - verticalGap - effectiveHeight, topSafe), maxY)
+                anchorY = 1.0
+            } else {
+                let rawY = clampedTapY - effectiveHeight * 0.35
+                resolvedY = min(max(rawY, topSafe), maxY)
+                anchorY = min(max((clampedTapY - resolvedY) / max(1, effectiveHeight), 0.12), 0.88)
+            }
+        } else {
+            let visibleTop = min(max(anchor.minY, topSafe), bottomLimit)
+            let visibleBottom = min(max(anchor.maxY, topSafe), bottomLimit)
+            let centerY = visibleBottom > visibleTop
+                ? (visibleTop + visibleBottom) / 2
+                : (topSafe + bottomLimit) / 2
+            resolvedY = min(max(centerY - effectiveHeight / 2, topSafe), maxY)
+            anchorY = 0.5
+        }
+
+        let isWideBubble = hasAnchor && anchor.width > width + wideBubbleCenterSlack
         let rawX: CGFloat = if !hasAnchor {
             (viewport.width - width) / 2
+        } else if isWideBubble {
+            anchor.midX - width / 2
         } else if alignTrailing {
             anchor.maxX - width
         } else {
@@ -65,21 +122,19 @@ enum MessageActionPopoverLayout {
         let maxX = max(horizontalMargin, viewport.width - width - horizontalMargin)
         let resolvedX = min(max(rawX, horizontalMargin), maxX)
 
-        let rawY: CGFloat = if !hasAnchor {
-            topSafe + (fullVerticalBudget - effectiveHeight) / 2
-        } else if placeBelow {
-            anchor.maxY + verticalGap
+        let anchorX: CGFloat = if !hasAnchor {
+            0.5
+        } else if isWideBubble {
+            if let tapPoint {
+                min(max((tapPoint.x - resolvedX) / max(1, width), 0.15), 0.85)
+            } else {
+                0.5
+            }
         } else {
-            anchor.minY - verticalGap - effectiveHeight
+            alignTrailing ? 0.85 : 0.15
         }
-        let maxY = max(topSafe, bottomLimit - effectiveHeight)
-        let resolvedY = min(max(rawY, topSafe), maxY)
-
-        let anchorUnit = UnitPoint(
-            x: alignTrailing ? 0.85 : 0.15,
-            y: placeBelow ? 0.0 : 1.0
-        )
-        return Placement(origin: CGPoint(x: resolvedX, y: resolvedY), anchor: anchorUnit, maxHeight: maxHeight)
+        let anchorUnit = UnitPoint(x: anchorX, y: anchorY)
+        return Placement(origin: CGPoint(x: resolvedX, y: resolvedY), anchor: anchorUnit, maxHeight: fullVerticalBudget)
     }
 }
 
@@ -136,6 +191,8 @@ private struct MessageActionPopoverContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let anchorRect: CGRect
+    let tapPoint: CGPoint?
+    let visibleBounds: CGRect?
     let alignTrailing: Bool
     let quickActions: [MessagePopoverQuickAction]
     let listActions: [MessagePopoverListAction]
@@ -143,7 +200,18 @@ private struct MessageActionPopoverContent: View {
 
     @State private var appeared = false
     @State private var isDismissing = false
-    @State private var measuredHeight: CGFloat = 240
+    @State private var measuredHeight: CGFloat?
+
+    private var estimatedHeight: CGFloat {
+        let quickHeight: CGFloat = quickActions.isEmpty ? 0 : 62
+        let listHeight = CGFloat(listActions.count) * 42
+        let separatorHeight: CGFloat = (!quickActions.isEmpty && !listActions.isEmpty) ? 8 : 0
+        return max(60, quickHeight + separatorHeight + listHeight + 12)
+    }
+
+    private var effectiveMeasuredHeight: CGFloat {
+        measuredHeight ?? estimatedHeight
+    }
 
     private var regularListActions: [MessagePopoverListAction] {
         listActions.filter { !$0.isDestructive }
@@ -155,14 +223,30 @@ private struct MessageActionPopoverContent: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let viewport = geometry.size
+            let safeInsets = geometry.safeAreaInsets
+            let globalFrame = geometry.frame(in: .global)
+            let fullOrigin = CGPoint(
+                x: globalFrame.minX - safeInsets.leading,
+                y: globalFrame.minY - safeInsets.top
+            )
+            let viewport = CGSize(
+                width: geometry.size.width + safeInsets.leading + safeInsets.trailing,
+                height: geometry.size.height + safeInsets.top + safeInsets.bottom
+            )
+            let localAnchor = anchorRect.width > 0 && anchorRect.height > 0
+                ? anchorRect.offsetBy(dx: -fullOrigin.x, dy: -fullOrigin.y)
+                : anchorRect
+            let localTap = tapPoint.map { CGPoint(x: $0.x - fullOrigin.x, y: $0.y - fullOrigin.y) }
+            let localVisibleBounds = visibleBounds.map { $0.offsetBy(dx: -fullOrigin.x, dy: -fullOrigin.y) }
             let menuWidth = min(MessageActionPopoverLayout.menuWidth, max(180, viewport.width - MessageActionPopoverLayout.horizontalMargin * 2))
             let placement = MessageActionPopoverLayout.computePlacement(
-                anchor: anchorRect,
-                menuSize: CGSize(width: menuWidth, height: measuredHeight),
+                anchor: localAnchor,
+                menuSize: CGSize(width: menuWidth, height: effectiveMeasuredHeight),
                 viewport: viewport,
-                safeInsets: geometry.safeAreaInsets,
-                alignTrailing: alignTrailing
+                safeInsets: safeInsets,
+                alignTrailing: alignTrailing,
+                tapPoint: localTap,
+                visibleBounds: localVisibleBounds
             )
 
             ZStack(alignment: .topLeading) {
@@ -323,6 +407,8 @@ private struct MessageActionPopoverContent: View {
 struct MessageActionPopoverPresenter: UIViewControllerRepresentable {
     @Binding var isPresented: Bool
     let anchorRect: CGRect
+    let tapPoint: CGPoint?
+    let visibleBounds: CGRect?
     let alignTrailing: Bool
     let quickActions: [MessagePopoverQuickAction]
     let listActions: [MessagePopoverListAction]
@@ -345,6 +431,8 @@ struct MessageActionPopoverPresenter: UIViewControllerRepresentable {
     func updateUIViewController(_ host: UIViewController, context: Context) {
         let rootView = MessageActionPopoverContent(
             anchorRect: anchorRect,
+            tapPoint: tapPoint,
+            visibleBounds: visibleBounds,
             alignTrailing: alignTrailing,
             quickActions: quickActions,
             listActions: listActions,

@@ -114,29 +114,52 @@ struct InlineSelectableMarkdownTests {
         #expect(InlineSelectionRangeHelper.enclosingBlockRange(for: crossPartial, in: blockRanges) == NSRange(location: 0, length: 51))
     }
 
-    @Test("positions Telegram-style message popover below or above bubble within safe viewport bounds")
+    @Test("positions Telegram-style message popover within chat viewport, centering wide bubbles and anchoring tall ones to tap")
     func computesMessagePopoverPlacementCleanly() {
         let viewport = CGSize(width: 393, height: 852)
         let safeInsets = EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)
+        let visibleBounds = CGRect(x: 0, y: 112, width: 393, height: 618) // below header (112), above composer (730)
         let menuSize = CGSize(width: 256, height: 260)
 
-        // Mid-upper assistant bubble places popover below aligned to leading edge.
-        let upperBubble = CGRect(x: 16, y: 180, width: 280, height: 90)
+        // Mid-upper narrow assistant bubble places popover below aligned to leading edge.
+        let upperBubble = CGRect(x: 16, y: 180, width: 220, height: 90)
         let below = MessageActionPopoverLayout.computePlacement(
-            anchor: upperBubble, menuSize: menuSize, viewport: viewport, safeInsets: safeInsets, alignTrailing: false
+            anchor: upperBubble, menuSize: menuSize, viewport: viewport, safeInsets: safeInsets,
+            alignTrailing: false, visibleBounds: visibleBounds
         )
         #expect(below.origin.x == 16)
         #expect(below.origin.y == upperBubble.maxY + MessageActionPopoverLayout.verticalGap)
         #expect(below.anchor.y == 0.0)
 
-        // Near-bottom user bubble flips popover above and aligns to trailing edge.
-        let lowerUserBubble = CGRect(x: 150, y: 690, width: 227, height: 64)
+        // Near-bottom user bubble flips popover above composer and aligns to trailing edge.
+        let lowerUserBubble = CGRect(x: 150, y: 650, width: 227, height: 64)
         let above = MessageActionPopoverLayout.computePlacement(
-            anchor: lowerUserBubble, menuSize: menuSize, viewport: viewport, safeInsets: safeInsets, alignTrailing: true
+            anchor: lowerUserBubble, menuSize: menuSize, viewport: viewport, safeInsets: safeInsets,
+            alignTrailing: true, visibleBounds: visibleBounds
         )
         #expect(above.origin.x == lowerUserBubble.maxX - menuSize.width)
         #expect(above.origin.y == lowerUserBubble.minY - MessageActionPopoverLayout.verticalGap - menuSize.height)
         #expect(above.anchor.y == 1.0)
+
+        // Tall full-screen wide assistant bubble centers horizontally on bubble and anchors to tap without colliding with header or composer.
+        let tallBubble = CGRect(x: 16, y: -120, width: 330, height: 1020)
+        let tapUpper = MessageActionPopoverLayout.computePlacement(
+            anchor: tallBubble, menuSize: CGSize(width: 256, height: 330), viewport: viewport, safeInsets: safeInsets,
+            alignTrailing: false, tapPoint: CGPoint(x: 140, y: 260), visibleBounds: visibleBounds
+        )
+        #expect(tapUpper.origin.x == tallBubble.midX - 128)
+        #expect(tapUpper.origin.y == 260 + MessageActionPopoverLayout.verticalGap)
+        #expect(tapUpper.origin.y + 330 <= visibleBounds.maxY - MessageActionPopoverLayout.bottomMargin)
+
+        let tapLower = MessageActionPopoverLayout.computePlacement(
+            anchor: tallBubble, menuSize: CGSize(width: 256, height: 330), viewport: viewport, safeInsets: safeInsets,
+            alignTrailing: false, tapPoint: CGPoint(x: 210, y: 640), visibleBounds: visibleBounds
+        )
+        #expect(tapLower.origin.x == tallBubble.midX - 128)
+        #expect(tapLower.origin.y >= visibleBounds.minY + MessageActionPopoverLayout.topMargin)
+        #expect(tapLower.origin.y + 330 <= visibleBounds.maxY - MessageActionPopoverLayout.bottomMargin)
+        #expect(tapLower.origin.y == 640 - MessageActionPopoverLayout.verticalGap - 330)
+        #expect(tapLower.anchor.y == 1.0)
     }
 
     @Test("message bubbles use Telegram-style popover on tap/long-press without a permanent assistant footer bar")

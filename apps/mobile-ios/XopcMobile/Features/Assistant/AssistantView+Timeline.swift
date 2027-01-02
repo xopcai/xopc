@@ -64,6 +64,14 @@ extension AssistantView {
 
     func messageTimelineScrollView(cards: [String: [GeneratedMediaCard]], viewport: GeometryProxy) -> AnyView {
         let maximumMessageWidth = ChatAppearance.maximumMessageWidth(in: viewport.size.width)
+        let globalFrame = viewport.frame(in: .global)
+        let headerOffset = max(0, chatHeaderClearance)
+        let messageViewportBounds = CGRect(
+            x: globalFrame.minX,
+            y: globalFrame.minY + headerOffset,
+            width: globalFrame.width,
+            height: max(0, globalFrame.height - headerOffset)
+        )
         return AnyView(ScrollViewReader { scroller in
             applyTimelineObservers(
                 to: ScrollView {
@@ -82,6 +90,7 @@ extension AssistantView {
                 .contentMargins(.top, chatHeaderClearance, for: .scrollContent)
                 .contentMargins(.bottom, 24, for: .scrollContent)
                 .coordinateSpace(name: "chat-scroll")
+                .environment(\.chatMessageViewportBounds, messageViewportBounds)
                 .opacity(timelineRevealed ? 1 : 0)
                 .animation(
                     timelineRevealed ? MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion) : nil,

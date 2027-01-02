@@ -349,6 +349,9 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       if (detailMode || !isUser) Alignment.Start else Alignment.End,
       verticalArrangement = Arrangement.spacedBy(2.dp)) {
     var bubbleBoundsInRoot by remember(message.id) { mutableStateOf(Rect.Zero) }
+    var lastTapOffsetInRoot by remember(message.id) { mutableStateOf<Offset?>(null) }
+    var presentedTapOffsetInRoot by remember(message.id) { mutableStateOf<Offset?>(null) }
+    val lastTapUptimeMs = remember(message.id) { java.util.concurrent.atomic.AtomicLong(0L) }
     var inlineSelectionActive by remember(message.id) { mutableStateOf(false) }
     val pointerMovedBeyondSlop = remember(message.id) { java.util.concurrent.atomic.AtomicBoolean(false) }
     val hadInlineSelectionAtDown = remember(message.id) { java.util.concurrent.atomic.AtomicBoolean(false) }
@@ -380,6 +383,9 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
           lastKeyboardDismissAtMs.set(now)
         }
         if (fromLongPress || !dismissedKeyboard) {
+          val freshTap = lastTapOffsetInRoot?.takeIf { now - lastTapUptimeMs.get() < 1200L }
+          presentedTapOffsetInRoot = freshTap
+          lastTapOffsetInRoot = null
           onMore()
         }
       }
@@ -402,6 +408,13 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       val slop = viewConfiguration.touchSlop
       awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (bubbleBoundsInRoot != Rect.Zero) {
+          lastTapOffsetInRoot = Offset(
+            x = bubbleBoundsInRoot.left + down.position.x,
+            y = bubbleBoundsInRoot.top + down.position.y,
+          )
+          lastTapUptimeMs.set(android.os.SystemClock.uptimeMillis())
+        }
         pointerMovedBeyondSlop.set(false)
         hadInlineSelectionAtDown.set(currentInlineSelectionActive)
         while (true) {
@@ -409,6 +422,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
           val change = event.changes.firstOrNull { it.id == down.id } ?: break
           if ((change.position - down.position).getDistance() > slop) {
             pointerMovedBeyondSlop.set(true)
+            lastTapOffsetInRoot = null
           }
           if (!change.pressed) break
         }
@@ -655,6 +669,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
 
     val menuVisibleState = remember(message.id) { MutableTransitionState(false) }
     menuVisibleState.targetState = menuContent != null
+    val chatViewportBounds = LocalChatMessageViewportBounds.current
     if (menuContent != null) {
       XopcFloatingMenuPopup(
         visible = menuVisibleState,
@@ -663,6 +678,10 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         alignToStart = !isUser,
         alignToEnd = isUser,
         menuWidth = 256.dp,
+        bottomClearance = 12.dp,
+        tapOffsetInRoot = presentedTapOffsetInRoot,
+        viewportBoundsInRoot = chatViewportBounds,
+        centerOnWideAnchor = true,
         content = menuContent,
       )
     }
