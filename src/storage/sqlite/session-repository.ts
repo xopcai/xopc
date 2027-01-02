@@ -19,6 +19,7 @@ import { optionalTimestampToMs } from './timestamps.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from './transaction.js';
 import {
   SESSION_IS_AUTOMATION_OR_SCHEDULED_SQL,
+  SESSION_IS_CHANNEL_CHAT_SQL,
   SESSION_IS_CHAT_ONLY_SQL,
   SESSION_PURPOSE_SQL,
   SESSION_SOURCE_SQL,
@@ -140,6 +141,7 @@ function sessionListFilter(query: SessionListQuery): { where: string; params: Ar
   if (query.excludeAutomationRuns) conditions.push(`${SESSION_SOURCE_SQL} != 'automation'`);
   if (query.sidebarFilter === 'automation') conditions.push(SESSION_IS_AUTOMATION_OR_SCHEDULED_SQL);
   else if (query.sidebarFilter === 'chat') conditions.push(SESSION_IS_CHAT_ONLY_SQL);
+  else if (query.sidebarFilter === 'channel') conditions.push(SESSION_IS_CHANNEL_CHAT_SQL);
 
   if (query.rootConversationsOnly && !query.search?.trim()) {
     // A worker conversation belongs under its originating chat only while that

@@ -240,6 +240,7 @@
     "displayOptionsFilterAll": "全部",
     "displayOptionsFilterChat": "对话",
     "displayOptionsFilterAutomation": "自动化",
+    "displayOptionsFilterChannel": "渠道对话",
     "displayOptionsFilterClear": "清除筛选",
     "displayOptionsArchivedOnly": "仅看已归档",
     "archivedHeading": "已归档",

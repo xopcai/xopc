@@ -750,7 +750,7 @@ const SidebarTaskListContent = memo(function SidebarTaskListContent({
     ? sb.displayOptionsFilterChat
     : sidebarFilter === 'automation'
       ? sb.displayOptionsFilterAutomation
-      : null;
+      : sidebarFilter === 'channel' ? sb.displayOptionsFilterChannel : null;
   const activeFilterBanner = activeFilterLabel ? (
     <div className="mb-1.5 flex items-center justify-between gap-2 px-4">
       <span className="inline-flex min-w-0 items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg">

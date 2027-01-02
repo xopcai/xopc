@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { buildGlobalSearchFtsQuery, buildTrigramSearchQuery } from '../storage/sqlite/fts.js';
-import { SESSION_IS_AUTOMATION_OR_SCHEDULED_SQL } from '../storage/sqlite/session-identity-sql.js';
+import { SESSION_IS_AUTOMATION_OR_SCHEDULED_SQL, SESSION_IS_CHANNEL_CHAT_SQL } from '../storage/sqlite/session-identity-sql.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import type {
   CreateProjectInput,
@@ -398,12 +398,15 @@ export class ProjectStore {
     }
 
     // A new project must be visible before its first conversation is created,
-    // except when filtering specifically for automation/scheduled sessions.
+    // except when filtering for a specific kind of session.
     const systemInternalExclusion = `NOT (s.source_channel = 'automation' AND (COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.systemInternal') END, 0) = 1 OR COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.automationId') END, '') LIKE 'system-memory-%'))`;
+    const requiredSession = query.sidebarFilter === 'automation'
+      ? `${systemInternalExclusion} AND ${SESSION_IS_AUTOMATION_OR_SCHEDULED_SQL}`
+      : query.sidebarFilter === 'channel' ? SESSION_IS_CHANNEL_CHAT_SQL : undefined;
     const whereParts = [
       ...projectConditions,
-      ...(query.sidebarFilter === 'automation'
-        ? [`(s.conversation_id IS NOT NULL AND s.status NOT IN ('archived', 'pinned') AND ${systemInternalExclusion} AND ${SESSION_IS_AUTOMATION_OR_SCHEDULED_SQL}${sessionConditions.length ? ` AND ${sessionConditions.join(' AND ')}` : ''})`]
+      ...(requiredSession
+        ? [`(s.conversation_id IS NOT NULL AND s.status NOT IN ('archived', 'pinned') AND ${requiredSession}${sessionConditions.length ? ` AND ${sessionConditions.join(' AND ')}` : ''})`]
         : sessionConditions.length ? [`(s.conversation_id IS NULL OR (${sessionConditions.join(' AND ')}))`] : []),
     ];
     const joinSessionType = query.sidebarFilter === 'automation'

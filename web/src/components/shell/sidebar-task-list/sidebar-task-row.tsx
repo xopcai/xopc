@@ -1,6 +1,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   isAutomationConfigurationSession,
+  matchesSidebarSessionFilter,
   resolveSessionIdentity,
   type SidebarTaskGroup,
 } from '@xopcai/gateway-contract';
@@ -261,6 +262,7 @@ function SidebarTaskRowCore({
 
   const identity = resolveSessionIdentity(session);
   const showChannelIcon = isAutomationConfigurationSession(session) || identity.source !== 'workbench' || identity.purpose !== 'chat';
+  const isChannelChat = matchesSidebarSessionFilter(session, 'channel');
   const sessionAgentId = resolveSessionAgentId(session, sidebarAgents.defaultAgentId);
   const sessionAgent = sidebarAgents.byId.get(sessionAgentId);
   const externalRuntime = sessionAgent?.execution;
@@ -442,7 +444,7 @@ function SidebarTaskRowCore({
           data-actions-visible={menuOpen || pinBusy ? 'true' : undefined}
           className={cn(
             rowShellClass(isActive),
-            (activeScheduleBadge || trailingBadge || relativeTime) && '[--sidebar-fade-start:2.5rem] [--sidebar-fade-end:1.25rem]',
+            (activeScheduleBadge || (!isChannelChat && trailingBadge) || relativeTime) && '[--sidebar-fade-start:2.5rem] [--sidebar-fade-end:1.25rem]',
           )}
         >
           {hasExpandableContent ? (
@@ -518,11 +520,12 @@ function SidebarTaskRowCore({
                 aria-label={runPresence.status === 'failed' ? sb.taskSessionAgentFailed : sb.taskSessionAgentCompleted}
               />
             ) : null}
+            {isChannelChat ? trailingBadge : null}
             <span className="sidebar-hover-fade min-w-0 flex-1 truncate">{title}</span>
-            {(activeScheduleBadge || trailingBadge || relativeTime) ? (
+            {(activeScheduleBadge || (!isChannelChat && trailingBadge) || relativeTime) ? (
               <span className="sidebar-hover-hide flex shrink-0 items-center gap-1 transition-opacity duration-150">
                 {activeScheduleBadge}
-                {trailingBadge}
+                {!isChannelChat ? trailingBadge : null}
                 {relativeTime ? (
                   <span className="text-[11px] font-normal leading-none tabular-nums text-fg-subtle/80">
                     {relativeTime}

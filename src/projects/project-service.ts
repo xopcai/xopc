@@ -345,8 +345,8 @@ export class ProjectService {
     unbindSessionFromProject(conversationId);
   }
 
-  listConversationIds(projectId: string, limit?: number, offset?: number): string[] {
-    return listProjectConversationIds(projectId, limit, offset);
+  listConversationIds(projectId: string, limit?: number, offset?: number, channelOnly = false): string[] {
+    return listProjectConversationIds(projectId, limit, offset, channelOnly);
   }
 
   suggestProjectsForSession(conversationId: string): ProjectSuggestion[] {

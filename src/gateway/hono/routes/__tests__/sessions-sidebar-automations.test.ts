@@ -7,6 +7,7 @@ import { Hono } from 'hono';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
 import { saveChatSchedule } from '../../../../chat-schedules/repository.js';
+import { matchesSidebarSessionFilter, SIDEBAR_CHANNEL_IDS } from '@xopcai/gateway-contract';
 import { closeXopcDatabase, ensureSessionRecord, getSqliteDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../../storage/sqlite/index.js';
 import { replaceSidebarLayout } from '../../../../storage/sqlite/sidebar-layout-repository.js';
 import { listSessionMetadata } from '../../../../storage/sqlite/session-repository.js';
@@ -97,6 +98,32 @@ it('includes automation executions by default in sidebar and supports sidebarFil
     .toEqual(['ordinary', 'pinned-config', 'project-chat', 'project-config', 'scheduled-chat']);
   const runs = await app.request('/api/sessions?purposes=automation');
   expect((await runs.json()).items.map((row: { name: string }) => row.name).sort()).toEqual(['execution', 'project-execution']);
+});
+
+it('filters all channel chats before pagination, including pinned, grouped and archived lists', async () => {
+  const seed = (name: string, sourceChannel: string, extra = {}) => ensureSessionRecord(randomUUID(), dir, {
+    agentId: 'main', name, sourceChannel, hiddenFromSessionList: false, ...extra,
+  });
+  const expected = SIDEBAR_CHANNEL_IDS.map(id => seed(id, id));
+  const pinned = seed('pinned', ' Feishu ', { status: 'pinned', projectId: 'project-a' });
+  const grouped = seed('grouped', 'dingtalk', { projectId: 'project-a' });
+  const archived = seed('archived', 'wecom', { status: 'archived' });
+  const excluded = ['webchat', 'browser_extension', 'cli', 'api', 'automation', 'system'].map(id => seed(id, id));
+  excluded.push(seed('config', 'feishu', { customData: { automationSetup: {} } }),
+    seed('worker', 'slack', { sessionType: 'subagent' }),
+    seed('execution', 'telegram', { customData: { triggerSource: 'automation' } }));
+  expect([...expected, pinned, grouped, archived].every(row => matchesSidebarSessionFilter(row, 'channel'))).toBe(true);
+  expect(excluded.some(row => matchesSidebarSessionFilter(row, 'channel'))).toBe(false);
+
+  const result = await app.request('/api/sessions?sidebarFilter=channel&excludeArchived=true&limit=2');
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ total: expected.length + 2, hasMore: true, items: [expect.any(Object), expect.any(Object)] });
+  const sidebar = await (await app.request('/api/sidebar/chat-list?sidebarFilter=channel')).json();
+  expect(sidebar.pinned.map((row: { key: string }) => row.key)).toEqual([pinned.key]);
+  expect(sidebar.projects.items[0].sessions.map((row: { key: string }) => row.key)).toEqual([grouped.key]);
+  expect(sidebar.inbox.items.map((row: { key: string }) => row.key).sort()).toEqual(expected.map(row => row.key).sort());
+  const archive = await (await app.request('/api/sessions?sidebarFilter=channel&status=archived')).json();
+  expect(archive.items.map((row: { key: string }) => row.key)).toEqual([archived.key]);
 });
 
 it('excludes pinned project sessions from project previews so they do not consume preview quota', async () => {

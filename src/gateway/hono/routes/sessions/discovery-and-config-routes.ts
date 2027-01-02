@@ -51,8 +51,8 @@ function listMobileSessions(query: SessionListQuery, limit: number, cursor?: Mob
 }
 
 function mobileSummary(item: SessionMetadata) {
-  const { key, name, agentId, status, updatedAt, messageCount, projectId, transcriptId, sourceChannel, customData } = item;
-  return { key, name, agentId, status, updatedAt, messageCount, projectId, transcriptId, sourceChannel, customData };
+  const { key, name, agentId, status, updatedAt, messageCount, projectId, transcriptId, sourceChannel, sessionType, customData } = item;
+  return { key, name, agentId, status, updatedAt, messageCount, projectId, transcriptId, sourceChannel, sessionType, customData };
 }
 
 export function registerSessionDiscoveryAndConfigRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {

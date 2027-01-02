@@ -225,7 +225,7 @@ export function useSidebarSessionData({
         const expanded = expandedSessionLists[containerId];
         const sessions = expanded?.items ?? entry.sessions;
         const rawSessions = sessions.filter((row) => !deletions.has(row.key) && isSidebarConversation(row, sidebarFilter));
-        if (sidebarFilter === 'automation' && rawSessions.length === 0 && !(expanded?.hasMore ?? entry.sessionHasMore)) {
+        if ((sidebarFilter === 'automation' || sidebarFilter === 'channel') && rawSessions.length === 0 && !(expanded?.hasMore ?? entry.sessionHasMore)) {
           continue;
         }
         const removedCount = sessions.filter((row) => deletions.has(row.key)).length;

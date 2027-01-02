@@ -511,7 +511,7 @@ export function registerProjectsRoutes(authenticated: Hono, deps: AuthenticatedR
       sidebarFilter = parsedFilter.data;
     }
     try {
-      const keys = service.projects.listConversationIds(c.req.param('id'), parseLimit(c.req.query('limit'), 100));
+      const keys = service.projects.listConversationIds(c.req.param('id'), parseLimit(c.req.query('limit'), 100), undefined, sidebarFilter === 'channel');
       const sessions = (await Promise.all(keys.map((key) => service.sessions.getSessionMetadata(key))))
         .filter((session): session is NonNullable<typeof session> => Boolean(session && !session.hiddenFromSessionList));
       const activeSchedules = isXopcDatabaseOpen()

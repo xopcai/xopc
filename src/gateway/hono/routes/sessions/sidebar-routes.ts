@@ -148,6 +148,7 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
           sidebarContainerId: layout.itemIds.length ? layout.containerId : undefined,
           updatedAfter,
           excludePinned: true,
+          excludeArchived: sidebarFilter === 'channel' || undefined,
           includeConversationId,
           rootConversationsOnly: true,
           sidebarFilter,
@@ -163,7 +164,7 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
         };
       }),
     );
-    const projectItems = sidebarFilter === 'automation'
+    const projectItems = sidebarFilter === 'automation' || sidebarFilter === 'channel'
       ? rawProjectItems.filter((entry) => entry.sessionTotal > 0)
       : rawProjectItems;
     const inboxLayout = getSidebarLayout('inbox');
@@ -171,6 +172,7 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
     const inboxPageSize = hasInboxLayout ? Math.min(inboxLimit, Math.max(0, 5000 - inboxOffset)) : inboxLimit;
     const inboxPage = await service.sessions.listSessions({
       unassigned: true,
+      excludeArchived: sidebarFilter === 'channel' || undefined,
       limit: inboxPageSize,
       offset: hasInboxLayout ? Math.min(inboxOffset, 5000) : inboxOffset,
       sidebarContainerId: hasInboxLayout ? inboxLayout.containerId : undefined,

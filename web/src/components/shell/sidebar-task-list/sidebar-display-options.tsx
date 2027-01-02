@@ -57,7 +57,7 @@ export function SidebarDisplayOptionsMenu({
     ? sb.displayOptionsFilterChat
     : sidebarFilter === 'automation'
       ? sb.displayOptionsFilterAutomation
-      : sb.displayOptionsFilterAll;
+      : sidebarFilter === 'channel' ? sb.displayOptionsFilterChannel : sb.displayOptionsFilterAll;
   const hasActiveFilter = archivedOnly || sidebarFilter !== 'all';
 
   return (
@@ -224,6 +224,7 @@ export function SidebarDisplayOptionsMenu({
                     { value: 'all', label: sb.displayOptionsFilterAll },
                     { value: 'chat', label: sb.displayOptionsFilterChat },
                     { value: 'automation', label: sb.displayOptionsFilterAutomation },
+                    { value: 'channel', label: sb.displayOptionsFilterChannel },
                   ] as const
                 ).map((option) => {
                   const selected = sidebarFilter === option.value;

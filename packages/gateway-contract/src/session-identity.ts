@@ -17,9 +17,11 @@ export const SESSION_SOURCES = [...Object.keys(SESSION_SOURCE_CHANNELS), 'other'
 export type SessionSource = keyof typeof SESSION_SOURCE_CHANNELS | 'other';
 export const SESSION_PURPOSES = ['chat', 'automation', 'subagent', 'system'] as const;
 export type SessionPurpose = typeof SESSION_PURPOSES[number];
-export const SIDEBAR_SESSION_FILTERS = ['all', 'chat', 'automation'] as const;
+export const SIDEBAR_SESSION_FILTERS = ['all', 'chat', 'automation', 'channel'] as const;
 export type SidebarSessionFilter = typeof SIDEBAR_SESSION_FILTERS[number];
 export const SidebarSessionFilterSchema = z.enum(SIDEBAR_SESSION_FILTERS);
+
+export const SIDEBAR_CHANNEL_IDS = ['dingtalk', 'discord', 'feishu', 'lark', 'slack', 'telegram', 'wechat', 'wecom', 'weixin'] as const;
 
 export interface SessionIdentityInput {
   sourceChannel: string;
@@ -67,6 +69,12 @@ export function matchesSidebarSessionFilter(
 ): boolean {
   if (filter === 'all') return true;
   if (filter === 'automation') return isScheduledOrAutomationSession(session);
+  if (filter === 'channel') {
+    const identity = resolveSessionIdentity(session);
+    return identity.purpose === 'chat' && identity.source !== 'browser'
+      && !isAutomationConfigurationSession(session)
+      && (SIDEBAR_CHANNEL_IDS as readonly string[]).includes((session.sourceChannel ?? '').trim().toLowerCase());
+  }
   return resolveSessionIdentity(session).source !== 'automation' && !isAutomationConfigurationSession(session);
 }
 

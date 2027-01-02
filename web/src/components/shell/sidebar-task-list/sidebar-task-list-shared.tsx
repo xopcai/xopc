@@ -106,7 +106,7 @@ export const COLLAPSED_PROJECTS_STORAGE_KEY_PREFIX = 'xopc-web-sidebar-collapsed
 export function readSidebarFilter(): SidebarSessionFilter {
   try {
     const saved = globalThis.localStorage?.getItem(SIDEBAR_FILTER_STORAGE_KEY);
-    return saved === 'chat' || saved === 'automation' ? saved : 'all';
+    return saved === 'chat' || saved === 'automation' || saved === 'channel' ? saved : 'all';
   } catch {
     return 'all';
   }

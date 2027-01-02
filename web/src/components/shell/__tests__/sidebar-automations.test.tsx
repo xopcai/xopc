@@ -43,10 +43,14 @@ it('shows automation executions and configuration chats by default and supports 
   const draft = { ...session('draft', 'Draft automation'), customData: { automationSetup: {} } };
   const run = { ...session('run', 'Automatic execution'), sourceChannel: 'automation', customData: { origin: 'automation', automationId: 'news' } };
   const scheduled = { ...session('scheduled', 'Scheduled chat'), activeSchedule: { id: 'cs_1', mode: 'watch' as const } };
+  const channelChats = [
+    { ...session('feishu', 'Feishu chat'), sourceChannel: 'feishu' },
+    { ...session('dingtalk', 'DingTalk chat'), sourceChannel: 'dingtalk' },
+  ];
   vi.mocked(automationApi.runs).mockResolvedValue({ runs: [], hasMore: false });
   vi.mocked(fetchSidebarChatList).mockResolvedValue({ ok: true, projects: { items: [], total: 0, limit: 12, offset: 0, hasMore: false },
     inbox: { items: [chat, config, draft, run, scheduled], total: 5, limit: 20, offset: 0, hasMore: false }, pinned: [], layouts: {}, childrenByConversationId: {} });
-  vi.mocked(listSessions).mockResolvedValue({ items: [chat, config, draft, run, scheduled], total: 5, limit: 20, offset: 0, hasMore: false });
+  vi.mocked(listSessions).mockResolvedValue({ items: [chat, config, draft, run, scheduled, ...channelChats], total: 7, limit: 20, offset: 0, hasMore: false });
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   await act(async () => root.render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
     <MemoryRouter><SidebarTaskList /></MemoryRouter>
@@ -64,7 +68,7 @@ it('shows automation executions and configuration chats by default and supports 
   expect(listSessions).toHaveBeenCalledWith(expect.objectContaining({ sidebarFilter: 'all', rootConversationsOnly: true }));
 
   // Switch filter to Automations via Display options menu.
-  const selectFilter = async (optionLabel: 'All' | 'Chats' | 'Automations') => {
+  const selectFilter = async (optionLabel: 'All' | 'Chats' | 'Automations' | 'Channel chats') => {
     const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Display options"]')!;
     if (trigger.getAttribute('aria-expanded') !== 'true') {
       await act(async () => trigger.click());
@@ -95,6 +99,14 @@ it('shows automation executions and configuration chats by default and supports 
   expect(filteredChats.textContent).toContain('Scheduled chat');
   expect(filteredChats.textContent).not.toContain('Automatic execution');
   expect(filteredChats.textContent).not.toContain('Daily news setup');
+
+  await selectFilter('Channel chats');
+  const filteredChannels = container.querySelector('section[aria-label="Today"]')!;
+  expect(filteredChannels.textContent).toContain('Feishu chat');
+  expect(filteredChannels.textContent).toContain('DingTalk chat');
+  expect(filteredChannels.textContent).not.toContain('Ordinary chat');
+  expect(filteredChannels.querySelector('a[href="/chat/feishu"] img[src="/channel-icons/feishu.svg"]')).not.toBeNull();
+  expect(listSessions).toHaveBeenCalledWith(expect.objectContaining({ sidebarFilter: 'channel', rootConversationsOnly: true }));
 
   // Clear filter via the active-filter chip.
   const clearButton = container.querySelector<HTMLButtonElement>('button[aria-label="Clear filter"]')!;

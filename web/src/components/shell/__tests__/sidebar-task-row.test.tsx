@@ -107,7 +107,7 @@ function renderRow(
 }
 
 describe('SidebarTaskRow Option A layout & trailing metadata', () => {
-  it('places channel icon after the title in the trailing hover-hide meta slot', () => {
+  it('places the channel icon beside the title, separate from trailing metadata', () => {
     renderRow(makeSession({ sourceChannel: 'wechat', name: 'Hello and Welcome' }));
 
     const link = container.querySelector<HTMLAnchorElement>('a[href="/chat/sess-1"]')!;
@@ -118,8 +118,8 @@ describe('SidebarTaskRow Option A layout & trailing metadata', () => {
     expect(img).not.toBeNull();
     expect(title.textContent).toBe('Hello and Welcome');
     expect(title.contains(img)).toBe(false);
-    expect(trailing.contains(img)).toBe(true);
-    expect(title.compareDocumentPosition(img) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(trailing.contains(img)).toBe(false);
+    expect(img.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('omits empty leading placeholder for ordinary workbench chats and renders relative time', () => {
@@ -132,7 +132,7 @@ describe('SidebarTaskRow Option A layout & trailing metadata', () => {
     expect(link.querySelector('.sidebar-hover-hide')?.textContent).toContain('now');
   });
 
-  it('keeps expand button leading and channel badge trailing for expandable channel sessions', () => {
+  it('keeps the expand button before the channel badge and title for expandable sessions', () => {
     renderRow(
       makeSession({ key: 'sess-expand', sourceChannel: 'telegram', name: 'Telegram task' }),
       {
@@ -151,7 +151,8 @@ describe('SidebarTaskRow Option A layout & trailing metadata', () => {
     expect(expandButton.getAttribute('aria-expanded')).toBe('false');
     expect(expandButton.querySelector('svg')).not.toBeNull();
     expect(expandButton.querySelector('img')).toBeNull();
-    expect(link.querySelector('.sidebar-hover-hide img[src="/channel-icons/telegram.svg"]')).not.toBeNull();
+    expect(link.querySelector('img[src="/channel-icons/telegram.svg"]')).not.toBeNull();
+    expect(link.querySelector('.sidebar-hover-hide img')).toBeNull();
     expect(expandButton.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     act(() => {

@@ -1,4 +1,4 @@
-import { SESSION_SOURCE_CHANNELS } from '@xopcai/gateway-contract';
+import { SESSION_SOURCE_CHANNELS, SIDEBAR_CHANNEL_IDS } from '@xopcai/gateway-contract';
 
 // Keep these CASE expressions aligned with resolveSessionIdentity; repository tests
 // verify the same fixtures through both paths. Values here are static, never query input.
@@ -29,3 +29,6 @@ export const SESSION_HAS_ACTIVE_SCHEDULE_SQL = `EXISTS (
 export const SESSION_IS_AUTOMATION_OR_SCHEDULED_SQL = `(${SESSION_SOURCE_SQL} = 'automation' OR ${SESSION_IS_AUTOMATION_SETUP_SQL} OR ${SESSION_HAS_ACTIVE_SCHEDULE_SQL})`;
 
 export const SESSION_IS_CHAT_ONLY_SQL = `(${SESSION_SOURCE_SQL} != 'automation' AND NOT ${SESSION_IS_AUTOMATION_SETUP_SQL})`;
+
+export const SESSION_IS_CHANNEL_CHAT_SQL = `(${channel} IN (${SIDEBAR_CHANNEL_IDS.map(id => `'${id}'`).join(',')})
+  AND ${SESSION_PURPOSE_SQL} = 'chat' AND ${SESSION_SOURCE_SQL} != 'browser' AND NOT COALESCE(${SESSION_IS_AUTOMATION_SETUP_SQL}, 0))`;

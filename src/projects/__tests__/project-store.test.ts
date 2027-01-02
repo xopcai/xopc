@@ -10,6 +10,7 @@ import { saveChatSchedule } from '../../chat-schedules/repository.js';
 import {
   closeXopcDatabase,
   ensureSessionRecord,
+  getSqliteDatabase,
   openXopcDatabase,
   patchSessionMetadata,
   resetXopcDatabaseSingletonForTest,
@@ -515,5 +516,57 @@ describe('ProjectService', () => {
     expect(filteredIds).not.toContain(chatOnlyProject.id);
     expect(filteredIds).not.toContain(pinnedOnlyProject.id);
     expect(filteredIds).not.toContain(internalOnlyProject.id);
+  });
+
+  it('filters sidebar projects and pre-limit conversation ids for sidebarFilter=channel', () => {
+    const emptyProject = projects.create({ name: 'Empty Channel Project' });
+    const webchatOnlyProject = projects.create({ name: 'Webchat Only Project' });
+    const pinnedOnlyChannelProject = projects.create({ name: 'Pinned Channel Project' });
+    const archivedOnlyChannelProject = projects.create({ name: 'Archived Channel Project' });
+    const activeChannelProject = projects.create({ name: 'Active Channel Project' });
+
+    ensureSessionRecord(randomUUID(), process.cwd(), {
+      agentId: 'main',
+      projectId: webchatOnlyProject.id,
+      sourceChannel: 'webchat',
+    });
+    ensureSessionRecord(randomUUID(), process.cwd(), {
+      agentId: 'main',
+      projectId: pinnedOnlyChannelProject.id,
+      status: 'pinned',
+      sourceChannel: 'feishu',
+    });
+    ensureSessionRecord(randomUUID(), process.cwd(), {
+      agentId: 'main',
+      projectId: archivedOnlyChannelProject.id,
+      status: 'archived',
+      sourceChannel: 'wecom',
+    });
+
+    const olderChannel = ensureSessionRecord(randomUUID(), process.cwd(), {
+      agentId: 'main',
+      projectId: activeChannelProject.id,
+      sourceChannel: ' DingTalk ',
+    });
+    const newerWebchat = ensureSessionRecord(randomUUID(), process.cwd(), {
+      agentId: 'main',
+      projectId: activeChannelProject.id,
+      sourceChannel: 'webchat',
+    });
+    const db = getSqliteDatabase();
+    const now = Date.now();
+    db.prepare('UPDATE sessions SET updated_at = ? WHERE conversation_id = ?').run(now - 10_000, olderChannel.key);
+    db.prepare('UPDATE sessions SET updated_at = ? WHERE conversation_id = ?').run(now, newerWebchat.key);
+
+    const filtered = projects.listWithSidebarSessions({
+      status: 'active',
+      sidebarFilter: 'channel',
+      limit: 20,
+    });
+    expect(filtered.total).toBe(1);
+    expect(filtered.items.map((project) => project.id)).toEqual([activeChannelProject.id]);
+    expect(filtered.items.map((project) => project.id)).not.toContain(emptyProject.id);
+
+    expect(projects.listConversationIds(activeChannelProject.id, 1, 0, true)).toEqual([olderChannel.key]);
   });
 });

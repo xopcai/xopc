@@ -1,5 +1,6 @@
 import { projectWorkspacePath } from '../session/session-workspace.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { SESSION_IS_CHANNEL_CHAT_SQL } from '../storage/sqlite/session-identity-sql.js';
 
 function readProjectWorkspace(projectId: string): { exists: boolean; workspacePath: string | null } {
   const row = getSqliteDatabase()
@@ -55,10 +56,12 @@ export function unbindSessionFromProject(conversationId: string): void {
   });
 }
 
-export function listProjectConversationIds(projectId: string, limit = 100, offset = 0): string[] {
+export function listProjectConversationIds(projectId: string, limit = 100, offset = 0, channelOnly = false): string[] {
   assertProjectExists(projectId);
   const rows = getSqliteDatabase()
-    .prepare(`SELECT conversation_id FROM sessions WHERE project_id = ? ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+    .prepare(`SELECT s.conversation_id FROM sessions s WHERE s.project_id = ?
+      ${channelOnly ? `AND s.hidden_from_session_list = 0 AND ${SESSION_IS_CHANNEL_CHAT_SQL}` : ''}
+      ORDER BY s.updated_at DESC LIMIT ? OFFSET ?`)
     .all(projectId, Math.min(500, Math.max(1, Math.floor(limit))), Math.max(0, Math.floor(offset))) as Array<{ conversation_id: string }>;
   return rows.map((row) => row.conversation_id);
 }

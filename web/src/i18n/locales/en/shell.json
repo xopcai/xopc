@@ -240,6 +240,7 @@
     "displayOptionsFilterAll": "All",
     "displayOptionsFilterChat": "Chats",
     "displayOptionsFilterAutomation": "Automations",
+    "displayOptionsFilterChannel": "Channel chats",
     "displayOptionsFilterClear": "Clear filter",
     "displayOptionsArchivedOnly": "Archived Only",
     "archivedHeading": "Archived",
